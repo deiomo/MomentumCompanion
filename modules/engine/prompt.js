@@ -153,7 +153,7 @@ function statePrompt(s, { encounter = null } = {}) {
         'after any action event, telegraph one incoming move per remaining active attacker from ' + attackers.join(', ') +
         ' (leaving out yielded, disabled, or escaped-from foes): ' +
         event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
-        ' show the direction, target, and an opening to react, pause before impact, and update RPG_ENV when surroundings change.',
+        ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
     );
     else lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');
     return lines.join('\n');
