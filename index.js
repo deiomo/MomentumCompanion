@@ -3,7 +3,9 @@ import { extension_settings, getContext } from '../../../extensions.js';
 import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState, switchProfile, resetProfileState } from './modules/profileSwitcher.js';
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
+import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
 import { ENGINE_DEFAULTS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
@@ -33,6 +35,15 @@ const DEFAULT_SETTINGS = {
             truce: '',
             gameOver: '',
         },
+    },
+    visualFx: {
+        enabled: true,
+        theme: DEFAULT_VISUAL_THEME,
+        encounterFlash: true,
+        defenseShake: true,
+        ambientOverlays: true,
+        resultEffects: true,
+        blackSides: true,
     },
     engine: { ...ENGINE_DEFAULTS },
     world: { ...WORLD_DEFAULTS },
@@ -73,6 +84,7 @@ async function applyState(nextState, prevState = currentState) {
     const settings = getSettings();
     currentState = nextState;
     refreshAudio(settings, prevState);
+    updateVisualFxForState(nextState, prevState, settings);
     await updateProfileForState(nextState, settings);
 }
 
@@ -106,6 +118,7 @@ async function momentumInterceptor(...args) {
 
 async function handleChatChanged() {
     stopAllAudio();
+    clearVisualFx();
     await restoreState();
 }
 
@@ -122,6 +135,7 @@ async function stopBattle() {
 
     currentState = IDLE_STATE;
     stopAllAudio();
+    clearVisualFx();
     return switchProfile('story', getSettings());
 }
 
@@ -303,6 +317,23 @@ function bindSettingsUI() {
         bindAudioSource(input, settings, DEFAULT_SETTINGS.audio.tracks[battleClass]);
     });
 
+    // Visual FX
+    bindCheckbox('#momentum_fx_enabled', () => settings.visualFx.enabled, (v) => { settings.visualFx.enabled = v; }, evaluateState);
+    const themeSelect = document.getElementById('momentum_fx_theme');
+    if (themeSelect) {
+        themeSelect.replaceChildren(...Object.entries(VISUAL_THEMES).map(([id, label]) => new Option(label, id)));
+        themeSelect.value = resolveVisualTheme(settings.visualFx.theme);
+        themeSelect.addEventListener('change', () => {
+            settings.visualFx.theme = resolveVisualTheme(themeSelect.value);
+            saveSettingsDebounced();
+            evaluateState();
+        });
+    }
+    bindCheckbox('#momentum_fx_flash', () => settings.visualFx.encounterFlash, (v) => { settings.visualFx.encounterFlash = v; });
+    bindCheckbox('#momentum_fx_shake', () => settings.visualFx.defenseShake, (v) => { settings.visualFx.defenseShake = v; });
+    bindCheckbox('#momentum_fx_ambient', () => settings.visualFx.ambientOverlays, (v) => { settings.visualFx.ambientOverlays = v; }, evaluateState);
+    bindCheckbox('#momentum_fx_result', () => settings.visualFx.resultEffects, (v) => { settings.visualFx.resultEffects = v; });
+    bindCheckbox('#momentum_fx_sides', () => settings.visualFx.blackSides, (v) => { settings.visualFx.blackSides = v; }, evaluateState);
 
     // Combat engine
     bindCheckbox('#momentum_engine_enabled', () => settings.engine.enabled, (v) => { settings.engine.enabled = v; }, handleChatChanged);
@@ -360,6 +391,80 @@ function bindSettingsUI() {
     bindCheckbox('#momentum_enc_gender', () => enc().pickGender, (v) => { enc().pickGender = v; }, evaluateState);
     bindInput('#momentum_enc_themes', () => enc().themes, (v) => { enc().themes = v; }, evaluateState);
 
+    // NSFW battles (stored under the engine's settings)
+    const nsfw = () => settings.engine.nsfw;
+    const showNsfw = () => {
+        const on = Boolean(nsfw().enabled);
+        document.querySelector('.momentum-nsfw-body')?.classList.toggle('momentum-dim', !on);
+        document.querySelector('.momentum-enc-general')?.classList.toggle('displayNone', on);
+        document.querySelector('.momentum-enc-nsfw-note')?.classList.toggle('displayNone', !on);
+    };
+    bindCheckbox('#momentum_nsfw_enabled', () => nsfw().enabled, (v) => { nsfw().enabled = v; }, () => { showNsfw(); evaluateState(); });
+    const femaleEl = document.getElementById('momentum_nsfw_female');
+    const femaleLabel = document.getElementById('momentum_nsfw_female_val');
+    const showFemale = () => {
+        const female = Number(nsfw().female ?? 50);
+        if (femaleLabel) femaleLabel.textContent = `${female}% female · ${100 - female}% male`;
+    };
+    if (femaleEl) {
+        femaleEl.value = String(nsfw().female ?? 50);
+        femaleEl.addEventListener('input', () => {
+            nsfw().female = intIn(femaleEl.value, 0, 100, 50);
+            showFemale();
+            saveSettingsDebounced();
+            evaluateState();
+        });
+    }
+    showFemale();
+    if (Array.isArray(nsfw().off)) {
+        const migrated = migrateNsfwOff(nsfw().off);
+        if (migrated.join('\n') !== nsfw().off.join('\n')) {
+            nsfw().off = migrated;
+            saveSettingsDebounced();
+        }
+    }
+    const list = document.getElementById('momentum_nsfw_list');
+    const count = document.getElementById('momentum_nsfw_count');
+    const showCount = () => {
+        const off = new Set(nsfw().off ?? []);
+        if (count) count.textContent = `${NSFW_THEMES.filter((t) => !off.has(t.text)).length} of ${NSFW_THEMES.length} on`;
+    };
+    const setOff = (off) => {
+        nsfw().off = [...off];
+        saveSettingsDebounced();
+        showCount();
+        evaluateState();
+    };
+    if (list) {
+        const off = new Set(nsfw().off ?? []);
+        list.replaceChildren(...NSFW_THEMES.map((theme) => {
+            const label = document.createElement('label');
+            label.className = 'checkbox_label momentum-nsfw-theme';
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = !off.has(theme.text);
+            box.dataset.theme = theme.text;
+            box.addEventListener('change', () => {
+                const current = new Set(nsfw().off ?? []);
+                if (box.checked) current.delete(theme.text);
+                else current.add(theme.text);
+                setOff(current);
+            });
+            const text = document.createElement('span');
+            text.textContent = theme.text === VANILLA_THEME ? `${theme.text} ×${theme.weight}` : theme.text;
+            label.append(box, text);
+            return label;
+        }));
+    }
+    const tickAll = (on) => {
+        list?.querySelectorAll('input[type="checkbox"]').forEach((box) => { box.checked = on; });
+        setOff(on ? [] : NSFW_THEMES.map((t) => t.text));
+    };
+    document.getElementById('momentum_nsfw_all')?.addEventListener('click', () => tickAll(true));
+    document.getElementById('momentum_nsfw_none')?.addEventListener('click', () => tickAll(false));
+    showCount();
+    bindInput('#momentum_nsfw_mine', () => nsfw().mine, (v) => { nsfw().mine = v; }, evaluateState);
+    showNsfw();
 
     // World trackers
     const clampInt = (value, min, max, fallback) => {

@@ -1,69 +1,68 @@
-# Momentum RPG · Unlimited
+# Momentum RPG & Momentum Companion
 
-A SillyTavern Chat Completion preset and turn-based companion. The character card, lore and conversation set the genre. The player chooses what to try. The model describes the scene and judges the attempt. The companion rolls the dice, remembers the party and resolves the numbers.
+A SillyTavern Chat Completion preset and turn-based RPG companion combining the modular prose and narrative control of **Writer's Block Unlimited V5** with the combat engine, lively encounter pacing, A-Life world simulation, Codex trackers, and battle presentation of **Voyage of Hopes and Dreams (VOHAD V5)** — rebuilt around the **Momentum** combat system.
+
+- **Preset repository:** [deiomo/MomentumRPG](https://github.com/deiomo/MomentumRPG)
+- **Companion extension repository:** [deiomo/MomentumCompanion](https://github.com/deiomo/MomentumCompanion)
 
 ## Install
 
-Download [Momentum RPG.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG.json) or get it with [Momentum Companion 0.2.0](https://github.com/deiomo/MomentumCompanion/raw/refs/heads/main/MomentumCompanion.zip). If you already run Companion 0.2.0, back up any custom prompts and reimport the preset. The combat engine is unchanged.
+### 1. Install the Momentum Companion extension
+In SillyTavern (1.19.1+), open **Extensions → Install Extension** and paste:
 
-1. Stop SillyTavern. Extract the companion ZIP and put the folder containing `manifest.json` under `public/scripts/extensions/third-party/` as `MomentumCompanion`. Check that `MomentumCompanion/manifest.json` is directly inside it. If upgrading, keep a backup of your previous extension and custom preset outside the extensions directory.
-2. Restart SillyTavern 1.19.1 or newer and refresh the browser. Select Chat Completion and your model. Enable Momentum Companion and its Combat Engine. Disable VOHAD Companion and any overlapping battle or tracker regexes for this session.
-3. Import **Momentum RPG.json** under Chat Completion presets. The ZIP contains the same preset. Select it and allow its single prompt-only regex to hide engine comments from model history while preserving saved chat for replay. The default context and reply limits are 32,768 and 1,536 tokens. Adjust to your model.
-4. Open a fresh character chat and run `/momentum check`. Keep **Send only the rules each reply needs** enabled. Disable this companion when switching to an unrelated preset.
-5. The preset works by itself for prose and story choices. The HUD, clickable buttons, recorded state and combat require the extension. World Trackers are optional and use additional model calls.
+```text
+https://github.com/deiomo/MomentumCompanion
+```
 
-## Shape the writing
+Refresh the browser, select **Chat Completion**, and enable **Momentum Companion** (and its **Combat Engine**). Disable VOHAD Companion or any overlapping battle/tracker regexes for this session.
 
-Open **📖 read me · start here** and **📚 read me · combinations** at the top of Prompt Manager. Both are notes you can leave disabled. Keep the **keep on** sections enabled. In a **pick one** section, switch off the current option before enabling another. **Mix** and **optional** sections allow several selections. The character card supplies any style you leave open.
+### 2. Import the preset
+Download [Momentum RPG.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG.json) and import it under **Chat Completion Presets**. Allow its bundled regexes (which format WBU trackers/scene plans and hide `RPG_*` engine tags from model history while keeping saved chat intact for deterministic replay).
 
-| Prompt group | How to use it |
-| --- | --- |
-| Story mode | Roleplay reserves your words, feelings and decisions. Active persona expands what you declare. Director lets you stage the cast. Independent protagonist lets the lead resist a suggestion. |
-| Plot momentum, temporal cadence, story reply length | Set who drives the next beat, how much time passes and how many paragraphs it takes. The defaults are active momentum and adaptive short replies. |
-| Narrative add-ons | Toggle clickable story choices, dialects, distinct side characters and returning threads independently. |
-| Story & world tones, tonal volatility | Combine moods and choose whether they blend or shift. |
-| Premade narrators, build a narrator | Choose one premade voice or mix traits. Try a bleak world with a warm narrator. |
-| Point of view, tense, narrative distance | Choose whose perspective shapes the scene and how close the narration gets. Thought frequency respects the selected story mode. |
-| Vocabulary, paragraph density, sentence rhythm, figurative language | Set word choice, sentences per paragraph, cadence and imagery separately. Long, dense replies may need a higher reply limit. |
-| Dialogue frequency, naturalism, depth | Set how often people talk, how polished they sound and how far they explore a subject. |
-| Character change resistance, trait adherence | Set how easily a character changes and how strongly their traits come through. |
-| Combat choreography, violence intensity | Choose how a move reads and how much injury detail appears. The companion determines the outcome. |
+### 3. Verify your setup
+Open a fresh character chat and run `/momentum check` (or click **Is everything set up right?** in extension settings). Keep **Send only the rules each reply needs** enabled so story rules pause during combat and combat rules stay out of story turns.
 
-Run `/momentum check` to verify the connection and catch common conflicts. Check newer **pick one** groups manually. During combat, the companion pauses story mode, world tones, pacing, paragraph targets, dialogue frequency and depth, fortune and story menus. Narrator voice, viewpoint, tense, rhythm and dialogue naturalism carry through. You choose each party action and defense. Afterward, story settings return with the confirmed outcome, including who yielded.
+> The preset works standalone for prose, story choices, and in-reply sheets. The combat HUD, dice/state engine, clickable choices, random encounter & NSFW theme rollers, Visual FX, Battle Audio, Model Switcher, and background World Trackers require **Momentum Companion**.
 
-**Try the same decision three ways.** A person who was supposed to meet you has left something behind.
+## What's Inside
 
-- For a quiet mystery, try a paranoid world, a deadpan narrator, close distance and layered dialogue. Who knew where to leave it?
-- For an expedition, try a wondrous world, a lyrical narrator, specialist vocabulary and dynamic rhythm. What does the object tell you about the route ahead?
-- For a neighborhood drama, try a tender world, a weary narrator, dialects and distinct side characters. Who else was counting on that meeting?
+### Narrative & Prose Control (Writer's Block Unlimited V5)
+All WBU V5 writing modules are preserved verbatim and organized in Prompt Manager:
+- **Narrative Modes** (Roleplay, Active Persona, Director, Vessel & Soul, plus parenthetical Director override)
+- **Scene Plan**, **Jailbreaks**, **Custom CoT**, **Writing Assistants**, **Story & World Tones**, **Premade & Build-Your-Own Narrators**
+- **Prose & Dialogue Controls** (Temporal Cadence, Vocabulary Level, Response Length, Paragraph Density, Sentence Rhythm, Figurative Language, Tense, Narrative Distance, PoV, Dialogue Frequency/Naturalism/Depth, Consequence Persistence, Character Change Resistance, Trait Adherence, Combat Choreography, Violence Intensity)
+- **NSFW Toggles** (all original WBU toggles plus opt-in **Horny Enemies / Degrees of Lewdity Mode**)
+- **Phase-gated & cache-friendly**: story-only rules pause automatically during combat turns, and default-on gated prompts live after chat history so entering or exiting battle does not invalidate your static prompt prefix cache.
 
-## Playing a turn
+### Momentum Combat Engine
+A deterministic, replayable turn-based combat system driven by the extension while the LLM narrates and judges outcomes:
+- **Commands:** `FIGHT`, `SKILL` (Quick 25 / Strong 50 / Ultimate 100 Momentum; single, All enemies, or Party heal), `ITEM` (attack or defensive/healing), `DEFEND` (+20 Momentum, halves next hit), `FLEE`, and `DEMAND SURRENDER` (with persuasion threshold bonuses).
+- **Battle Classes & Sizes:** `NORMAL BATTLE`, `MINI-BOSS`, `BOSS`, and `CLIMAX BATTLE`, plus `weak` / `normal` / `strong` / `horde` enemy sizes, mid-fight reinforcements and phase shifts, and party/companion turns.
+- **Defense Patterns & Escalation:** Tracks recent player defenses, escalates enemy tactics, supports counter-attacks, and handles enemy & party status effects (`POISON`, `BURN`, `BLEED`, `STUNNED`, `FEAR`, `CONFUSED`, `FROZEN`, `GUARD`, `BUFFED`, `WEAKENED`, etc.).
+- **Game Over & No-Game-Over Mode:** Dramatic game-over handling on party wipe, or toggle **No game over on party wipe** for knockout/capture/DoL aftermath scenes.
 
-Choose a number from the latest menu or type your own action. Prefix a question with `OOC:` or `[OOC]` to pause play for that exchange. In a peaceful campaign set Random Encounters to Off. Normal rolls use credible danger in the scene. A public place alone does not make a fight due.
+### Encounters, A-Life Simulation & World Trackers
+- **Lively Random Encounters:** Configurable per-global or per-chat (**Off**, **Normal**, **Frequent**, **Fight anywhere**, or **Custom**), respecting `Safe` vs `Dangerous` scene zones, cooldowns, optional gender picker, and custom encounter themes.
+- **NSFW Battles (18+):** Optional weighted theme roller (44 built-in themes plus custom list), female/male ratio slider, per-chat override, and setup-check integration with the preset's Horny Enemies / DoL toggle.
+- **A-Life & Nemesis Simulation:** Autonomous off-screen world simulation, recurring rivals/nemeses, and **Scene Sheet**, **A-Life World Tracker**, and **NPC / Location / News Codex** sheets — either in-reply or offloaded to a background model via **World Trackers** (with automatic `/momentum check` sync).
 
-When a fight starts, choose a command for each standing party member. A freeform combat attempt defaults to FIGHT. Each member starts at 25 Momentum. Attacks and defenses build it. SKILL spends it on sending.
+### Presentation & Utilities
+- **Combat Visual FX:** `Classic` and `Duskfall` themes with encounter cut-ins, defense screen shake & slash impact, class-scaled ambient overlays and particles, black side bars, HUD cutout, and result banners.
+- **Battle Audio:** Per-class looping tracks and one-shot cues (encounter, victory, escape, truce, game over) with local uploads and a floating volume/mute pill.
+- **Model Switcher:** Automatically swap SillyTavern Connection Profiles between story and combat (with per-class keep-story overrides for Boss/Climax fights).
+- **Slash Commands & Menu Tools:** `/momentum check`, `/momentum state`, `/momentum debug`, `/momentum continue` (carry party/inventory/world state into a fresh chat), and wand-menu controls for **Stop / Reset Battle** and **This Chat's Battles**.
 
-| Command | Example or effect |
-| --- | --- |
-| FIGHT | `[FIGHT → Rival] I go for the opening on their left.` |
-| SKILL | `[SKILL Quick → Rival] Distract them with the reflection.` Quick costs 25, Strong 50, Ultimate 100 and requires LV 3. Choose All enemies for area damage or Party for group healing at Strong or higher. |
-| ITEM | Use an owned item on the chosen ally. A downed ally keeps their charge. |
-| DEFEND | Gain 20 Momentum and halve the next hit. During the separate defense phase, describe how each target responds. A credible counter can hurt the attacker. |
-| FLEE | Attempt escape from an unlocked Normal or Mini-boss fight. Escape gives no XP. |
-| DEMAND SURRENDER | Appears when the target is eligible. Persuasion can raise the threshold. Victory by surrender earns the same XP and drop chances as defeating the opponent. |
+## Verification
 
-A partial skill has reduced effect. A fizzle refunds half the price. If the model omits a usable verdict the full cost returns and you can retry. The party shares XP. Unused Momentum clears after battle. Use Undo to remove a command and its replies, `/momentum state` to inspect the current turn, and `/momentum continue` between battles to carry the party into a new chat.
+From the `MomentumCompanion` directory (Node 22+, zero external dependencies):
 
-## Verification and sources
+```bash
+npm test
+node scripts/balance.mjs
+```
 
-From the extracted extension directory, run `npm test` and `node scripts/balance.mjs` with Node 22 or later. No dependency install is needed. The simulation uses 1,000 seeded LV 1 fights per cell, ordinary hits, clean defenses, one foe and no counters. The mixed strategy spends on Strong damage as soon as possible.
+## Credits & License
 
-| Encounter | FIGHT only | Mixed | Target rounds |
-| --- | ---: | ---: | ---: |
-| Normal, solo | 3.83 | 2.56 | 2–4 |
-| Mini-boss, solo | 8.83 | 5.63 | 4–6 |
-| Boss, three members | 8.76 | 6.17 | 5–8 |
-
-For live evaluation, try both a regular model and a lower-cost model. Check a quiet scene, a numbered choice, a swipe, a party skill, multiple incoming attacks, a surrender and a resumed story. Check missed events separately from prose quality. These simulations do not measure model reliability.
-
-The writing modules adapt ideas from **Writer's Block Unlimited 5** by deiomo. See [the MIT notice](WBU-LICENSE.txt). The combat foundation comes from [VOHAD Companion](https://github.com/deiomo/VOHADCompanion) and [Voyage of Hopes and Dreams](https://github.com/deiomo/VoyageOfHopesAndDreams). The battle rules follow Hans Fajardo’s *Momentum RPG engine* design document.
+- Narrative & prose framework from **Writer's Block Unlimited 5** by deiomo ([MIT License](WBU-LICENSE.txt)).
+- Combat companion architecture, encounter/NSFW rollers, visual FX, audio, A-Life, and World Trackers adapted from [VOHAD Companion](https://github.com/deiomo/VOHADCompanion) and [Voyage of Hopes and Dreams](https://github.com/deiomo/VoyageOfHopesAndDreams).
+- Momentum combat rules based on Hans Fajardo's *Momentum RPG engine* design document.

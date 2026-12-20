@@ -2,6 +2,8 @@
 // the number of foes and an optional theme and gender are picked here, and the AI is only
 // told to start a fight when the roll hits. Pure (no SillyTavern imports), so it's tested.
 
+import { NSFW_THEMES, migrateNsfwOff } from './nsfwThemes.js';
+
 /** The presets' old frequency prompts, as modes. `cooldown` counts story replies after a fight. */
 export const ENCOUNTER_MODES = {
     normal: { chance: 30, anywhere: false, cooldown: 2, interrupt: false },
@@ -17,6 +19,20 @@ export const ENCOUNTER_DEFAULTS = {
     themes: '',
     pickGender: false,
 };
+
+/** NSFW battles: the built-in themes (minus the unticked ones), your own, and the gender mix. */
+export const NSFW_DEFAULTS = {
+    enabled: false,
+    female: 50, // % of random encounters with a female foe
+    off: [], // built-in themes left out
+    mine: '', // your own themes, one per line
+};
+
+/** The themes NSFW battles roll from: built-ins still ticked, then your own. */
+export function nsfwThemeList(nsfw) {
+    const off = new Set(migrateNsfwOff(nsfw?.off));
+    return [...NSFW_THEMES.filter((theme) => !off.has(theme.text)), ...parseWeightedList(nsfw?.mine)];
+}
 
 /** Foe counts, weighted like the presets' old {{random}} lists (8 : 4 : 3 : 1). */
 export const FOE_COUNTS = [
@@ -70,8 +86,10 @@ export function pickWeighted(list, rng) {
 /**
  * Settings → the rules replayChat uses, or null when random encounters are off.
  * @param {object} [settings] the engine's `encounters` settings
+ * @param {object} [nsfw] the engine's `nsfw` settings: when on, its themes and gender mix
+ *   replace the general ones
  */
-export function resolveEncounterRules(settings) {
+export function resolveEncounterRules(settings, nsfw = null) {
     const s = { ...ENCOUNTER_DEFAULTS, ...(settings ?? {}) };
     if (s.mode === 'off') return null;
     const base =
@@ -83,6 +101,10 @@ export function resolveEncounterRules(settings) {
                   interrupt: Boolean(s.anywhere),
               }
             : (ENCOUNTER_MODES[s.mode] ?? ENCOUNTER_MODES[ENCOUNTER_DEFAULTS.mode]);
+    if (nsfw?.enabled) {
+        const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
+        return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female };
+    }
     return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50 };
 }
 
@@ -133,24 +155,36 @@ export function encounterLine(pending, zone = null) {
 
 /** Per-chat choices (saved in the chat's metadata) that win over the extension settings. */
 export const CHAT_ENCOUNTER_CHOICES = ['default', 'off', 'normal', 'anywhere', 'chaos'];
+export const CHAT_NSFW_CHOICES = ['default', 'on', 'off'];
 
 /** Cleans a chat's saved choices; anything unknown counts as "default" (use the settings). */
 export function chatChoices(saved) {
     const pick = (value, list) => (list.includes(value) ? value : 'default');
     return {
         encounters: pick(saved?.encounters, CHAT_ENCOUNTER_CHOICES),
+        nsfw: pick(saved?.nsfw, CHAT_NSFW_CHOICES),
     };
 }
 
 /**
+ * The encounter and NSFW settings this chat uses: the extension's, with the chat's choices on top.
+ * @returns {{encounters: object, nsfw: object, overridden: boolean}}
  */
-export function chatEncounterSettings(encounters, saved) {
+export function chatEncounterSettings(encounters, nsfw, saved) {
+    if (saved === undefined && nsfw && !('female' in nsfw) && ('encounters' in nsfw || 'nsfw' in nsfw)) {
+        saved = nsfw;
+        nsfw = null;
+    }
     const choice = chatChoices(saved);
     return {
         encounters:
             choice.encounters === 'default'
                 ? { ...ENCOUNTER_DEFAULTS, ...(encounters ?? {}) }
                 : { ...ENCOUNTER_DEFAULTS, ...(encounters ?? {}), mode: choice.encounters },
-        overridden: choice.encounters !== 'default',
+        nsfw:
+            choice.nsfw === 'default'
+                ? { ...NSFW_DEFAULTS, ...(nsfw ?? {}) }
+                : { ...NSFW_DEFAULTS, ...(nsfw ?? {}), enabled: choice.nsfw === 'on' },
+        overridden: choice.encounters !== 'default' || choice.nsfw !== 'default',
     };
 }

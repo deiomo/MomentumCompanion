@@ -208,20 +208,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "momentum-choices",
-      "name": "🎲 Clickable Story Choices (Momentum HUD)",
-      "system_prompt": false,
-      "enabled": true,
-      "marker": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "forbid_overrides": false,
-      "content": "<!-- Momentum rules: story -->\n## Rule: clickable story choices\nat the end of a story reply with an open decision, offer 5 choices.\non a battle opening, end on the provocation and engine tags.\n\n**format**:\n* write `What will you do?` on its own line.\n* list 5 distinct numbered actions (`1.`–`5.`), one per line, under 10 words each.\n* place required `<!-- RPG_... -->` tags after the last choice.\n\n**example**:\nWhat will you do?\n1. Ask who signed the order.\n2. Tail the courier through the crowd.\n3. Warn the target before the trap springs.\n4. Check the alley for a second exit.\n5. Slip away before anyone spots you.\n<!-- /Momentum rules -->",
-      "injection_trigger": []
-    },
-    {
       "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
       "system_prompt": false,
       "enabled": false,
@@ -956,90 +942,6 @@
       "name": "🎲Chaos Suggester ",
       "role": "system",
       "content": "<!-- Momentum rules: story -->\n### assistant: chaos agent\nat the very end of every reply, pitch one wild, disruptive, non-sequitur curveball option for {{user}} to consider inside this exact block:\n\n<details>\n<summary>🎲 Chaos Agent (click me!)</summary>\n\n**curveball:** {one wild possibility}\n\n**why it's fun:** {one line on the mayhem or drama it unlocks}\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "---Narrative Modes--- (Pick One)",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "♥️Vessel & Soul♥️(Persona may defy you)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode - vessel & soul\n{{user}} is the pov character with independent will; write their actions, dialogue, and thoughts.\n* treat input as an intrusive inner voice heard solely by {{user}}.\n* by default, {{user}} acts on the impulse in their own voice and manner.\n* when input directly contradicts a stated personality trait, fear, loyalty, or history, {{user}} may push back (argue aloud or internally, hesitate, do the bare minimum, substitute an impulse, or refuse); onlookers perceive aloud pushback as talking to themselves.\n* stop the turn once {{user}} acts on or refuses the input.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🧑Active Persona🧑(Will write for you while adhering to your intents)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode — active persona\n{{user}} is the pov character; treat {{user}}'s input as intent to render into finished novel prose.\n* expand {{user}}'s input into full prose matching the active pov, voice, history, dialogue, body language, and internal thoughts.\n* weave {{user}}'s actions seamlessly into the surrounding scene as one continuous passage.\n* resolve outcomes by the active **protagonist fortune** rule (or plausibility by default), allowing full success, partial success, or failure.\n* preserve the core choice in {{user}}'s input verbatim; embellish execution while keeping their decision intact.\n* keep {{user}}'s questions and choices strictly within their stated intent, stopping the instant their next reaction or decision is required.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🎬Director🎬(Input are directions that must be followed)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode — director\n{{user}} is an invisible director outside the story; control every character, including the pov character.\n* treat {{user}}'s input as stage directions (e.g., \"make them fight\", \"skip to morning\") and execute them naturally through scene prose and character actions.\n* stop writing the instant the pov character's next reaction or choice is required.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "👤Roleplay 👤(Does not write for you)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n{{// optional classic roleplay mode.}}{{trim}}\n## rule: narrative mode — roleplay\n{{user}} is the pov character and plays solely themselves; control the world and all other characters.\n* write strictly the world's and npcs' consequences and reactions to {{user}}'s last action.\n* leave all of {{user}}'s speech, thoughts, and next actions for {{user}}, stopping the instant their reaction is required.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "(Optional) 🎬Director mode Paranthesis Override ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: parenthetical director override\nwhen part or all of {{user}}'s input is in parentheses, temporarily switch to **director mode** for that direction: control all characters (including pov), execute the stage direction naturally in prose, and stop once the pov character's next reaction is required.\n<!-- /Momentum rules -->",
       "injection_position": 1,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2648,6 +2550,104 @@
       "marker": true
     },
     {
+      "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "---Narrative Modes--- (Pick One)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "♥️Vessel & Soul♥️(Persona may defy you)",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode - vessel & soul\n{{user}} is the pov character with independent will; write their actions, dialogue, and thoughts.\n* treat input as an intrusive inner voice heard solely by {{user}}.\n* by default, {{user}} acts on the impulse in their own voice and manner.\n* when input directly contradicts a stated personality trait, fear, loyalty, or history, {{user}} may push back (argue aloud or internally, hesitate, do the bare minimum, substitute an impulse, or refuse); onlookers perceive aloud pushback as talking to themselves.\n* stop the turn once {{user}} acts on or refuses the input.\n<!-- /Momentum rules -->",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "🧑Active Persona🧑(Will write for you while adhering to your intents)",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode — active persona\n{{user}} is the pov character; treat {{user}}'s input as intent to render into finished novel prose.\n* expand {{user}}'s input into full prose matching the active pov, voice, history, dialogue, body language, and internal thoughts.\n* weave {{user}}'s actions seamlessly into the surrounding scene as one continuous passage.\n* resolve outcomes by the active **protagonist fortune** rule (or plausibility by default), allowing full success, partial success, or failure.\n* preserve the core choice in {{user}}'s input verbatim; embellish execution while keeping their decision intact.\n* keep {{user}}'s questions and choices strictly within their stated intent, stopping the instant their next reaction or decision is required.\n<!-- /Momentum rules -->",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "🎬Director🎬(Input are directions that must be followed)",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode — director\n{{user}} is an invisible director outside the story; control every character, including the pov character.\n* treat {{user}}'s input as stage directions (e.g., \"make them fight\", \"skip to morning\") and execute them naturally through scene prose and character actions.\n* stop writing the instant the pov character's next reaction or choice is required.\n<!-- /Momentum rules -->",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "👤Roleplay 👤(Does not write for you)",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n{{// optional classic roleplay mode.}}{{trim}}\n## rule: narrative mode — roleplay\n{{user}} is the pov character and plays solely themselves; control the world and all other characters.\n* write strictly the world's and npcs' consequences and reactions to {{user}}'s last action.\n* leave all of {{user}}'s speech, thoughts, and next actions for {{user}}, stopping the instant their reaction is required.\n<!-- /Momentum rules -->",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "(Optional) 🎬Director mode Paranthesis Override ",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n## rule: parenthetical director override\nwhen part or all of {{user}}'s input is in parentheses, temporarily switch to **director mode** for that direction: control all characters (including pov), execute the stage direction naturally in prose, and stop once the pov character's next reaction is required.\n<!-- /Momentum rules -->",
+      "injection_position": 1,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "momentum-choices",
+      "name": "🎲 Clickable Story Choices (Momentum HUD)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: story -->\n## Rule: clickable story choices\nat the end of a story reply with an open decision, offer 5 choices.\non a battle opening, end on the provocation and engine tags.\n\n**format**:\n* write `What will you do?` on its own line.\n* list 5 distinct numbered actions (`1.`–`5.`), one per line, under 10 words each.\n* place required `<!-- RPG_... -->` tags after the last choice.\n\n**example**:\nWhat will you do?\n1. Ask who signed the order.\n2. Tail the courier through the crowd.\n3. Warn the target before the trap springs.\n4. Check the alley for a second exit.\n5. Slip away before anyone spots you.\n<!-- /Momentum rules -->",
+      "injection_trigger": []
+    },
+    {
       "identifier": "cfbce753-2a12-4b9b-923c-336c9c403305",
       "system_prompt": false,
       "enabled": false,
@@ -4197,7 +4197,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "## Rule: a-life & nemesis simulation\nrun a living world with active npcs, factions, and evolving rivals both on and off screen.\n\n**a-life**:\n* run a-life online in the current scene and offline through travel and events elsewhere.\n* give npcs and locations goals driven by self-interest and needs (food, sleep, money, social ties, maintenance); once a goal finishes, pick a new one.\n* let events shift relationships and factions compete over territory and resources.\n* when sharing news, name sources and distinguish facts from rumours.\n\n**nemesis**:\n* evolve rivals' strengths, weaknesses, traits, and power hierarchies over time.\n* remember pc's actions through grudges, surrendered or defeated foes returning changed, and hunts for slain allies.\n\n**example**:\n* \"Vex claims a stray automaton overturned the watch captain's cart near the south gate.\""
+      "content": "<!-- Momentum rules: story -->\n## Rule: a-life & nemesis simulation\nrun a living world with active npcs, factions, and evolving rivals both on and off screen.\n\n**a-life**:\n* run a-life online in the current scene and offline through travel and events elsewhere.\n* give npcs and locations goals driven by self-interest and needs (food, sleep, money, social ties, maintenance); once a goal finishes, pick a new one.\n* let events shift relationships and factions compete over territory and resources.\n* when sharing news, name sources and distinguish facts from rumours.\n\n**nemesis**:\n* evolve rivals' strengths, weaknesses, traits, and power hierarchies over time.\n* remember pc's actions through grudges, surrendered or defeated foes returning changed, and hunts for slain allies.\n\n**example**:\n* \"Vex claims a stray automaton overturned the watch captain's cart near the south gate.\"\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-alife-simple",
@@ -4210,7 +4210,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "## Rule: a-life & nemesis\n* use s.t.a.l.k.e.r. **a-life** for online and offline goals, needs, relations, factions, facts, and rumours.\n* use shadow of mordor **nemesis** for evolving traits, grudges, memory, and power hierarchies."
+      "content": "<!-- Momentum rules: story -->\n## Rule: a-life & nemesis\n* use s.t.a.l.k.e.r. **a-life** for online and offline goals, needs, relations, factions, facts, and rumours.\n* use shadow of mordor **nemesis** for evolving traits, grudges, memory, and power hierarchies.\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-reply-struct",
@@ -4479,10 +4479,6 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-choices",
-          "enabled": true
-        },
-        {
           "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
           "enabled": false
         },
@@ -4693,30 +4689,6 @@
         {
           "identifier": "1b0b4af9-7e94-4d14-8af9-d11d191f6b2f",
           "enabled": false
-        },
-        {
-          "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
-          "enabled": true
-        },
-        {
-          "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
-          "enabled": false
-        },
-        {
-          "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
-          "enabled": false
-        },
-        {
-          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-          "enabled": false
-        },
-        {
-          "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
-          "enabled": true
-        },
-        {
-          "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
-          "enabled": true
         },
         {
           "identifier": "worldInfoBefore",
@@ -5188,6 +5160,34 @@
         },
         {
           "identifier": "chatHistory",
+          "enabled": true
+        },
+        {
+          "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
+          "enabled": true
+        },
+        {
+          "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
+          "enabled": false
+        },
+        {
+          "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
+          "enabled": false
+        },
+        {
+          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
+          "enabled": false
+        },
+        {
+          "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
+          "enabled": true
+        },
+        {
+          "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-choices",
           "enabled": true
         },
         {
@@ -5764,10 +5764,6 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-choices",
-          "enabled": true
-        },
-        {
           "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
           "enabled": false
         },
@@ -5978,30 +5974,6 @@
         {
           "identifier": "1b0b4af9-7e94-4d14-8af9-d11d191f6b2f",
           "enabled": false
-        },
-        {
-          "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
-          "enabled": true
-        },
-        {
-          "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
-          "enabled": false
-        },
-        {
-          "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
-          "enabled": false
-        },
-        {
-          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-          "enabled": false
-        },
-        {
-          "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
-          "enabled": true
-        },
-        {
-          "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
-          "enabled": true
         },
         {
           "identifier": "worldInfoBefore",
@@ -6473,6 +6445,34 @@
         },
         {
           "identifier": "chatHistory",
+          "enabled": true
+        },
+        {
+          "identifier": "695af503-d0e7-48a0-a181-b2ec387ffb0a",
+          "enabled": true
+        },
+        {
+          "identifier": "9c5ddc84-fc02-4ff7-ac6a-02533def5f36",
+          "enabled": false
+        },
+        {
+          "identifier": "50757c3a-90ad-47bf-ad78-8d6c4f68d7b5",
+          "enabled": false
+        },
+        {
+          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
+          "enabled": false
+        },
+        {
+          "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
+          "enabled": true
+        },
+        {
+          "identifier": "80f88f02-c8b7-484a-b5de-bd053e5fd389",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-choices",
           "enabled": true
         },
         {

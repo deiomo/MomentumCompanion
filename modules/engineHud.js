@@ -88,6 +88,11 @@ function renderChatPanel(chat) {
         ['anywhere', 'Anywhere'],
         ['chaos', 'Chaos'],
     ]);
+    row('NSFW battles', 'nsfw', [
+        ['default', `Settings (${chat.defaults?.nsfw ? 'On' : 'Off'})`],
+        ['on', 'On'],
+        ['off', 'Off'],
+    ]);
     return box;
 }
 

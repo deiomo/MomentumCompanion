@@ -115,6 +115,42 @@
             </div>
             <div class="inline-drawer momentum-section">
                 <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Visual FX</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <label class="checkbox_label">
+                    <input id="momentum_fx_enabled" type="checkbox" />
+                    <span>Enable visual FX</span>
+                </label>
+                <div class="momentum-field-row">
+                    <label for="momentum_fx_theme">Theme</label>
+                    <select id="momentum_fx_theme" class="text_pole"></select>
+                </div>
+                <label class="checkbox_label">
+                    <input id="momentum_fx_flash" type="checkbox" />
+                    <span>Encounter flash</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_fx_shake" type="checkbox" />
+                    <span>Screen shake in the defense phase</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_fx_ambient" type="checkbox" />
+                    <span>Ambient overlays by battle class (edge glow and particles)</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_fx_sides" type="checkbox" />
+                    <span>Black backdrop beside the chat during battles</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_fx_result" type="checkbox" />
+                    <span>Battle result effects</span>
+                </label>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
                     <b>Combat Engine</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
@@ -148,7 +184,7 @@
                     <input id="momentum_engine_choices" type="checkbox" />
                     <span>Story choices as buttons (outside battles)</span>
                 </label>
-                <label class="checkbox_label" title="Filter story choices out of combat">
+                <label class="checkbox_label" title="Send only the marked preset blocks that match the current phase (story, combat, attack, defense, aftermath).">
                     <input id="momentum_engine_trim_rules" type="checkbox" />
                     <span>Send only the rules each reply needs (saves tokens)</span>
                 </label>
@@ -192,7 +228,7 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content">
-                <p class="momentum-sublabel">The combat engine rolls for random encounters and tells the AI to start a fight only when the roll hits. Works with the <b>Momentum RPG</b> preset's "Encounters" prompt — fights NPCs start for their own (or ridiculous) reasons still happen any time. Override these settings with the battle HUD's ⚙ button, or <b>Momentum: This Chat's Battles</b> in the wand menu.</p>
+                <p class="momentum-sublabel">The combat engine rolls for random encounters and tells the AI to start a fight only when the roll hits. Works with the <b>Momentum RPG</b> preset's "Encounters" prompt — fights NPCs start for their own (or ridiculous) reasons still happen any time. A chat can override this and NSFW Battles: the battle HUD's ⚙ button, or <b>Momentum: This Chat's Battles</b> in the wand menu.</p>
                 <div class="momentum-field-row">
                     <label for="momentum_enc_mode">How often</label>
                     <select id="momentum_enc_mode" class="text_pole">
@@ -217,6 +253,7 @@
                         <input id="momentum_enc_cooldown" type="number" min="0" max="50" class="text_pole" />
                     </div>
                 </div>
+                <p class="momentum-sublabel momentum-enc-nsfw-note">NSFW battles are on: their themes and male/female mix are used.</p>
                 <div class="momentum-enc-general">
                 <label class="checkbox_label">
                     <input id="momentum_enc_gender" type="checkbox" />
@@ -228,6 +265,37 @@
                 </div>
                 </div>
                 <p class="momentum-sublabel">A theme is rolled once per random encounter and kept for the whole fight; it shows under the battle header. Safe (homes, private rooms, sanctuaries) and Dangerous (public areas, travel, wilderness) places come from World Trackers when they're on; otherwise the AI judges the place. Swipes don't reroll an encounter; deleting and resending your message does.</p>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>NSFW Battles (18+)</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <p class="momentum-sublabel">For the <b>Momentum RPG</b> preset's <b>Horny Enemies / Degrees of Lewdity</b> mode. When on, each random encounter rolls a theme from the list below and a male or female foe; both stay the same for the whole fight. Needs the combat engine and Random Encounters.</p>
+                <label class="checkbox_label">
+                    <input id="momentum_nsfw_enabled" type="checkbox" />
+                    <span>Enable NSFW battles</span>
+                </label>
+                <div class="momentum-nsfw-body">
+                    <div class="momentum-field-row">
+                        <label for="momentum_nsfw_female">Foes: <span id="momentum_nsfw_female_val">50% female · 50% male</span></label>
+                        <input id="momentum_nsfw_female" type="range" min="0" max="100" step="5" />
+                    </div>
+                    <div class="momentum-sublabel">Built-in themes (untick any you don't want)</div>
+                    <div class="momentum-check-row">
+                        <button id="momentum_nsfw_all" type="button" class="menu_button">Tick all</button>
+                        <button id="momentum_nsfw_none" type="button" class="menu_button">Untick all</button>
+                        <span id="momentum_nsfw_count" class="momentum-sublabel"></span>
+                    </div>
+                    <div id="momentum_nsfw_list" class="momentum-nsfw-list"></div>
+                    <div class="momentum-field-row">
+                        <label for="momentum_nsfw_mine">Your own themes (one per line, add <code>x5</code> for weight)</label>
+                        <textarea id="momentum_nsfw_mine" class="text_pole" rows="3"></textarea>
+                    </div>
+                    <p class="momentum-sublabel">In the Momentum RPG preset, turn on the Horny Enemies / Degrees of Lewdity prompt, and turn on <b>No game over on party wipe</b> under Combat Engine. Check my setup reminds you.</p>
+                </div>
                 </div>
             </div>
             <div class="inline-drawer momentum-section">

@@ -8,7 +8,7 @@ import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices } from './engine/choices.js';
 import { isSystemMessage } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
-import { ENCOUNTER_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
+import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { canFloat, defaultRect } from './hudWindow.js';
 
@@ -36,6 +36,7 @@ export const ENGINE_DEFAULTS = {
     // While the AI writes, shrink the HUD to its top row: 'phone', 'always' or 'never'.
     shrinkWhileWriting: 'phone',
     encounters: { ...ENCOUNTER_DEFAULTS },
+    nsfw: { ...NSFW_DEFAULTS, off: [] },
     // 'docked' above the chat box, or 'floating' as a window (desktop only).
     hudLayout: 'docked',
     hudWindow: { x: null, y: null, w: null, h: null },
@@ -69,12 +70,12 @@ function hasChat() {
 }
 
 /**
- * The encounter settings the open chat uses: the extension's, with this chat's own
+ * The encounter and NSFW settings the open chat uses: the extension's, with this chat's own
  * choices (chat metadata `momentum`) on top. Also used by Check my setup.
  */
 export function chatBattleSettings() {
     const settings = engineSettings();
-    return chatEncounterSettings(settings.encounters, hasChat() ? getContext().chatMetadata?.momentum : null);
+    return chatEncounterSettings(settings.encounters, settings.nsfw, hasChat() ? getContext().chatMetadata?.momentum : null);
 }
 
 /** What the HUD's "This chat" panel and the wand-menu popup show. */
@@ -82,7 +83,7 @@ function chatPanelInfo() {
     const settings = engineSettings();
     return {
         choices: chatChoices(getContext().chatMetadata?.momentum),
-        defaults: { encounters: settings.encounters?.mode ?? ENCOUNTER_DEFAULTS.mode },
+        defaults: { encounters: settings.encounters?.mode ?? ENCOUNTER_DEFAULTS.mode, nsfw: Boolean(settings.nsfw?.enabled) },
         overridden: chatBattleSettings().overridden,
         onChoice: setChatChoice,
     };
@@ -97,7 +98,7 @@ export function setChatChoice(key, value) {
     }
     const meta = context.chatMetadata;
     const next = chatChoices({ ...chatChoices(meta.momentum), [key]: value });
-    if (next.encounters === 'default') delete meta.momentum;
+    if (next.encounters === 'default' && next.nsfw === 'default') delete meta.momentum;
     else meta.momentum = next;
     if (typeof context.saveMetadataDebounced === 'function') context.saveMetadataDebounced();
     else context.saveMetadata?.();
@@ -110,6 +111,8 @@ function syncChatPopup(popup) {
     for (const select of popup.querySelectorAll('select[data-key]')) select.value = info.choices[select.dataset.key];
     const encDefault = popup.querySelector('option[data-default="encounters"]');
     if (encDefault) encDefault.textContent = `Use the settings (${info.defaults.encounters})`;
+    const nsfwDefault = popup.querySelector('option[data-default="nsfw"]');
+    if (nsfwDefault) nsfwDefault.textContent = `Use the settings (${info.defaults.nsfw ? 'on' : 'off'})`;
 }
 
 /** The wand menu's "This chat's battles": the same choices as the HUD, for chats without a HUD yet. */
@@ -142,6 +145,7 @@ export async function openChatBattles() {
     title.textContent = 'This chat\'s battles';
     box.append(title);
     field('Random encounters', 'encounters', [['default', ''], ['off', 'Off'], ['normal', 'Normal'], ['anywhere', 'Fight anywhere'], ['chaos', 'Chaos']]);
+    field('NSFW battles (18+)', 'nsfw', [['default', ''], ['on', 'On'], ['off', 'Off']]);
     const hint = document.createElement('small');
     hint.textContent = 'Saved with this chat only; other chats keep using the extension settings. Encounters already rolled stay as they were. Also on the battle HUD (the ⚙ button).';
     box.append(hint);
@@ -159,7 +163,7 @@ export function computeEngine(upTo) {
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
         noGameOver: Boolean(settings.noGameOver),
-        encounters: resolveEncounterRules(battles.encounters),
+        encounters: resolveEncounterRules(battles.encounters, battles.nsfw),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         upTo,
         tagCache,

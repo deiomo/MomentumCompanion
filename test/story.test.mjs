@@ -380,19 +380,31 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
     assert.equal(parsed?.locations?.length, 1);
     assert.equal(parsed?.news?.length, 1);
 
-    // Inline sheets pause during combat and return in story mode
+    // Inline sheets AND A-Life prompts pause during combat and return in story mode
     const { state, send } = play();
-    for (const id of ['momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex']) {
-        assert.ok(gateText(byId.get(id).content, rulePhases(state)).trim().length > 0);
+    const storyGatedIds = ['momentum-alife-detailed', 'momentum-alife-simple', 'momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex'];
+    for (const id of storyGatedIds) {
+        assert.ok(gateText(byId.get(id).content, rulePhases(state)).trim().length > 0, `${id} should be active in story`);
     }
     send(tag('ENCOUNTER', { enemies: ['Scout'] }));
-    for (const id of ['momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex']) {
-        assert.equal(gateText(byId.get(id).content, rulePhases(state)).trim(), '');
+    for (const id of storyGatedIds) {
+        assert.equal(gateText(byId.get(id).content, rulePhases(state)).trim(), '', `${id} should pause in combat`);
     }
 
-    // Setup check validates World Trackers <-> preset sheets, A-Life exclusivity, and DoL noGameOver
+    // Prompt cache optimization: zero default-ON pos=0 gated prompts before chatHistory
+    const order = preset.prompt_order[1].order;
+    const chatIdx = order.findIndex((o) => o.identifier === 'chatHistory');
+    assert.ok(chatIdx > 0);
+    const preChatGated = order.slice(0, chatIdx).filter((o) => {
+        if (!o.enabled) return false;
+        const p = byId.get(o.identifier);
+        return p && (p.injection_position ?? 0) === 0 && /<!--\s*Momentum rules:/i.test(p.content || '');
+    });
+    assert.deepEqual(preChatGated, [], 'no default-ON pos=0 gated prompts should sit before chatHistory');
+
+    // Setup check validates World Trackers <-> preset sheets, A-Life exclusivity, and DoL / NSFW Battles
     const withOverrides = (overrides = {}) =>
-        preset.prompt_order[1].order.map((o) => ({
+        order.map((o) => ({
             ...byId.get(o.identifier),
             enabled: Object.hasOwn(overrides, o.identifier) ? overrides[o.identifier] : o.enabled,
         }));
@@ -408,10 +420,24 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
     assert.equal(worldWarns.length, 2); // turn off 3 sheets + turn on World Trackers by Momentum Companion
 
     const dolAndAlifeWarns = checkSetup({
-        settings: { enabled: true, engine: { enabled: true, noGameOver: false }, world: { enabled: false } },
+        settings: { enabled: true, engine: { enabled: true, noGameOver: false, nsfw: { enabled: false } }, world: { enabled: false } },
         prompts: withOverrides({ 'momentum-alife-simple': true, 'momentum-dol': true }),
     }).filter((x) => x.level === 'warn');
-    assert.equal(dolAndAlifeWarns.length, 2); // both A-Life modes + DoL needs noGameOver
+    assert.equal(dolAndAlifeWarns.length, 3); // both A-Life modes + DoL needs noGameOver + NSFW battles off
+
+    const nsfwNoDolWarns = checkSetup({
+        settings: { enabled: true, engine: { enabled: true, noGameOver: true, encounters: { mode: 'off' }, nsfw: { enabled: true } }, world: { enabled: false } },
+        prompts: withOverrides(),
+    }).filter((x) => x.level === 'warn');
+    assert.equal(nsfwNoDolWarns.length, 2); // DoL prompt off + encounters off
+
+    const nsfwClean = checkSetup({
+        settings: { enabled: true, engine: { enabled: true, noGameOver: true, encounters: { mode: 'anywhere' }, nsfw: { enabled: true } }, world: { enabled: false } },
+        prompts: withOverrides({ 'momentum-dol': true }),
+    });
+    assert.deepEqual(nsfwClean.filter((x) => x.level === 'warn'), []);
+    assert.ok(nsfwClean.some((x) => x.level === 'ok' && /NSFW battles:/i.test(x.text)));
 });
+
 
 

@@ -111,6 +111,7 @@ function statePrompt(s, { encounter = null } = {}) {
         'Arena: ' + JSON.stringify(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. Leave injuries, defeat and victory open until confirmed by the engine.',
     );
+    if (c.theme) lines.push(`Encounter theme: ${c.theme}${c.foeGender ? ` (${c.foeGender} foe)` : ''} (keep it until the fight ends)`);
     if (c.locked) lines.push('Story locked. No surrender or flight.');
     if (c.phase === 'defense') {
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({

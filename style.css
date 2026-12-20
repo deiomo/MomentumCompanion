@@ -72,6 +72,761 @@
     opacity: 1;
 }
 
+/* Click-through FX Overlay */
+#momentum-fx-overlay {
+    position: fixed;
+    inset: 0 0 auto;
+    height: 100vh;
+    height: 100dvh;
+    pointer-events: none;
+    z-index: 9999;
+    overflow: hidden;
+}
+
+#momentum-fx-overlay > div {
+    position: absolute;
+    inset: 0;
+}
+
+#momentum-fx-overlay i {
+    position: absolute;
+    display: block;
+}
+
+/* Hidden until a battle effect plays */
+.momentum-fx-encounter,
+.momentum-fx-result,
+.momentum-fx-impact {
+    opacity: 0;
+    visibility: hidden;
+}
+
+.momentum-fx-encounter.active,
+.momentum-fx-result.active,
+.momentum-fx-impact.active {
+    visibility: visible;
+}
+
+.momentum-fx-encounter {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+}
+
+.momentum-fx-encounter > div {
+    position: absolute;
+}
+
+/* Battle backdrop: black beside the chat column, the column itself untouched */
+#momentum-backdrop {
+    position: fixed;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    left: 0;
+    width: 0;
+    z-index: -1;
+    pointer-events: none;
+    box-shadow: 0 0 0 200vmax #000;
+    opacity: 0;
+    transition: opacity 0.8s ease;
+}
+
+body.momentum-black-sides #momentum-backdrop {
+    opacity: 1;
+}
+
+/* Battle colours: rim glow, particle colour and pulse speed per class */
+body[data-momentum-theme] {
+    --momentum-rim: 255, 255, 255;
+    --momentum-rim-alpha: 0.22;
+    --momentum-spark: 255, 255, 255;
+    --momentum-beat: 4s;
+}
+body[data-momentum-class="MINI-BOSS"] {
+    --momentum-rim: 255, 160, 40;
+    --momentum-rim-alpha: 0.4;
+    --momentum-spark: 255, 196, 90;
+    --momentum-beat: 2.8s;
+}
+body[data-momentum-class="BOSS"] {
+    --momentum-rim: 225, 20, 60;
+    --momentum-rim-alpha: 0.55;
+    --momentum-spark: 255, 90, 60;
+    --momentum-beat: 1.6s;
+}
+body[data-momentum-class="CLIMAX BATTLE"] {
+    --momentum-rim: 255, 40, 30;
+    --momentum-rim-alpha: 0.65;
+    --momentum-spark: 255, 200, 80;
+    --momentum-beat: 1.1s;
+}
+
+/* Ambient rim: a static glow whose opacity pulses */
+.momentum-fx-ambient {
+    opacity: 0;
+    transition: opacity 0.6s ease;
+    will-change: opacity;
+}
+.momentum-fx-ambient::before,
+.momentum-fx-ambient::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+}
+body.momentum-combat-active.momentum-ambient-enabled .momentum-fx-ambient {
+    opacity: 1;
+    box-shadow: inset 0 0 120px rgba(var(--momentum-rim), var(--momentum-rim-alpha));
+    animation: momentum-pulse var(--momentum-beat) ease-in-out infinite;
+}
+@keyframes momentum-pulse {
+    0%, 100% { opacity: 0.55; }
+    12% { opacity: 1; }
+    24% { opacity: 0.7; }
+    36% { opacity: 0.95; }
+    60% { opacity: 0.55; }
+}
+
+/* Ambient particles: motes and embers rising along the edges */
+.momentum-fx-particles i {
+    left: var(--x);
+    top: 100%;
+    width: var(--size);
+    height: var(--size);
+    background: rgb(var(--momentum-spark));
+    box-shadow: 0 0 6px rgba(var(--momentum-spark), 0.9);
+    opacity: 0;
+    animation: momentum-rise var(--dur) linear var(--delay) infinite;
+}
+@keyframes momentum-rise {
+    0% { transform: translate3d(0, 0, 0) rotate(0); opacity: 0; }
+    12% { opacity: var(--alpha); }
+    80% { opacity: var(--alpha); }
+    100% { transform: translate3d(var(--drift), -105vh, 0) rotate(180deg); opacity: 0; }
+}
+
+/* Defense Phase: a warning glow along the bottom edge while it lasts */
+.momentum-fx-phase {
+    opacity: 0;
+    transition: opacity 0.4s ease;
+    background: linear-gradient(to top, rgba(255, 30, 60, 0.42), transparent 22%);
+}
+body.momentum-combat-active.momentum-defense-phase .momentum-fx-phase {
+    animation: momentum-phase-pulse 1.4s ease-in-out infinite;
+}
+@keyframes momentum-phase-pulse {
+    0%, 100% { opacity: 0.45; }
+    50% { opacity: 1; }
+}
+
+/* ---------- Classic ---------- */
+body[data-momentum-theme="classic"] .momentum-fx-encounter.active {
+    animation: momentum-classic-cut 1.25s linear forwards;
+}
+@keyframes momentum-classic-cut {
+    0%, 72% { opacity: 1; }
+    100% { opacity: 0; }
+}
+body[data-momentum-theme="classic"] .momentum-fx-crest {
+    font-size: clamp(56px, 12vmin, 96px);
+    line-height: 1;
+    color: #ff4757;
+    text-shadow: 0 0 22px rgba(255, 71, 87, 0.95), 0 0 60px rgba(255, 71, 87, 0.5);
+}
+body[data-momentum-theme="classic"] .momentum-fx-encounter.active .momentum-fx-crest {
+    animation: momentum-classic-crest 1.25s linear forwards;
+}
+@keyframes momentum-classic-crest {
+    0% { opacity: 1; transform: scale(0.6); }
+    8% { opacity: 1; transform: scale(1.05); }
+    13.9% { opacity: 1; }
+    14% { opacity: 0; }
+    23.9% { opacity: 0; }
+    24% { opacity: 1; }
+    33.9% { opacity: 1; }
+    34% { opacity: 0; }
+    43.9% { opacity: 0; }
+    44% { opacity: 1; transform: scale(1.05); }
+    52% { transform: scale(1.7); }
+    60% { opacity: 1; transform: scale(1) translateY(0); }
+    80% { opacity: 1; transform: scale(0.45) translateY(55vh); }
+    100% { opacity: 0; transform: scale(0.45) translateY(55vh); }
+}
+body[data-momentum-theme="classic"] .momentum-fx-ring {
+    width: 12vmin;
+    height: 12vmin;
+    border: 4px solid #fff;
+    border-radius: 50%;
+    opacity: 0;
+}
+body[data-momentum-theme="classic"] .momentum-fx-encounter.active .momentum-fx-ring {
+    animation: momentum-shockwave 0.55s ease-out 0.55s forwards;
+}
+@keyframes momentum-shockwave {
+    0% { opacity: 1; transform: scale(0.4); }
+    100% { opacity: 0; transform: scale(9); border-width: 1px; }
+}
+.momentum-fx-burst,
+.momentum-fx-result-burst {
+    left: 50%;
+    top: 50%;
+}
+.momentum-fx-burst i,
+.momentum-fx-result-burst i {
+    width: var(--size);
+    height: var(--size);
+    margin: calc(var(--size) / -2);
+    opacity: 0;
+}
+body[data-momentum-theme="classic"] .momentum-fx-burst i {
+    background: #fff;
+}
+.momentum-fx-encounter.active .momentum-fx-burst i {
+    animation: momentum-shard 0.6s cubic-bezier(.15, .7, .3, 1) calc(0.55s + var(--delay)) forwards;
+}
+@keyframes momentum-shard {
+    0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+    100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--spin)); }
+}
+
+/* Boss and Climax: crimson flare behind the crest */
+body[data-momentum-theme="classic"] .momentum-fx-rays {
+    width: 150vmax;
+    height: 150vmax;
+    opacity: 0;
+}
+body[data-momentum-theme="classic"]:is([data-momentum-class="BOSS"], [data-momentum-class="CLIMAX BATTLE"]) .momentum-fx-rays {
+    background: radial-gradient(circle, rgba(255, 30, 60, 0.75), rgba(120, 0, 20, 0.35) 18%, transparent 40%);
+}
+body[data-momentum-theme="classic"] .momentum-fx-encounter.active .momentum-fx-rays {
+    animation: momentum-rays 0.75s ease-out 0.5s forwards;
+}
+@keyframes momentum-rays {
+    0% { opacity: 0; transform: rotate(0) scale(0.6); }
+    25% { opacity: 1; }
+    100% { opacity: 0; transform: rotate(50deg) scale(1.1); }
+}
+
+/* Defense hit: hard shake, red vignette and crossing slashes */
+body[data-momentum-theme="classic"].momentum-defense-shake,
+body[data-momentum-theme="classic"] .momentum-defense-shake {
+    animation: momentum-shake 0.5s cubic-bezier(.36, .07, .19, .97) both;
+}
+@keyframes momentum-shake {
+    10%, 90% { transform: translate3d(-3px, 1px, 0); }
+    20%, 80% { transform: translate3d(7px, -2px, 0) rotate(0.3deg); }
+    30%, 50%, 70% { transform: translate3d(-11px, 2px, 0) rotate(-0.4deg); }
+    40%, 60% { transform: translate3d(11px, -1px, 0) rotate(0.4deg); }
+}
+body[data-momentum-theme="classic"] .momentum-fx-impact {
+    box-shadow: inset 0 0 170px rgba(255, 0, 40, 0.85);
+}
+.momentum-fx-impact.active {
+    animation: momentum-impact 0.55s ease-out forwards;
+}
+@keyframes momentum-impact {
+    0% { opacity: 0; }
+    12% { opacity: 1; }
+    100% { opacity: 0; }
+}
+body[data-momentum-theme="classic"] .momentum-fx-impact::before,
+body[data-momentum-theme="classic"] .momentum-fx-impact::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 160vmax;
+    height: 6px;
+    margin: -3px 0 0 -80vmax;
+    background: linear-gradient(90deg, transparent, #fff 40%, #ff5a78 60%, transparent);
+    box-shadow: 0 0 18px #ff2e4c;
+    opacity: 0;
+}
+body[data-momentum-theme="classic"] .momentum-fx-impact.active::before {
+    animation: momentum-slash-a 0.32s ease-out forwards;
+}
+body[data-momentum-theme="classic"] .momentum-fx-impact.active::after {
+    animation: momentum-slash-b 0.32s ease-out 0.09s forwards;
+}
+@keyframes momentum-slash-a {
+    0% { opacity: 1; transform: rotate(-28deg) scaleX(0); }
+    60% { opacity: 1; transform: rotate(-28deg) scaleX(1); }
+    100% { opacity: 0; transform: rotate(-28deg) scaleX(1) scaleY(0.2); }
+}
+@keyframes momentum-slash-b {
+    0% { opacity: 1; transform: rotate(28deg) scaleX(0); }
+    60% { opacity: 1; transform: rotate(28deg) scaleX(1); }
+    100% { opacity: 0; transform: rotate(28deg) scaleX(1) scaleY(0.2); }
+}
+body[data-momentum-theme="classic"] .momentum-fx-particles i {
+    box-shadow: 0 0 4px rgba(var(--momentum-spark), 0.8);
+}
+
+/* ---------- Results (all themes) ---------- */
+.momentum-fx-result {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.momentum-fx-result > div {
+    position: absolute;
+}
+.momentum-fx-result.active {
+    opacity: 1;
+}
+.momentum-fx-result.active[data-kind="victory"] {
+    animation: momentum-victory-flash 2.2s ease-out forwards;
+}
+@keyframes momentum-victory-flash {
+    0% { background: rgba(255, 222, 80, 0); }
+    10% { background: rgba(255, 222, 80, 0.3); }
+    45% { background: rgba(255, 222, 80, 0.08); }
+    100% { background: rgba(255, 222, 80, 0); }
+}
+.momentum-fx-banner,
+.momentum-fx-break {
+    opacity: 0;
+}
+.momentum-fx-banner {
+    font: 900 clamp(40px, 11vmin, 96px)/1 "Courier New", monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ffde3b;
+    text-shadow: 4px 4px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0 0 40px rgba(255, 222, 59, 0.8);
+}
+.momentum-fx-result.active:not([data-kind="gameover"]) .momentum-fx-banner {
+    animation: momentum-banner 2.2s cubic-bezier(.2, 1.4, .4, 1) forwards;
+}
+.momentum-fx-result[data-kind="escape"] { --momentum-outcome-color: #80dfff; }
+.momentum-fx-result[data-kind="truce"] { --momentum-outcome-color: #93ffbd; }
+.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"]) .momentum-fx-banner {
+    color: var(--momentum-outcome-color);
+    text-shadow: 0 2px 4px #000, 0 0 30px currentColor;
+}
+.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"]) .momentum-fx-result-burst i {
+    background: var(--momentum-outcome-color);
+}
+@keyframes momentum-banner {
+    0% { opacity: 0; transform: scale(2.6); }
+    14% { opacity: 1; transform: scale(1); }
+    78% { opacity: 1; transform: scale(1.04); }
+    100% { opacity: 0; transform: scale(1.04) translateY(-4vh); }
+}
+.momentum-fx-result-burst i {
+    clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+    width: calc(var(--size) * 2.2);
+    height: calc(var(--size) * 2.2);
+    background: #ffde3b;
+}
+.momentum-fx-result-burst i:nth-child(3n) { background: #fff; }
+.momentum-fx-result.active:not([data-kind="gameover"]) .momentum-fx-result-burst i {
+    animation: momentum-confetti 1.6s cubic-bezier(.1, .8, .3, 1) calc(0.1s + var(--delay)) forwards;
+}
+@keyframes momentum-confetti {
+    0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(0.4); }
+    60% { opacity: 1; transform: translate(var(--dx), var(--dy)) rotate(var(--spin)) scale(1); }
+    100% { opacity: 0; transform: translate(var(--dx), calc(var(--dy) + 14vh)) rotate(var(--spin)) scale(0.8); }
+}
+
+/* Game over: the crest cracks in two and the pieces fall */
+.momentum-fx-break span {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    font-size: clamp(56px, 12vmin, 96px);
+    line-height: 1;
+    color: #ff4757;
+    transform: translate(-50%, -50%);
+}
+.momentum-fx-break span:first-child {
+    clip-path: polygon(0 0, 52% 0, 44% 30%, 56% 50%, 42% 72%, 52% 100%, 0 100%);
+}
+.momentum-fx-break span:last-child {
+    clip-path: polygon(52% 0, 100% 0, 100% 100%, 52% 100%, 42% 72%, 56% 50%, 44% 30%);
+}
+.momentum-fx-result.active[data-kind="gameover"] .momentum-fx-break {
+    animation: momentum-break-show 2.2s linear forwards;
+}
+@keyframes momentum-break-show {
+    0% { opacity: 0; }
+    8%, 80% { opacity: 1; }
+    100% { opacity: 0; }
+}
+.momentum-fx-result.active[data-kind="gameover"] .momentum-fx-break span:first-child {
+    animation: momentum-break-left 2.2s ease-in forwards;
+}
+.momentum-fx-result.active[data-kind="gameover"] .momentum-fx-break span:last-child {
+    animation: momentum-break-right 2.2s ease-in forwards;
+}
+@keyframes momentum-break-left {
+    0%, 30% { transform: translate(-50%, -50%); }
+    36% { transform: translate(-56%, -50%) rotate(-6deg); }
+    100% { transform: translate(-90%, 40vh) rotate(-35deg); }
+}
+@keyframes momentum-break-right {
+    0%, 30% { transform: translate(-50%, -50%); }
+    36% { transform: translate(-44%, -50%) rotate(6deg); }
+    100% { transform: translate(-10%, 40vh) rotate(35deg); }
+}
+.momentum-fx-result.active[data-kind="gameover"] .momentum-fx-result-burst i {
+    clip-path: polygon(0 0, 100% 30%, 60% 100%);
+    background: #ff4757;
+    animation: momentum-shatter 1.4s ease-in calc(0.66s + var(--delay)) forwards;
+}
+@keyframes momentum-shatter {
+    0% { opacity: 1; transform: translate(0, 0) rotate(0) scale(0.6); }
+    100% { opacity: 0; transform: translate(calc(var(--dx) * 0.6), 45vh) rotate(var(--spin)) scale(0.6); }
+}
+
+/* Game Over Dim */
+body[data-momentum-theme="classic"].momentum-gameover-dim #momentum-fx-overlay .momentum-fx-ambient {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- Duskfall ----------
+   Dark-fantasy atmosphere: indigo night, rising pillars, teal edges and a diamond crest. */
+body[data-momentum-theme="duskfall"] {
+    --momentum-rim: 112, 64, 220;
+    --momentum-rim-alpha: 0.4;
+    --momentum-spark: 140, 236, 224;
+    --momentum-accent: 70, 226, 208;
+    --momentum-gold: 242, 201, 107;
+    --momentum-night: 16, 8, 40;
+    --momentum-dusk-crest: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,6 92,50 50,94 8,50' fill='%230b0420' stroke='%23fff' stroke-width='3.5' stroke-linejoin='round'/%3E%3Cpolygon points='50,16 82,50 50,84 18,50' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M50 28l4.5 5.5-4.5 5.5-4.5-5.5Z' fill='%23fff'/%3E%3Cpath d='M43 49l7-5.5 7 5.5M40 57l10-7.5 10 7.5M37 65l13-9.5 13 9.5' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+body[data-momentum-theme="duskfall"][data-momentum-class="MINI-BOSS"] {
+    --momentum-rim: 150, 70, 235;
+    --momentum-spark: 196, 160, 255;
+    --momentum-accent: 120, 200, 255;
+}
+body[data-momentum-theme="duskfall"][data-momentum-class="BOSS"] {
+    --momentum-rim: 196, 40, 150;
+    --momentum-spark: 255, 120, 200;
+    --momentum-accent: 255, 90, 170;
+}
+body[data-momentum-theme="duskfall"][data-momentum-class="CLIMAX BATTLE"] {
+    --momentum-rim: 220, 40, 70;
+    --momentum-spark: 255, 190, 120;
+    --momentum-accent: 255, 120, 90;
+    --momentum-night: 30, 4, 20;
+}
+
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter {
+    background: transparent;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter > div {
+    z-index: 1;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter::before,
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at center, rgba(70, 36, 140, 0.92), rgba(var(--momentum-night), 0.97) 70%);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter::before {
+    clip-path: polygon(0 0, 58% 0, 42% 100%, 0 100%);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter::after {
+    clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active {
+    animation: momentum-dusk-encounter 1.3s ease-out both;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active::before {
+    animation: momentum-dusk-blade-l 0.3s cubic-bezier(.5, 0, .3, 1) both;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active::after {
+    animation: momentum-dusk-blade-r 0.3s cubic-bezier(.5, 0, .3, 1) both;
+}
+@keyframes momentum-dusk-encounter {
+    0%, 72% { opacity: 1; }
+    100% { opacity: 0; }
+}
+@keyframes momentum-dusk-blade-l {
+    from { transform: translate(-70%, -12%); }
+    to { transform: translate(0, 0); }
+}
+@keyframes momentum-dusk-blade-r {
+    from { transform: translate(70%, 12%); }
+    to { transform: translate(0, 0); }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-streaks {
+    inset: 0;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-streaks i {
+    display: none;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-streaks i:first-child {
+    display: block;
+    left: 50%;
+    bottom: 0;
+    width: clamp(90px, 24vmin, 200px);
+    height: 100%;
+    margin-left: calc(clamp(90px, 24vmin, 200px) / -2);
+    background:
+        radial-gradient(3px 22px at 50% 50%, rgba(var(--momentum-accent), 0.7), transparent) 0 0 / 19px 61px,
+        radial-gradient(2px 32px at 30% 40%, rgba(255, 255, 255, 0.45), transparent) 0 0 / 29px 97px,
+        radial-gradient(4px 16px at 70% 60%, rgba(var(--momentum-spark), 0.5), transparent) 0 0 / 37px 43px,
+        linear-gradient(to right, transparent, rgba(var(--momentum-rim), 0.85) 12%, rgba(6, 2, 18, 0.96) 34% 66%, rgba(var(--momentum-rim), 0.85) 88%, transparent);
+    box-shadow: 0 0 60px rgba(var(--momentum-rim), 0.6);
+    filter: blur(0.6px);
+    -webkit-mask: linear-gradient(to top, #000 70%, transparent);
+    mask: linear-gradient(to top, #000 70%, transparent);
+    transform-origin: 50% 100%;
+    transform: scaleY(0);
+    opacity: 0;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active .momentum-fx-streaks i:first-child {
+    animation:
+        momentum-dusk-erupt 1.1s cubic-bezier(.2, .8, .3, 1) 0.12s forwards,
+        momentum-dusk-pour 0.7s linear infinite;
+}
+@keyframes momentum-dusk-erupt {
+    0% { opacity: 1; transform: scaleY(0) scaleX(0.5); }
+    35% { opacity: 1; transform: scaleY(1) scaleX(1); }
+    75% { opacity: 0.9; transform: scaleY(1) scaleX(1.15); }
+    100% { opacity: 0; transform: scaleY(1) scaleX(2.2); }
+}
+@keyframes momentum-dusk-pour {
+    from { background-position: 0 0, 0 0, 0 0, 0 0; }
+    to { background-position: 0 -122px, 0 -194px, 0 -86px, 0 0; }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-crest {
+    width: clamp(80px, 20vmin, 150px);
+    height: clamp(80px, 20vmin, 150px);
+    font-size: 0;
+    background: var(--momentum-dusk-crest) center / contain no-repeat;
+    filter: drop-shadow(0 0 14px rgba(var(--momentum-accent), 0.85)) drop-shadow(0 0 34px rgba(var(--momentum-rim), 0.7));
+    opacity: 0;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active .momentum-fx-crest {
+    animation: momentum-dusk-crest 1.3s cubic-bezier(.2, .9, .3, 1) 0.2s forwards;
+}
+@keyframes momentum-dusk-crest {
+    0% { opacity: 0; transform: translateY(30vh) scale(0.3); }
+    35% { opacity: 1; transform: translateY(-2vh) scale(1.1); }
+    55% { opacity: 1; transform: translateY(0) scale(1); }
+    85% { opacity: 1; transform: translateY(-1vh) scale(1.04); }
+    100% { opacity: 0; transform: translateY(-4vh) scale(2.2); }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-ring {
+    width: 16vmin;
+    height: 16vmin;
+    border: 2px solid rgba(var(--momentum-accent), 0.95);
+    box-shadow: 0 0 20px rgba(var(--momentum-accent), 0.7), inset 0 0 20px rgba(var(--momentum-accent), 0.5);
+    transform: rotate(45deg);
+    opacity: 0;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active .momentum-fx-ring {
+    animation: momentum-dusk-frame 0.8s ease-out 0.5s forwards;
+}
+@keyframes momentum-dusk-frame {
+    0% { opacity: 1; transform: rotate(45deg) scale(0.4); }
+    100% { opacity: 0; transform: rotate(45deg) scale(7); border-width: 1px; }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-rays {
+    width: 150vmax;
+    height: 150vmax;
+    background: repeating-conic-gradient(from 9deg, rgba(var(--momentum-rim), 0.3) 0 3deg, transparent 3deg 20deg);
+    -webkit-mask: radial-gradient(circle, #000 4%, transparent 40%);
+    mask: radial-gradient(circle, #000 4%, transparent 40%);
+    opacity: 0;
+}
+body[data-momentum-theme="duskfall"]:not(:is([data-momentum-class="BOSS"], [data-momentum-class="CLIMAX BATTLE"])) .momentum-fx-rays {
+    display: none;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active .momentum-fx-rays {
+    animation: momentum-rays 1.1s ease-out 0.3s forwards;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-burst i {
+    width: calc(var(--size) * 0.8);
+    height: calc(var(--size) * 3.2);
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: rgb(var(--momentum-accent));
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-burst i:nth-child(3n) {
+    background: rgb(var(--momentum-gold));
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-encounter.active .momentum-fx-burst i {
+    animation-delay: calc(0.5s + var(--delay));
+}
+
+body[data-momentum-theme="duskfall"].momentum-defense-shake,
+body[data-momentum-theme="duskfall"] .momentum-defense-shake {
+    animation: momentum-dusk-jolt 0.45s cubic-bezier(.3, .7, .4, 1) both;
+}
+@keyframes momentum-dusk-jolt {
+    0% { transform: translate3d(0, 0, 0); }
+    12% { transform: translate3d(-14px, 0, 0) skewX(-1.2deg); }
+    30% { transform: translate3d(10px, 0, 0) skewX(0.8deg); }
+    52% { transform: translate3d(-5px, 0, 0); }
+    74% { transform: translate3d(2px, 0, 0); }
+    100% { transform: translate3d(0, 0, 0); }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-impact {
+    box-shadow: inset 0 0 160px rgba(var(--momentum-rim), 0.75);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-impact::before,
+body[data-momentum-theme="duskfall"] .momentum-fx-impact::after {
+    content: "";
+    position: absolute;
+    left: -10%;
+    width: 120%;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, rgb(var(--momentum-accent)) 30%, #fff 50%, rgb(var(--momentum-accent)) 70%, transparent);
+    box-shadow: 0 0 16px rgba(var(--momentum-accent), 0.9);
+    opacity: 0;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-impact::before { top: 38%; }
+body[data-momentum-theme="duskfall"] .momentum-fx-impact::after { top: 62%; }
+body[data-momentum-theme="duskfall"] .momentum-fx-impact.active::before {
+    animation: momentum-dusk-cut 0.5s ease-out forwards;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-impact.active::after {
+    animation: momentum-dusk-cut 0.5s ease-out 0.08s forwards reverse;
+}
+@keyframes momentum-dusk-cut {
+    0% { opacity: 1; transform: translateX(-60%) rotate(-4deg) scaleY(1); }
+    100% { opacity: 0; transform: translateX(60%) rotate(-4deg) scaleY(0.3); }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-phase {
+    background: linear-gradient(to top, rgba(var(--momentum-rim), 0.5), rgba(var(--momentum-accent), 0.12) 10%, transparent 24%);
+}
+
+body[data-momentum-theme="duskfall"].momentum-combat-active.momentum-ambient-enabled .momentum-fx-ambient {
+    background:
+        linear-gradient(rgba(var(--momentum-accent), 0.7), rgba(var(--momentum-accent), 0.7)) top 14px left 14px / 12vmin 2px no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.7), rgba(var(--momentum-accent), 0.7)) top 14px left 14px / 2px 12vmin no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.35), rgba(var(--momentum-accent), 0.35)) top 22px left 22px / 8vmin 1px no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.35), rgba(var(--momentum-accent), 0.35)) top 22px left 22px / 1px 8vmin no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.7), rgba(var(--momentum-accent), 0.7)) bottom 14px right 14px / 12vmin 2px no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.7), rgba(var(--momentum-accent), 0.7)) bottom 14px right 14px / 2px 12vmin no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.35), rgba(var(--momentum-accent), 0.35)) bottom 22px right 22px / 8vmin 1px no-repeat,
+        linear-gradient(rgba(var(--momentum-accent), 0.35), rgba(var(--momentum-accent), 0.35)) bottom 22px right 22px / 1px 8vmin no-repeat,
+        linear-gradient(to top, rgba(var(--momentum-rim), 0.38), transparent 26%);
+    box-shadow: inset 0 0 110px rgba(var(--momentum-rim), var(--momentum-rim-alpha));
+    animation: momentum-dusk-breathe 4.5s ease-in-out infinite alternate;
+}
+@keyframes momentum-dusk-breathe {
+    from { opacity: 0.6; }
+    to { opacity: 1; }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-particles i {
+    width: calc(var(--size) * 0.9);
+    height: calc(var(--size) * 3);
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    box-shadow: none;
+    animation-name: momentum-dusk-drift;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-particles i:nth-child(4n) {
+    background: rgb(var(--momentum-gold));
+}
+@keyframes momentum-dusk-drift {
+    0% { transform: translate3d(0, 0, 0) rotate(-20deg); opacity: 0; }
+    15% { opacity: var(--alpha); }
+    85% { opacity: var(--alpha); }
+    100% { transform: translate3d(var(--drift), -105vh, 0) rotate(40deg); opacity: 0; }
+}
+body[data-momentum-theme="duskfall"].momentum-combat-active.momentum-ambient-enabled .momentum-fx-particles::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(3px 22px at 50% 50%, rgba(var(--momentum-accent), 0.35), transparent) 0 0 / 19px 61px,
+        radial-gradient(2px 32px at 30% 40%, rgba(255, 255, 255, 0.2), transparent) 0 0 / 29px 97px,
+        linear-gradient(to right, transparent, rgba(var(--momentum-rim), 0.3) 15%, rgba(6, 2, 18, 0.5) 40% 60%, rgba(var(--momentum-rim), 0.3) 85%, transparent) left 2vw top 0 / 7vw 100% no-repeat,
+        linear-gradient(to right, transparent, rgba(var(--momentum-rim), 0.3) 15%, rgba(6, 2, 18, 0.5) 40% 60%, rgba(var(--momentum-rim), 0.3) 85%, transparent) right 2vw top 0 / 7vw 100% no-repeat;
+    filter: blur(1px);
+    -webkit-mask:
+        linear-gradient(to right, transparent 2vw, #000 3vw 8vw, transparent 9vw, transparent calc(100% - 9vw), #000 calc(100% - 8vw) calc(100% - 3vw), transparent calc(100% - 2vw)),
+        linear-gradient(to top, #000 45%, transparent 95%);
+    -webkit-mask-composite: source-in;
+    mask:
+        linear-gradient(to right, transparent 2vw, #000 3vw 8vw, transparent 9vw, transparent calc(100% - 9vw), #000 calc(100% - 8vw) calc(100% - 3vw), transparent calc(100% - 2vw)),
+        linear-gradient(to top, #000 45%, transparent 95%);
+    mask-composite: intersect;
+    animation: momentum-dusk-sides 2.6s linear infinite;
+}
+@keyframes momentum-dusk-sides {
+    from { background-position: 0 0, 0 0, left 2vw top 0, right 2vw top 0; }
+    to { background-position: 0 -122px, 0 -194px, left 2vw top 0, right 2vw top 0; }
+}
+@media (max-width: 700px) {
+    body[data-momentum-theme="duskfall"].momentum-combat-active.momentum-ambient-enabled .momentum-fx-particles::before {
+        display: none;
+    }
+}
+body[data-momentum-theme="duskfall"] #momentum-fx-overlay > :is(.momentum-fx-ambient, .momentum-fx-particles, .momentum-fx-phase) {
+    clip-path: var(--momentum-hud-cutout, none);
+}
+body[data-momentum-theme="duskfall"] #momentum-hud.is-floating.is-dragging {
+    opacity: 1;
+}
+body[data-momentum-theme="duskfall"]:is([data-momentum-class="BOSS"], [data-momentum-class="CLIMAX BATTLE"]).momentum-ambient-enabled .momentum-fx-particles::after {
+    content: "";
+    position: absolute;
+    top: -20%;
+    left: -40vmax;
+    width: 18vmax;
+    height: 140%;
+    background: linear-gradient(90deg, transparent, rgba(var(--momentum-accent), 0.12), transparent);
+    transform: rotate(14deg);
+    animation: momentum-dusk-sweep 9s ease-in-out 2s infinite;
+}
+@keyframes momentum-dusk-sweep {
+    0% { opacity: 0; transform: rotate(14deg) translateX(0); }
+    8% { opacity: 1; }
+    30% { opacity: 0; transform: rotate(14deg) translateX(190vmax); }
+    100% { opacity: 0; transform: rotate(14deg) translateX(190vmax); }
+}
+
+body[data-momentum-theme="duskfall"] .momentum-fx-result.active[data-kind="victory"] {
+    animation-name: momentum-dusk-victory-flash;
+}
+@keyframes momentum-dusk-victory-flash {
+    0% { background: rgba(var(--momentum-night), 0); }
+    10% { background: rgba(var(--momentum-night), 0.6); }
+    100% { background: rgba(var(--momentum-night), 0); }
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-banner {
+    font: 700 clamp(34px, 9vmin, 80px)/1 Georgia, "Times New Roman", serif;
+    font-variant: small-caps;
+    letter-spacing: 0.24em;
+    text-transform: none;
+    color: #fff6d6;
+    text-shadow: 0 0 14px rgba(var(--momentum-accent), 0.9), 0 0 44px rgba(var(--momentum-gold), 0.6), 2px 2px 0 #12062a;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-result-burst i {
+    width: calc(var(--size) * 0.9);
+    height: calc(var(--size) * 3.2);
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    background: rgb(var(--momentum-gold));
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-result-burst i:nth-child(3n) { background: rgb(var(--momentum-accent)); }
+body[data-momentum-theme="duskfall"] .momentum-fx-break span {
+    font-size: 0;
+    width: clamp(80px, 20vmin, 150px);
+    height: clamp(80px, 20vmin, 150px);
+    background: var(--momentum-dusk-crest) center / contain no-repeat;
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-break span:first-child {
+    clip-path: polygon(0 0, 52% 0, 46% 28%, 56% 50%, 44% 72%, 52% 100%, 0 100%);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-break span:last-child {
+    clip-path: polygon(52% 0, 100% 0, 100% 100%, 52% 100%, 44% 72%, 56% 50%, 46% 28%);
+}
+body[data-momentum-theme="duskfall"] .momentum-fx-result.active[data-kind="gameover"] .momentum-fx-result-burst i {
+    background: rgb(var(--momentum-accent));
+}
+body[data-momentum-theme="duskfall"].momentum-gameover-dim #momentum-fx-overlay .momentum-fx-ambient {
+    opacity: 1;
+    background: radial-gradient(ellipse at center, rgba(20, 8, 44, 0.4), rgba(10, 4, 26, 0.82));
+}
+
 /* Floating Audio Pill */
 .momentum-audio-pill {
     position: fixed;
@@ -970,3 +1725,29 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
         flex-basis: 100%;
     }
 }
+
+/* ---- Settings: NSFW battles ---- */
+.momentum-companion-settings .momentum-nsfw-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 0 8px;
+    max-height: 260px;
+    overflow-y: auto;
+    margin: 4px 0 8px;
+    padding: 4px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+}
+
+.momentum-companion-settings .momentum-nsfw-theme {
+    font-size: 0.9em;
+}
+
+.momentum-companion-settings .momentum-dim {
+    opacity: 0.5;
+}
+
+.momentum-hud-chat.is-set {
+    border-color: var(--SmartThemeQuoteColor, #ff7eb6);
+    color: var(--SmartThemeQuoteColor, #ff7eb6);
+}
+

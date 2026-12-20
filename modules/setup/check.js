@@ -1,4 +1,4 @@
-import { chatEncounterSettings } from '../engine/encounters.js';
+import { chatChoices, chatEncounterSettings } from '../engine/encounters.js';
 
 const SHEETS = [
     { id: 'momentum-sheet-scene', name: /scene sheet/i, label: 'Scene Sheet' },
@@ -32,6 +32,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     const out = [];
     const ok = (text) => out.push({ level: 'ok', text });
     const warn = (text, fixes = []) => out.push({ level: 'warn', text, ...(fixes.length ? { fixes } : {}) });
+    const info = (text) => out.push({ level: 'info', text });
 
     if (!settings?.enabled) {
         warn('Momentum Companion is turned off ("Enable Momentum Companion" at the top of its settings).', [
@@ -109,18 +110,64 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
     else {
         ok('Combat engine active.');
-        const enc = chatEncounterSettings(settings.engine?.encounters, chat).encounters;
+        const choice = chatChoices(chat);
+        const own = chatEncounterSettings(settings.engine?.encounters, settings.engine?.nsfw, chat);
+        const encountersOn = own.encounters.mode !== 'off';
+        const encChat = choice.encounters !== 'default' ? ' (this chat\'s choice)' : '';
+        const nsfwChat = choice.nsfw !== 'default' ? ' (this chat\'s choice)' : '';
         const encPrompt = findPrompt(prompts, ENCOUNTERS);
-        if (enc.mode !== 'off' && encPrompt && !encPrompt.enabled) {
-            warn('Random encounters are on, but the preset\'s "Encounters" prompt is off. Turn it on so the AI starts rolled fights.', [
-                { label: 'Turn it on', prompts: turn([encPrompt], true) },
-            ]);
+        if (encountersOn) {
+            if (encPrompt && !encPrompt.enabled) {
+                warn('Random encounters are on, but the preset\'s "Encounters" prompt is off. Turn it on so the AI starts rolled fights.', [
+                    { label: 'Turn it on', prompts: turn([encPrompt], true) },
+                ]);
+            } else if (encPrompt?.enabled) {
+                ok(`Random encounters are rolled by the engine${encChat}.`);
+            }
+        } else {
+            info(`Random encounters are off${encChat}: only fights the story starts will happen.`);
         }
-        const dol = prompts.find((p) => p.enabled && DOL.test(p.name ?? ''));
-        if (dol && !settings.engine?.noGameOver) {
-            warn('Horny Enemies / DOL mode needs "No game over on party wipe": turn it on under Combat Engine.', [
-                { label: 'Turn it on', setting: 'engine.noGameOver', value: true },
-            ]);
+
+        const dolPrompt = prompts.find((p) => DOL.test(p.name ?? ''));
+        const dol = dolPrompt?.enabled ? dolPrompt : null;
+        const nsfw = own.nsfw;
+        if (dol || nsfw.enabled) {
+            const setNsfw = (on) => (choice.nsfw !== 'default'
+                ? { label: `Turn NSFW battles ${on ? 'on' : 'off'} for this chat`, chat: 'nsfw', value: on ? 'on' : 'off' }
+                : { label: `Turn NSFW battles ${on ? 'on' : 'off'}`, setting: 'engine.nsfw.enabled', value: on });
+            if (!settings.engine?.noGameOver) {
+                warn('Horny Enemies / DOL mode needs "No game over on party wipe": turn it on under Combat Engine.', [
+                    { label: 'Turn it on', setting: 'engine.noGameOver', value: true },
+                ]);
+            }
+            if (dol && !nsfw.enabled) {
+                warn(`The preset's Horny Enemies / DOL prompt is on, but NSFW Battles are off${nsfwChat}, so no themes or male/female foes are rolled. Turn on "Enable NSFW battles", or turn the prompt off.`, [
+                    setNsfw(true),
+                    { label: 'Turn the prompt off', prompts: turn([dol], false) },
+                ]);
+            }
+            if (nsfw.enabled && dolPrompt && !dol) {
+                warn(`NSFW Battles are on${nsfwChat}, but the preset's Horny Enemies / DOL prompt is off, so the AI gets themes without the NSFW rules. Turn that prompt on, or NSFW battles off.`, [
+                    { label: 'Turn the prompt on', prompts: turn([dolPrompt], true) },
+                    setNsfw(false),
+                ]);
+            }
+            if (nsfw.enabled && !encountersOn) {
+                const settingsOff = (settings.engine?.encounters?.mode ?? 'normal') === 'off';
+                let fix = { label: 'Turn encounters on (Fight anywhere)', setting: 'engine.encounters.mode', value: 'anywhere' };
+                if (choice.encounters === 'off') {
+                    fix = settingsOff
+                        ? { label: 'Fight anywhere in this chat', chat: 'encounters', value: 'anywhere' }
+                        : { label: 'Use the settings in this chat', chat: 'encounters', value: 'default' };
+                }
+                warn(`NSFW Battles roll their themes with random encounters, which are off${encChat}. Pick how often under Random Encounters.`, [fix]);
+            }
+            if (dol && encountersOn && /\{\{random::/i.test(dol.content ?? '')) {
+                warn('This copy of the Horny Enemies / DOL prompt still rolls its own theme on every reply, so the theme changes mid-fight. Re-import the latest Momentum RPG preset.');
+            }
+            if (nsfw.enabled && dol && encountersOn) {
+                ok('NSFW battles: themes and male/female foes are rolled once per random encounter.');
+            }
         }
     }
 
