@@ -30,25 +30,31 @@ test('both prompt orders retain the selected voice through a nonlethal encounter
             gateMessages(messages, rulePhases(state));
             return messages.map((m) => m.content).join('\n');
         };
-        const moduleText = (id) => prompts.find((p) => p.identifier === 'momentum-' + id).content;
+        const moduleText = (id) => {
+            const content = prompts.find((p) => p.identifier === 'momentum-' + id).content;
+            return content.split('\n').filter((line) => !line.startsWith('<!--')).join('\n');
+        };
         const voice = moduleText('voice-dry');
+        const storyOnly = ['mood-wonder', 'choices', 'pace'].map(moduleText);
+        const aftermath = moduleText('after');
         assert.ok(context().includes(voice));
-        assert.match(context(), /unfamiliar possibility/);
-        assert.doesNotMatch(context(), /treatment of survivors/);
+        for (const block of storyOnly) assert.ok(context().includes(block));
+        assert.ok(!context().includes(aftermath));
         send(tag('ENCOUNTER', { enemies: ['Drone'] }));
         user('[SKILL Quick → Drone] Jam its sensor');
         assert.ok(context().includes(voice));
-        assert.doesNotMatch(context(), /What will you do|unfamiliar possibility|Momentum rules|two to four short paragraphs/);
+        for (const block of [...storyOnly, aftermath]) assert.ok(!context().includes(block));
+        assert.doesNotMatch(context(), /what will you do|momentum rules/i);
         send(tag('SKILL', {effect:'status', status:'stunned', verdict:'clean'}));
         state.combat.enemies[0].hp = 1;
         user('[DEMAND SURRENDER → Drone]');
         send(tag('SURRENDER', {enemy:'Drone', verdict:'yields'}));
         assert.equal(state.xp, 10);
-        assert.match(context(), /treatment of survivors/);
-        assert.match(context(), /What will you do/);
+        assert.ok(context().includes(aftermath));
+        for (const block of storyOnly) assert.ok(context().includes(block));
         assert.match(buildStatePrompt(state), /"yielded":\["Drone"\]/);
         send('The lights dim.');
-        assert.doesNotMatch(context(), /treatment of survivors/);
+        assert.ok(!context().includes(aftermath));
     }
 });
 

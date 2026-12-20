@@ -39,8 +39,11 @@ test('preset imports with matching orders, story gate, setup check and choices',
         .map((x) => ({ ...x, enabled: true }));
     const text = active.map((p) => p.content).join('\n');
     assert.doesNotMatch(text, /VOHD_|RPG_SKILL|MERCY|UNDERTALE/i);
-    assert.match(gateText(text, rulePhases(createState())), /What will you do/);
-    assert.doesNotMatch(gateText(text, rulePhases(game().s)), /What will you do/);
+    const story = gateText(text, rulePhases(createState()));
+    const example = story.match(/^what will you do\?\n1\. .+\n2\. .+\n3\. .+$/im);
+    assert.ok(example, 'the preset includes a three-line choice menu');
+    assert.equal(findChoices(example[0]).length, 3);
+    assert.doesNotMatch(gateText(text, rulePhases(game().s)), /what will you do/i);
     assert.deepEqual(findChoices('What will you do?\n1. Ask\n2. Leave\n3. Hide'), ['Ask', 'Leave', 'Hide']);
     assert.ok(
         checkSetup({ settings: { enabled: true, engine: { enabled: true } }, mainApi: 'openai', prompts: active }).every(

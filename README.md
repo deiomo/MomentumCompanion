@@ -12,17 +12,17 @@ A SillyTavern Chat Completion preset and turn-based companion. The character car
 
 ## Shape the writing
 
-Start with the defaults. In Prompt Manager, leave **Game master**, the card and world entries, **Core** prompts, chat history and **Momentum Companion · continuity** enabled. The preset follows the established viewpoint and tense unless you pick one. The player keeps control of their character in every style.
+Open **📖 read me · quick setup** at the top of Prompt Manager to see suggested combinations. The headings are visual dividers. **Pick one** means at most one option in that section. Switch off the previous selection when changing it. **Mix** and **optional** allow several choices. Leave **keep on** sections enabled for context, story rules and continuity.
 
 | Prompt group | How to use it |
 | --- | --- |
-| Voice | Choose how the narrator tells events. Try Warm, Dry, Spare or Lyrical. Pick at most one of Close and Observational for distance. |
-| Story mood | Choose which possibilities get attention. Hope, Unease, Wonder, Hard edges and Quiet can mix with any voice. |
-| POV, Tense, Diction, Rhythm, Imagery | Select at most one entry per group. Leave a group off to follow the card. |
-| Dialogue, Relationships | Choose Conversation led or Economical. Local register layers over either. Choose Slow trust or Responsive if needed. |
-| Plot, Time, Length | Active and Adaptive are the defaults. Switch off the previous selection before trying a different one in the same group. Time can stay unset. |
-| Story | Ensemble cast, Returning threads and Start in motion are optional. Turn off Clickable story choices to play entirely through free text. |
-| Action prose, Injury detail | Choose Spatial or Cinematic. Restrained injury detail works with either. These affect description only. |
+| Plot momentum, time, reply length | Start with Active and Adaptive. Time follows the scene until you choose a pace. |
+| Story add-ons | Toggle Clickable story choices here. Start in motion, Ensemble cast and Returning threads work independently. |
+| Narrator voice, story mood | Voice shapes the telling. Mood shapes the events that get attention. Try a dry voice with a hopeful mood. |
+| Point of view, distance, tense | Leave each group empty to follow the card or choose one option per group. |
+| Diction, sentence rhythm, imagery | Choose how the prose sounds, from plain and clipped to evocative and flowing. |
+| Dialogue, relationships | Set how much conversation drives the scene and how quickly trust changes. |
+| Action prose, prose add-ons | Choose Spatial or Cinematic. Local register and Restrained injury detail can layer over either. |
 
 Run `/momentum check` to flag conflicting pairs. During combat the companion removes the story mood, plot, time, length and menu blocks. Voice and prose settings stay active. After the encounter the story controls return and the narrator gets the confirmed outcome, including who yielded.
 

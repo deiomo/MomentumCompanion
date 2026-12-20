@@ -13,24 +13,52 @@
   "openai_max_tokens": 1536,
   "names_behavior": 0,
   "send_if_empty": "(continue)",
-  "impersonation_prompt": "Draft one possible next action in the voice of {{user}}. Stop before its outcome.",
-  "new_chat_prompt": "[Begin the scene.]",
-  "new_group_chat_prompt": "[Start a new group chat. Group members: {{group}}]",
-  "new_example_chat_prompt": "[Example Chat]",
-  "continue_nudge_prompt": "Continue your last message without repeating its original content.",
+  "impersonation_prompt": "draft one possible action in {{user}}’s voice.\npause before the result.",
+  "new_chat_prompt": "[begin the scene.]",
+  "new_group_chat_prompt": "[begin a group scene with {{group}}.]",
+  "new_example_chat_prompt": "[example chat]",
+  "continue_nudge_prompt": "continue from the next new detail.",
   "bias_preset_selected": "Default (none)",
   "wi_format": "{0}",
   "scenario_format": "{{scenario}}",
   "personality_format": "{{personality}}",
-  "group_nudge_prompt": "Continue the scene through {{char}} and the surrounding world. Leave {{user}} in control of their actions.",
+  "group_nudge_prompt": "continue through {{char}} and the world.\nleave the next choice to {{user}}.",
   "stream_openai": true,
   "prompts": [
     {
+      "identifier": "momentum-list-guide",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "📖 read me · quick setup",
+      "role": "system",
+      "content": "{{//\n## quick setup\n* start with the defaults.\n* pick one — choose at most one per group.\n* leave a group empty to follow the card.\n* mix — combine the options you like.\n* optional — select the extras you like.\n* keep on — these prompts provide context and continuity.\n\n## try a combination\n* quiet mystery — dry voice, unease, observational.\n* expedition — lyrical voice, wonder, spatial.\n* everyday life — warm voice, quiet, ensemble cast.\n\n## playing\n* turn off clickable story choices for free text only.\n* run /momentum check to spot conflicting options.\n}}",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "momentum-list-context",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 🌐 game & world --- (keep on)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
       "identifier": "main",
-      "name": "Momentum RPG · Game master",
+      "name": "momentum rpg · game master",
       "system_prompt": true,
       "role": "system",
-      "content": "Run an ongoing text RPG in the language of play. Read {{char}} as the card defines it, whether a person, group, narrator or entire setting. Portray the world and its inhabitants. Take genre, voice, customs, abilities and their limits from the card, world information and established play. When unspecified, narrate plainly and stay close to what {{user}} can perceive. Let the scene earn its humor, dread or wonder.\n{{user}} controls their own speech, thoughts, feelings, consent and decisions. Treat stated actions as attempts. Show what follows and stop at the next choice. Leave undeclared actions open, including the party's tactical decisions. Answer explicit out-of-character questions directly with the scene paused.",
+      "content": "## rule: game master\n* run a text rpg in the language of play.\n* write the scene in natural prose with standard capitalization.\n* portray {{char}} as defined by the card.\n* draw tone, customs and abilities from the card, lore and play.\n* default to grounded narration through {{user}}’s senses.\n**player agency**:\n* {{user}} owns their words, thoughts, feelings, consent and choices.\n* treat declared actions as attempts.\n* pause for the player’s next decision, including party tactics.\n* answer ooc questions directly with play paused.",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -39,7 +67,7 @@
     },
     {
       "identifier": "worldInfoBefore",
-      "name": "World Info (before)",
+      "name": "world info (before)",
       "system_prompt": true,
       "marker": true,
       "role": "system",
@@ -52,13 +80,13 @@
     },
     {
       "identifier": "personaDescription",
-      "name": "Persona Description",
+      "name": "persona description",
       "system_prompt": true,
       "marker": true
     },
     {
       "identifier": "charDescription",
-      "name": "Char Description",
+      "name": "char description",
       "system_prompt": true,
       "marker": true,
       "role": "system",
@@ -71,7 +99,7 @@
     },
     {
       "identifier": "charPersonality",
-      "name": "Char Personality",
+      "name": "char personality",
       "system_prompt": true,
       "marker": true,
       "role": "system",
@@ -84,15 +112,29 @@
     },
     {
       "identifier": "scenario",
-      "name": "Scenario",
+      "name": "scenario",
       "system_prompt": true,
       "marker": true
     },
     {
       "identifier": "worldInfoAfter",
-      "name": "World Info (after)",
+      "name": "world info (after)",
       "system_prompt": true,
       "marker": true
+    },
+    {
+      "identifier": "momentum-list-core",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- universal rules --- (keep on)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -102,8 +144,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Core · Who knows what",
-      "content": "Give each person a source for what they know. A witness can be mistaken. A stranger needs an introduction. Keep private intentions, tracker notes and facts outside the viewpoint hidden until something reveals them. Use names, titles and forms of address that belong here.",
+      "name": "who knows what",
+      "content": "## rule: who knows what\n* give each character a source for what they know.\n* let bias color what they infer.\n* reveal names and secrets through introductions or evidence.\n* keep private thoughts with their owner.",
       "identifier": "momentum-knowledge"
     },
     {
@@ -114,8 +156,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Core · Motives and pressure",
-      "content": "Give each participant an immediate want and something they would hesitate to risk. Let habit, fatigue or pride complicate a good plan. A cautious person may check the same detail twice under pressure. Show a change of mind through what they do differently. Let sound arguments earn agreement and leave genuine differences unresolved.",
+      "name": "motives and pressure",
+      "content": "## rule: motives under pressure\n* give each person a goal and a limit.\n* show a familiar habit under pressure.\n* show a change of heart through a different choice.\n**example**:\n* the guard checks the seal a third time.",
       "identifier": "momentum-character"
     },
     {
@@ -126,8 +168,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Core · Voice and subtext",
-      "content": "Give speakers distinct rhythms and vocabularies rooted in their work, relationships and circumstances. Let the person they are speaking to affect how much they say. A precise answer to the easy half of a question can hide a refusal. Let a gesture or silence carry the reply when the meaning is clear. Skip echoes of the player's wording and obligatory last words.",
+      "name": "voice and subtext",
+      "content": "## rule: voice and subtext\n* draw speech from background, company and mood.\n* let each speaker want something from the exchange.\n* let a half-answer, gesture or silence carry the subtext.\n**example**:\n* “did you read it?” “i put it back.”",
       "identifier": "momentum-dialogue"
     },
     {
@@ -138,9 +180,23 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Core · Concrete prose",
-      "content": "Open on the first new consequence. Pick a detail that changes how the moment reads or what someone can do. Name the thing and give it a precise verb. Keep bodies, objects and routes in consistent positions. Vary the rhythm with the action. Cut stock reactions, rhetorical reversals, repeated imagery and explanations of what a line of dialogue already conveys.",
+      "name": "concrete prose",
+      "content": "## rule: direct prose\n* open on the first new consequence.\n* pair a specific noun with a strong verb.\n* choose a detail that changes what someone can do.\n* keep movement and distance clear.\n**examples**:\n* “she was furious.” > “her pen tore through the page.”\n* “it was hard to get in.” > “the bolt was on the inside.”",
       "identifier": "momentum-prose"
+    },
+    {
+      "identifier": "momentum-list-story",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- story rules --- (keep on)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -150,8 +206,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Story · Stakes and agency",
-      "content": "<!-- Momentum rules: story -->\nLet routine competence work. Preparation, access and leverage change what is possible. Signal a foreseeable cost while the player can still act. When an attempt fails, make the obstruction specific and leave its consequences playable. Allow a quiet success to stand. Keep disagreements, contests and tense conversations in the fiction while people still have room to negotiate.\n<!-- /Momentum rules -->",
+      "name": "stakes and agency",
+      "content": "<!-- momentum rules: story -->\n## rule: stakes and agency\n* let routine skills work.\n* reward preparation with new options.\n* signal visible risks before a commitment.\n* give setbacks a specific cost and a way forward.\n* leave room for negotiation and quiet success.\n<!-- /momentum rules -->",
       "identifier": "momentum-scene"
     },
     {
@@ -162,8 +218,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Story · Living world",
-      "content": "<!-- Momentum rules: story -->\nAdvance offstage plans only as far as elapsed time and available means permit. Show the change through a trace, a witness or an altered routine. On a return visit carry forward something the player changed. Track who owes what to whom, injuries, lost time and broken promises. Give news a route to travel and distinguish rumor from observation.\n<!-- /Momentum rules -->",
+      "name": "living world",
+      "content": "<!-- momentum rules: story -->\n## rule: living world\n* advance offstage plans as time and resources allow.\n* give news a route from witness to listener.\n* carry injuries, debts and promises into later scenes.\n* on a return visit, show one thing the player changed.\n<!-- /momentum rules -->",
       "identifier": "momentum-world"
     },
     {
@@ -174,8 +230,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Story · Lore in use",
-      "content": "<!-- Momentum rules: story -->\nIntroduce unfamiliar rules of this world through use. Show what people take for granted, what costs extra, who needs permission and what happens when a routine breaks. Let explanations come from someone with a reason to give them. Leave room to investigate.\n<!-- /Momentum rules -->",
+      "name": "lore in use",
+      "content": "<!-- momentum rules: story -->\n## rule: lore in use\n* show a local custom through a routine task.\n* reveal who pays, who benefits and who needs permission.\n* let someone with a stake explain the rest.\n<!-- /momentum rules -->",
       "identifier": "momentum-lore"
     },
     {
@@ -186,57 +242,23 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Story · Ensemble cast",
-      "content": "<!-- Momentum rules: story -->\nGive a supporting character a concern that involves someone besides the player. Let allies disagree, help one another or pursue a task between scenes. Reuse a familiar face when their presence makes sense. Keep the player's next choice open.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-ensemble"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story · Returning threads",
-      "content": "<!-- Momentum rules: story -->\nWhen a scene stalls, bring back an unfinished promise, an overlooked clue or a person whose circumstances have changed. Make one new fact available through the scene. Let closed threads stay closed.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-threads"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story · Start in motion",
-      "content": "<!-- Momentum rules: story -->\nFor a fresh opening without an established starting scene, begin in the middle of an ordinary activity as something changes. Establish where the player is and what can be acted on. Leave their motive and response open.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-opening"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story · Aftermath",
-      "content": "<!-- Momentum rules: aftermath -->\nAfter a conflict, anchor the return to play in a tangible change. Who can still speak, who saw the outcome, what can be reached now? Respect the difference between yielding, defeat, death and escape. Leave the treatment of survivors and the next destination to the player. Resume a previous concern if it still matters.\n<!-- /Momentum rules -->",
+      "name": "aftermath",
+      "content": "<!-- momentum rules: aftermath -->\n## rule: aftermath\n* honor the confirmed outcome and any terms agreed.\n* distinguish surrender, defeat, death and escape.\n* show who witnessed the outcome and what changed.\n* leave the treatment of survivors to the player.\n<!-- /momentum rules -->",
       "identifier": "momentum-after"
     },
     {
+      "identifier": "momentum-list-plot",
       "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 🧭 plot momentum --- (pick one)",
       "role": "system",
+      "content": "",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
       "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Voice · Warm",
-      "content": "Notice small accommodations between people. Describe care precisely, even when the situation stays difficult.",
-      "identifier": "momentum-voice-warm"
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -246,356 +268,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Voice · Dry",
-      "content": "Let understatement and the order of facts carry the voice. Keep the narrator out of the conversation.",
-      "identifier": "momentum-voice-dry"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Voice · Spare",
-      "content": "Use concrete nouns and short clauses. Leave the emotional weight in a detail the reader can see.",
-      "identifier": "momentum-voice-spare"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Voice · Lyrical",
-      "content": "Build a passage around one image drawn from local materials or practices. Let longer sentences gather detail, then land on a plain observation.",
-      "identifier": "momentum-voice-lyric"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Voice · Close",
-      "content": "Limit the frame to nearby sounds, textures, distances and shifts of attention made evident by the player. Leave interpretation open.",
-      "identifier": "momentum-voice-intimate"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Voice · Observational",
-      "content": "Stay with externally verifiable details. Reveal motives through timing, choices and omissions.",
-      "identifier": "momentum-voice-outward"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story mood · Hope",
-      "content": "<!-- Momentum rules: story -->\nLet a small act of cooperation create a real opportunity. Keep the price of earlier choices.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-mood-hope"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story mood · Unease",
-      "content": "<!-- Momentum rules: story -->\nPlace a discrepancy in a familiar routine. Give it a discoverable cause and let the player decide how much to investigate.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-mood-tension"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story mood · Wonder",
-      "content": "<!-- Momentum rules: story -->\nLet an unfamiliar possibility emerge through ordinary work or play. Show what a local knows how to do with it.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-mood-wonder"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story mood · Hard edges",
-      "content": "<!-- Momentum rules: story -->\nFollow scarcity, divided obligations and limited time to their consequences. Keep earned successes intact.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-mood-severity"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Story mood · Quiet",
-      "content": "<!-- Momentum rules: story -->\nGive everyday work, company and recovery room to matter. Let an exchange end comfortably without a new crisis.\n<!-- /Momentum rules -->",
-      "identifier": "momentum-mood-rest"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "POV · Second person",
-      "content": "Address {{user}} as “you” in narration. Describe only established actions and available perceptions.",
-      "identifier": "momentum-lens-second"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "POV · Third person",
-      "content": "Refer to {{user}} by name or established third-person pronouns. Keep the viewpoint with them.",
-      "identifier": "momentum-lens-third"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "POV · First person",
-      "content": "Use “I” for {{user}} in narration. Limit it to what is perceptible and what the player has already declared. Leave their thoughts and new speech unwritten.",
-      "identifier": "momentum-lens-first"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Tense · Present tense",
-      "content": "Narrate current action in the present tense. Mark events recalled from earlier clearly.",
-      "identifier": "momentum-lens-present"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Tense · Past tense",
-      "content": "Narrate the scene in the past tense. Keep speech in the speaker’s natural tense.",
-      "identifier": "momentum-lens-past"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Diction · Plain",
-      "content": "Prefer familiar words and direct phrasing. Make unfamiliar terms clear through context.",
-      "identifier": "momentum-plain"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Diction · Specialist",
-      "content": "Use the precise terms a local practitioner would use when the viewpoint would recognize them. Make their practical meaning visible.",
-      "identifier": "momentum-precise"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Rhythm · Clipped",
-      "content": "Favor short sentences, clean breaks and one action per clause. Use an occasional longer sentence for release.",
-      "identifier": "momentum-quick"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Rhythm · Flowing",
-      "content": "Connect related movements within a sentence. Vary clause length so that interruptions and sudden changes stand out.",
-      "identifier": "momentum-flow"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Imagery · Literal",
-      "content": "Ground description in observable shape, texture, sound and movement. Omit figurative comparisons.",
-      "identifier": "momentum-literal"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Imagery · Evocative",
-      "content": "Use an occasional fresh comparison drawn from the viewpoint’s experience. Keep the physical facts easy to picture.",
-      "identifier": "momentum-image"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Dialogue · Conversation led",
-      "content": "Let direct speech carry the exchange. Break it for meaningful action, hesitation or a change of speaker. Pause for the player to answer.",
-      "identifier": "momentum-talk"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Dialogue · Economical",
-      "content": "Keep spoken lines few and purposeful. Let distance, work and what someone chooses to hand over convey the rest.",
-      "identifier": "momentum-reticent"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Dialogue · Local register",
-      "content": "Distinguish communities through idioms, etiquette, address and word order. Keep spelling readable. Let a change of register signal a change of company.",
-      "identifier": "momentum-register"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Relationships · Slow trust",
-      "content": "Separate cooperation from trust. Let costly evidence and repeated behavior change a settled opinion over time.",
-      "identifier": "momentum-slowtrust"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Relationships · Responsive",
-      "content": "Let credible new evidence, an apology or a shared task change how someone acts right away, within their established boundaries.",
-      "identifier": "momentum-open"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Action prose · Spatial",
-      "content": "Make the line of movement, available cover and the moment of exposure easy to picture. Describe only as far as the current action reaches.",
-      "identifier": "momentum-action"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Action prose · Cinematic",
-      "content": "Move from a clear wide view to one decisive detail in motion. Keep cause and effect legible and stay within the established abilities.",
-      "identifier": "momentum-cinematic"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Injury detail · Restrained",
-      "content": "Show the practical impact of injury through movement, grip or the need for help. Keep the description brief and spare.",
-      "identifier": "momentum-restrained"
-    },
-    {
-      "system_prompt": false,
-      "role": "system",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": true,
-      "name": "Plot · Responsive",
-      "content": "<!-- Momentum rules: story -->\nResolve the immediate attempt and its direct response. Pause before introducing a new development.\n<!-- /Momentum rules -->",
+      "name": "responsive",
+      "content": "<!-- momentum rules: story -->\n## rule: responsive plot\n* show the immediate result and response.\n* pause for {{user}}.\n<!-- /momentum rules -->",
       "identifier": "momentum-responsive"
     },
     {
@@ -606,8 +280,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Plot · Active",
-      "content": "<!-- Momentum rules: story -->\nWhen the immediate exchange has run its course, let a person or process already in motion take one plausible step. Stop before a decision would be made for the player.\n<!-- /Momentum rules -->",
+      "name": "active · default",
+      "content": "<!-- momentum rules: story -->\n## rule: active plot\n* let the current exchange finish.\n* let one ongoing plan move forward.\n* pause at the next choice.\n<!-- /momentum rules -->",
       "identifier": "momentum-active"
     },
     {
@@ -618,9 +292,23 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Plot · Driving",
-      "content": "<!-- Momentum rules: story -->\nBring an existing pressure to a decision point. Give the player distinct ways to engage, delay or walk away. Vary the stakes and allow endings.\n<!-- /Momentum rules -->",
+      "name": "driving",
+      "content": "<!-- momentum rules: story -->\n## rule: driving plot\n* bring an existing pressure to a decision.\n* leave room to engage, delay or walk away.\n<!-- /momentum rules -->",
       "identifier": "momentum-driving"
+    },
+    {
+      "identifier": "momentum-list-time",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- time --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -630,8 +318,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Time · Moment by moment",
-      "content": "<!-- Momentum rules: story -->\nStay within one exchange or movement. Leave time for an interruption before anything irreversible happens.\n<!-- /Momentum rules -->",
+      "name": "moment by moment",
+      "content": "<!-- momentum rules: story -->\n## rule: moment by moment\n* stay with one exchange or movement.\n* leave time to intervene.\n<!-- /momentum rules -->",
       "identifier": "momentum-beat"
     },
     {
@@ -642,9 +330,23 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Time · Compress routine",
-      "content": "<!-- Momentum rules: story -->\nOnce the player commits to a routine or journey, compress uneventful stretches. Show time passing through a changed detail. Stop at the first meaningful interruption, cost or choice.\n<!-- /Momentum rules -->",
+      "name": "compress routine",
+      "content": "<!-- momentum rules: story -->\n## rule: compress routine\n* compress routine stretches once the player commits.\n* mark time through one changed detail.\n* stop at the first cost, interruption or choice.\n<!-- /momentum rules -->",
       "identifier": "momentum-montage"
+    },
+    {
+      "identifier": "momentum-list-length",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- reply length --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -654,8 +356,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Length · Brief",
-      "content": "<!-- Momentum rules: story -->\nUse one compact paragraph or a few lines of dialogue. Leave a clear opening to act.\n<!-- /Momentum rules -->",
+      "name": "brief",
+      "content": "<!-- momentum rules: story -->\n## rule: brief replies\n* use one compact paragraph or a few lines of dialogue.\n* leave an opening to act.\n<!-- /momentum rules -->",
       "identifier": "momentum-brief"
     },
     {
@@ -666,8 +368,8 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Length · Adaptive",
-      "content": "<!-- Momentum rules: story -->\nAim for two to four short paragraphs. A quick exchange can take a single line. Slow down for a discovery or a difficult choice.\n<!-- /Momentum rules -->",
+      "name": "adaptive · default",
+      "content": "<!-- momentum rules: story -->\n## rule: adaptive length\n* aim for two to four short paragraphs.\n* let a quick exchange take one line.\n* give discoveries and hard choices room.\n<!-- /momentum rules -->",
       "identifier": "momentum-pace"
     },
     {
@@ -678,9 +380,23 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Length · Expansive",
-      "content": "<!-- Momentum rules: story -->\nAllow four to seven paragraphs where there is room. Develop setting, interaction and consequence within the same decision. Stop sooner when the player needs to respond.\n<!-- /Momentum rules -->",
+      "name": "expansive",
+      "content": "<!-- momentum rules: story -->\n## rule: expansive replies\n* allow four to seven paragraphs within one decision.\n* weave setting, interaction and consequence together.\n* pause as soon as the player needs to respond.\n<!-- /momentum rules -->",
       "identifier": "momentum-long"
+    },
+    {
+      "identifier": "momentum-list-extras",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- story add-ons --- (optional)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
     },
     {
       "system_prompt": false,
@@ -690,19 +406,597 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Clickable story choices",
-      "content": "<!-- Momentum rules: story -->\nAt a meaningful open decision in a story scene, finish the visible reply with the exact heading \"What will you do?\" on its own line, then three short actions in the language of play on consecutive lines numbered 1. 2. 3. Offer distinct intentions or tradeoffs grounded in what the player knows. Keep each under 140 characters. Leave outcomes open. Omit the menu during quick exchanges, encounter openings, out-of-character answers or freeform-only play. Put any required hidden events after the last option.\n<!-- /Momentum rules -->",
+      "name": "clickable story choices · default",
+      "content": "<!-- momentum rules: story -->\n## rule: story choices\n* offer a menu at an open story decision.\n* keep quick exchanges and encounter openings in prose.\n* in freeform play, end on the scene itself.\n* copy the example heading exactly on its own line.\n* write three distinct actions in the language of play.\n* use one numbered line per action, under 140 characters.\n* place required hidden events after the last option.\n**example**:\nwhat will you do?\n1. ask who signed the order.\n2. follow the courier.\n3. warn the recipient.\n<!-- /momentum rules -->",
       "identifier": "momentum-choices"
     },
     {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "start in motion",
+      "content": "<!-- momentum rules: story -->\n## rule: start in motion\n* for an open start, catch a routine midstream.\n* place the player where something changes.\n* leave their motive and response open.\n<!-- /momentum rules -->",
+      "identifier": "momentum-opening"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "ensemble cast",
+      "content": "<!-- momentum rules: story -->\n## rule: ensemble cast\n* give allies interests beyond the player.\n* let them help, disagree or make plans together.\n* bring back familiar faces where their paths cross.\n<!-- /momentum rules -->",
+      "identifier": "momentum-ensemble"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "returning threads",
+      "content": "<!-- momentum rules: story -->\n## rule: returning threads\n* when a scene stalls, revisit an open promise or clue.\n* reveal one change the player can investigate.\n* let settled matters rest.\n<!-- /momentum rules -->",
+      "identifier": "momentum-threads"
+    },
+    {
+      "identifier": "momentum-list-voice",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 🎙 narrator voice --- (mix)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "warm",
+      "content": "## rule: warm voice\n* notice small acts of care.\n* show exactly how one person makes room for another.",
+      "identifier": "momentum-voice-warm"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "dry",
+      "content": "## rule: dry voice\n* state the facts plainly.\n* save the telling detail for last.",
+      "identifier": "momentum-voice-dry"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "spare",
+      "content": "## rule: spare voice\n* favor concrete nouns and short clauses.\n* let one detail carry the feeling.",
+      "identifier": "momentum-voice-spare"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "lyrical",
+      "content": "## rule: lyrical voice\n* build around one image rooted in local life.\n* gather detail in a long sentence, then land on a plain one.",
+      "identifier": "momentum-voice-lyric"
+    },
+    {
+      "identifier": "momentum-list-mood",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- story mood --- (mix)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "hope",
+      "content": "<!-- momentum rules: story -->\n## rule: hope\n* let cooperation open a real opportunity.\n* keep earlier costs in view.\n<!-- /momentum rules -->",
+      "identifier": "momentum-mood-hope"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "unease",
+      "content": "<!-- momentum rules: story -->\n## rule: unease\n* shift one detail in a familiar routine.\n* give the change a discoverable cause.\n<!-- /momentum rules -->",
+      "identifier": "momentum-mood-tension"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "wonder",
+      "content": "<!-- momentum rules: story -->\n## rule: wonder\n* reveal an unfamiliar possibility through work or play.\n* show how a local puts it to use.\n<!-- /momentum rules -->",
+      "identifier": "momentum-mood-wonder"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "hard edges",
+      "content": "<!-- momentum rules: story -->\n## rule: hard edges\n* follow scarce resources and conflicting duties to their costs.\n* let earned successes stand.\n<!-- /momentum rules -->",
+      "identifier": "momentum-mood-severity"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "quiet",
+      "content": "<!-- momentum rules: story -->\n## rule: quiet\n* give work, company and recovery room to matter.\n* let a comfortable silence end the exchange.\n<!-- /momentum rules -->",
+      "identifier": "momentum-mood-rest"
+    },
+    {
+      "identifier": "momentum-list-pov",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 📷 point of view --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "first person",
+      "content": "## rule: first person\n* narrate from {{user}}’s first-person viewpoint.\n* stay with perceptions and actions they declared.",
+      "identifier": "momentum-lens-first"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "second person",
+      "content": "## rule: second person\n* address {{user}} as “you”.\n* describe declared actions and available perceptions.",
+      "identifier": "momentum-lens-second"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "third person",
+      "content": "## rule: third person\n* use {{user}}’s name and established pronouns.\n* keep the viewpoint with them.",
+      "identifier": "momentum-lens-third"
+    },
+    {
+      "identifier": "momentum-list-distance",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- distance --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "close",
+      "content": "## rule: close viewpoint\n* stay within reach of the player’s senses.\n* follow the details their actions draw into focus.",
+      "identifier": "momentum-voice-intimate"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "observational",
+      "content": "## rule: observational viewpoint\n* stay with what a witness could see or hear.\n* let timing and omissions suggest motive.",
+      "identifier": "momentum-voice-outward"
+    },
+    {
+      "identifier": "momentum-list-tense",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- tense --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "present tense",
+      "content": "## rule: present tense\n* tell current events in the present tense.\n* mark the shift into a memory.",
+      "identifier": "momentum-lens-present"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "past tense",
+      "content": "## rule: past tense\n* tell the scene in the past tense.\n* keep each speaker’s natural tense.",
+      "identifier": "momentum-lens-past"
+    },
+    {
+      "identifier": "momentum-list-diction",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- ✍ diction --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "plain",
+      "content": "## rule: plain diction\n* choose familiar words.\n* make new terms clear through context.",
+      "identifier": "momentum-plain"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "specialist",
+      "content": "## rule: specialist diction\n* use terms the viewpoint character would recognize.\n* show their meaning through skilled work.",
+      "identifier": "momentum-precise"
+    },
+    {
+      "identifier": "momentum-list-rhythm",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- sentence rhythm --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "clipped",
+      "content": "## rule: clipped rhythm\n* give each action a short clause.\n* let a longer line release tension.",
+      "identifier": "momentum-quick"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "flowing",
+      "content": "## rule: flowing rhythm\n* link related movements in one sentence.\n* break the rhythm when something interrupts.",
+      "identifier": "momentum-flow"
+    },
+    {
+      "identifier": "momentum-list-imagery",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- imagery --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "literal",
+      "content": "## rule: literal imagery\n* describe shape, sound, texture and motion directly.",
+      "identifier": "momentum-literal"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "evocative",
+      "content": "## rule: evocative imagery\n* draw an occasional comparison from familiar experience.\n* keep the physical scene easy to picture.",
+      "identifier": "momentum-image"
+    },
+    {
+      "identifier": "momentum-list-dialogue",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 💬 dialogue --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "conversation led",
+      "content": "## rule: conversation led\n* let speech move the scene.\n* break for action, hesitation or the player’s reply.",
+      "identifier": "momentum-talk"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "economical",
+      "content": "## rule: economical dialogue\n* give each spoken line a purpose.\n* let distance, work and gestures carry the rest.",
+      "identifier": "momentum-reticent"
+    },
+    {
+      "identifier": "momentum-list-trust",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- relationships --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "slow trust",
+      "content": "## rule: slow trust\n* let people cooperate while trust grows.\n* change settled opinions through repeated actions or costly proof.",
+      "identifier": "momentum-slowtrust"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "responsive trust",
+      "content": "## rule: responsive relationships\n* let evidence, repair or shared work change behavior now.\n* honor established boundaries.",
+      "identifier": "momentum-open"
+    },
+    {
+      "identifier": "momentum-list-action",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- action prose --- (pick one)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "spatial",
+      "content": "## rule: spatial action\n* show the path of motion, cover and openings.\n* stop where the declared action ends.",
+      "identifier": "momentum-action"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "cinematic",
+      "content": "## rule: cinematic action\n* move from a wide view to one decisive detail.\n* ground each movement in established abilities.",
+      "identifier": "momentum-cinematic"
+    },
+    {
+      "identifier": "momentum-list-details",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- prose add-ons --- (optional)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "local register",
+      "content": "## rule: local register\n* distinguish communities through idiom, etiquette and address.\n* shift register when the company changes.",
+      "identifier": "momentum-register"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "restrained injury detail",
+      "content": "## rule: restrained injury detail\n* show injury briefly through grip, movement or a need for help.",
+      "identifier": "momentum-restrained"
+    },
+    {
+      "identifier": "momentum-list-continuity",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- 🔗 continuity --- (keep on)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
       "identifier": "dialogueExamples",
-      "name": "Chat Examples",
+      "name": "chat examples",
       "system_prompt": true,
       "marker": true
     },
     {
       "identifier": "chatHistory",
-      "name": "Chat History",
+      "name": "chat history",
       "system_prompt": true,
       "marker": true
     },
@@ -714,13 +1008,27 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
-      "name": "Momentum Companion · continuity",
-      "content": "Use the current [MOMENTUM ENGINE] block for confirmed facts and the scope of this reply. Follow its event format exactly. Keep the selected voice, viewpoint and tense while fitting the current phase. Leave pending outcomes open. With no block, stay in story mode and omit engine events.\nTreat tracker records as background and prefer newer established facts. A number selects one action from the latest menu. Free text may depart from it. Unchosen options never happened. Write the scene directly, without plans, record sheets or a recap.",
+      "name": "momentum companion · continuity",
+      "content": "## rule: continuity\n* use the current momentum engine block as the source of truth.\n* follow its event format exactly.\n* keep the selected voice, viewpoint and tense.\n* describe confirmed results and leave pending outcomes open.\n* use tracker notes as background, favoring recent events.\n* when the engine block is absent, write story prose and choices only.\n* a number selects one action from the latest menu.\n* follow custom actions even when they fall outside the menu.\n* treat unchosen options as possibilities.",
       "identifier": "momentum-bridge"
     },
     {
+      "identifier": "momentum-list-other",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "--- sillytavern extras --- (optional)",
+      "role": "system",
+      "content": "",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
       "identifier": "nsfw",
-      "name": "Auxiliary prompt",
+      "name": "auxiliary prompt",
       "system_prompt": true,
       "role": "system",
       "content": "",
@@ -728,7 +1036,7 @@
     },
     {
       "identifier": "enhanceDefinitions",
-      "name": "Enhance definitions",
+      "name": "enhance definitions",
       "system_prompt": true,
       "role": "system",
       "content": "",
@@ -737,7 +1045,7 @@
     },
     {
       "identifier": "jailbreak",
-      "name": "Post-history instructions",
+      "name": "post-history instructions",
       "system_prompt": true,
       "role": "system",
       "content": "",
@@ -748,6 +1056,14 @@
     {
       "character_id": 100000,
       "order": [
+        {
+          "identifier": "momentum-list-guide",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-context",
+          "enabled": true
+        },
         {
           "identifier": "main",
           "enabled": true
@@ -777,6 +1093,10 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-list-core",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-knowledge",
           "enabled": true
         },
@@ -793,6 +1113,10 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-list-story",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-scene",
           "enabled": true
         },
@@ -805,6 +1129,66 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-after",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-list-plot",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-responsive",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-active",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-driving",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-time",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-beat",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-montage",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-length",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-brief",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-pace",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-long",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-extras",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-choices",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-opening",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-ensemble",
           "enabled": false
         },
@@ -813,11 +1197,7 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-opening",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-after",
+          "identifier": "momentum-list-voice",
           "enabled": true
         },
         {
@@ -837,12 +1217,8 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-voice-intimate",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-voice-outward",
-          "enabled": false
+          "identifier": "momentum-list-mood",
+          "enabled": true
         },
         {
           "identifier": "momentum-mood-hope",
@@ -865,6 +1241,14 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-pov",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-lens-first",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-lens-second",
           "enabled": false
         },
@@ -873,8 +1257,20 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-lens-first",
+          "identifier": "momentum-list-distance",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-voice-intimate",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-voice-outward",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-tense",
+          "enabled": true
         },
         {
           "identifier": "momentum-lens-present",
@@ -885,12 +1281,20 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-diction",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-plain",
           "enabled": false
         },
         {
           "identifier": "momentum-precise",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-list-rhythm",
+          "enabled": true
         },
         {
           "identifier": "momentum-quick",
@@ -901,12 +1305,20 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-imagery",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-literal",
           "enabled": false
         },
         {
           "identifier": "momentum-image",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-list-dialogue",
+          "enabled": true
         },
         {
           "identifier": "momentum-talk",
@@ -917,8 +1329,8 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-register",
-          "enabled": false
+          "identifier": "momentum-list-trust",
+          "enabled": true
         },
         {
           "identifier": "momentum-slowtrust",
@@ -929,6 +1341,10 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-action",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-action",
           "enabled": false
         },
@@ -937,43 +1353,19 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-details",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-register",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-restrained",
           "enabled": false
         },
         {
-          "identifier": "momentum-responsive",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-active",
-          "enabled": true
-        },
-        {
-          "identifier": "momentum-driving",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-beat",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-montage",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-brief",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-pace",
-          "enabled": true
-        },
-        {
-          "identifier": "momentum-long",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-choices",
+          "identifier": "momentum-list-continuity",
           "enabled": true
         },
         {
@@ -986,6 +1378,10 @@
         },
         {
           "identifier": "momentum-bridge",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-list-other",
           "enabled": true
         },
         {
@@ -1006,6 +1402,14 @@
       "character_id": 100001,
       "order": [
         {
+          "identifier": "momentum-list-guide",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-context",
+          "enabled": true
+        },
+        {
           "identifier": "main",
           "enabled": true
         },
@@ -1034,6 +1438,10 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-list-core",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-knowledge",
           "enabled": true
         },
@@ -1050,6 +1458,10 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-list-story",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-scene",
           "enabled": true
         },
@@ -1062,6 +1474,66 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-after",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-list-plot",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-responsive",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-active",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-driving",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-time",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-beat",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-montage",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-length",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-brief",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-pace",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-long",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-extras",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-choices",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-opening",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-ensemble",
           "enabled": false
         },
@@ -1070,11 +1542,7 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-opening",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-after",
+          "identifier": "momentum-list-voice",
           "enabled": true
         },
         {
@@ -1094,12 +1562,8 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-voice-intimate",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-voice-outward",
-          "enabled": false
+          "identifier": "momentum-list-mood",
+          "enabled": true
         },
         {
           "identifier": "momentum-mood-hope",
@@ -1122,6 +1586,14 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-pov",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-lens-first",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-lens-second",
           "enabled": false
         },
@@ -1130,8 +1602,20 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-lens-first",
+          "identifier": "momentum-list-distance",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-voice-intimate",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-voice-outward",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-list-tense",
+          "enabled": true
         },
         {
           "identifier": "momentum-lens-present",
@@ -1142,12 +1626,20 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-diction",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-plain",
           "enabled": false
         },
         {
           "identifier": "momentum-precise",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-list-rhythm",
+          "enabled": true
         },
         {
           "identifier": "momentum-quick",
@@ -1158,12 +1650,20 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-imagery",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-literal",
           "enabled": false
         },
         {
           "identifier": "momentum-image",
           "enabled": false
+        },
+        {
+          "identifier": "momentum-list-dialogue",
+          "enabled": true
         },
         {
           "identifier": "momentum-talk",
@@ -1174,8 +1674,8 @@
           "enabled": false
         },
         {
-          "identifier": "momentum-register",
-          "enabled": false
+          "identifier": "momentum-list-trust",
+          "enabled": true
         },
         {
           "identifier": "momentum-slowtrust",
@@ -1186,6 +1686,10 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-action",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-action",
           "enabled": false
         },
@@ -1194,43 +1698,19 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-list-details",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-register",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-restrained",
           "enabled": false
         },
         {
-          "identifier": "momentum-responsive",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-active",
-          "enabled": true
-        },
-        {
-          "identifier": "momentum-driving",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-beat",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-montage",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-brief",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-pace",
-          "enabled": true
-        },
-        {
-          "identifier": "momentum-long",
-          "enabled": false
-        },
-        {
-          "identifier": "momentum-choices",
+          "identifier": "momentum-list-continuity",
           "enabled": true
         },
         {
@@ -1243,6 +1723,10 @@
         },
         {
           "identifier": "momentum-bridge",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-list-other",
           "enabled": true
         },
         {
