@@ -9,18 +9,18 @@ const cut = (text, max) => {
 };
 
 export const TRACKER_INSTRUCTIONS = `#### Tracker: Momentum world update
-Track the living world of a text RPG. Use the setting and tone of the current character card.
-update from the newest message. use stated or clearly implied facts, exact names and brief entries. omit unknown fields.
-*  treat proposed actions as possibilities until chosen and resolved.
-*  return ONE JSON object only, from { to }, without Markdown or commentary.
+track the living world of a text rpg using the setting and tone of the current character card.
+update from the newest message with stated or clearly implied facts, exact names, and brief entries; leave unknown fields out.
+* treat proposed actions as possibilities until chosen and resolved.
+* return ONE JSON object only, from { to }, plain json without markdown or commentary.
 
-**fields** :
-*  \`scene\`: full current scene. use local dates and times when known. at home or in private sanctuaries use \`Safe\`, elsewhere \`Dangerous\`.
-*  \`alife\`: active threads on and off screen. when unchanged, use \`null\`. otherwise give full lists of 1–4 short entries each.
-*  \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track NPC physiology, sociology and psychology.
-*  when creating or changing an NPC tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
-*  \`news\`: add new facts or rumours only. use \`Fact\` or \`Rumour\`.
-*  when \`npcs\`, \`locations\` or \`news\` have no updates, use \`[]\`.
+**fields**:
+* \`scene\`: full current scene. use local dates and times when known. at home or in private sanctuaries use \`Safe\`, elsewhere \`Dangerous\`.
+* \`alife\`: active threads on and off screen (online, offline, goals, relations, factions, developments). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.
+* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
+* when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
+* \`news\`: add new facts or rumours only, with \`Fact\` or \`Rumour\`.
+* when \`npcs\`, \`locations\`, or \`news\` have no updates, use \`[]\`.
 
 **example** :
 {

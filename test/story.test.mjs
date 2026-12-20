@@ -6,7 +6,7 @@ import { gateMessages, gateText, rulePhases } from '../modules/engine/ruleGate.j
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { checkSetup } from '../modules/setup/check.js';
 import { findChoices } from '../modules/engine/choices.js';
-import { storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
+import { parseSheets, storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
 import { ENCOUNTER_DEFAULTS, encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
 
 const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
@@ -351,4 +351,67 @@ test('new combat rules and opt-in DoL mode exist in both prompt orders with corr
     assert.match(gateText(byId.get('momentum-defense').content, defPhases), /## Rule: defense resolution/);
     assert.doesNotMatch(gateText(byId.get('momentum-defense').content, defPhases), /## Rule: enemy attacks/);
 });
+
+test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumCompanion and pause during combat', () => {
+    const onIds = ['momentum-alife-detailed', 'momentum-reply-struct', 'momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex'];
+    const offIds = ['momentum-alife-simple', 'momentum-companion-trackers'];
+    for (const id of onIds) {
+        assert.ok(byId.has(id), `missing ${id}`);
+        for (const group of preset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, true, `${id} should default on`);
+        }
+    }
+    for (const id of offIds) {
+        assert.ok(byId.has(id), `missing ${id}`);
+        for (const group of preset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
+        }
+    }
+    // Verify the exact sheet templates embedded in the preset parse cleanly into scene, alife, npcs, locations, and news
+    const combinedTemplates = [
+        byId.get('momentum-sheet-scene').content,
+        byId.get('momentum-sheet-alife').content,
+        byId.get('momentum-sheet-codex').content,
+    ].join('\n');
+    const parsed = parseSheets(combinedTemplates);
+    assert.ok(parsed?.scene?.location);
+    assert.ok(parsed?.alife?.online?.length);
+    assert.equal(parsed?.npcs?.length, 1);
+    assert.equal(parsed?.locations?.length, 1);
+    assert.equal(parsed?.news?.length, 1);
+
+    // Inline sheets pause during combat and return in story mode
+    const { state, send } = play();
+    for (const id of ['momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex']) {
+        assert.ok(gateText(byId.get(id).content, rulePhases(state)).trim().length > 0);
+    }
+    send(tag('ENCOUNTER', { enemies: ['Scout'] }));
+    for (const id of ['momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex']) {
+        assert.equal(gateText(byId.get(id).content, rulePhases(state)).trim(), '');
+    }
+
+    // Setup check validates World Trackers <-> preset sheets, A-Life exclusivity, and DoL noGameOver
+    const withOverrides = (overrides = {}) =>
+        preset.prompt_order[1].order.map((o) => ({
+            ...byId.get(o.identifier),
+            enabled: Object.hasOwn(overrides, o.identifier) ? overrides[o.identifier] : o.enabled,
+        }));
+    assert.deepEqual(
+        checkSetup({ settings: { enabled: true, engine: { enabled: true }, world: { enabled: false } }, prompts: withOverrides() })
+            .filter((x) => x.level === 'warn'),
+        [],
+    );
+    const worldWarns = checkSetup({
+        settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
+        prompts: withOverrides(),
+    }).filter((x) => x.level === 'warn');
+    assert.equal(worldWarns.length, 2); // turn off 3 sheets + turn on World Trackers by Momentum Companion
+
+    const dolAndAlifeWarns = checkSetup({
+        settings: { enabled: true, engine: { enabled: true, noGameOver: false }, world: { enabled: false } },
+        prompts: withOverrides({ 'momentum-alife-simple': true, 'momentum-dol': true }),
+    }).filter((x) => x.level === 'warn');
+    assert.equal(dolAndAlifeWarns.length, 2); // both A-Life modes + DoL needs noGameOver
+});
+
 

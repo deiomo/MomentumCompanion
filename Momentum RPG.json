@@ -4174,6 +4174,110 @@
       "forbid_overrides": false
     },
     {
+      "identifier": "momentum-hdr-sim",
+      "name": "---🌍 Simulation, A-Life & Codex Trackers---",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": ""
+    },
+    {
+      "identifier": "momentum-alife-detailed",
+      "name": "🧬 A-Life & Nemesis (Detailed — Pick One)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: a-life & nemesis simulation\nrun a living world with active npcs, factions, and evolving rivals both on and off screen.\n\n**a-life**:\n* run a-life online in the current scene and offline through travel and events elsewhere.\n* give npcs and locations goals driven by self-interest and needs (food, sleep, money, social ties, maintenance); once a goal finishes, pick a new one.\n* let events shift relationships and factions compete over territory and resources.\n* when sharing news, name sources and distinguish facts from rumours.\n\n**nemesis**:\n* evolve rivals' strengths, weaknesses, traits, and power hierarchies over time.\n* remember pc's actions through grudges, surrendered or defeated foes returning changed, and hunts for slain allies.\n\n**example**:\n* \"Vex claims a stray automaton overturned the watch captain's cart near the south gate.\""
+    },
+    {
+      "identifier": "momentum-alife-simple",
+      "name": "🧬 A-Life & Nemesis (Simple Shorthand — Pick One)",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: a-life & nemesis\n* use s.t.a.l.k.e.r. **a-life** for online and offline goals, needs, relations, factions, facts, and rumours.\n* use shadow of mordor **nemesis** for evolving traits, grudges, memory, and power hierarchies."
+    },
+    {
+      "identifier": "momentum-reply-struct",
+      "name": "📋 Reply Structure (Trackers vs Combat)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: reply structure\n<!-- Momentum rules: story -->\n**story replies**:\n* output `[PLAN]` first when Scene Plan is enabled.\n* write enabled hidden sheets in order (`**scene**`, `**a-life**`), adding `**location**`, `**npc**`, or `**news**` on notable arrivals or major changes.\n* follow with story prose, the 5 numbered choices when open, and required `<!-- RPG_... -->` tags last.\n* on a battle opening, move straight from prose into the opening engine tags.\n<!-- /Momentum rules -->\n<!-- Momentum rules: combat -->\n**combat replies**:\n* keep combat replies tight: narrate the current exchange and append only the requested `<!-- RPG_... -->` tags at the end.\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-sheet-scene",
+      "name": "🗺️ Scene Sheet (Safe/Dangerous Zones)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: story -->\n## Tracker: scene\nat home or in a private sanctuary, set `zone:` to `Safe`.\nin public, in transit, or in the wilderness, set `zone:` to `Dangerous`.\n\n**format**:\n<!--\n**scene**:\n* region: name\n* location: name\n* date: e.g. Day 1, Monday\n* time: Morning / Afternoon / Evening / Night\n* weather: type\n* npcs: names of npcs present\n* tasks: current objectives\n* ooc: gm scene intentions and notes\n* zone: Safe / Dangerous\n-->\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-sheet-alife",
+      "name": "🌐 A-Life World Tracker",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: story -->\n## Tracker: a-life\ntrack active on-screen and off-screen threads, updating each list as circumstances shift.\n\n**format**:\n<!--\n**a-life**:\n* online: npc — location — activity\n* offline: npc — location — activity\n* goals: npc — current goal\n* relations: npcs — relationship changes\n* factions: faction — activity or conflict\n* developments: significant changes since last turn\n-->\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-sheet-codex",
+      "name": "📖 NPC, Location & News Sheets (Codex)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: story -->\n## Tracker: npcs, locations & news\nwhen a notable npc, location, or piece of news appears or changes significantly, output the matching hidden sheet for the codex.\n\n**npc**:\n<!--\n**npc**:\n* name: full name\n* nickname: nickname or blank\n* colour: e.g. #7E8C54\n* physiology: describe\n* sociology: describe\n* psychology: describe\n* irrationality: describe\n* strengths: describe\n* weaknesses: describe\n* traits: describe\n* a-life: describe\n* nemesis: describe\n* backstory: describe\n-->\n\n**location**:\n<!--\n**location**:\n* name: full name\n* nickname: nickname or blank\n* region: wider region\n* layout: spatial landmarks and routes\n* atmosphere: mood and sensory feel\n* alife: describe\n* nemesis: describe\n* backstory: describe\n-->\n\n**news**:\n<!--\n**news**:\n* name: headline or title\n* date: e.g. Day 1\n* type: Fact / Rumour\n* origin: npc or location\n* involved: npcs, locations, factions\n* event: describe\n* effect: describe\n* backstory: describe\n-->\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-companion-trackers",
+      "name": "🛰️ World Trackers by Momentum Companion (turn the 3 sheet prompts off)",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Tracker: [Momentum WORLD]\nleave all hidden scene, a-life, npc, location, and news sheets to Momentum Companion.\nopen ordinary story replies straight into `[PLAN]` (when enabled) and narration.\nfollow `[Momentum WORLD]` for places, times, npc personalities, tiers, and news while advancing a-life activity on and off screen."
+    },
+    {
       "identifier": "momentum-hdr-engine",
       "name": "---⚔️ Momentum RPG & Companion--- (Keep On)",
       "system_prompt": false,
@@ -5523,6 +5627,38 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-hdr-sim",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-alife-detailed",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-alife-simple",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-reply-struct",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-scene",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-alife",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-codex",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-companion-trackers",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-hdr-engine",
           "enabled": true
         },
@@ -6776,6 +6912,38 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-hdr-sim",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-alife-detailed",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-alife-simple",
+          "enabled": false
+        },
+        {
+          "identifier": "momentum-reply-struct",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-scene",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-alife",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-sheet-codex",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-companion-trackers",
+          "enabled": false
+        },
+        {
           "identifier": "momentum-hdr-engine",
           "enabled": true
         },
@@ -6862,6 +7030,41 @@
         "runOnEdit": true,
         "substituteRegex": 0,
         "minDepth": null,
+        "maxDepth": null
+      },
+      {
+        "id": "9d4e7f21-6c3a-4b18-8a52-3f81c0e4d912",
+        "scriptName": "Momentum · trim old story choices from model history",
+        "findRegex": "/(?:^|\\r?\\n)[ \\t*_]*What will you do\\?[*_ \\t]*\\r?\\n[ \\t]*(?:\\*\\*)?1[.)](?:\\*\\*)?[ \\t]+[^\\r\\n]+\\r?\\n[ \\t]*(?:\\*\\*)?2[.)](?:\\*\\*)?[ \\t]+[^\\r\\n]+\\r?\\n[ \\t]*(?:\\*\\*)?3[.)](?:\\*\\*)?[ \\t]+[^\\r\\n]+(?:\\r?\\n[ \\t]*(?:\\*\\*)?4[.)](?:\\*\\*)?[ \\t]+[^\\r\\n]+)?(?:\\r?\\n[ \\t]*(?:\\*\\*)?5[.)](?:\\*\\*)?[ \\t]+[^\\r\\n]+)?[ \\t\\r\\n]*$/i",
+        "replaceString": "",
+        "trimStrings": [],
+        "placement": [
+          2
+        ],
+        "disabled": false,
+        "markdownOnly": false,
+        "promptOnly": true,
+        "runOnEdit": true,
+        "substituteRegex": 0,
+        "minDepth": 5,
+        "maxDepth": null
+      },
+      {
+        "id": "82d6cf04-14c8-45bb-9dff-81909809aa7e",
+        "scriptName": "Momentum · trim old tracker sheets from model history",
+        "findRegex": "/<!--\\s*\\*\\*(?:pc|a-life|npc|location|news|scene)\\*\\*\\s*:[\\s\\S]*?-->\\s*/gi",
+        "replaceString": "",
+        "trimStrings": [],
+        "placement": [
+          1,
+          2
+        ],
+        "disabled": false,
+        "markdownOnly": false,
+        "promptOnly": true,
+        "runOnEdit": true,
+        "substituteRegex": 0,
+        "minDepth": 30,
         "maxDepth": null
       },
       {

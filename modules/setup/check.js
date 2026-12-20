@@ -1,3 +1,21 @@
+import { chatEncounterSettings } from '../engine/encounters.js';
+
+const SHEETS = [
+    { id: 'momentum-sheet-scene', name: /scene sheet/i, label: 'Scene Sheet' },
+    { id: 'momentum-sheet-alife', name: /a-life world tracker/i, label: 'A-Life World Tracker' },
+    { id: 'momentum-sheet-codex', name: /npc, location & news sheets/i, label: 'NPC, Location & News Sheets' },
+];
+const COMPANION_TRACKERS = { id: 'momentum-companion-trackers', name: /world trackers by momentum companion/i };
+const ENCOUNTERS = { id: 'momentum-encounters', name: /^\W*encounters\b/i };
+const DOL = /horny enemies|degrees of lewdity/i;
+
+function findPrompt(prompts, { id, name }) {
+    return prompts.find((p) => p.identifier === id && (!name || name.test(p.name ?? '')))
+        ?? prompts.find((p) => name && name.test(p.name ?? ''));
+}
+
+const turn = (list, on) => Object.fromEntries(list.map((p) => [p.identifier, on]));
+
 export function checkSetup({ settings, mainApi, presetName = '', prompts = [], profiles = [], chat = null }) {
     // Imported presets can hold odd prompts (no name, a number for a name): read them as text.
     prompts = (Array.isArray(prompts) ? prompts : [])
@@ -30,7 +48,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ok('API: Chat Completion.');
     }
 
-    const worldOn = settings.world?.enabled;
+    const worldOn = Boolean(settings.world?.enabled);
     if (!prompts.some((p) => p.identifier === 'momentum-bridge' && p.enabled))
         warn('Select Momentum RPG in Chat Completion and enable ⚔️ Momentum Companion · Continuity & Engine Bridge.');
     else ok('Momentum RPG preset active.');
@@ -40,6 +58,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         // WBU V5 / Momentum RPG pick-one groups
         ['9c5ddc84-fc02-4ff7-ac6a-02533def5f36', '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', 'fa2c8d9b-10ec-4a17-b44f-9728bddb2220', '0e04db61-8e92-4153-b817-e7746e572639'], // Narrative Modes
         ['momentum-choices', '15e902fb-62ee-4420-a982-5f5946bd3ee0'], // Clickable Story Choices vs CYOA Director choices
+        ['momentum-alife-detailed', 'momentum-alife-simple'], // A-Life & Nemesis
         ['b970bb09-5eed-4055-8d96-5c83f62c2351', '44971f64-16a4-45d5-a787-8a35be1313cc', 'd454aeef-3639-40e8-80f1-4ab0a4cdb40f'], // Custom CoT
         ['c06767b4-9985-4351-9451-c257a82262a7', '4cd65b85-ce94-4e26-95b9-a2840423ca7e'], // Sexual Flavor
         ['8ac12724-a7c0-4b84-a711-8e0e04377d0a', '71de43c0-836c-4959-970a-d8ff1101be84', 'a76900ce-2322-499b-bef8-cf8b645ed617'], // Plot Momentum
@@ -88,7 +107,51 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     }
     if (!settings.engine?.enabled)
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
-    else ok('Combat engine active.');
+    else {
+        ok('Combat engine active.');
+        const enc = chatEncounterSettings(settings.engine?.encounters, chat).encounters;
+        const encPrompt = findPrompt(prompts, ENCOUNTERS);
+        if (enc.mode !== 'off' && encPrompt && !encPrompt.enabled) {
+            warn('Random encounters are on, but the preset\'s "Encounters" prompt is off. Turn it on so the AI starts rolled fights.', [
+                { label: 'Turn it on', prompts: turn([encPrompt], true) },
+            ]);
+        }
+        const dol = prompts.find((p) => p.enabled && DOL.test(p.name ?? ''));
+        if (dol && !settings.engine?.noGameOver) {
+            warn('Horny Enemies / DOL mode needs "No game over on party wipe": turn it on under Combat Engine.', [
+                { label: 'Turn it on', setting: 'engine.noGameOver', value: true },
+            ]);
+        }
+    }
+
+    // World trackers ⇄ the preset's sheet prompts.
+    const sheets = SHEETS.map((sheet) => ({ sheet, prompt: findPrompt(prompts, sheet) })).filter(({ prompt }) => prompt);
+    const sheetPrompts = sheets.filter(({ prompt }) => prompt.enabled).map(({ prompt }) => prompt);
+    const sheetsOn = sheets.filter(({ prompt }) => prompt.enabled).map(({ prompt, sheet }) => prompt.name?.trim() || sheet.label);
+    const companion = findPrompt(prompts, COMPANION_TRACKERS);
+    if (worldOn) {
+        if (sheetsOn.length) {
+            warn(
+                `World trackers are on, but the story AI is still asked to write: ${sheetsOn.join(', ')}. Turn ${sheetsOn.length > 1 ? 'those prompts' : 'that prompt'} off to save tokens.`,
+                [{ label: `Turn ${sheetsOn.length > 1 ? 'them' : 'it'} off`, prompts: turn(sheetPrompts, false) }],
+            );
+        }
+        if (companion && !companion.enabled) {
+            warn('Turn on the preset\'s "World Trackers by Momentum Companion" prompt so the story AI knows the trackers are handled for it.', [
+                { label: 'Turn it on', prompts: turn([companion], true) },
+            ]);
+        }
+        if (!sheetsOn.length && (companion?.enabled || !companion)) ok('World trackers on, and the preset\'s own sheets are off.');
+    } else if (companion?.enabled) {
+        warn(
+            'The preset\'s "World Trackers by Momentum Companion" prompt is on, but world trackers are off, so nothing updates the scene or Codex. Turn on world trackers, or turn that prompt off and the sheet prompts back on.',
+            [
+                { label: 'Turn world trackers on', setting: 'world.enabled', value: true },
+                { label: 'Use the preset\'s sheets', prompts: { ...turn([companion], false), ...turn(sheets.map(({ prompt }) => prompt), true) } },
+            ],
+        );
+    }
+
     // Connection Profiles.
     const byRef = (ref) => profiles.find((p) => p.id === ref) ?? profiles.find((p) => p.name === String(ref ?? '').trim());
     if (worldOn) {
