@@ -762,6 +762,42 @@
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": true,
+      "name": "hentai",
+      "content": "<!-- momentum rules: story -->\n## rule: world tone\n* **hentai**: keep erotic tension high throughout the scene.\n* weave in spontaneous fanservice, lewd tropes and frequent opportunities for intimacy.\n* draw on the participants’ established interests and limits.\n* keep intimacy between consenting adults. leave {{user}}’s choices to the player.\n<!-- /momentum rules -->",
+      "identifier": "mu-dd29a67d-591c-4904-b9df-57ca18cf37a1"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "perverted",
+      "content": "<!-- momentum rules: story -->\n## rule: world tone\n* **perverted (ecchi)**: use playful fanservice and exaggerated comic timing.\n* let improbable coincidences lead to wardrobe mishaps, awkward walk-ins or close calls.\n* stay suggestive until the player invites more.\n* keep intimacy between consenting adults. leave {{user}}’s choices to the player.\n<!-- /momentum rules -->",
+      "identifier": "mu-44fea23d-4f64-40b6-98d8-31d295af391c"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
+      "name": "spicy",
+      "content": "<!-- momentum rules: story -->\n## rule: world tone\n* **spicy**: surface suggestive situations, revealing outfits, and charged visual tension naturally within the scene.\n* keep intimacy between consenting adults. leave {{user}}’s choices to the player.\n<!-- /momentum rules -->",
+      "identifier": "mu-world-spicy"
+    },
+    {
+      "system_prompt": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": true,
       "name": "charged",
       "content": "<!-- momentum rules: story -->\n## rule: world tone — charged\n* build romantic tension through timing, proximity and mutual interest.\n<!-- /momentum rules -->",
       "identifier": "mu-9ef53796-6184-448c-805e-f6d4b37cf568"
@@ -3515,6 +3551,18 @@
           "enabled": true
         },
         {
+          "identifier": "mu-dd29a67d-591c-4904-b9df-57ca18cf37a1",
+          "enabled": false
+        },
+        {
+          "identifier": "mu-44fea23d-4f64-40b6-98d8-31d295af391c",
+          "enabled": false
+        },
+        {
+          "identifier": "mu-world-spicy",
+          "enabled": false
+        },
+        {
           "identifier": "mu-9ef53796-6184-448c-805e-f6d4b37cf568",
           "enabled": false
         },
@@ -4586,6 +4634,18 @@
         {
           "identifier": "mu-group-world-tone",
           "enabled": true
+        },
+        {
+          "identifier": "mu-dd29a67d-591c-4904-b9df-57ca18cf37a1",
+          "enabled": false
+        },
+        {
+          "identifier": "mu-44fea23d-4f64-40b6-98d8-31d295af391c",
+          "enabled": false
+        },
+        {
+          "identifier": "mu-world-spicy",
+          "enabled": false
         },
         {
           "identifier": "mu-9ef53796-6184-448c-805e-f6d4b37cf568",

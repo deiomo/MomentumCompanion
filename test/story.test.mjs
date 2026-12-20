@@ -58,6 +58,19 @@ test('both prompt orders retain the selected voice through a nonlethal encounter
     }
 });
 
+test('adult world tones are independent opt-ins in both prompt orders', () => {
+    const names = ['hentai', 'perverted', 'spicy'];
+    const tones = preset.prompts.filter((p) => names.includes(p.name));
+    assert.deepEqual(tones.map((p) => p.name).sort(), names);
+    for (const group of preset.prompt_order) {
+        for (const tone of tones) {
+            assert.equal(group.order.find((p) => p.identifier === tone.identifier)?.enabled, false);
+            const selected = enabled(group, [tone.identifier]).filter((p) => names.includes(p.name));
+            assert.deepEqual(selected.map((p) => p.name), [tone.name]);
+        }
+    }
+});
+
 test('Unlimited keeps prose choices through defense and pauses story targets even in merged system messages', () => {
     const options = new Map();
     let group;
@@ -66,7 +79,8 @@ test('Unlimited keeps prose choices through defense and pauses story targets eve
         if (row.content) options.set(group + '/' + row.name, row.content);
     }
     const shared = ['narrator-tone/warm', 'rhythm/dynamic', 'dialogue-naturalism/verbatim'];
-    const story = ['world-tone/bleak', 'mode/director', 'time/montage', 'density/dense · 8+',
+    const story = ['world-tone/bleak', 'world-tone/hentai', 'world-tone/perverted', 'world-tone/spicy',
+        'mode/director', 'time/montage', 'density/dense · 8+',
         'dialogue-depth/layered', 'fortune/charmed', 'persistence/episodic reset'];
     const battle = ['choreography/cinematic'];
     const selections = [...shared, ...story, ...battle];
