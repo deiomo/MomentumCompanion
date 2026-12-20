@@ -484,20 +484,26 @@ function bindSettingsUI() {
 }
 
 /**
- * 1.16.0 changed two defaults: no preset currency ("G") and Normal random encounters (was
- * Fight anywhere). Saved settings hold the old defaults, so move them over once. Someone who
- * picked those on purpose can set them again.
+ * Migrates older saved defaults once when upgrading from earlier versions.
+ * v2: clear preset currency ("G") and switch "anywhere" to "normal".
+ * v3: rename the legacy 0.2.0 "Bandits" encounter theme line to "Thugs".
  */
 function migrateDefaults(settings) {
-    if (settings.defaultsVersion >= 2) return;
+    const version = Number(settings.defaultsVersion ?? 0);
+    if (version >= 3) return;
     const engine = settings.engine ?? {};
-    if (engine.currency === 'G') engine.currency = '';
-    if (engine.encounters?.mode === 'anywhere') {
-        engine.encounters.mode = 'normal';
-        engine.encounters.anywhere = false;
-        engine.encounters.cooldown = 2;
+    if (version < 2) {
+        if (engine.currency === 'G') engine.currency = '';
+        if (engine.encounters?.mode === 'anywhere') {
+            engine.encounters.mode = 'normal';
+            engine.encounters.anywhere = false;
+            engine.encounters.cooldown = 2;
+        }
     }
-    settings.defaultsVersion = 2;
+    if (version < 3 && typeof engine.encounters?.themes === 'string') {
+        engine.encounters.themes = engine.encounters.themes.replace(/^(\s*)Bandits(?=\s*(?:[x×]\s*\d+)?\s*$)/gim, '$1Thugs');
+    }
+    settings.defaultsVersion = 3;
     saveSettingsDebounced();
 }
 
