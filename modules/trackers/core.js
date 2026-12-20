@@ -623,7 +623,8 @@ export function trackerText(chat, index, max) {
 function visibleText(text) {
     return String(text ?? '')
         .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+        .replace(/\[PLAN\][\s\S]*?\[\/PLAN\]/gi, '')
+        .replace(/<(style|script|details|svt|trk|bst|svg)\b[\s\S]*?<\/\1>/gi, '')
         .replace(/<[^>]*>/g, '')
         .replace(/\r/g, '')
         .replace(/\n{3,}/g, '\n\n')

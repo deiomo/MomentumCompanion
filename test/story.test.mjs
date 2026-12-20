@@ -5,94 +5,118 @@ import { applyMessage, createState, currentActor, parseTags, replayChat } from '
 import { gateMessages, gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { checkSetup } from '../modules/setup/check.js';
-import { replayWorld, trackerText } from '../modules/trackers/core.js';
+import { findChoices } from '../modules/engine/choices.js';
+import { storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
 import { encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
 
 const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
 const tag = (name, body) => '<!-- RPG_' + name + ' ' + JSON.stringify(body) + ' -->';
+const byId = new Map(preset.prompts.map((p) => [p.identifier, p]));
 function enabled(group, extras = []) {
     const ids = new Set(group.order.filter((p) => p.enabled).map((p) => p.identifier).concat(extras));
-    return preset.prompts.filter((p) => ids.has(p.identifier)).map((p) => ({...p, enabled: true}));
+    return preset.prompts.filter((p) => ids.has(p.identifier)).map((p) => ({ ...p, enabled: true }));
 }
 function play() {
     const state = createState({ pcName: 'Sol' });
     let index = 0;
     const send = (mes, is_user = false) => applyMessage(state, { mes, is_user }, index++);
-    return {state, send, user: (mes) => send(mes, true)};
+    return { state, send, user: (mes) => send(mes, true) };
 }
 
-test('both prompt orders retain the selected voice through a nonlethal encounter and restore story choices', () => {
+test('both prompt orders retain WBU voice, world tones, and prose through combat while pausing story-only rules', () => {
+    const narratorWarm = '66280dac-9b5a-4689-95ff-3accf2f252a7'; // Warm (narrator)
+    const worldWonder = '9ff60a7b-b786-49a8-aa32-0c7c8a03d5d1'; // Wondrous (World)
+    const scenePlan = '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5'; // 🔮Scene Plan 🔮
+    const respShort = 'c8ed6bc6-3c44-4371-bba2-9b2d3264315a'; // Adaptive Short
     for (const group of preset.prompt_order) {
-        const prompts = enabled(group, ['momentum-voice-dry', 'momentum-mood-wonder']);
-        const {state, send, user} = play();
+        assert.equal(group.order.length, preset.prompts.length);
+        const prompts = enabled(group, [narratorWarm, worldWonder, respShort]);
+        const { state, send, user } = play();
         const context = () => {
             const messages = structuredClone(prompts);
             gateMessages(messages, rulePhases(state));
             return messages.map((m) => m.content).join('\n');
         };
-        const moduleText = (id) => {
-            const content = prompts.find((p) => p.identifier === 'momentum-' + id).content;
-            return content.split('\n').filter((line) => !line.startsWith('<!--')).join('\n');
-        };
-        const voice = moduleText('voice-dry');
-        const storyOnly = ['mood-wonder', 'choices', 'pace'].map(moduleText);
-        const aftermath = moduleText('after');
-        assert.ok(context().includes(voice));
-        for (const block of storyOnly) assert.ok(context().includes(block));
+        const moduleText = (id) => gateText(byId.get(id).content, null).trim();
+        const shared = [narratorWarm, worldWonder].map(moduleText);
+        const storyOnly = [scenePlan, 'momentum-choices', respShort].map(moduleText);
+        const battleOnly = moduleText('momentum-battle');
+        const aftermath = moduleText('momentum-after');
+        for (const block of [...shared, ...storyOnly]) assert.ok(context().includes(block));
+        assert.ok(!context().includes(battleOnly));
         assert.ok(!context().includes(aftermath));
         send(tag('ENCOUNTER', { enemies: ['Drone'] }));
         user('[SKILL Quick → Drone] Jam its sensor');
-        assert.ok(context().includes(voice));
+        for (const block of [...shared, battleOnly]) assert.ok(context().includes(block));
         for (const block of [...storyOnly, aftermath]) assert.ok(!context().includes(block));
         assert.doesNotMatch(context(), /what will you do|momentum rules/i);
-        send(tag('SKILL', {effect:'status', status:'stunned', verdict:'clean'}));
+        send(tag('SKILL', { effect: 'status', status: 'stunned', verdict: 'clean' }));
         state.combat.enemies[0].hp = 1;
         user('[DEMAND SURRENDER → Drone]');
-        send(tag('SURRENDER', {enemy:'Drone', verdict:'yields'}));
+        send(tag('SURRENDER', { enemy: 'Drone', verdict: 'yields' }));
         assert.equal(state.xp, 10);
         assert.ok(context().includes(aftermath));
-        for (const block of storyOnly) assert.ok(context().includes(block));
+        assert.ok(!context().includes(battleOnly));
+        for (const block of [...shared, ...storyOnly]) assert.ok(context().includes(block));
         assert.match(buildStatePrompt(state), /"yielded":\["Drone"\]/);
         send('The lights dim.');
         assert.ok(!context().includes(aftermath));
     }
 });
 
-test('adult world tones are independent opt-ins in both prompt orders', () => {
-    const names = ['hentai', 'perverted', 'spicy'];
-    const tones = preset.prompts.filter((p) => names.includes(p.name));
-    assert.deepEqual(tones.map((p) => p.name).sort(), names);
-    for (const group of preset.prompt_order) {
-        for (const tone of tones) {
-            assert.equal(group.order.find((p) => p.identifier === tone.identifier)?.enabled, false);
-            const selected = enabled(group, [tone.identifier]).filter((p) => names.includes(p.name));
-            assert.deepEqual(selected.map((p) => p.name), [tone.name]);
+test('all WBU NSFW toggles and adult tones are preserved verbatim as opt-ins in both prompt orders', () => {
+    const nsfwIds = [
+        '04acaa73-f3b2-4eec-ba3e-b383a98c5229', // 🔞Allow Explicit Content Toggle🔞
+        'ad329e8c-45d0-4e18-a678-eae110517100', // 🫦 Sexual Variety
+        'fdceef22-a740-4a74-baac-22fd0c81ac2a', // ❤️Random Chance Ecchi Moments (Softcore)❤️
+        'c06767b4-9985-4351-9451-c257a82262a7', // 😍Sexual Fantasy
+        '4cd65b85-ce94-4e26-95b9-a2840423ca7e', // ❤️‍🔥Sexual Realism
+        '0544a7b9-a161-49f8-801a-2befe87ed8bd', // Pregnancy Tracker
+        'dd29a67d-591c-4904-b9df-57ca18cf37a1', // 🥵Horny/Hentai🥵
+        '44fea23d-4f64-40b6-98d8-31d295af391c', // 😳Perverted😳(Softcore/Ecchi Anime Inspired)
+        '9ef53796-6184-448c-805e-f6d4b37cf568', // 😍Spicy (World)😍
+        'c6b61271-7648-4409-8e91-3fa10467d1a9', // 😍Spicy 😍 (narrator)
+    ];
+    for (const id of nsfwIds) {
+        assert.ok(byId.has(id), `missing NSFW prompt ${id}`);
+        for (const group of preset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
     }
+    assert.match(byId.get('04acaa73-f3b2-4eec-ba3e-b383a98c5229').content, /render violence, gore, horror, profanity, and sexual acts as explicit/i);
 });
 
-test('Unlimited keeps prose choices through defense and pauses story targets even in merged system messages', () => {
-    const options = new Map();
-    let group;
-    for (const row of preset.prompts) {
-        if (row.identifier.startsWith('mu-group-')) group = row.identifier.slice('mu-group-'.length);
-        if (row.content) options.set(group + '/' + row.name, row.content);
-    }
-    const shared = ['narrator-tone/warm', 'rhythm/dynamic', 'dialogue-naturalism/verbatim'];
-    const story = ['world-tone/bleak', 'world-tone/hentai', 'world-tone/perverted', 'world-tone/spicy',
-        'mode/director', 'time/montage', 'density/dense · 8+',
-        'dialogue-depth/layered', 'fortune/charmed', 'persistence/episodic reset'];
-    const battle = ['choreography/cinematic'];
+test('WBU prose, tones, and NSFW toggles stay active through defense while story pacing/trackers pause even in merged system messages', () => {
+    const shared = [
+        '66280dac-9b5a-4689-95ff-3accf2f252a7', // Narrator: Warm
+        '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0', // Sentence Rhythm: Dynamic
+        '0ddf4b72-49f8-40f3-ae2e-4ea437f2a677', // Dialogue Naturalism: Verbatim
+        'c8971f39-9ae3-44e2-8953-e4e7f6f4c0a4', // World: Bleak
+        'dd29a67d-591c-4904-b9df-57ca18cf37a1', // World: Horny/Hentai
+        '04acaa73-f3b2-4eec-ba3e-b383a98c5229', // Allow Explicit Content Toggle
+        '425ce9a6-31b6-4a35-8249-7be50f2bc06e', // Combat Choreography: Cinematic
+    ];
+    const story = [
+        '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', // Scene Plan
+        'fa2c8d9b-10ec-4a17-b44f-9728bddb2220', // Director mode
+        'e1167c02-4839-42be-ad1c-c3c7eee282d4', // Montage
+        '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense (8+ sentences)
+        '64f022e8-f581-40e1-b16c-ba841f48e3ab', // Dialogue Depth: Layered
+        'abca6ddc-85b4-432d-b745-1edcc455e2d8', // Charmed
+        '4e2f33b2-aac2-49e2-b584-9f404d549b21', // Consequence Persistence: Reset
+        'dae905da-c624-448d-8cff-d0835dff28f9', // Simple Roleplay Tracker
+    ];
+    const battle = ['momentum-battle'];
     const selections = [...shared, ...story, ...battle];
-    for (const key of selections) assert.ok(options.get(key), key);
-    const merged = selections.map((key) => options.get(key)).join('\n');
+    for (const id of selections) assert.ok(byId.get(id)?.content, id);
+    const merged = selections.map((id) => byId.get(id).content).join('\n');
     const { state, send, user } = play();
     function check(active) {
         const text = gateText(merged, rulePhases(state));
         assert.doesNotMatch(text, /momentum rules/i);
-        for (const key of selections) {
-            const body = gateText(options.get(key), null).trim();
-            assert.equal(text.includes(body), shared.includes(key) || active.includes(key), key);
+        for (const id of selections) {
+            const body = gateText(byId.get(id).content, null).trim();
+            assert.equal(text.includes(body), shared.includes(id) || active.includes(id), id);
         }
     }
     check(story);
@@ -111,13 +135,42 @@ test('Unlimited keeps prose choices through defense and pauses story targets eve
     check(story);
 });
 
-test('setup check distinguishes independent voice and mood from conflicting writing options', () => {
+test('WBU Scene Plan and inline trackers are stripped cleanly from storyText and choice detection', () => {
+    const reply = [
+        '[PLAN]',
+        '- narrator voice: warm',
+        '- dark | footsteps echo in the corridor',
+        '[/PLAN]',
+        'The lantern gutters out near the gate.',
+        '<details><summary>World Tracker</summary>Location: Gate</details>',
+        '<svt><lc>Gate</lc><tm>Night</tm></svt>',
+        'What will you do?',
+        '1. Light another match.',
+        '2. Step into the shadows.',
+    ].join('\n');
+    assert.deepEqual(findChoices(reply), ['Light another match.', 'Step into the shadows.']);
+    assert.equal(storyText(reply), 'The lantern gutters out near the gate.');
+});
+
+test('setup check accepts independent WBU tones and flags conflicting pick-one options', () => {
     const check = (...extras) => checkSetup({
-        settings: { enabled: true, engine: {enabled:true} },
-        prompts: enabled(preset.prompt_order[1], extras.map((x) => 'momentum-' + x)),
+        settings: { enabled: true, engine: { enabled: true } },
+        prompts: enabled(preset.prompt_order[1], extras),
     }).filter((x) => x.level === 'warn');
-    assert.deepEqual(check('voice-warm', 'mood-tension', 'lens-third', 'lens-past'), []);
-    assert.equal(check('lens-first', 'lens-third', 'brief').length, 2);
+    // Defaults + warm narrator + dark world + explicit toggle + 3rd person + past tense = zero conflicts
+    assert.deepEqual(check(
+        '66280dac-9b5a-4689-95ff-3accf2f252a7',
+        '67334ee2-8728-4b7f-9829-07ae313c9a10',
+        '04acaa73-f3b2-4eec-ba3e-b383a98c5229',
+        'ad8639a1-3a06-46eb-b209-876776265d6d',
+        '75496cc1-24a3-417d-a5dd-876d3468762a',
+    ), []);
+    // Two PoVs (1st + 3rd) and two Narrative Modes (default Roleplay + Director) = 2 warnings
+    assert.equal(check(
+        'dcc61800-5e09-4671-a74e-09d617ca1a19',
+        'ad8639a1-3a06-46eb-b209-876776265d6d',
+        'fa2c8d9b-10ec-4a17-b44f-9728bddb2220',
+    ).length, 2);
 });
 
 test('a prepaid skill restricts the effect list and offers ideas for the next actor', () => {

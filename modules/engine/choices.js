@@ -29,10 +29,11 @@ function isFooter(lines, before) {
  */
 export function findChoices(message) {
     if (typeof message !== 'string' || !message) return [];
-    // Hidden sheets and engine tags are HTML comments; <details> blocks and other tags are markup.
+    // Hidden sheets and engine tags are HTML comments; [PLAN], <details>, WBU trackers, and SVG are markup.
     const text = message
         .replace(/<!--[\s\S]*?(-->|$)/g, '')
-        .replace(/<details[\s\S]*?<\/details>/gi, '')
+        .replace(/\[PLAN\][\s\S]*?\[\/PLAN\]/gi, '')
+        .replace(/<(details|svt|trk|bst|svg)\b[\s\S]*?<\/\1>/gi, '')
         .replace(/<[^>]+>/g, '')
         .replace(/\r/g, '')
         .trimEnd();
