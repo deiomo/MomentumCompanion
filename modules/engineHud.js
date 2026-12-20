@@ -227,35 +227,103 @@ function statusChips(entity, isEnemy) {
     return box;
 }
 
-function summaryLine(state) {
+function renderSummary(state) {
     const pc = state.party[0];
-    return `${pc.name}  HP ${pc.hp}/${pc.maxHp}  ·  LV ${getLv(state)} · ${state.xp}/${40 * state.level} XP${state.gold || state.currency ? "  ·  "+money(state.gold, state.currency):""}`;
+    const box = el('span', 'momentum-hud-summary');
+    box.append(
+        el('span', 'momentum-hud-crest', '✦'),
+        el('span', 'momentum-hud-pc', pc.name),
+        el('span', 'momentum-hud-hp', `HP ${pc.hp}/${pc.maxHp}`),
+        el('span', 'momentum-hud-sep', '·'),
+        el('span', 'momentum-hud-mom', `${pc.momentum}M`),
+        el('span', 'momentum-hud-sep momentum-long', '·'),
+        el(
+            'span',
+            'momentum-hud-meta momentum-long',
+            `LV ${getLv(state)} · ${state.xp}/${40 * state.level} XP${state.gold || state.currency ? ` · ${money(state.gold, state.currency)}` : ''}`,
+        ),
+    );
+    return box;
+}
+
+function gaugeRow(label, readout, value, max, barClass) {
+    const wrap = el('div', 'momentum-gauge');
+    const head = el('div', 'momentum-gauge-head');
+    head.append(el('span', 'momentum-gauge-label', label), el('span', 'momentum-num', readout));
+    wrap.append(head, bar(value, max, barClass));
+    return wrap;
 }
 
 function renderDetails(state, { onContinue = null } = {}) {
-    const box = el('div', 'momentum-hud-details');
-    const party = el('div', 'momentum-hud-section');
-    party.append(el('div', 'momentum-hud-label', 'PARTY'));
-    for (const member of state.party) {
-        const row = el('div', 'momentum-member-row');
-        row.append(el('span', 'momentum-name', member.name + (member.downed ? ' (DOWNED)' : '')));
-        row.append(bar(member.hp, member.maxHp, 'momentum-bar-hp'));
-        row.append(el('span', 'momentum-num', `${member.hp}/${member.maxHp}`));
-        row.append(bar(member.momentum, 100, 'momentum-power'), el('span', 'momentum-num', member.momentum + ' M'));
-        const status = statusChips(member, false);
-        if (status) row.append(status);
-        party.append(row);
+    const pc = state.party[0];
+    const nextXp = 40 * state.level;
+    const box = el('div', 'momentum-hud-details momentum-status-card');
+
+    // Protagonist header
+    const head = el('div', 'momentum-status-head');
+    const who = el('div', 'momentum-status-who');
+    who.append(el('span', 'momentum-hud-crest', '✦'), el('span', 'momentum-status-name', pc.name + (pc.downed ? ' (DOWNED)' : '')));
+    const stats = el('div', 'momentum-status-meta');
+    stats.append(el('span', 'momentum-status-lv', `LV ${getLv(state)}`));
+    if (state.gold || state.currency) stats.append(el('span', 'momentum-status-gold', money(state.gold, state.currency)));
+    head.append(who, stats);
+    box.append(head);
+
+    // Vitals: HP, Momentum, XP
+    const gauges = el('div', 'momentum-status-gauges');
+    gauges.append(
+        gaugeRow('HP', `${pc.hp} / ${pc.maxHp}`, pc.hp, pc.maxHp, 'momentum-bar-hp'),
+        gaugeRow('MOMENTUM', `${pc.momentum} / 100 M`, pc.momentum, 100, 'momentum-power'),
+        gaugeRow(`XP TO LV ${getLv(state) + 1}`, `${state.xp} / ${nextXp}`, state.xp, nextXp, 'momentum-bar-xp'),
+    );
+    box.append(gauges);
+
+    // Status & Active Party grid
+    const grid = el('div', 'momentum-status-grid');
+
+    const statusCard = el('div', 'momentum-status-box');
+    statusCard.append(el('div', 'momentum-status-caption', '▸ STATUS'));
+    const pcStatus = statusChips(pc, false);
+    statusCard.append(pcStatus ?? el('div', 'momentum-muted', 'Healthy'));
+
+    const partyCard = el('div', 'momentum-status-box');
+    partyCard.append(el('div', 'momentum-status-caption', '▸ ACTIVE PARTY'));
+    const companions = state.party.slice(1);
+    if (!companions.length) {
+        partyCard.append(el('div', 'momentum-muted', 'Solo'));
+    } else {
+        for (const member of companions) {
+            const row = el('div', 'momentum-member-row');
+            row.append(
+                el('span', 'momentum-name', member.name + (member.downed ? ' (DOWNED)' : '')),
+                bar(member.hp, member.maxHp, 'momentum-bar-hp'),
+                el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${member.momentum}M`),
+            );
+            const status = statusChips(member, false);
+            if (status) row.append(status);
+            partyCard.append(row);
+        }
     }
-    const items = el('div', 'momentum-hud-section');
-    items.append(el('div', 'momentum-hud-label', `INVENTORY · ${state.xp}/${40 * state.level} XP · LV ${getLv(state)}`));
-    if (!state.inventory.length) items.append(el('div', 'momentum-muted', 'Empty'));
-    for (const item of state.inventory) {
-        const effects = [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
-            .filter(Boolean)
-            .join(', ');
-        items.append(el('div', 'momentum-item-row', `${item.name} ×${item.qty}${effects ? `  (${effects})` : ''}`));
+
+    // Inventory card (full width)
+    const invCard = el('div', 'momentum-status-box momentum-status-items');
+    invCard.append(el('div', 'momentum-status-caption', '▸ INVENTORY'));
+    if (!state.inventory.length) {
+        invCard.append(el('div', 'momentum-muted', 'Empty'));
+    } else {
+        const list = el('div', 'momentum-inv-list');
+        for (const item of state.inventory) {
+            const effects = [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
+                .filter(Boolean)
+                .join(', ');
+            list.append(el('span', 'momentum-inv-chip', `${item.name} ×${item.qty}${effects ? ` (${effects})` : ''}`));
+        }
+        invCard.append(list);
     }
-    box.append(party, items);
+
+    grid.append(statusCard, partyCard, invCard);
+    box.append(grid);
+
     if (state.carried) box.append(el('div', 'momentum-muted momentum-carried', 'Carried over from an earlier chat.'));
     if (onContinue) {
         const row = el('div', 'momentum-carry-row');
@@ -604,6 +672,7 @@ export function renderHud(
         keyboard = false,
         floating = false,
         canFloat = false,
+        skin = 'classic',
         windowRect = null,
         onLayout = null,
         onWindowChange = null,
@@ -623,6 +692,7 @@ export function renderHud(
         keyboard,
         floating,
         canFloat,
+        skin,
         windowRect,
         onLayout,
         onWindowChange,
@@ -635,7 +705,7 @@ export function renderHud(
     ui.focusKey = null;
     const host = document.getElementById('form_sheld');
     const storyChoices = choices?.list?.length && !state?.combat && !state?.gameOver && !writing ? choices : null;
-    if (!enabled || !state || !host || (!state.usesEngine && !state.combat && !storyChoices)) {
+    if (!enabled || !state || !host) {
         hud?.remove();
         return;
     }
@@ -645,19 +715,20 @@ export function renderHud(
         hud.setAttribute('aria-label', 'Momentum battle HUD');
         host.prepend(hud);
     }
+    hud.dataset.skin = skin || 'classic';
     placeHud(hud, { floating, host, rect: windowRect, onChange: onWindowChange });
     hud.replaceChildren();
 
     const top = el('div', 'momentum-hud-top');
-    top.append(el('span', 'momentum-hud-summary', summaryLine(state)));
+    top.append(renderSummary(state));
     const toggle = button(collapsed ? 'Show' : 'Hide', 'momentum-hud-toggle', onToggle);
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.dataset.momentumKey = 'hide';
-    const details = button('', 'momentum-hud-toggle', () => {
+    const details = button('', `momentum-hud-toggle${ui.detailsOpen ? ' is-selected' : ''}`, () => {
         ui.detailsOpen = !ui.detailsOpen;
         refreshHud();
     });
-    setLabel(details, ui.detailsOpen ? 'Close party & items' : 'Party & items', ui.detailsOpen ? 'Close' : 'Party');
+    setLabel(details, ui.detailsOpen ? 'Status ▾' : 'Status ▸', 'Status');
     details.setAttribute('aria-expanded', String(ui.detailsOpen));
     details.dataset.momentumKey = 'details';
     let chatButton = null;

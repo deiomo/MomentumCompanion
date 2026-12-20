@@ -39,10 +39,12 @@ export const ENGINE_DEFAULTS = {
     nsfw: { ...NSFW_DEFAULTS, off: [] },
     // 'docked' above the chat box, or 'floating' as a window (desktop only).
     hudLayout: 'docked',
+    hudSkin: 'classic',
     hudWindow: { x: null, y: null, w: null, h: null },
 };
 
 export const SHRINK_MODES = ['phone', 'always', 'never'];
+export const HUD_SKINS = ['classic', 'slate', 'duskfall'];
 
 let getSettingsRef = () => ({ engine: ENGINE_DEFAULTS });
 let latest = null;
@@ -335,7 +337,7 @@ function draw() {
     });
     applyWritingClass();
     renderHud(latest?.state, {
-        enabled: on,
+        enabled: on && hasChat(),
         collapsed: settings.hudCollapsed,
         send: sendCommand,
         writing,
@@ -343,6 +345,7 @@ function draw() {
         onUndo: undoLastTurn,
         canFloat: canFloat(),
         floating: settings.hudLayout === 'floating' && canFloat(),
+        skin: HUD_SKINS.includes(settings.hudSkin) ? settings.hudSkin : ENGINE_DEFAULTS.hudSkin,
         windowRect: settings.hudWindow,
         onLayout: (mode) => setHudLayout(mode),
         chat: hasChat() ? chatPanelInfo() : null,

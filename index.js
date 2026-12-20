@@ -4,7 +4,7 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { ENGINE_DEFAULTS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
@@ -345,6 +345,15 @@ function bindSettingsUI() {
     bindCheckbox('#momentum_engine_choices', () => settings.engine.storyChoices !== false, (v) => { settings.engine.storyChoices = v; }, redrawEngine);
     bindCheckbox('#momentum_engine_trim_rules', () => settings.engine.trimRules !== false, (v) => { settings.engine.trimRules = v; }, () => {});
     document.getElementById('momentum_engine_layout_reset')?.addEventListener('click', () => resetHudWindow());
+    const skinSelect = document.getElementById('momentum_engine_hudskin');
+    if (skinSelect) {
+        skinSelect.value = HUD_SKINS.includes(settings.engine.hudSkin) ? settings.engine.hudSkin : ENGINE_DEFAULTS.hudSkin;
+        skinSelect.addEventListener('change', () => {
+            settings.engine.hudSkin = HUD_SKINS.includes(skinSelect.value) ? skinSelect.value : ENGINE_DEFAULTS.hudSkin;
+            saveSettingsDebounced();
+            redrawEngine();
+        });
+    }
     const shrinkSelect = document.getElementById('momentum_engine_shrink');
     if (shrinkSelect) {
         shrinkSelect.value = SHRINK_MODES.includes(settings.engine.shrinkWhileWriting) ? settings.engine.shrinkWhileWriting : ENGINE_DEFAULTS.shrinkWhileWriting;

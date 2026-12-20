@@ -1751,3 +1751,314 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     color: var(--SmartThemeQuoteColor, #ff7eb6);
 }
 
+/* ---- Structured HUD summary & VOHAD-style Player Status card ---- */
+#momentum-hud .momentum-hud-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.momentum-hud-crest {
+    color: var(--hud-accent, var(--accent));
+    font-weight: 700;
+}
+
+.momentum-hud-pc {
+    font-weight: 700;
+}
+
+.momentum-hud-hp {
+    color: var(--hud-gold, #ffe14d);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.momentum-hud-mom {
+    color: var(--hud-accent, var(--accent));
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.momentum-hud-sep,
+.momentum-hud-meta {
+    opacity: 0.78;
+}
+
+.momentum-status-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hud-divider, var(--edge));
+}
+
+.momentum-status-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 12px;
+}
+
+.momentum-status-who,
+.momentum-status-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.momentum-status-name {
+    font-size: 1.08em;
+    font-weight: 700;
+}
+
+.momentum-status-lv {
+    color: var(--hud-accent, var(--accent));
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+.momentum-status-gold {
+    color: var(--hud-gold, #ffe14d);
+    font-weight: 700;
+}
+
+.momentum-status-gauges {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.momentum-gauge {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.momentum-gauge-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}
+
+.momentum-gauge-label {
+    color: var(--hud-gold, #ffe14d);
+}
+
+.momentum-gauge .momentum-bar {
+    height: 10px;
+    width: 100%;
+    flex: none;
+}
+
+.momentum-bar-xp {
+    height: 6px !important;
+}
+
+.momentum-bar-xp .momentum-bar-fill {
+    background: var(--hud-xp, #b794f4);
+}
+
+.momentum-status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    gap: 8px;
+}
+
+.momentum-status-box {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px;
+    background: var(--hud-card-bg, color-mix(in srgb, currentColor 5%, transparent));
+    border: 1px solid var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 7px);
+    min-width: 0;
+}
+
+.momentum-status-items {
+    grid-column: 1 / -1;
+}
+
+.momentum-status-caption {
+    font-size: 0.78em;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--hud-accent, var(--accent));
+}
+
+.momentum-status-items .momentum-status-caption {
+    color: var(--hud-gold, #ffe14d);
+}
+
+.momentum-inv-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.momentum-inv-chip {
+    padding: 2px 7px;
+    font-size: 0.86em;
+    border: 1px solid var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 5px);
+    background: var(--hud-chip-bg, color-mix(in srgb, currentColor 4%, transparent));
+}
+
+/* ---- HUD Skin 1: VOHAD Classic (high-contrast obsidian RPG) ---- */
+#momentum-hud[data-skin="classic"] {
+    --hud-accent: #ffe14d;
+    --hud-gold: #ffde83;
+    --hud-pink: #ff7eb6;
+    --hud-xp: #c084fc;
+    --hud-divider: #675987;
+    --hud-card-bg: #11101b;
+    --hud-card-border: #4a425d;
+    --hud-card-radius: 0px;
+    --hud-chip-bg: #08080e;
+    --accent: #ffe14d;
+    --edge: #675987;
+    background: #08080e;
+    color: #ffffff;
+    border: 3px solid #faf9ff;
+    border-radius: 0;
+    box-shadow: 0 0 0 3px #15101f, 0 0 0 4px #896cbc;
+    font-family: 'Cascadia Mono', 'Lucida Console', Consolas, 'Courier New', ui-monospace, monospace;
+    backdrop-filter: none;
+}
+
+#momentum-hud[data-skin="classic"] :is(button, select, textarea) {
+    background: #000000;
+    color: #ffffff;
+    border: 2px solid #ffffff;
+    border-radius: 0;
+}
+
+#momentum-hud[data-skin="classic"] button:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: #ffe14d;
+    color: #ffe14d;
+    background: rgba(255, 225, 77, 0.12);
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy,
+#momentum-hud[data-skin="classic"] .momentum-party-chip {
+    background: #11101b;
+    border: 1px solid #4a425d;
+    border-radius: 0;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-bar {
+    border-radius: 0;
+    background: #3b141c;
+    border: 1px solid #faf9ff;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-bar-hp .momentum-bar-fill {
+    background: #ffd64a;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy .momentum-bar-fill {
+    background: #ff4757;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-power {
+    background: #182236;
+    border-color: #675987;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-power .momentum-bar-fill {
+    background: #5eead4;
+}
+
+/* ---- HUD Skin 2: Momentum Slate (modern translucent RPG) ---- */
+#momentum-hud[data-skin="slate"] {
+    --hud-accent: #7dd3fc;
+    --hud-gold: #fcd34d;
+    --hud-pink: #f472b6;
+    --hud-xp: #a78bfa;
+    --hud-divider: rgba(148, 163, 184, 0.24);
+    --hud-card-bg: rgba(30, 41, 59, 0.58);
+    --hud-card-border: rgba(148, 163, 184, 0.24);
+    --hud-card-radius: 8px;
+    --hud-chip-bg: rgba(15, 23, 42, 0.55);
+}
+
+/* ---- HUD Skin 3: Duskfall (indigo night & teal) ---- */
+#momentum-hud[data-skin="duskfall"] {
+    --hud-accent: #46e2d0;
+    --hud-gold: #f2c96b;
+    --hud-pink: #f472b6;
+    --hud-xp: #8b5cf6;
+    --hud-divider: rgba(112, 64, 220, 0.45);
+    --hud-card-bg: rgba(27, 16, 62, 0.78);
+    --hud-card-border: rgba(112, 64, 220, 0.5);
+    --hud-card-radius: 6px;
+    --hud-chip-bg: rgba(12, 7, 32, 0.85);
+    --accent: #46e2d0;
+    --edge: rgba(70, 226, 208, 0.45);
+    background: #0c0720;
+    color: #f3efff;
+    border: 2px solid rgba(70, 226, 208, 0.72);
+    border-radius: 6px;
+    box-shadow: 0 0 22px rgba(112, 64, 220, 0.42);
+    backdrop-filter: none;
+}
+
+#momentum-hud[data-skin="duskfall"] :is(button, select, textarea) {
+    background: rgba(20, 10, 48, 0.9);
+    color: #f3efff;
+    border: 1px solid rgba(70, 226, 208, 0.45);
+    border-radius: 5px;
+}
+
+#momentum-hud[data-skin="duskfall"] button:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: #f2c96b;
+    color: #fff6d6;
+    background: rgba(112, 64, 220, 0.35);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-bar-hp .momentum-bar-fill {
+    background: linear-gradient(90deg, #46e2d0, #7dd3fc);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy .momentum-bar-fill {
+    background: linear-gradient(90deg, #ec4899, #f43f5e);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-power .momentum-bar-fill {
+    background: linear-gradient(90deg, #f2c96b, #fb923c);
+}
+
+/* ---- Floating HUD window overrides (placed AFTER base #momentum-hud rules so width/height/margin never clobber floating mode) ---- */
+#momentum-hud.is-floating {
+    position: fixed;
+    z-index: 40;
+    width: auto;
+    min-width: 280px;
+    min-height: 64px;
+    max-width: calc(100vw - 12px);
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+    margin: 0;
+    overflow: auto;
+    resize: both;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.68);
+}
+
+#momentum-hud[data-skin="classic"].is-floating {
+    box-shadow: 0 0 0 3px #15101f, 0 0 0 4px #896cbc, 0 12px 32px rgba(0, 0, 0, 0.78);
+}
+
+#momentum-hud[data-skin="duskfall"].is-floating {
+    box-shadow: 0 0 24px rgba(112, 64, 220, 0.5), 0 12px 32px rgba(0, 0, 0, 0.75);
+}
+
+
