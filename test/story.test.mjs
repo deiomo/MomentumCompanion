@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyMessage, createState, currentActor, parseTags, replayChat } from '../modules/engine/core.js';
-import { gateMessages, rulePhases } from '../modules/engine/ruleGate.js';
+import { gateMessages, gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { checkSetup } from '../modules/setup/check.js';
 import { replayWorld, trackerText } from '../modules/trackers/core.js';
@@ -56,6 +56,45 @@ test('both prompt orders retain the selected voice through a nonlethal encounter
         send('The lights dim.');
         assert.ok(!context().includes(aftermath));
     }
+});
+
+test('Unlimited keeps prose choices through defense and pauses story targets even in merged system messages', () => {
+    const options = new Map();
+    let group;
+    for (const row of preset.prompts) {
+        if (row.identifier.startsWith('mu-group-')) group = row.identifier.slice('mu-group-'.length);
+        if (row.content) options.set(group + '/' + row.name, row.content);
+    }
+    const shared = ['narrator-tone/warm', 'rhythm/dynamic', 'dialogue-naturalism/verbatim'];
+    const story = ['world-tone/bleak', 'mode/director', 'time/montage', 'density/dense · 8+',
+        'dialogue-depth/layered', 'fortune/charmed', 'persistence/episodic reset'];
+    const battle = ['choreography/cinematic'];
+    const selections = [...shared, ...story, ...battle];
+    for (const key of selections) assert.ok(options.get(key), key);
+    const merged = selections.map((key) => options.get(key)).join('\n');
+    const { state, send, user } = play();
+    function check(active) {
+        const text = gateText(merged, rulePhases(state));
+        assert.doesNotMatch(text, /momentum rules/i);
+        for (const key of selections) {
+            const body = gateText(options.get(key), null).trim();
+            assert.equal(text.includes(body), shared.includes(key) || active.includes(key), key);
+        }
+    }
+    check(story);
+    send(tag('ENCOUNTER', { enemies: ['Drone'] }));
+    check(battle);
+    user('[DEFEND]');
+    send(tag('ATTACK', { attacker: 'Drone', target: 'Sol' }));
+    assert.equal(state.combat.phase, 'defense');
+    check(battle);
+    user('I duck');
+    send(tag('DEFEND', { target: 'Sol', move: 'duck', verdict: 'clean' }));
+    state.combat.enemies[0].hp = 1;
+    user('[DEMAND SURRENDER → Drone]');
+    send(tag('SURRENDER', { enemy: 'Drone', verdict: 'yields' }));
+    assert.equal(state.aftermath.outcome, 'victory');
+    check(story);
 });
 
 test('setup check distinguishes independent voice and mood from conflicting writing options', () => {

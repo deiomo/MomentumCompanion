@@ -1,8 +1,10 @@
-# Momentum RPG 0.2
+# Momentum RPG · Unlimited
 
 A SillyTavern Chat Completion preset and turn-based companion. The character card, lore and conversation set the genre. The player chooses what to try. The model describes the scene and judges the attempt. The companion rolls the dice, remembers the party and resolves the numbers.
 
 ## Install
+
+Download [Momentum RPG.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG.json) or get it with [Momentum Companion 0.2.0](https://github.com/deiomo/MomentumCompanion/raw/refs/heads/main/MomentumCompanion.zip). If you already run Companion 0.2.0, back up any custom prompts and reimport the preset. The combat engine is unchanged.
 
 1. Stop SillyTavern. Extract the companion ZIP and put the folder containing `manifest.json` under `public/scripts/extensions/third-party/` as `MomentumCompanion`. Check that `MomentumCompanion/manifest.json` is directly inside it. If upgrading, keep a backup of your previous extension and custom preset outside the extensions directory.
 2. Restart SillyTavern 1.19.1 or newer and refresh the browser. Select Chat Completion and your model. Enable Momentum Companion and its Combat Engine. Disable VOHAD Companion and any overlapping battle or tracker regexes for this session.
@@ -12,25 +14,28 @@ A SillyTavern Chat Completion preset and turn-based companion. The character car
 
 ## Shape the writing
 
-Open **📖 read me · quick setup** at the top of Prompt Manager to see suggested combinations. The headings are visual dividers. **Pick one** means at most one option in that section. Switch off the previous selection when changing it. **Mix** and **optional** allow several choices. Leave **keep on** sections enabled for context, story rules and continuity.
+Open **📖 read me · start here** and **📚 read me · combinations** at the top of Prompt Manager. Both are notes you can leave disabled. Keep the **keep on** sections enabled. In a **pick one** section, switch off the current option before enabling another. **Mix** and **optional** sections allow several selections. The character card supplies any style you leave open.
 
 | Prompt group | How to use it |
 | --- | --- |
-| Plot momentum, time, reply length | Start with Active and Adaptive. Time follows the scene until you choose a pace. |
-| Story add-ons | Toggle Clickable story choices here. Start in motion, Ensemble cast and Returning threads work independently. |
-| Narrator voice, story mood | Voice shapes the telling. Mood shapes the events that get attention. Try a dry voice with a hopeful mood. |
-| Point of view, distance, tense | Leave each group empty to follow the card or choose one option per group. |
-| Diction, sentence rhythm, imagery | Choose how the prose sounds, from plain and clipped to evocative and flowing. |
-| Dialogue, relationships | Set how much conversation drives the scene and how quickly trust changes. |
-| Action prose, prose add-ons | Choose Spatial or Cinematic. Local register and Restrained injury detail can layer over either. |
+| Story mode | Roleplay reserves your words, feelings and decisions. Active persona expands what you declare. Director lets you stage the cast. Independent protagonist lets the lead resist a suggestion. |
+| Plot momentum, temporal cadence, story reply length | Set who drives the next beat, how much time passes and how many paragraphs it takes. The defaults are active momentum and adaptive short replies. |
+| Narrative add-ons | Toggle clickable story choices, dialects, distinct side characters and returning threads independently. |
+| Story & world tones, tonal volatility | Combine moods and choose whether they blend or shift. |
+| Premade narrators, build a narrator | Choose one premade voice or mix traits. Try a bleak world with a warm narrator. |
+| Point of view, tense, narrative distance | Choose whose perspective shapes the scene and how close the narration gets. Thought frequency respects the selected story mode. |
+| Vocabulary, paragraph density, sentence rhythm, figurative language | Set word choice, sentences per paragraph, cadence and imagery separately. Long, dense replies may need a higher reply limit. |
+| Dialogue frequency, naturalism, depth | Set how often people talk, how polished they sound and how far they explore a subject. |
+| Character change resistance, trait adherence | Set how easily a character changes and how strongly their traits come through. |
+| Combat choreography, violence intensity | Choose how a move reads and how much injury detail appears. The companion determines the outcome. |
 
-Run `/momentum check` to flag conflicting pairs. During combat the companion removes the story mood, plot, time, length and menu blocks. Voice and prose settings stay active. After the encounter the story controls return and the narrator gets the confirmed outcome, including who yielded.
+Run `/momentum check` to verify the connection and catch common conflicts. Check newer **pick one** groups manually. During combat, the companion pauses story mode, world tones, pacing, paragraph targets, dialogue frequency and depth, fortune and story menus. Narrator voice, viewpoint, tense, rhythm and dialogue naturalism carry through. You choose each party action and defense. Afterward, story settings return with the confirmed outcome, including who yielded.
 
 **Try the same decision three ways.** A person who was supposed to meet you has left something behind.
 
-- For a quiet mystery, try Dry, Unease, Observational and Slow trust. Who would have known where to leave it?
-- For an expedition, try Lyrical, Wonder, Specialist and Spatial. What does the object tell you about the route ahead?
-- For a neighborhood drama, try Warm, Quiet, Local register and Ensemble cast. Who else was counting on that meeting?
+- For a quiet mystery, try a paranoid world, a deadpan narrator, close distance and layered dialogue. Who knew where to leave it?
+- For an expedition, try a wondrous world, a lyrical narrator, specialist vocabulary and dynamic rhythm. What does the object tell you about the route ahead?
+- For a neighborhood drama, try a tender world, a weary narrator, dialects and distinct side characters. Who else was counting on that meeting?
 
 ## Playing a turn
 
