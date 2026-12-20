@@ -305,7 +305,24 @@ export function activeEnemies(state) {
 }
 
 export function previewTurn(state) {
-    return { attacksDue: waitingMembers(state).length === 1 || state.combat?.phase === 'enemy' };
+    const combat = state?.combat;
+    if (!combat || state.gameOver) return { attacksDue: false };
+    if (combat.phase === 'enemy') return { attacksDue: activeEnemies(state).length > 0 };
+    if (combat.phase !== 'player') return { attacksDue: false };
+    const pending = combat.pending;
+    if (pending?.action === 'FLEE' && pending.success) return { fleeSuccess: true, attacksDue: false };
+    const waiting = waitingMembers(state).length;
+    if (pending?.action === 'SURRENDER') {
+        const foes = activeEnemies(state);
+        const target =
+            (pending.target ? foes.find((e) => norm(e.name) === norm(pending.target)) : null) ??
+            (foes.length === 1 ? foes[0] : null);
+        if (target && M.canDemand(target) && !combat.locked) {
+            const remaining = foes.filter((e) => e !== target);
+            return { surrender: { target, remaining }, attacksDue: waiting === 1 };
+        }
+    }
+    return { attacksDue: waiting === 1 };
 }
 
 export function currentActor(state) {
@@ -813,7 +830,7 @@ function doAttack(state, data, rng, events) {
         say(events, 'warn', 'An enemy attack outside combat was ignored.');
         return;
     }
-    if (waitingMembers(state).length || combat.attacks.some((a) => a.attacker === data.attacker)) return;
+    if (!activeEnemies(state).length || waitingMembers(state).length || combat.attacks.some((a) => a.attacker === data.attacker)) return;
     const attacker = findEnemy(combat, data.attacker ?? data.enemy);
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 

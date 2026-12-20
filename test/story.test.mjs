@@ -439,5 +439,37 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
     assert.ok(nsfwClean.some((x) => x.level === 'ok' && /NSFW battles:/i.test(x.text)));
 });
 
+test('winning a battle ends combat cleanly: SURRENDER excludes yielding foes and aftermath omits combat-opening boilerplate', () => {
+    const { state, send, user } = play();
+    send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Raider', size: 'weak' }] }));
+    state.combat.enemies[0].hp = 1;
+    user('[DEMAND SURRENDER → Raider] Drop it!');
+    const surrPrompt = buildStatePrompt(state);
+    assert.match(surrPrompt, /battle is over — stop after RPG_SURRENDER/i);
+    assert.match(surrPrompt, /excluding Raider if they yield/i);
+
+    // Even if the AI accidentally appends an RPG_ATTACK from the yielding foe, combat ends cleanly in VICTORY.
+    send(tag('SURRENDER', { enemy: 'Raider', verdict: 'yields' }) + tag('ATTACK', { attacker: 'Raider', target: 'Sol', name: 'Cheap Shot' }));
+    assert.equal(state.combat, null);
+    assert.equal(state.aftermath?.outcome, 'victory');
+
+    // On the aftermath turn, the engine explicitly declares BATTLE OVER — VICTORY and omits RPG_ENCOUNTER / RPG_OPTIONS boilerplate.
+    const afterPrompt = buildStatePrompt(state);
+    assert.match(afterPrompt, /BATTLE OVER — VICTORY/);
+    assert.match(afterPrompt, /ignore any unfinished enemy attack cue/i);
+    assert.doesNotMatch(afterPrompt, /RPG_ENCOUNTER/);
+    assert.doesNotMatch(afterPrompt, /Offer two short, feasible skill ideas/);
+
+    // With two enemies, demanding surrender from one excludes them while naming the other as still fighting.
+    const dual = play();
+    dual.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Scout', 'Brute'] }));
+    dual.state.combat.enemies[0].hp = 1;
+    dual.user('[DEMAND SURRENDER → Scout] Give up.');
+    const dualPrompt = buildStatePrompt(dual.state);
+    assert.match(dualPrompt, /still fighting: Brute/i);
+    assert.match(dualPrompt, /excluding Scout if they yield/i);
+});
+
+
 
 

@@ -4340,7 +4340,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "<!-- Momentum rules: combat -->\n## Rule: combat turn boundaries\ncarry your active narrator voice, tones, pov, tense, vocabulary, rhythm, dialogue naturalism, violence intensity, combat choreography, and nsfw toggles into combat.\nkeep each combat reply focused on the current exchange and arena (`RPG_ENV`).\n\n**turn flow**:\n* leave every party member's actions, skills, defenses, speech, and next turns to the player.\n* on incoming attacks (`RPG_ATTACK`), describe each attack's shape, direction, timing, and target as it closes in, then pause before impact so the player invents their own defense.\n* keep final injury severity, knockout, defeat, surrender, and victory open until confirmed by the engine.\n* end combat replies directly on the action or incoming cue, holding story choice menus until story mode resumes.\n<!-- /Momentum rules -->"
+      "content": "<!-- Momentum rules: combat -->\n## Rule: combat turn boundaries\ncarry your active narrator voice, tones, pov, tense, vocabulary, rhythm, dialogue naturalism, violence intensity, combat choreography, and nsfw toggles into combat.\nkeep each combat reply focused on the current exchange and arena (`RPG_ENV`).\n\n**turn flow**:\n* leave every party member's actions, skills, defenses, speech, and next turns to the player.\n* on incoming attacks (`RPG_ATTACK`), describe each attack's shape, direction, timing, and target as it closes in, then pause before impact so the player invents their own defense.\n* keep final injury severity, knockout, defeat, surrender, and victory open until confirmed by the engine.\n* when the last foe yields, is defeated, or is killed, end combat immediately (no further attacks, defense, or combat tags) and narrate the aftermath once confirmed.\n* end combat replies directly on the action or incoming cue, holding story choice menus until story mode resumes.\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-defense",
@@ -4392,7 +4392,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "<!-- Momentum rules: aftermath -->\n## Rule: post-battle aftermath\nreturn smoothly to full story mode while honoring the confirmed battle outcome and agreed terms.\n\n**details**:\n* distinguish between foes who yielded, were defeated, were killed, or escaped (defeated leaves survival open).\n* show witnesses and immediate changes in the scene.\n* leave the fate of defeated or surrendered survivors to the player.\n<!-- /Momentum rules -->"
+      "content": "<!-- Momentum rules: aftermath -->\n## Rule: post-battle aftermath\ncombat is over; return smoothly to full story mode while honoring the confirmed battle outcome and agreed terms.\n\n**details**:\n* treat the fight as fully ended and supersede any unfinished enemy attack cue from the final combat turn.\n* distinguish between foes who yielded, were defeated, were killed, or escaped (defeated leaves survival open).\n* show witnesses and immediate changes in the scene, then resume normal story prose, trackers, and story choices.\n* leave the fate of defeated or surrendered survivors to the player.\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-gameover",

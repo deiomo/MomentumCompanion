@@ -67,9 +67,23 @@ function storyLines(s, encounter) {
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
         const { yielded, defeated, killed } = recap ?? {};
-        lines.push('return to the scene after ' + outcome + '. ' + JSON.stringify({ yielded, defeated, killed }) +
-            ' keep defeated foes distinct from killed foes. respect any terms. rewards are already recorded.');
+        const label =
+            {
+                victory: 'VICTORY',
+                escape: 'ESCAPE',
+                truce: 'TRUCE',
+                defeat: 'DEFEAT (the party was overwhelmed; no game over)',
+            }[outcome] ?? String(outcome).toUpperCase();
+        lines.push(
+            `BATTLE OVER — ${label}. combat has ended; leave battle turns behind and ignore any unfinished enemy attack cue from the final combat reply.`,
+            'confirmed outcome: ' +
+                JSON.stringify({ yielded, defeated, killed }) +
+                '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
+            'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).',
+        );
         if (drop) lines.push('one item is owed. name a plausible local item and issue RPG_GIVE for it now.');
+        if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
+        return lines;
     }
     lines.push(
         'open combat when pc initiates hostility, when an npc starts a hostile, playful, competitive, petty, or absurd fight (for ridiculous reasons or no reason at all, even in Safe zones), or when a RANDOM ENCOUNTER is due. show the provocation or threat, write the opening tags, and pause before anyone acts.',
@@ -125,33 +139,42 @@ function statePrompt(s, { encounter = null } = {}) {
         );
         return lines.join('\n');
     }
+    let surrenderNote = null;
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
         lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.');
         const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
+        const others = foes.filter((e) => e.name.toLowerCase() !== String(target).toLowerCase());
         const rules = {
             FIGHT: event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
                 ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent. Interpret unmarked attempts as FIGHT flavour.',
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
             DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
             SKIP: 'Wait. Emit RPG_SKIP {}.',
-            FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. No attacks.' : 'failed.'),
+            FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. Battle over — stop after RPG_FLEE. No attacks.' : 'failed.'),
             SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
-                ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', '),
+                ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', ') +
+                (others.length === 0
+                    ? `. if ${target} yields, they leave combat immediately and the battle is over — stop after RPG_SURRENDER (no attacks, defense, or next turn).`
+                    : `. if ${target} yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
         if (p.success) return lines.join('\n');
         const next = waitingMembers(s)[1];
         if (next) return lines.concat('If the fight continues, ' + next.name + ' acts next. ' + ideas(next),
             'Stop here. No enemy actions.').join('\n');
+        if (p.action === 'SURRENDER') surrenderNote = { target, others };
     }
     const attackers = foes.filter((e) => canAttack(s, e)).map((e) => e.name);
     const statusNotes = skippedAttackNotes(s, foes);
     if (statusNotes.length) lines.push(...statusNotes);
     if (attackers.length) lines.push(
-        'after any action event, telegraph one incoming move per remaining active attacker from ' + attackers.join(', ') +
-        ' (leaving out yielded, disabled, or escaped-from foes): ' +
+        (surrenderNote
+            ? `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `
+            : 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ') +
+        attackers.join(', ') +
+        ' (leaving out yielded, defeated, disabled, or escaped-from foes): ' +
         event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
         ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
     );
