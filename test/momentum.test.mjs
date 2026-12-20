@@ -191,8 +191,12 @@ test('status duration, persuasion, skill recovery, unlock and victory', () => {
 });
 test('random encounters and malformed tag fuzzing', () => {
     const rng = makeRng(34),
-        rules = resolveEncounterRules({ mode: 'custom', chance: 100 });
-    const { state } = replayChat([{ mes: 'hello', is_user: true }], { encounters: rules });
+        openRules = resolveEncounterRules({ mode: 'custom', chance: 100 }),
+        themedRules = resolveEncounterRules({ mode: 'custom', chance: 100, themes: 'Duel of honour\nPrank war' });
+    const open = replayChat([{ mes: 'hello', is_user: true }], { encounters: openRules }).state;
+    assert.ok(open.encounter.pending.foes);
+    assert.equal(open.encounter.pending.theme, null);
+    const { state } = replayChat([{ mes: 'hello', is_user: true }], { encounters: themedRules });
     assert.ok(state.encounter.pending.theme);
     const bad = [null, [], {}, true, 0, 1e12, '__proto__', 'constructor', '<tag>'];
     for (let i = 0; i < 1000; i++) {

@@ -14,7 +14,7 @@ export const ENCOUNTER_DEFAULTS = {
     chance: 30,
     anywhere: false,
     cooldown: 2,
-    themes: 'Bandits\nWildlife\nRivals\nPatrols',
+    themes: '',
     pickGender: false,
 };
 
@@ -111,20 +111,18 @@ export function encounterLines(pending, zone = null) {
     if (!pending.anywhere && safe) return [];
     const details = [
         pending.gender ? `the foe is ${pending.gender}` : '',
-        pending.theme ? `adapt "${pending.theme}" to a local equivalent consistent with this world` : '',
+        pending.theme ? `theme is "${pending.theme}" throughout` : '',
     ].filter(Boolean);
     const lines = [
-        `RANDOM ENCOUNTER: start a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene. write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
-        'when the player starts a fight, skip this roll. mark any replacement fight with `"random": false` in `RPG_ENCOUNTER`.',
+        `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
+        'when the player starts a fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.',
     ];
     if (!pending.anywhere && !dangerous) {
-        lines.push(
-            'Only start this encounter where the scene supports a credible threat of attack. Public places and travel can be safe. If unsure, skip the roll.',
-        );
+        lines.push('fire in dangerous places (public areas, travel, wilderness); hold in homes, private rooms, and sanctuaries.');
     }
     if (pending.interrupt) lines.push('this encounter may interrupt conversations and emotional scenes.');
-    else if ((pending.waited ?? 0) >= HOLD_REPLIES - 1) lines.push('Last chance for this roll. Skip it if the scene no longer qualifies.');
-    else lines.push('when a major emotional scene or conversation is underway, you may delay one reply.');
+    else if ((pending.waited ?? 0) >= HOLD_REPLIES - 1) lines.push('already held for one scene. start it now.');
+    else lines.push('during a major emotional scene or conversation, you may delay one reply.');
     return lines;
 }
 

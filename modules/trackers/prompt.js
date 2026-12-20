@@ -15,7 +15,7 @@ update from the newest message. use stated or clearly implied facts, exact names
 *  return ONE JSON object only, from { to }, without Markdown or commentary.
 
 **fields** :
-*  \`scene\`: full current scene. use local dates and times when known. use \`Dangerous\` only where the fiction supports a credible threat of attack, otherwise \`Safe\`. Public places and travel can be safe.
+*  \`scene\`: full current scene. use local dates and times when known. at home or in private sanctuaries use \`Safe\`, elsewhere \`Dangerous\`.
 *  \`alife\`: active threads on and off screen. when unchanged, use \`null\`. otherwise give full lists of 1–4 short entries each.
 *  \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track NPC physiology, sociology and psychology.
 *  when creating or changing an NPC tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.

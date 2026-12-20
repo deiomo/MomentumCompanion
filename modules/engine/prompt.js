@@ -45,20 +45,20 @@ function ideas(actor) {
 
 function storyLines(s, encounter) {
     const lines = [
-        'Story. Allow ordinary conversations and peaceful solutions. Only tag actual changes, once each. Never award an example item or invent a currency.',
+        'story. continue the scene and report actual changes with story tags, once each. award only earned items and established currency.',
         'RPG_REST {} for safe, uninterrupted full rest. RPG_JOIN or RPG_LEAVE {"name":"name"} for permanent party changes. RPG_GIVE or RPG_TAKE {"item":"name"} for transfers, add "heal":true for healing supplies. RPG_ITEM {"item":"name","target":"member"} to use one. RPG_GOLD {"amount":5} for an actual transaction. RPG_SETUP {"currency":"local unit"} once if established and unnamed.',
     ];
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
         const { yielded, defeated, killed } = recap ?? {};
-        lines.push('Return to the scene after ' + outcome + '. ' + JSON.stringify({ yielded, defeated, killed }) +
-            ' Defeated does not imply dead. Respect any terms. Rewards are already recorded.');
-        if (drop) lines.push('One item is owed. Name a plausible local item and issue RPG_GIVE for it now.');
+        lines.push('return to the scene after ' + outcome + '. ' + JSON.stringify({ yielded, defeated, killed }) +
+            ' keep defeated foes distinct from killed foes. respect any terms. rewards are already recorded.');
+        if (drop) lines.push('one item is owed. name a plausible local item and issue RPG_GIVE for it now.');
     }
     lines.push(
-        'Start combat only when someone actually commits to a fight or a valid encounter is due. Show the threat and what is at stake. Omit story choices and stop before anyone acts.',
-        'At that opening only: RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe name"}]}. Use MINI-BOSS for an elite, BOSS for a major adversary or CLIMAX BATTLE for a finale. Add "surrender":false only for story-locked fights, true to allow a boss to yield.',
-        'Include RPG_ENV {"objects":[],"bystanders":[],"factors":[]} with usable details. ' + ideas(s.party[0]),
+        'open combat when pc initiates hostility, when an npc starts a hostile, playful, competitive, petty, or absurd fight (for ridiculous reasons or no reason at all, even in Safe zones), or when a RANDOM ENCOUNTER is due. show the provocation or threat, write the opening tags, and pause before anyone acts.',
+        'at that opening only: RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe name"}]}. use MINI-BOSS for an elite, BOSS for a major adversary, or CLIMAX BATTLE for a finale. add "size":"horde" for 5+ foes fought as one. add "surrender":false for story-locked fights, or true to allow a boss to yield.',
+        'include RPG_ENV {"objects":[],"bystanders":[],"factors":[]} with usable details. ' + ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
     return lines;

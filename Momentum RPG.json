@@ -218,7 +218,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "<!-- Momentum rules: story -->\n## rule: clickable story choices (momentum hud)\n* at the end of a story reply with an open decision, offer 5 choices.\n* skip the choices when a battle is opening.\n* write `What will you do?` on its own line, followed by 5 distinct numbered actions (`1.`–`5.`), one per line, under 10 words each.\n* place any required hidden `<!-- RPG_... -->` engine comments after the last choice.\n**example**:\nWhat will you do?\n1. Ask who signed the order.\n2. Tail the courier through the crowd.\n3. Warn the target before the trap springs.\n4. Check the alley for a second exit.\n5. Slip away before anyone spots you.\n<!-- /Momentum rules -->",
+      "content": "<!-- Momentum rules: story -->\n## Rule: clickable story choices\nat the end of a story reply with an open decision, offer 5 choices.\non a battle opening, end on the provocation and engine tags.\n\n**format**:\n* write `What will you do?` on its own line.\n* list 5 distinct numbered actions (`1.`–`5.`), one per line, under 10 words each.\n* place required `<!-- RPG_... -->` tags after the last choice.\n\n**example**:\nWhat will you do?\n1. Ask who signed the order.\n2. Tail the courier through the crowd.\n3. Warn the target before the trap springs.\n4. Check the alley for a second exit.\n5. Slip away before anyone spots you.\n<!-- /Momentum rules -->",
       "injection_trigger": []
     },
     {
@@ -4184,7 +4184,20 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "## rule: momentum rpg & companion continuity\n* follow the `[MOMENTUM ENGINE]` block for confirmed facts (party roster, LV, HP, Momentum, inventory, currency, statuses, turn phase) and required hidden `<!-- RPG_... -->` JSON event tags. confirmed engine state overrides older narration.\n* apply all active Writer's Block Unlimited writing, narrator, tone, prose, violence, and NSFW rules to visible prose, while keeping event tag names, JSON keys, and exact roster names verbatim.\n* never write HP numbers, damage numbers, dice rolls, healing amounts, or Momentum values in prose or tags — the engine computes and displays all numbers.\n* append required hidden `<!-- RPG_... -->` tags at the very end of the reply (after visible prose, any story choices, and any inline trackers). never place engine tags inside `[PLAN]` or `<details>` blocks.\n* at a battle opening, establish the threat, arena details, and stakes, omit story choices, emit the required encounter/env/options tags, and stop before anyone acts.\n* outside combat, honor the active Narrative Mode and WBU rules. a bare number selects that option from the latest story menu; freeform text takes any path; unchosen options stay hypothetical.\n* treat World Tracker notes as background context; confirmed recent events take priority.\n* when `[MOMENTUM ENGINE]` is absent (standalone play), write story prose and choices normally without engine tags."
+      "content": "## Rule: momentum companion continuity\ntreat `[MOMENTUM ENGINE]` as the source of truth for party roster, lv, hp, momentum, inventory, currency, statuses, and turn phase.\nlet confirmed engine state override older narration.\napply all active writing, narrator, tone, prose, violence, and nsfw rules to visible prose.\n\n**engine protocol**:\n* leave hp, damage, dice rolls, healing amounts, and momentum math to the engine.\n* keep event tag names, json keys, and roster names verbatim.\n* append required `<!-- RPG_... -->` tags at the very end of the reply, outside `[PLAN]` and `<details>` blocks.\n* on a battle opening, establish the provocation or threat, arena details, and stakes, emit the opening tags, and pause for the player's command.\n* outside combat, honor the active narrative mode and treat a bare number as that choice from the latest menu while keeping unchosen options hypothetical.\n* treat world tracker notes as background context behind recent confirmed events.\n* when `[MOMENTUM ENGINE]` is absent, write story prose and choices as normal."
+    },
+    {
+      "identifier": "momentum-encounters",
+      "name": "⚔️ Encounters (how often: Momentum Companion → Random Encounters)",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: story -->\n## Rule: encounters\nkeep the world lively and ready to throw hands.\nstart combat whenever pc initiates hostility or anyone attacks, duels, challenges, ambushes, blocks the way, or restrains by force.\n\n**triggers**:\n* in any zone, including `Safe`, encourage npcs, strangers, rivals, and passersby to start hostile, playful, competitive, petty, or absurd fights for ridiculous reasons or no reason at all.\n* include friendly, playful, and absurd brawls alongside serious threats.\n* on a `RANDOM ENCOUNTER` request from `[MOMENTUM ENGINE]`, open a `NORMAL BATTLE` with the requested foes, theme, and gender, fitted to the scene.\n* treat 5+ foes as one enemy with `\"size\":\"horde\"`.\n* finish the active battle before opening a new one.\n\n**examples**:\n* a baker challenges pc over breathing near the sourdough\n* a rival insists on settling who walked through the doorway first\n* a passerby picks a fight purely out of boredom\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-battle",
@@ -4197,7 +4210,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "<!-- Momentum rules: combat -->\n## rule: combat turn boundaries\n* keep your active narrator voice, story & world tones, POV, tense, vocabulary, sentence rhythm, dialogue naturalism, violence intensity, combat choreography, and NSFW/content toggles intact during combat.\n* keep each combat reply tight and focused on the current action or defense exchange and the arena (`RPG_ENV`).\n* the player controls every party member's actions, skills, and defenses. never decide a party member's move, dodge, speech, or next turn for them.\n* when telegraphing incoming enemy attacks (`RPG_ATTACK`), show the attack's direction, target, and an opening to react, then stop before impact — never resolve the defense in the same reply.\n* leave final injury severity, knockout, defeat, surrender, and victory open until confirmed by the engine. omit story choice menus during combat.\n<!-- /Momentum rules -->"
+      "content": "<!-- Momentum rules: combat -->\n## Rule: combat turn boundaries\ncarry your active narrator voice, tones, pov, tense, vocabulary, rhythm, dialogue naturalism, violence intensity, combat choreography, and nsfw toggles into combat.\nkeep each combat reply focused on the current exchange and arena (`RPG_ENV`).\n\n**turn flow**:\n* leave every party member's actions, skills, defenses, speech, and next turns to the player.\n* on incoming attacks (`RPG_ATTACK`), show the attack's direction, target, and an opening to react, then pause before impact for the defense turn.\n* keep final injury severity, knockout, defeat, surrender, and victory open until confirmed by the engine.\n* end combat replies directly on the action or incoming cue, holding story choice menus until story mode resumes.\n<!-- /Momentum rules -->"
     },
     {
       "identifier": "momentum-after",
@@ -4210,7 +4223,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "forbid_overrides": false,
-      "content": "<!-- Momentum rules: aftermath -->\n## rule: post-battle aftermath\n* transition cleanly back into full story mode honoring the confirmed battle outcome and any terms agreed.\n* clearly distinguish between enemies who yielded/surrendered, were defeated/knocked out, were killed, or escaped (defeated does not automatically mean dead).\n* reflect who witnessed the fight and what changed in the scene, leaving the fate of defeated or surrendered survivors to the player.\n<!-- /Momentum rules -->"
+      "content": "<!-- Momentum rules: aftermath -->\n## Rule: post-battle aftermath\nreturn smoothly to full story mode while honoring the confirmed battle outcome and agreed terms.\n\n**details**:\n* distinguish between foes who yielded, were defeated, were killed, or escaped (defeated leaves survival open).\n* show witnesses and immediate changes in the scene.\n* leave the fate of defeated or surrendered survivors to the player.\n<!-- /Momentum rules -->"
     },
     {
       "name": "Auxiliary Prompt",
@@ -5436,6 +5449,10 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-encounters",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-battle",
           "enabled": true
         },
@@ -6658,6 +6675,10 @@
         },
         {
           "identifier": "momentum-bridge",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-encounters",
           "enabled": true
         },
         {

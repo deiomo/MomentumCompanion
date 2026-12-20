@@ -7,7 +7,7 @@ import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { checkSetup } from '../modules/setup/check.js';
 import { findChoices } from '../modules/engine/choices.js';
 import { storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
-import { encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
+import { ENCOUNTER_DEFAULTS, encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
 
 const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
 const tag = (name, body) => '<!-- RPG_' + name + ' ' + JSON.stringify(body) + ' -->';
@@ -217,11 +217,26 @@ test('defense prompt supplies one row for each attack and target and no story me
     assert.doesNotMatch(prompt, /RPG_SKILL|RPG_ATTACK|What will you do/);
 });
 
-test('ordinary encounter rolls respect a safe scene, with an explicit anywhere override', () => {
-    const pending = {foes:'1 enemy', theme:'Patrols'};
+test('VOHAD battle frequency rules: dangerous public/travel zones, held rolls fire, and absurd fights encouraged in story', () => {
+    assert.equal(ENCOUNTER_DEFAULTS.themes, '');
+    const pending = { foes: '1 enemy', theme: 'Prank war' };
     assert.deepEqual(encounterLines(pending, 'Safe'), []);
-    assert.match(encounterLines({...pending, anywhere:true}, 'Safe').join(' '), /RPG_ENCOUNTER/);
-    assert.match(encounterLines(pending).join(' '), /credible threat/);
+    assert.match(encounterLines({ ...pending, anywhere: true }, 'Safe').join(' '), /RPG_ENCOUNTER/);
+    assert.match(encounterLines(pending).join(' '), /public areas, travel, wilderness/i);
+    assert.match(encounterLines(pending).join(' '), /theme is "Prank war" throughout/);
+    assert.match(encounterLines({ ...pending, waited: 1 }).join(' '), /already held for one scene\. start it now\./i);
+
+    const encPrompt = byId.get('momentum-encounters');
+    assert.ok(encPrompt, 'momentum-encounters prompt should exist');
+    assert.match(encPrompt.content, /ridiculous reasons or no reason at all/i);
+    for (const group of preset.prompt_order) {
+        assert.equal(group.order.find((p) => p.identifier === 'momentum-encounters')?.enabled, true);
+    }
+    const { state, send } = play();
+    assert.match(buildStatePrompt(state), /ridiculous reasons or no reason at all/i);
+    assert.ok(gateText(encPrompt.content, rulePhases(state)).includes('## Rule: encounters'));
+    send(tag('ENCOUNTER', { enemies: ['Grumpy Baker'] }));
+    assert.equal(gateText(encPrompt.content, rulePhases(state)).trim(), '');
 });
 
 test('explicit OOC questions cannot roll an encounter, spend a turn or answer an incoming attack', () => {
