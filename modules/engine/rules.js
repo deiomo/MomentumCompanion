@@ -29,7 +29,7 @@ export const ENEMY_HP = {
     'NORMAL BATTLE': [10, 20],
     'MINI-BOSS': [30, 45],
     BOSS: [90, 135],
-    'CLIMAX BATTLE': [80, 110],
+    'CLIMAX BATTLE': [120, 165],
 };
 
 export const ENEMY_SIZE = { weak: 0.6, normal: 1, strong: 1.4, horde: 2 };

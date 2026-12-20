@@ -268,3 +268,87 @@ test('explicit OOC questions cannot roll an encounter, spend a turn or answer an
     send(tag('DEFEND', { target:'Sol', verdict:'clean' }));
     assert.equal(state.combat.round, 2);
 });
+
+test('CLIMAX HP exceeds BOSS, enemy sizes scale weak/strong/horde, and mid-fight reinforcements/phase shifts work', () => {
+    const { state: s1, send: send1 } = play();
+    send1(tag('ENCOUNTER', {
+        class: 'NORMAL BATTLE',
+        enemies: [
+            { name: 'Imp', size: 'weak' },
+            { name: 'Brute', size: 'strong' },
+            { name: 'Swarm', size: 'horde' },
+        ],
+    }));
+    const [imp, brute, swarm] = s1.combat.enemies;
+    assert.ok(imp.maxHp >= 6 && imp.maxHp <= 12, `weak HP ${imp.maxHp}`);
+    assert.ok(brute.maxHp >= 14 && brute.maxHp <= 28, `strong HP ${brute.maxHp}`);
+    assert.ok(swarm.maxHp >= 20 && swarm.maxHp <= 40, `horde HP ${swarm.maxHp}`);
+
+    // Mid-fight reinforcement and phase shift to CLIMAX BATTLE
+    send1(tag('ENCOUNTER', { class: 'CLIMAX BATTLE', enemies: [{ name: 'Overlord' }] }));
+    assert.equal(s1.combat.cls, 'CLIMAX BATTLE');
+    const overlord = s1.combat.enemies.find((e) => e.name === 'Overlord');
+    assert.ok(overlord && overlord.maxHp >= 120 && overlord.maxHp <= 165, `CLIMAX HP ${overlord?.maxHp}`);
+});
+
+test('STUNNED, FEAR, and CONFUSED wild swings are reported to the AI in enemy attack prompts', () => {
+    const { state, send, user } = play();
+    send(tag('ENCOUNTER', { enemies: ['StunnedFoe', 'AfraidFoe', 'ConfusedFoe', 'NormalFoe'] }));
+    send(
+        tag('STATUS', { target: 'StunnedFoe', status: 'STUNNED', turns: 2 }) +
+        tag('STATUS', { target: 'AfraidFoe', status: 'FEAR', turns: 2 }) +
+        tag('STATUS', { target: 'ConfusedFoe', status: 'CONFUSED', turns: 2 }),
+    );
+    // Find a round where ConfusedFoe swings wildly so we verify wild-swing narration cue
+    for (let r = 1; r <= 30; r++) {
+        state.combat.round = r;
+        user('[DEFEND]');
+        const prompt = buildStatePrompt(state);
+        assert.match(prompt, /StunnedFoe is STUNNED and skips attacking/);
+        assert.match(prompt, /AfraidFoe has FEAR and skips attacking/);
+        if (/ConfusedFoe is CONFUSED: its attack goes wild/.test(prompt)) {
+            assert.match(prompt, /NormalFoe/);
+            return;
+        }
+        state.combat.pending = null;
+    }
+    assert.fail('Expected ConfusedFoe to roll a wild swing within 30 rounds');
+});
+
+test('new combat rules and opt-in DoL mode exist in both prompt orders with correct phase gating', () => {
+    const activeIds = ['momentum-classes', 'momentum-defense', 'momentum-statuses', 'momentum-party', 'momentum-gameover'];
+    for (const id of activeIds) {
+        assert.ok(byId.has(id), `missing ${id}`);
+        for (const group of preset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, true, `${id} should default on`);
+        }
+    }
+    assert.ok(byId.has('momentum-dol'));
+    for (const group of preset.prompt_order) {
+        assert.equal(group.order.find((p) => p.identifier === 'momentum-dol')?.enabled, false, 'momentum-dol should default off');
+    }
+    const { state, send, user } = play();
+    // Story phase: opening rules active, defense/statuses/party paused
+    assert.match(gateText(byId.get('momentum-classes').content, rulePhases(state)), /\*\*opening\*\*/);
+    assert.doesNotMatch(gateText(byId.get('momentum-classes').content, rulePhases(state)), /\*\*mid-fight changes\*\*/);
+    assert.equal(gateText(byId.get('momentum-defense').content, rulePhases(state)).trim(), '');
+    assert.equal(gateText(byId.get('momentum-statuses').content, rulePhases(state)).trim(), '');
+    assert.equal(gateText(byId.get('momentum-party').content, rulePhases(state)).trim(), '');
+
+    // Combat player turn (with attack due): mid-fight changes, enemy attacks, statuses, party active
+    send(tag('ENCOUNTER', { enemies: ['Rival'] }));
+    user('[DEFEND]');
+    const turnPhases = rulePhases(state, '[DEFEND]');
+    assert.match(gateText(byId.get('momentum-classes').content, turnPhases), /\*\*mid-fight changes\*\*/);
+    assert.match(gateText(byId.get('momentum-defense').content, turnPhases), /## Rule: enemy attacks/);
+    assert.doesNotMatch(gateText(byId.get('momentum-defense').content, turnPhases), /## Rule: defense resolution/);
+    assert.match(gateText(byId.get('momentum-statuses').content, turnPhases), /## Rule: status effects/);
+    assert.match(gateText(byId.get('momentum-party').content, turnPhases), /## Rule: party & companion combat/);
+
+    // Defense phase: defense resolution & attack patterns active, enemy attacks paused
+    send(tag('ATTACK', { attacker: 'Rival', target: 'Sol', name: 'Slash' }));
+    const defPhases = rulePhases(state);
+    assert.match(gateText(byId.get('momentum-defense').content, defPhases), /## Rule: defense resolution/);
+    assert.doesNotMatch(gateText(byId.get('momentum-defense').content, defPhases), /## Rule: enemy attacks/);
+});
+

@@ -409,7 +409,7 @@ function earnXp(state, count, events) {
 function enemyMaxHp(state, cls, entry, rng) {
     const [min, max] = R.ENEMY_HP[cls];
     const scale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (getLv(state) - 1);
-    const size = entry?.size === 'horde' ? R.ENEMY_SIZE.horde : 1;
+    const size = R.ENEMY_SIZE[String(entry?.size ?? '').toLowerCase()] ?? 1;
     const lo = Math.round(min * scale * size);
     const hi = Math.round(max * scale * size);
     return rollInt(rng, lo, hi);
@@ -454,7 +454,10 @@ function startOrJoinEncounter(state, data, rng, events) {
         if (data.random === false || /^(false|no)$/i.test(String(data.random ?? ''))) state.combat.notRandom = true;
         state.aftermath = null;
         say(events, 'info', `${cls} begins!`);
-    } else return;
+    } else if (data.class || data.cls) {
+        state.combat.cls = cls;
+        if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
+    }
 
     for (const entry of entries.slice(0, 8)) {
         const name = cleanText(entry.name, 40);
@@ -464,7 +467,7 @@ function startOrJoinEncounter(state, data, rng, events) {
             name,
             hp: maxHp,
             maxHp,
-            line: M.surrenderLine(cls, data.surrender),
+            line: M.surrenderLine(state.combat.cls, state.combat.surrender),
             statuses: {},
             state: 'active',
         });
@@ -1440,6 +1443,18 @@ export function applyMessage(state, message, index, tags = null) {
                     doItem(state, data, events);
                     return;
                 }
+                if (phase === 'defense' && name === 'ITEM') {
+                    doItem(state, data, events);
+                    return;
+                }
+                if (!phase && state.combat && name === 'FIGHT' && !acted) {
+                    const a = currentActor(state);
+                    if (a) {
+                        acted = true;
+                        doFight(state, { ...data, actor: data.actor || a.name }, rng, events);
+                    }
+                    return;
+                }
                 const a = currentActor(state);
                 if (
                     acted ||
@@ -1466,9 +1481,15 @@ export function applyMessage(state, message, index, tags = null) {
                 if (phase === 'enemy' || (phase === 'player' && acted)) doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) doDefend(state, { results }, rng, events);
-            } else if (['OPTIONS', 'ENV'].includes(name)) {
+            } else if (['OPTIONS', 'ENV', 'STATUS', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events);
-            } else if (!phase && !state.combat && name !== 'GAME_OVER' && name !== 'END') {
+            } else if (name === 'GAME_OVER') {
+                if (!state.noGameOver) {
+                    state.combat = null;
+                    state.gameOver = true;
+                    say(events, 'bad', 'GAME OVER.');
+                }
+            } else if (!phase && !state.combat && name !== 'END') {
                 if (name === 'JOIN') doJoin(state, { name: data.name }, events);
                 else if (name === 'GIVE') doGive(state, { ...data, heal: data.heal ? itemHealCap(state) : 0 }, events);
                 else HANDLERS[name]?.(state, data, rng, events);

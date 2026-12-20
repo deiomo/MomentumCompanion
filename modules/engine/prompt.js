@@ -1,7 +1,23 @@
-import { activeEnemies, currentActor, waitingMembers, canAttack } from './core.js';
+import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack } from './core.js';
 import { tiers, canDemand, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import { ENEMY_STATUSES } from './rules.js';
+
+function skippedAttackNotes(s, foes) {
+    const notes = [];
+    const stunned = foes.filter((e) => e.statuses?.STUNNED > 0).map((e) => e.name);
+    if (stunned.length) notes.push(`${stunned.join(' and ')} ${stunned.length > 1 ? 'are' : 'is'} STUNNED and skips attacking this round.`);
+    const afraid = foes.filter((e) => e.statuses?.FEAR > 0 && !(e.statuses?.STUNNED > 0)).map((e) => e.name);
+    if (afraid.length) notes.push(`${afraid.join(' and ')} ${afraid.length > 1 ? 'have' : 'has'} FEAR and skips attacking this round.`);
+    for (const e of foes) {
+        if (e.statuses?.STUNNED > 0 || e.statuses?.FEAR > 0) continue;
+        const wild = wildAttack(s, e);
+        if (!wild || wild.kind === 'normal') continue;
+        const what = { miss: 'misses everyone', self: 'hits itself', ally: `hits ${wild.target} instead` }[wild.kind];
+        notes.push(`${e.name} is CONFUSED: its attack goes wild and ${what}. narrate that wild swing directly (leave RPG_ATTACK for normal attackers).`);
+    }
+    return notes;
+}
 
 const brief = (m) =>
     [
@@ -130,13 +146,15 @@ function statePrompt(s, { encounter = null } = {}) {
             'Stop here. No enemy actions.').join('\n');
     }
     const attackers = foes.filter((e) => canAttack(s, e)).map((e) => e.name);
+    const statusNotes = skippedAttackNotes(s, foes);
+    if (statusNotes.length) lines.push(...statusNotes);
     if (attackers.length) lines.push(
-        'After any action event, telegraph one plain incoming move per remaining capable foe from ' + attackers.join(', ') +
-        '. Exclude those who yielded or were disabled. No attacks after successful escape. ' +
+        'after any action event, telegraph one incoming move per remaining active attacker from ' + attackers.join(', ') +
+        ' (leaving out yielded, disabled, or escaped-from foes): ' +
         event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
-        ' Show the direction, target and an opening to react. Stop before impact. Never decide a defense. Update RPG_ENV if surroundings changed.',
+        ' show the direction, target, and an opening to react, pause before impact, and update RPG_ENV when surroundings change.',
     );
-    else lines.push('No foe can attack. Stop here.');
+    else lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');
     return lines.join('\n');
 }
 export function fxStateFromEngine(state) {

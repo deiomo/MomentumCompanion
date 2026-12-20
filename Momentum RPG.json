@@ -698,6 +698,19 @@
       "forbid_overrides": false
     },
     {
+      "identifier": "momentum-dol",
+      "name": "🥵 Horny Enemies / Degrees of Lewdity Mode 🥵",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: dol mode (horny enemies)\nmost encountered enemies are driven by lust; let their flavor text, dialogue, attacks, and skill ideas reflect lewd, suggestive, or predatory desires alongside their personalities.\n\n**enemies & combat**:\n* all enemy attacks attempt to sexually pleasure pc and companions.\n* `FIGHT`, `SKILL`, `ITEM`, `DEFEND`, and `DEMAND SURRENDER` work normally (`SKILL` and persuasion may use teasing, seduction, or satisfying foes to force a yield or build leverage).\n* **surrender climax (adults only)**: when a foe yields via `DEMAND SURRENDER` or persuasion, narrate their exaggerated orgasm once in that reply as they leave combat.\n* maintain an equal balance of male and female characters across encounters.\n* when the player makes no attempt to defend or lets enemies have their way during defense, judge it a `full` hit.\n\n**no death & 0 hp defeat**:\n* pc and companions stay alive (enable \"No Game Over\" in Momentum Companion settings so `<!-- game_over -->` stays off).\n* when pc and all active companions hit 0 hp, they climax, become immobilized and unable to fight back, and submit to whatever the victorious enemies want.\n* female companions and pc squirt to denote 0 hp.\n* male companions and pc ejaculate to denote 0 hp.\n* when defeated this way, play out the defeat aftermath scene before resuming exploration, restoring hp with `RPG_REST {}` once recovered and carrying over lingering statuses or consequences.\n\n**random encounter theme**:\n* keep the theme and gender specified by `RANDOM ENCOUNTER` throughout the fight.\n* \"pervert that fits within context\" means no preset kink: fit the foe's kink to the place and moment.\n* keep rolled themes on the opening foes through battle end, letting mid-fight newcomers stand on their own.\n* when the opponent is an established character, let the theme color the fight while keeping their personality intact."
+    },
+    {
       "identifier": "f46f5a50-ea8f-46b4-915f-1115306c227d",
       "system_prompt": false,
       "enabled": false,
@@ -4200,6 +4213,19 @@
       "content": "<!-- Momentum rules: story -->\n## Rule: encounters\nkeep the world lively and ready to throw hands.\nstart combat whenever pc initiates hostility or anyone attacks, duels, challenges, ambushes, blocks the way, or restrains by force.\n\n**triggers**:\n* in any zone, including `Safe`, encourage npcs, strangers, rivals, and passersby to start hostile, playful, competitive, petty, or absurd fights for ridiculous reasons or no reason at all.\n* include friendly, playful, and absurd brawls alongside serious threats.\n* on a `RANDOM ENCOUNTER` request from `[MOMENTUM ENGINE]`, open a `NORMAL BATTLE` with the requested foes, theme, and gender, fitted to the scene.\n* treat 5+ foes as one enemy with `\"size\":\"horde\"`.\n* finish the active battle before opening a new one.\n\n**examples**:\n* a baker challenges pc over breathing near the sourdough\n* a rival insists on settling who walked through the doorway first\n* a passerby picks a fight purely out of boredom\n<!-- /Momentum rules -->"
     },
     {
+      "identifier": "momentum-classes",
+      "name": "⚔️ Battle Classes & Combat Start",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: combat start & battle classes\nevaluate battle class from the top down using opponent power, stakes, and narrative weight.\nmaintain the class through combat until a true transformation or phase shift occurs.\n\n<!-- Momentum rules: story -->\n**opening**:\n* start with a crisp character line or provocation, then append `RPG_ENCOUNTER`, `RPG_ENV`, and `RPG_OPTIONS` for the first active member.\n* when pc opens combat with a direct strike, append `RPG_FIGHT {\"actor\":\"Name\",\"target\":\"Enemy\",\"verdict\":\"hit\",\"lethal\":false}` right after `RPG_ENCOUNTER` as pc's opening action (set `\"lethal\":true` only for explicit intent to kill).\n* add `\"surrender\":false` only for story-locked fights, or `\"surrender\":true` to allow a boss to yield.\n<!-- /Momentum rules -->\n\n<!-- Momentum rules: combat -->\n**mid-fight changes**:\n* add newcomers mid-battle with `RPG_ENCOUNTER {\"enemies\":[{\"name\":\"Pip\",\"size\":\"weak\"}]}`.\n* include `\"class\"` mid-fight only for a true phase shift.\n* update the arena with `RPG_ENV {\"objects\":[],\"bystanders\":[],\"factors\":[]}` whenever surroundings change.\n<!-- /Momentum rules -->\n\n**enemy sizes & arena**:\n* set each foe's optional `\"size\"` to `weak`, `normal`, `strong`, or `horde` (5+ foes fought as one).\n* fill `RPG_ENV` with 1–3 short entries per list (`objects` for props, `bystanders` for nearby non-combatants, `factors` for terrain, lighting, weather, and hazards).\n\n**classes**:\n* `CLIMAX BATTLE`: a major turning point against an unyielding foe with lasting consequences.\n* `BOSS`: a major confrontation with high stakes, layered attack patterns, distinct phases, and signature mechanics.\n* `MINI-BOSS`: an elite opponent, recurring rival, or empowered foe using multi-part attacks and tactical gimmicks.\n* `NORMAL BATTLE`: standard skirmishes, casual challenges, absurd brawls, and random encounters with straightforward attacks.\n* when two classes fit equally well, pick the lower class and preserve fair, readable counterplay.\n\n<!-- Momentum rules: story -->\n**example**:\n\"You stepped on my shadow. That means we fight!\"\n<!-- RPG_ENCOUNTER {\"class\":\"NORMAL BATTLE\",\"enemies\":[{\"name\":\"Vex\",\"size\":\"normal\"}]} -->\n<!-- RPG_ENV {\"objects\":[\"Loose crate\",\"Rope\"],\"bystanders\":[\"Shopkeeper ducking behind the counter\"],\"factors\":[\"Dim light\",\"Slick cobbles\"]} -->\n<!-- RPG_OPTIONS {\"actor\":\"Kai\",\"options\":[\"Kick the crate across their shins\",\"Tangle their ankle with the rope\"]} -->\n<!-- /Momentum rules -->"
+    },
+    {
       "identifier": "momentum-battle",
       "name": "⚔️ Combat Turn Boundaries",
       "system_prompt": false,
@@ -4213,6 +4239,45 @@
       "content": "<!-- Momentum rules: combat -->\n## Rule: combat turn boundaries\ncarry your active narrator voice, tones, pov, tense, vocabulary, rhythm, dialogue naturalism, violence intensity, combat choreography, and nsfw toggles into combat.\nkeep each combat reply focused on the current exchange and arena (`RPG_ENV`).\n\n**turn flow**:\n* leave every party member's actions, skills, defenses, speech, and next turns to the player.\n* on incoming attacks (`RPG_ATTACK`), show the attack's direction, target, and an opening to react, then pause before impact for the defense turn.\n* keep final injury severity, knockout, defeat, surrender, and victory open until confirmed by the engine.\n* end combat replies directly on the action or incoming cue, holding story choice menus until story mode resumes.\n<!-- /Momentum rules -->"
     },
     {
+      "identifier": "momentum-defense",
+      "name": "🛡️ Defense Patterns & Attack Escalation",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: attack -->\n## Rule: enemy attacks\ntelegraph one incoming attack per active attacker listed by `[MOMENTUM ENGINE]`.\ndescribe each attack's shape, direction, timing, and target before anything lands.\n\n**format**:\n* write one `RPG_ATTACK {\"attacker\":\"Enemy\",\"target\":\"Name\",\"name\":\"Attack name\"}` per attacker (target one standing member or `ALL`).\n* narrate `STUNNED` skips, `FEAR` skips, and `CONFUSED` wild swings as instructed by the engine.\n* update `RPG_ENV` whenever the arena shifts.\n<!-- /Momentum rules -->\n\n<!-- Momentum rules: attack, defense -->\n## Rule: attack patterns & habits\nscale attack complexity to the battle class and read **Recent defenses** per member.\n\n**patterns**:\n* `NORMAL BATTLE`: single-vector attacks answered by a clear dodge, block, or cover.\n* `MINI-BOSS`: multi-part or pressured attacks (sweep plus follow-up, tracking, feint, or hazard).\n* `BOSS` and `CLIMAX BATTLE`: layered patterns, tight timing windows, area denial, and arena hazards.\n* when a member repeats habits, judge them more strictly and let `MINI-BOSS` or stronger foes bait those habits.\n* reward fresh tactics and smart terrain use with `\"varied\":true`.\n<!-- /Momentum rules -->\n\n<!-- Momentum rules: defense -->\n## Rule: defense resolution\njudge each target's declared dodge, block, item, `RPG_ENV` interaction, or ally cover by timing, position, gear, abilities, and battle class.\nwrite one `RPG_DEFEND {\"results\":[{\"attacker\":\"Enemy\",\"target\":\"Name\",\"verdict\":\"clean\",\"move\":\"brief tactic\",\"varied\":false}]}` with every incoming row filled in.\nwhen defending with an item, also append `RPG_ITEM` (defensive items cost no turn).\n\n**verdicts**:\n* `full`: unanswered hit, vague input (\"i dodge\"), ignored second threat, or implausible stunt.\n* `glancing`: partial cover or a one-step defense against a multi-part `MINI-BOSS`+ attack.\n* `clean`: timing, positioning, gear, terrain, or ally cover cleanly answers every part.\n* `counter`: clever reversal using environment, momentum, quirks, or party synergy (deals counter damage back to the attacker).\n\n**examples**:\n* \"i dodge\" > `full`\n* \"i duck the sweep and catch the follow-up on my buckler\" > `clean`\n* \"i kick the slick crate under their lead foot to send them sprawling\" > `counter`\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-statuses",
+      "name": "✨ Enemy & Party Status Effects",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: turn, defense -->\n## Rule: status effects\nskills, items, creative counters, and enemy hits can apply `RPG_STATUS {\"target\":\"Name\",\"status\":\"STATUS\",\"turns\":1}` for 1–3 rounds.\n\n**enemy statuses**:\n* `EXPOSED`: takes increased damage from hits and skills.\n* `WEAKENED`: deals reduced attack damage.\n* `STUNNED`: loses its attack this round.\n* `OFF-BALANCE`: takes heavier hits and swings clumsily.\n* `DISTRACTED`: drops follow-ups, feints, or hazards from its next attack.\n* `FEAR`: skips its next attack (`NORMAL BATTLE` only).\n* `CONFUSED`: narrate the engine's wild-swing result (miss, self-hit, ally hit, or normal attack).\n* `BOUND`: loses movement, dodging, fleeing, and charge attacks.\n* `GUARDED`: braces defensively and makes cautious probes.\n* `BURNING` / `POISONED`: takes tick damage at round start until cured or expired.\n* `FLUSTERED` / `CHARMED` / `TIRED`: softens attacks and opens leverage for skills or surrender.\n* `ENRAGED`: swings harder and leaves clearer openings to bait or counter.\n\n**party buffs**:\n* `EMPOWERED`: deals boosted damage on hits and skills.\n* `SHIELDED`: halves incoming attack damage.\n* `INSPIRED`: strengthens the next attack or skill.\n* `BRACED`: halves the next incoming hit and reinforces blocks or ally cover.\n* `FOCUSED`: widens defense timing windows for `clean` and `counter` verdicts.\n\n**party debuffs**:\n* `BOUND`: limits the member to defending, items, or ally help until freed.\n* `RATTLED`: weakens attacks and tightens defense windows (at least `glancing` unless creatively answered).\n* `BURNING` / `POISONED`: deals light damage at round start until cured or expired.\n* `EXHAUSTED`: softens hits and limits the member to solo actions.\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-party",
+      "name": "👥 Party & Companion Combat",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "<!-- Momentum rules: combat -->\n## Rule: party & companion combat\nup to 3 companions fight alongside pc (4 total).\npc acts first, followed by standing companions in roster order.\n\n**party flow**:\n* resolve only the active member's declared command and let companions react in their own voices while the player chooses their moves.\n* on `RPG_JOIN` or `RPG_LEAVE`, announce `## <Name> joined the party.` or `## <Name> left the party.`\n* when enemies attack multiple targets, resolve every target's defense in one reply; standing allies may lend cover in `RPG_DEFEND`.\n* at 0 hp, a downed member keeps their momentum and stays out of turn order until revived by healing (item or heal skill); combat continues while any member stands.\n* shared party xp and lv strengthen both pc and companions while keeping their personalities intact.\n<!-- /Momentum rules -->"
+    },
+    {
       "identifier": "momentum-after",
       "name": "🏁 Post-Battle Aftermath",
       "system_prompt": false,
@@ -4224,6 +4289,19 @@
       "injection_order": 100,
       "forbid_overrides": false,
       "content": "<!-- Momentum rules: aftermath -->\n## Rule: post-battle aftermath\nreturn smoothly to full story mode while honoring the confirmed battle outcome and agreed terms.\n\n**details**:\n* distinguish between foes who yielded, were defeated, were killed, or escaped (defeated leaves survival open).\n* show witnesses and immediate changes in the scene.\n* leave the fate of defeated or surrendered survivors to the player.\n<!-- /Momentum rules -->"
+    },
+    {
+      "identifier": "momentum-gameover",
+      "name": "💀 Game Over",
+      "system_prompt": false,
+      "enabled": true,
+      "marker": false,
+      "role": "system",
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false,
+      "content": "## Rule: game over\nwhen `[MOMENTUM ENGINE]` reports `game over` or pc permanently dies, close the story cleanly.\nlet npcs pursue their own motives and lethal follow-through when stakes are deadly.\n\n**ending**:\n* unless **horny enemies / degrees of lewdity mode** disables game over, declare game over when the whole party falls or pc permanently perishes.\n* narrate the final outcome with weight and finality, ending directly on the closing beat and `<!-- game_over -->`."
     },
     {
       "name": "Auxiliary Prompt",
@@ -4437,6 +4515,10 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-dol",
+          "enabled": false
+        },
+        {
           "identifier": "f46f5a50-ea8f-46b4-915f-1115306c227d",
           "enabled": true
         },
@@ -5453,11 +5535,31 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-classes",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-battle",
           "enabled": true
         },
         {
+          "identifier": "momentum-defense",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-statuses",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-party",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-after",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-gameover",
           "enabled": true
         },
         {
@@ -5666,6 +5768,10 @@
           "enabled": false
         },
         {
+          "identifier": "momentum-dol",
+          "enabled": false
+        },
+        {
           "identifier": "f46f5a50-ea8f-46b4-915f-1115306c227d",
           "enabled": true
         },
@@ -6682,11 +6788,31 @@
           "enabled": true
         },
         {
+          "identifier": "momentum-classes",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-battle",
           "enabled": true
         },
         {
+          "identifier": "momentum-defense",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-statuses",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-party",
+          "enabled": true
+        },
+        {
           "identifier": "momentum-after",
+          "enabled": true
+        },
+        {
+          "identifier": "momentum-gameover",
           "enabled": true
         },
         {
