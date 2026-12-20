@@ -1,0 +1,287 @@
+<div class="momentum-companion-settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>Momentum Companion</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <label class="checkbox_label">
+                <input id="momentum_enabled" type="checkbox" />
+                <span>Enable Momentum Companion</span>
+            </label>
+            <div class="momentum-check-row">
+                <button id="momentum_check" type="button" class="menu_button">
+                    <i class="fa-solid fa-stethoscope" aria-hidden="true"></i>
+                    <span>Check my setup</span>
+                </button>
+                <span class="momentum-sublabel">Looks for preset prompts and settings that don't match. Also <code>/momentum check</code>.</span>
+            </div>
+            <div class="momentum-check-row">
+                <button id="momentum_debug" type="button" class="menu_button">
+                    <i class="fa-solid fa-bug" aria-hidden="true"></i>
+                    <span>Copy debug info</span>
+                </button>
+                <span class="momentum-sublabel">A report to paste into a bug report: versions, settings (no keys), the engine state and the last replies' engine tags. No story text. Also <code>/momentum debug</code>.</span>
+            </div>
+
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Model Switcher</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <label class="checkbox_label">
+                    <input id="momentum_ms_enabled" type="checkbox" />
+                    <span>Enable model switching (a different Connection Profile in battles)</span>
+                </label>
+                <div class="momentum-field-row">
+                    <label for="momentum_ms_story">Story profile</label>
+                    <select id="momentum_ms_story" class="text_pole momentum-profile-select" data-profile-setting="storyProfile"></select>
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_ms_combat">Combat profile</label>
+                    <select id="momentum_ms_combat" class="text_pole momentum-profile-select" data-profile-setting="combatProfile"></select>
+                </div>
+                <label class="checkbox_label">
+                    <input id="momentum_ms_toast" type="checkbox" />
+                    <span>Show a notification when the profile switches</span>
+                </label>
+                <div class="momentum-sublabel">Keep the story profile in these battles:</div>
+                <div class="momentum-class-checks">
+                    <label class="checkbox_label"><input class="momentum-keep-story-class" data-class="NORMAL BATTLE" type="checkbox" /><span>Normal Battle</span></label>
+                    <label class="checkbox_label"><input class="momentum-keep-story-class" data-class="MINI-BOSS" type="checkbox" /><span>Mini-Boss</span></label>
+                    <label class="checkbox_label"><input class="momentum-keep-story-class" data-class="BOSS" type="checkbox" /><span>Boss</span></label>
+                    <label class="checkbox_label"><input class="momentum-keep-story-class" data-class="CLIMAX BATTLE" type="checkbox" /><span>Climax Battle</span></label>
+                </div>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Battle Music &amp; SFX</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <label class="checkbox_label">
+                    <input id="momentum_audio_enabled" type="checkbox" />
+                    <span>Enable battle music and sound effects</span>
+                </label>
+                <p class="momentum-sublabel">During battles, the floating audio controls mute and set the volume too.</p>
+                <div class="momentum-field-row">
+                    <label for="momentum_audio_volume">Volume (<span id="momentum_audio_volume_val">50%</span>)</label>
+                    <input id="momentum_audio_volume" type="range" min="0" max="1" step="0.05" />
+                </div>
+                <p class="momentum-sublabel">Upload audio files up to 50 MB, paste a URL, or enter a filename from <code>audio/</code>. Preview plays up to 12 seconds. Clear a field for silence.</p>
+                <div class="momentum-sublabel">Battle music</div>
+                <div class="momentum-field-row">
+                    <label for="momentum_track_normal">Normal Battle</label>
+                    <input id="momentum_track_normal" type="text" class="text_pole momentum-track-input" data-class="NORMAL BATTLE" placeholder="Silent" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_track_miniboss">Mini-Boss</label>
+                    <input id="momentum_track_miniboss" type="text" class="text_pole momentum-track-input" data-class="MINI-BOSS" placeholder="Silent" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_track_boss">Boss</label>
+                    <input id="momentum_track_boss" type="text" class="text_pole momentum-track-input" data-class="BOSS" placeholder="Silent" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_track_climax">Climax Battle</label>
+                    <input id="momentum_track_climax" type="text" class="text_pole momentum-track-input" data-class="CLIMAX BATTLE" placeholder="Silent" />
+                </div>
+                <div class="momentum-field-row">
+                </div>
+                <div class="momentum-sublabel">Sound effects</div>
+                <div class="momentum-field-row">
+                    <label for="momentum_cue_encounter">Encounter</label>
+                    <input id="momentum_cue_encounter" data-cue="encounter" type="text" class="text_pole momentum-cue-input" placeholder="encounter.mp3" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_cue_victory">Victory</label>
+                    <input id="momentum_cue_victory" data-cue="victory" type="text" class="text_pole momentum-cue-input" placeholder="victory.mp3" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_cue_escape">Escape</label>
+                    <input id="momentum_cue_escape" data-cue="escape" type="text" class="text_pole momentum-cue-input" placeholder="escape.mp3" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_cue_truce">Truce</label>
+                    <input id="momentum_cue_truce" data-cue="truce" type="text" class="text_pole momentum-cue-input" placeholder="truce.mp3" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_cue_gameover">Game Over</label>
+                    <input id="momentum_cue_gameover" data-cue="gameOver" type="text" class="text_pole momentum-cue-input" placeholder="gameover.mp3" />
+                </div>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Combat Engine</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <p class="momentum-sublabel">Tracks HP, Momentum, items, XP, LV and party turns in code instead of the AI. Use it with the <b>Momentum RPG</b> preset.</p>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_enabled" type="checkbox" />
+                    <span>Enable combat engine</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_send" type="checkbox" />
+                    <span>Send battle commands as soon as a button is clicked</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_nogameover" type="checkbox" />
+                    <span>No game over on party wipe (the fight ends in DEFEAT instead)</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_results" type="checkbox" />
+                    <span>Show engine results under messages</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_battlebox" type="checkbox" />
+                    <span>Battle replies in a battle box (your commands as slim lines)</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_engine_keyboard" type="checkbox" />
+                    <span>Keyboard controls in battle (1–9 pick, arrows move, Esc closes a menu)</span>
+                </label>
+                <label class="checkbox_label" title="When a story reply ends with numbered choices (1. … 2. …), they show as buttons in the HUD.">
+                    <input id="momentum_engine_choices" type="checkbox" />
+                    <span>Story choices as buttons (outside battles)</span>
+                </label>
+                <label class="checkbox_label" title="Filter story choices out of combat">
+                    <input id="momentum_engine_trim_rules" type="checkbox" />
+                    <span>Send only the rules each reply needs (saves tokens)</span>
+                </label>
+                <div class="momentum-check-row">
+                    <button id="momentum_engine_layout_reset" type="button" class="menu_button">
+                        <i class="fa-solid fa-arrows-to-dot" aria-hidden="true"></i>
+                        <span>Reset the floating HUD</span>
+                    </button>
+                    <span class="momentum-sublabel">The HUD's <b>Float</b> and <b>Dock</b> buttons move it. Phones always keep it above the chat box.</span>
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_engine_shrink">Shrink the battle HUD while the AI writes</label>
+                    <select id="momentum_engine_shrink" class="text_pole">
+                        <option value="phone">On phones only</option>
+                        <option value="always">Always</option>
+                        <option value="never">Never</option>
+                    </select>
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_engine_maxhp">Starting max HP</label>
+                    <input id="momentum_engine_maxhp" type="number" min="1" max="999" class="text_pole" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_engine_currency">Currency name</label>
+                    <input id="momentum_engine_currency" type="text" class="text_pole" placeholder="Blank: the AI names it" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_tag_prefix">Event tag prefix</label>
+                    <select id="momentum_tag_prefix" class="text_pole"><option>RPG_</option><option>MOM_</option></select>
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_engine_depth">Engine block depth (0 = right before the reply)</label>
+                    <input id="momentum_engine_depth" type="number" min="0" max="4" class="text_pole" />
+                </div>
+                <p class="momentum-sublabel">Fix mistakes with <code>/momentum</code>, for example <code>/momentum hp Rowan 20</code>, <code>/momentum give Fizzy Plum x2 heal 8</code>, <code>/momentum state</code>.</p>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Random Encounters</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <p class="momentum-sublabel">The combat engine rolls for random encounters and tells the AI to start a fight only when the roll hits. Override these settings with the battle HUD's ⚙ button, or <b>Momentum: This Chat's Battles</b> in the wand menu.</p>
+                <div class="momentum-field-row">
+                    <label for="momentum_enc_mode">How often</label>
+                    <select id="momentum_enc_mode" class="text_pole">
+                        <option value="off">Off (only fights the story starts)</option>
+                        <option value="normal">Normal: 30%, dangerous places only, a short rest after fights (default)</option>
+                        <option value="anywhere">Fight anywhere: 30%, safe places too</option>
+                        <option value="chaos">Chaos: 50%, dangerous places only, no rest</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </div>
+                <div class="momentum-enc-custom">
+                    <div class="momentum-field-row">
+                        <label for="momentum_enc_chance">Chance per story reply (%)</label>
+                        <input id="momentum_enc_chance" type="number" min="0" max="100" class="text_pole" />
+                    </div>
+                    <label class="checkbox_label">
+                        <input id="momentum_enc_anywhere" type="checkbox" />
+                        <span>Safe places too (and may interrupt conversations)</span>
+                    </label>
+                    <div class="momentum-field-row">
+                        <label for="momentum_enc_cooldown">Story replies of rest after a fight</label>
+                        <input id="momentum_enc_cooldown" type="number" min="0" max="50" class="text_pole" />
+                    </div>
+                </div>
+                <div class="momentum-enc-general">
+                <label class="checkbox_label">
+                    <input id="momentum_enc_gender" type="checkbox" />
+                    <span>Pick the foe's gender (male or female) for each random encounter</span>
+                </label>
+                <div class="momentum-field-row">
+                    <label for="momentum_enc_themes">Encounter themes (optional, one per line, add <code>x5</code> for weight)</label>
+                    <textarea id="momentum_enc_themes" class="text_pole" rows="5" placeholder="Patrols x2"></textarea>
+                </div>
+                </div>
+                <p class="momentum-sublabel">A theme is rolled once per random encounter and kept for the whole fight; it shows under the battle header. Safe and Dangerous places come from World Trackers when they're on; otherwise the AI judges the place. Swipes don't reroll an encounter; deleting and resending your message does.</p>
+                </div>
+            </div>
+            <div class="inline-drawer momentum-section">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>World Trackers</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                <p class="momentum-sublabel">A separate AI call updates the scene, A-Life, NPCs, locations and news after story replies, so the story AI doesn't have to write those sheets. They show in a scene bar above the chat box and in a codex.</p>
+                <label class="checkbox_label">
+                    <input id="momentum_world_enabled" type="checkbox" />
+                    <span>Enable world trackers</span>
+                </label>
+                <div class="momentum-field-row">
+                    <label for="momentum_world_frequency">Update every N story replies (0 = only when you press ↻)</label>
+                    <input id="momentum_world_frequency" type="number" min="0" max="50" class="text_pole" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_world_profile">Tracker connection profile</label>
+                    <select id="momentum_world_profile" class="text_pole"></select>
+                </div>
+                <p class="momentum-sublabel">A cheap, fast model works well here. Pick a Connection Profile to use it for trackers only, without switching your chat model.</p>
+                <div class="momentum-field-row">
+                    <label for="momentum_world_context">Messages the tracker reads</label>
+                    <input id="momentum_world_context" type="number" min="1" max="30" class="text_pole" />
+                </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_world_tokens">Max tracker reply length (tokens)</label>
+                    <input id="momentum_world_tokens" type="number" min="200" max="16000" class="text_pole" />
+                </div>
+                <p class="momentum-sublabel">Thinking models (GLM, DeepSeek R1, …) spend part of this on thinking, so give them 4000 or more.</p>
+                <label class="checkbox_label">
+                    <input id="momentum_world_inject" type="checkbox" />
+                    <span>Tell the story AI the current trackers</span>
+                </label>
+                <div class="momentum-field-row">
+                    <label for="momentum_world_depth">World block depth (0 = right before the reply)</label>
+                    <input id="momentum_world_depth" type="number" min="0" max="10" class="text_pole" />
+                </div>
+                <label class="checkbox_label">
+                    <input id="momentum_world_wait" type="checkbox" />
+                    <span>Wait for a running update before the next reply</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_world_sheets" type="checkbox" />
+                    <span>Also read sheets the story AI writes (older chats)</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_world_bar" type="checkbox" />
+                    <span>Show the scene bar</span>
+                </label>
+                <p class="momentum-sublabel">Updates pause during battles. Use <code>/momentum-world update</code>, <code>/momentum-world codex</code> or <code>/momentum-world state</code> from Quick Replies.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

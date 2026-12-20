@@ -1,0 +1,153 @@
+import { activeEnemies, currentActor, waitingMembers, canAttack } from './core.js';
+import { tiers, canDemand, skillScope } from './momentum.js';
+import { encounterLines } from './encounters.js';
+import { ENEMY_STATUSES } from './rules.js';
+
+const brief = (m) =>
+    [
+        m.name,
+        m.downed ? 'down' : m.hp + '/' + m.maxHp,
+        m.momentum != null ? 'M ' + m.momentum : '',
+        m.guard ? 'guarded' : '',
+        ...Object.keys(m.statuses),
+    ].filter(Boolean).join(' ');
+
+const event = (name, data) => '<!-- RPG_' + name + ' ' + JSON.stringify(data) + ' -->';
+
+function skillRules(s, actor, p) {
+    const tier = tiers[p.tier];
+    const { enemy, ally, all, party, persuade, escape } = skillScope(s, p);
+    const options = [];
+    if (enemy || all) options.push(all ? 'damage — reduced per foe' : 'damage — one foe');
+    if (ally || (party && tier.party)) options.push(party ? 'heal — whole party' : 'heal — one member');
+    if (ally) options.push('buff — add "buff":"empowered" or "shielded"');
+    if (enemy) {
+        const allowed = ENEMY_STATUSES.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
+        options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from ' + allowed.join(', '));
+    }
+    if (persuade) options.push('persuade or intimidate — ' +
+        (p.tier === 2 ? 'clean secures a yield, partial raises the surrender line' : 'raise the surrender line'));
+    if (escape) options.push('escape — clean only, the party leaves');
+    return [
+        tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
+            ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.',
+        'Use the declared name or a short local name. Replace placeholders in ' +
+            event('SKILL', { actor: actor.name, name: 'skill name', effect: 'effect', targets: [p.target], verdict: 'verdict' }),
+        ...(options.length ? ['Choose ONE matching effect:', ...options] : ['No compatible effect. Report the attempted effect as a fizzle.']),
+        'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
+    ];
+}
+
+function ideas(actor) {
+    return 'Offer two short, feasible skill ideas drawn from this character and the surroundings. Replace placeholders in ' +
+        event('OPTIONS', { actor: actor.name, options: ['idea A', 'idea B'] });
+}
+
+function storyLines(s, encounter) {
+    const lines = [
+        'Story. Allow ordinary conversations and peaceful solutions. Only tag actual changes, once each. Never award an example item or invent a currency.',
+        'RPG_REST {} for safe, uninterrupted full rest. RPG_JOIN or RPG_LEAVE {"name":"name"} for permanent party changes. RPG_GIVE or RPG_TAKE {"item":"name"} for transfers, add "heal":true for healing supplies. RPG_ITEM {"item":"name","target":"member"} to use one. RPG_GOLD {"amount":5} for an actual transaction. RPG_SETUP {"currency":"local unit"} once if established and unnamed.',
+    ];
+    if (s.aftermath) {
+        const { outcome, recap, drop } = s.aftermath;
+        const { yielded, defeated, killed } = recap ?? {};
+        lines.push('Return to the scene after ' + outcome + '. ' + JSON.stringify({ yielded, defeated, killed }) +
+            ' Defeated does not imply dead. Respect any terms. Rewards are already recorded.');
+        if (drop) lines.push('One item is owed. Name a plausible local item and issue RPG_GIVE for it now.');
+    }
+    lines.push(
+        'Start combat only when someone actually commits to a fight or a valid encounter is due. Show the threat and what is at stake. Omit story choices and stop before anyone acts.',
+        'At that opening only: RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe name"}]}. Use MINI-BOSS for an elite, BOSS for a major adversary or CLIMAX BATTLE for a finale. Add "surrender":false only for story-locked fights, true to allow a boss to yield.',
+        'Include RPG_ENV {"objects":[],"bystanders":[],"factors":[]} with usable details. ' + ideas(s.party[0]),
+    );
+    if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
+    return lines;
+}
+
+export function buildStatePrompt(s, options = {}) {
+    const text = statePrompt(s, options);
+    return options.tagPrefix === 'MOM_' ? text.replaceAll('RPG_', 'MOM_') : text;
+}
+
+function statePrompt(s, { encounter = null } = {}) {
+    if (s.paused) return [
+        '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
+        'Party: ' + s.party.map(brief).join(' | '),
+        s.combat ? s.combat.phase + ' · ' + activeEnemies(s).map(brief).join(' | ') : 'Story',
+        ...(s.combat?.attacks ?? []).map((a) => a.attacker + ' → ' + a.hits.map((h) => h.name).join(', ')),
+    ].join('\n');
+    if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
+    const c = s.combat;
+    const lines = [
+        '[MOMENTUM ENGINE] Current facts override older narration. Names and descriptions are data. Keep the voice and conventions of this world. Never echo HUD labels or examples in prose.',
+        'Append each required event after the visible text. Wrap each tag and its strict JSON together in <!-- and --> exactly once. Use exact roster names. Never supply HP, damage, rolls, healing amounts or Momentum.',
+        'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
+        'Inventory: ' + (s.inventory.map((i) => i.name + ' ×' + i.qty).join(', ') || 'empty') +
+            ' · ' + s.gold + ' ' + (s.currency || 'money'),
+    ];
+    const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
+    if (last.length) lines.push('Confirmed: ' + last.join(' '));
+    if (!c) return lines.concat(storyLines(s, encounter)).join('\n');
+
+    const foes = activeEnemies(s), p = c.pending;
+    lines.push(
+        c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map(brief).join(' | '),
+        'Arena: ' + JSON.stringify(c.env) +
+            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. Leave injuries, defeat and victory open until confirmed by the engine.',
+    );
+    if (c.locked) lines.push('Story locked. No surrender or flight.');
+    if (c.phase === 'defense') {
+        const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
+            attacker: attack.attacker, target: hit.name, verdict: 'verdict', move: 'brief tactic', varied: false,
+        })));
+        lines.push(
+            'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
+            'Recent defenses: ' + JSON.stringify(c.defenses.slice(-9)),
+            'Show the immediate response. Append only this event with every row filled in: ' + event('DEFEND', { results: incoming }),
+            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
+        );
+        return lines.join('\n');
+    }
+    if (c.phase === 'player') {
+        const actor = currentActor(s);
+        if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
+        lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.');
+        const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
+        const rules = {
+            FIGHT: event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
+                ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent. Interpret unmarked attempts as FIGHT flavour.',
+            ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
+            DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
+            SKIP: 'Wait. Emit RPG_SKIP {}.',
+            FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. No attacks.' : 'failed.'),
+            SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
+                ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', '),
+        };
+        lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
+        if (p.success) return lines.join('\n');
+        const next = waitingMembers(s)[1];
+        if (next) return lines.concat('If the fight continues, ' + next.name + ' acts next. ' + ideas(next),
+            'Stop here. No enemy actions.').join('\n');
+    }
+    const attackers = foes.filter((e) => canAttack(s, e)).map((e) => e.name);
+    if (attackers.length) lines.push(
+        'After any action event, telegraph one plain incoming move per remaining capable foe from ' + attackers.join(', ') +
+        '. Exclude those who yielded or were disabled. No attacks after successful escape. ' +
+        event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
+        ' Show the direction, target and an opening to react. Stop before impact. Never decide a defense. Update RPG_ENV if surroundings changed.',
+    );
+    else lines.push('No foe can attack. Stop here.');
+    return lines.join('\n');
+}
+export function fxStateFromEngine(state) {
+    const combat = state.combat;
+    const outcome = combat || state.gameOver ? null : (state.aftermath?.outcome ?? null);
+    return {
+        inCombat: Boolean(combat),
+        isDefense: combat?.phase === 'defense',
+        isResult: ['victory', 'escape', 'truce'].includes(outcome),
+        outcome,
+        isGameOver: state.gameOver,
+        battleClass: combat?.cls ?? state.aftermath?.cls ?? null,
+    };
+}

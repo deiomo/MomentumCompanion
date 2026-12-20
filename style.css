@@ -1,0 +1,972 @@
+/* Settings Panel */
+.momentum-companion-settings h4 {
+    margin: 8px 0 6px;
+    font-size: 0.95em;
+    opacity: 0.9;
+}
+.momentum-companion-settings .momentum-field-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 6px 0;
+}
+.momentum-companion-settings .momentum-sublabel {
+    font-size: 0.85em;
+    opacity: 0.8;
+    margin: 8px 0 4px;
+}
+.momentum-companion-settings .momentum-class-checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 4px;
+}
+
+.momentum-audio-source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+}
+
+.momentum-audio-source .text_pole {
+    flex: 1 1 100%;
+    min-width: 0;
+    margin: 0;
+}
+
+.momentum-audio-source .menu_button {
+    flex: 1;
+    margin: 0;
+    white-space: nowrap;
+}
+
+.momentum-audio-source .menu_button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.momentum-upload-status {
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+.momentum-upload-status:empty {
+    display: none;
+}
+
+#momentum-stop-battle {
+    width: 100%;
+    padding: 5px;
+    border: 0;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    font: inherit;
+    text-align: left;
+    align-items: baseline;
+    cursor: pointer;
+    opacity: 0.5;
+}
+
+#momentum-stop-battle:hover,
+#momentum-stop-battle:focus-visible {
+    opacity: 1;
+}
+
+/* Floating Audio Pill */
+.momentum-audio-pill {
+    position: fixed;
+    right: 14px;
+    bottom: 14px;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(16, 14, 24, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.momentum-audio-pill.hidden {
+    display: none;
+}
+.momentum-audio-pill .momentum-pill-play {
+    color: #fff;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 999px;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.momentum-audio-pill .momentum-pill-mute {
+    background: none;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    font-size: 14px;
+    padding: 0 2px;
+}
+.momentum-audio-pill .momentum-pill-vol {
+    width: 78px;
+    accent-color: #ff6b8b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #momentum-fx-overlay *,
+    #momentum-fx-overlay *::before,
+    #momentum-fx-overlay *::after,
+    .momentum-defense-shake,
+    body.momentum-combat-active .momentum-fx-ambient {
+        animation: none !important;
+    }
+    .momentum-fx-particles,
+    .momentum-fx-encounter,
+    .momentum-fx-result,
+    .momentum-fx-impact {
+        display: none;
+    }
+}
+
+/* World trackers: scene bar */
+#momentum-world {
+    --momentum-mint: #8df3c7;
+    --momentum-yellow: #ffe14d;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 40vh;
+    max-height: 40dvh;
+    overflow-y: auto;
+    margin: 0 0 4px;
+    padding: 6px 8px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 10px;
+    background: var(--SmartThemeBlurTintColor);
+    color: var(--SmartThemeBodyColor);
+    font-size: 0.9em;
+    /* #form_sheld sets nowrap; long tracker entries must wrap. */
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
+}
+
+#momentum-world button {
+    font: inherit;
+    cursor: pointer;
+}
+
+#momentum-world button:disabled {
+    opacity: 0.45;
+    cursor: wait;
+}
+
+.momentum-world-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+
+.momentum-world-where {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+}
+
+.momentum-world-location {
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.momentum-world-region,
+.momentum-world-meta {
+    opacity: 0.8;
+}
+
+.momentum-world-zone {
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 0.8em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+.momentum-world-zone[data-zone='safe'] {
+    color: var(--momentum-mint);
+}
+
+.momentum-world-zone[data-zone='danger'] {
+    color: #ff7e8c;
+}
+
+.momentum-world-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.momentum-world-btn {
+    min-height: 32px;
+    min-width: 32px;
+    padding: 2px 10px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+}
+
+.momentum-world-btn:hover,
+.momentum-world-btn:focus-visible {
+    border-color: var(--momentum-yellow);
+    color: var(--momentum-yellow);
+}
+
+.momentum-world-status {
+    font-size: 0.85em;
+    opacity: 0.75;
+}
+
+.momentum-world-status.is-busy {
+    color: var(--momentum-yellow);
+    opacity: 1;
+}
+
+.momentum-world-status.is-error,
+.momentum-world-error {
+    color: #ff7e8c;
+    opacity: 1;
+}
+
+.momentum-world-error {
+    font-size: 0.85em;
+}
+
+.momentum-world-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--SmartThemeBorderColor);
+}
+
+.momentum-world-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 6px 12px;
+}
+
+.momentum-world-grid-2 {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.momentum-world-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.momentum-world-label,
+.momentum-world-heading {
+    font-size: 0.8em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--momentum-mint, #8df3c7);
+}
+
+.momentum-world-value {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.momentum-world-list {
+    margin: 0;
+    padding-left: 1.2em;
+    min-width: 0;
+}
+
+.momentum-world-ooc summary {
+    cursor: pointer;
+    font-size: 0.8em;
+    letter-spacing: 0.06em;
+    opacity: 0.8;
+}
+
+/* World trackers: codex popup */
+.momentum-codex {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 60vh;
+    text-align: left;
+}
+
+.momentum-codex-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.momentum-codex-tab,
+.momentum-codex-item {
+    min-height: 36px;
+    padding: 4px 10px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.momentum-codex-tab.is-selected,
+.momentum-codex-item.is-selected,
+.momentum-codex-tab:hover,
+.momentum-codex-item:hover,
+.momentum-codex-tab:focus-visible,
+.momentum-codex-item:focus-visible {
+    border-color: #ffe14d;
+    color: #ffe14d;
+}
+
+.momentum-codex-body {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) 2.5fr;
+    gap: 12px;
+    min-height: 0;
+}
+
+.momentum-codex-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 65vh;
+    overflow-y: auto;
+}
+
+.momentum-codex-item {
+    border-left-width: 4px;
+}
+
+.momentum-codex-pane {
+    max-height: 65vh;
+    overflow-y: auto;
+}
+
+.momentum-codex-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.momentum-codex-title {
+    padding-left: 8px;
+    border-left: 4px solid #8df3c7;
+    font-size: 1.3em;
+    font-weight: 700;
+}
+
+.momentum-codex-sub {
+    opacity: 0.8;
+}
+
+.momentum-codex-tier {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+}
+
+.momentum-codex-badge {
+    padding: 1px 8px;
+    border: 1px solid currentColor;
+    font-size: 0.85em;
+    letter-spacing: 0.1em;
+}
+
+.momentum-codex-badge.is-major {
+    color: #ffe14d;
+}
+
+.momentum-codex-badge.is-minor {
+    opacity: 0.75;
+}
+
+.momentum-codex-pin {
+    min-height: 28px;
+    font-size: 0.85em;
+}
+
+.momentum-codex-group {
+    margin-top: 4px;
+    font-size: 0.85em;
+    letter-spacing: 0.1em;
+    opacity: 0.8;
+}
+
+.momentum-codex-item.is-minor {
+    opacity: 0.8;
+}
+
+@media (max-width: 700px) {
+    .momentum-codex-body {
+        grid-template-columns: 1fr;
+    }
+
+    .momentum-codex-list {
+        max-height: 25vh;
+    }
+}
+
+.momentum-world-reply-btn {
+    min-height: 28px;
+    margin-left: 4px;
+}
+
+.momentum-reply {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+}
+
+.momentum-reply-text {
+    max-height: 35vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* ---- Settings: collapsible sections and the setup check ---- */
+.momentum-companion-settings .momentum-section {
+    margin: 6px 0 0;
+}
+
+.momentum-companion-settings .momentum-section > .inline-drawer-header {
+    padding: 4px 0;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, #555);
+}
+
+.momentum-companion-settings .momentum-section > .inline-drawer-content {
+    padding: 4px 0 8px 8px;
+}
+
+.momentum-companion-settings .momentum-check-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin: 6px 0;
+}
+
+.momentum-companion-settings .momentum-check-row .menu_button {
+    width: auto;
+    margin: 0;
+    gap: 6px;
+}
+
+.momentum-companion-settings .momentum-check-row .momentum-sublabel {
+    margin: 0;
+}
+
+.momentum-check {
+    text-align: left;
+}
+
+.momentum-check ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.momentum-check li {
+    display: flex;
+    gap: 8px;
+    padding: 6px 0;
+    border-top: 1px solid var(--SmartThemeBorderColor, #555);
+    line-height: 1.35;
+}
+
+.momentum-check li > span:first-child {
+    flex: 0 0 1.2em;
+    font-weight: bold;
+}
+
+.momentum-check-ok > span:first-child {
+    color: #6c6;
+}
+.momentum-check-warn > span:first-child {
+    color: #e8b13a;
+}
+.momentum-check-info > span:first-child {
+    color: #7ab8ff;
+}
+
+.momentum-check .momentum-check-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* "Fix it" buttons under a problem */
+.momentum-check .momentum-check-fixes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.momentum-check .menu_button {
+    width: auto;
+    margin: 0;
+    padding: 3px 10px;
+    white-space: nowrap;
+}
+
+.momentum-check .momentum-check-sum {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.momentum-check .momentum-check-note {
+    margin: 8px 0 0;
+    font-size: 0.9em;
+    opacity: 0.85;
+}
+
+.momentum-check-sum {
+    font-weight: bold;
+}
+
+/* While a reply is being written the menus can't be used, so give the reply the room. */
+body.momentum-writing.momentum-shrink-always #momentum-hud > :not(.momentum-hud-top) {
+    display: none;
+}
+
+/* A floating window the user resized keeps its height otherwise; let it fold up too. */
+body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
+    height: auto !important;
+    min-height: 0;
+}
+
+@media (max-width: 700px), (max-height: 560px) {
+    body.momentum-writing #momentum-hud > :not(.momentum-hud-top) {
+        display: none;
+    }
+}
+
+/* The rolled random encounter's theme, on its own line under the battle header */
+.momentum-theme {
+    flex: 1 0 100%;
+    order: 3;
+    overflow: hidden;
+    color: var(--momentum-pink);
+    font-size: 0.85em;
+    letter-spacing: 0.06em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.momentum-battle-head:has(.momentum-theme) {
+    flex-wrap: wrap;
+}
+
+/* ---- Floating HUD window (desktop) ---- */
+#momentum-hud.is-floating {
+    position: fixed;
+    z-index: 40; /* above the chat column (30), below SillyTavern's top bar and drawers */
+    min-width: 280px;
+    min-height: 90px;
+    max-width: 100vw;
+    max-height: calc(100vh - 8px);
+    max-height: calc(100dvh - 8px);
+    margin: 0;
+    resize: both;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6);
+}
+
+#momentum-hud.is-floating > .momentum-hud-top {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+#momentum-hud.is-floating.is-dragging,
+#momentum-hud.is-floating.is-dragging > .momentum-hud-top {
+    cursor: grabbing;
+    user-select: none;
+}
+
+#momentum-hud.is-floating.is-dragging {
+    opacity: 0.9;
+}
+
+/* The phone layout never floats (see hudWindow.js); hide the Float button there. */
+@media (max-width: 700px), (max-height: 560px) {
+    .momentum-hud-layout {
+        display: none;
+    }
+}
+
+/* A visible corner grip on the black window (Chromium and Safari; Firefox draws its own). */
+#momentum-hud.is-floating::-webkit-resizer {
+    background: linear-gradient(135deg, transparent 0 55%, #fff 55% 65%, transparent 65% 75%, #fff 75% 85%, transparent 85%);
+}
+
+/* ---- HUD: labels with a short form for phones ---- */
+#momentum-hud .momentum-short {
+    display: none;
+}
+
+@media (max-width: 700px), (max-height: 560px) {
+    #momentum-hud .momentum-long {
+        display: none;
+    }
+
+    #momentum-hud .momentum-short {
+        display: inline;
+    }
+}
+
+/* ---- HUD: this chat's battles ---- */
+.momentum-hud-chat.is-set {
+    border-color: var(--momentum-pink);
+    color: var(--momentum-pink);
+}
+
+.momentum-chat-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0 4px;
+    border-top: 3px solid #fff;
+}
+
+.momentum-chat-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+
+.momentum-chat-label {
+    flex: 0 0 10em;
+    letter-spacing: 0.04em;
+}
+
+.momentum-chat-choices {
+    display: flex;
+    flex: 1 1 260px;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+#momentum-hud .momentum-chip {
+    min-height: 28px;
+    padding: 1px 8px;
+    border: 2px solid #555;
+    border-radius: 0;
+    background: #000;
+    color: #ccc;
+    letter-spacing: 0.04em;
+}
+
+#momentum-hud .momentum-chip:hover,
+#momentum-hud .momentum-chip:focus-visible {
+    border-color: #fff;
+    color: #fff;
+}
+
+#momentum-hud .momentum-chip.is-selected {
+    border-color: var(--momentum-yellow);
+    color: var(--momentum-yellow);
+}
+
+/* ---- Popup: this chat's battles (wand menu) ---- */
+.momentum-chat-popup {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    text-align: left;
+}
+
+.momentum-chat-popup h3 {
+    margin: 0;
+}
+
+.momentum-chat-popup-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* Continue in a new chat */
+.momentum-carry-row,
+.momentum-carried {
+    grid-column: 1 / -1;
+}
+
+.momentum-carry-btn {
+    width: 100%;
+}
+
+.momentum-carry-popup ul {
+    margin: 0.5em 0;
+    padding-left: 1.2em;
+    text-align: left;
+}
+
+.momentum-carry-popup p {
+    text-align: left;
+}
+
+/* Copy debug info */
+.momentum-debug-popup {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+}
+
+.momentum-debug-text {
+    width: 100%;
+    min-height: 16em;
+    font-family: var(--monoFontFamily, monospace);
+    font-size: 0.8em;
+    white-space: pre-wrap;
+}
+
+.momentum-debug-copy {
+    align-self: flex-start;
+}
+#momentum-hud,
+.momentum-results {
+    --edge: color-mix(in srgb, currentColor 22%, transparent);
+    --accent: var(--SmartThemeQuoteColor, #81cde4);
+    color: var(--SmartThemeBodyColor, #f3f4fa);
+    background: var(--SmartThemeBlurTintColor, #19202d);
+    font: 0.94rem/1.42 var(--mainFontFamily, system-ui);
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    padding: 10px;
+    margin: 5px 0;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+}
+#momentum-hud {
+    max-height: 60dvh;
+    overflow: auto;
+    width: 100%;
+    backdrop-filter: blur(16px);
+    min-width: 0;
+}
+#momentum-hud :is(button, select, textarea) {
+    font: inherit;
+    color: inherit;
+    border: 1px solid var(--edge);
+    border-radius: 7px;
+    background: color-mix(in srgb, currentColor 5%, transparent);
+    padding: 5px 10px;
+    min-width: 0;
+    max-width: 100%;
+}
+#momentum-hud select option {
+    background: Canvas;
+    color: CanvasText;
+}
+#momentum-hud button {
+    cursor: pointer;
+}
+#momentum-hud button:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 17%, transparent);
+}
+#momentum-hud button:disabled {
+    cursor: default;
+    opacity: 0.42;
+}
+.momentum-hud-top,
+.momentum-battle-head,
+.momentum-enemy-head,
+.momentum-menu,
+.momentum-option-list,
+.momentum-choices-head,
+.momentum-stat-row,
+.momentum-member-row,
+.momentum-recap-grid,
+.momentum-submenu,
+.momentum-option-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.momentum-hud-summary,
+.momentum-name,
+.momentum-choices-head .momentum-hud-label,
+.momentum-menu-btn,
+.momentum-recap-cell {
+    flex: 1 1 auto;
+    font-weight: 600;
+}
+.momentum-hud-summary,
+.momentum-hud-toggle,
+.momentum-results,
+.momentum-num,
+.momentum-hint,
+.momentum-battle-head,
+.momentum-key {
+    font-size: 0.86em !important;
+}
+.momentum-battle-head,
+.momentum-hud-label,
+.momentum-turn,
+.momentum-recap-outcome {
+    color: var(--accent);
+    font-weight: 650;
+    letter-spacing: 0.055em;
+    margin: 8px 0 5px;
+}
+.momentum-battle-head {
+    justify-content: space-between;
+}
+.momentum-key {
+    margin-left: 7px;
+    opacity: 0.6;
+}
+.momentum-enemies,
+.momentum-party-strip {
+    display: grid;
+    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    margin-top: 6px;
+}
+.momentum-enemy,
+.momentum-party-chip {
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 7px 10px;
+}
+.momentum-enemy:not(.momentum-enemy-active),
+.momentum-party-chip:is(.is-down, .is-done) {
+    opacity: 0.55;
+}
+.momentum-party-chip {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 1fr auto;
+    gap: 3px 8px;
+}
+.momentum-party-chip > :not(.momentum-num, .momentum-bar) {
+    grid-column: 1/-1;
+}
+.momentum-party-chip.is-turn {
+    border-color: var(--accent);
+}
+.momentum-bar {
+    position: relative;
+    flex: 1;
+    min-width: 36px;
+    height: 7px;
+    border-radius: 3px;
+    background: var(--edge);
+}
+.momentum-bar-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: #54be9c;
+}
+.momentum-enemy .momentum-bar-fill {
+    background: #e38377;
+}
+.momentum-power .momentum-bar-fill {
+    background: #60aaec;
+}
+.momentum-power:after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        to right,
+        transparent 24.5%,
+        currentColor 24.5% 25%,
+        transparent 25% 49.5%,
+        currentColor 49.5% 50%,
+        transparent 50% 99%,
+        currentColor 99%
+    );
+}
+.momentum-marker {
+    position: absolute;
+    top: -2px;
+    height: 11px;
+    border-right: 2px solid currentColor;
+}
+.momentum-num {
+    font-variant-numeric: tabular-nums;
+}
+.momentum-option-list,
+.momentum-option-row,
+.momentum-submenu {
+    margin-top: 5px;
+}
+.momentum-submenu select,
+.momentum-submenu textarea,
+.momentum-submenu .momentum-option-row {
+    flex: 1 1 100%;
+    width: 100%;
+    margin: 0;
+}
+.momentum-choices .momentum-option-list {
+    align-items: stretch;
+    flex-direction: column;
+}
+.momentum-choices button {
+    text-align: left;
+}
+.momentum-battle-reply .mes_text {
+    border-inline-start: 3px solid var(--SmartThemeQuoteColor, #81cde4);
+    padding-inline-start: 12px;
+}
+.momentum-battle-command .mes_text {
+    font-weight: 600;
+}
+.momentum-result-detail,
+.momentum-hint,
+.momentum-muted {
+    opacity: 0.78;
+}
+.momentum-results summary {
+    cursor: pointer;
+}
+.momentum-result-warn,
+.momentum-result-bad,
+.momentum-gameover {
+    color: var(--SmartThemeQuoteColor, #eda178);
+}
+.momentum-recap-num {
+    display: block;
+    font-size: 1.25em;
+}
+@media (max-width: 600px) {
+    .momentum-key {
+        display: none;
+    }
+    #momentum-hud {
+        padding: 6px;
+    }
+    #momentum-hud button {
+        padding: 4px 6px;
+    }
+    .momentum-hud-summary {
+        flex-basis: 100%;
+    }
+}

@@ -1,0 +1,392 @@
+// World trackers: after story replies, a separate AI call updates the scene, A-Life, NPCs,
+// locations and news. Updates are saved on the message they describe, so swipes, edits and
+// deletes stay correct, and a short world block is sent to the story AI before each reply.
+
+import { extension_prompt_roles, extension_prompt_types } from '../../../../../script.js';
+import { getContext } from '../../../../extensions.js';
+import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
+import { isSystemMessage, nameKey } from './engine/text.js';
+import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
+import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
+import { getConnectionProfiles } from './profileSwitcher.js';
+
+const PROMPT_KEY = 'momentum_world_state';
+const MAX_WAIT_MS = 120000;
+
+export const WORLD_DEFAULTS = {
+    enabled: false,
+    frequency: 1,
+    profile: '',
+    contextMessages: 6,
+    maxTokens: 4000,
+    injectPrompt: true,
+    depth: 1,
+    readSheets: true,
+    waitForUpdate: true,
+    showBar: true,
+    pixelStyle: false,
+    barOpen: false,
+};
+
+let getSettingsRef = () => ({ world: WORLD_DEFAULTS });
+let isInCombat = () => false;
+let npcInfo = () => null;
+let pending = null;
+let status = { kind: 'idle', text: '' };
+let latest = null;
+let lastReply = null;
+let drawTimer = null;
+const sheetCache = new WeakMap();
+const replayCache = {};
+
+function worldSettings() {
+    return getSettingsRef().world ?? WORLD_DEFAULTS;
+}
+
+function isOn() {
+    const settings = getSettingsRef();
+    return Boolean(settings.enabled && settings.world?.enabled);
+}
+
+/** The player's NPC tier pins for this chat: {name key: 'major'|'minor'}. */
+function chatPins() {
+    const pins = getContext().chatMetadata?.momentum_npc_pins;
+    return pins && typeof pins === 'object' && !Array.isArray(pins) ? pins : {};
+}
+
+function tierInput() {
+    let engine = null;
+    try {
+        engine = npcInfo();
+    } catch (error) {
+        console.warn('[Momentum Companion] Could not read the party for NPC tiers.', error);
+    }
+    return { party: engine?.party ?? [], foes: engine?.foes ?? [], pins: chatPins() };
+}
+
+/** Pins an NPC as major or minor in this chat (null unpins), then recomputes. Returns the new world. */
+function pinNpc(npc, tier) {
+    const context = getContext();
+    const meta = context.chatMetadata;
+    if (!meta || !npc?.name) return latest?.world ?? null;
+    const pins = { ...chatPins() };
+    for (const label of [npc.name, npc.nickname]) if (label) delete pins[nameKey(label)];
+    if (tier) pins[nameKey(npc.name)] = tier;
+    if (Object.keys(pins).length) meta.momentum_npc_pins = pins;
+    else delete meta.momentum_npc_pins;
+    context.saveMetadata?.();
+    refreshWorld();
+    return latest?.world ?? null;
+}
+
+function showCodex() {
+    refreshWorld();
+    if (latest) openCodex(latest.world, { pins: chatPins(), onPin: pinNpc, getPins: chatPins });
+}
+
+function compute(upTo, skipStoredAt) {
+    return replayWorld(getContext().chat ?? [], {
+        start: getContext().chatMetadata?.momentum_carry?.world ?? null,
+        tiers: tierInput(),
+        upTo,
+        skipStoredAt,
+        readSheets: worldSettings().readSheets !== false,
+        sheetCache,
+        cache: replayCache,
+    });
+}
+
+/** The last two story messages up to `end`: the names in them get full codex notes. */
+function mentionText(end) {
+    const chat = getContext().chat ?? [];
+    const last = Math.min(chat.length - 1, end ?? chat.length - 1);
+    const texts = [];
+    for (let i = last; i >= 0 && texts.length < 2; i--) {
+        const text = trackerText(chat, i, 3000);
+        if (text) texts.unshift(text);
+    }
+    return texts.join('\n');
+}
+
+function worldBlock(world, end) {
+    return buildWorldPrompt(world, { mentions: mentionText(end), battle: isInCombat() });
+}
+
+function setPrompt(text) {
+    const depth = Math.max(0, Math.min(10, Number(worldSettings().depth) || 0));
+    getContext().setExtensionPrompt(PROMPT_KEY, text, extension_prompt_types.IN_CHAT, depth, false, extension_prompt_roles.SYSTEM);
+}
+
+function setStatus(kind, text = '') {
+    status = { kind, text };
+    scheduleDraw();
+}
+
+function nextUpdateText(repliesSince) {
+    const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
+    if (frequency === 0) return 'Manual updates';
+    const left = frequency - repliesSince;
+    return left > 1 ? `Next update in ${left} replies` : 'Updates after the next reply';
+}
+
+function draw() {
+    const settings = worldSettings();
+    document.body.classList.toggle('momentum-pixel-world', settings.pixelStyle !== false);
+    if (!isOn()) {
+        removeWorldBar();
+        return;
+    }
+    const idleText = latest ? nextUpdateText(latest.repliesSince) : '';
+    renderWorldBar(latest?.world, {
+        show: settings.showBar !== false,
+        inCombat: isInCombat(),
+        status: status.kind === 'idle' ? { kind: 'idle', text: idleText } : status,
+        open: Boolean(settings.barOpen),
+        onToggle: () => {
+            // Read the settings again: SillyTavern may have replaced the object since this draw.
+            const current = worldSettings();
+            current.barOpen = !current.barOpen;
+            getContext().saveSettingsDebounced();
+            scheduleDraw();
+        },
+        onUpdate: () => updateWorldNow(),
+        onCodex: () => showCodex(),
+        onShowReply: lastReply ? () => openReply(lastReply) : null,
+    });
+}
+
+function scheduleDraw() {
+    clearTimeout(drawTimer);
+    drawTimer = setTimeout(draw, 30);
+}
+
+/** Recomputes the trackers from the chat and redraws (after chat events). */
+export function refreshWorld() {
+    if (!isOn()) {
+        replayCache.current = null;
+        latest = null;
+        clearTimeout(drawTimer);
+        setPrompt('');
+        removeWorldBar();
+        return;
+    }
+    latest = compute();
+    if (worldSettings().injectPrompt !== false) setPrompt(worldBlock(latest.world));
+    else setPrompt('');
+    scheduleDraw();
+}
+
+/** Sends the tracker request. Returns the reply and, for thinking models, the reasoning. */
+async function requestTrackers(messages) {
+    const settings = worldSettings();
+    const context = getContext();
+    const maxTokens = Math.max(200, Math.min(16000, Number(settings.maxTokens) || WORLD_DEFAULTS.maxTokens));
+    if (settings.profile) {
+        if (!getConnectionProfiles().some((profile) => profile.id === settings.profile)) {
+            throw new Error('The tracker connection profile no longer exists. Pick another one in the settings.');
+        }
+        const result = await context.ConnectionManagerRequestService.sendRequest(settings.profile, messages, maxTokens, {
+            stream: false, extractData: true, includePreset: true,
+        });
+        if (typeof result === 'string') return { content: result, reasoning: '' };
+        return { content: result?.content ?? '', reasoning: result?.reasoning ?? '' };
+    }
+    try {
+        return { content: await context.generateRaw({ prompt: messages, responseLength: maxTokens, trimNames: false }), reasoning: '' };
+    } catch (error) {
+        // generateRaw throws when the model returned only thinking.
+        if (/no message generated/i.test(error?.message ?? '')) return { content: '', reasoning: '' };
+        throw error;
+    }
+}
+
+/** Reads the reply, falling back to the thinking text, and explains what went wrong. */
+function readReply({ content, reasoning }) {
+    const fromContent = readTrackerReply(content);
+    if (fromContent.update) return fromContent;
+    const fromReasoning = readTrackerReply(reasoning);
+    if (fromReasoning.update) return fromReasoning;
+    const tokens = 'raise "Max tracker reply length" in the World Trackers settings';
+    if (!String(content ?? '').trim()) {
+        throw new Error(String(reasoning ?? '').trim()
+            ? `The tracker AI used its whole budget on thinking and never answered. ${tokens[0].toUpperCase()}${tokens.slice(1)}, or turn its reasoning off.`
+            : `The tracker AI sent an empty reply. If it is a thinking model, ${tokens}.`);
+    }
+    if (fromContent.hadJson) throw new Error(`The tracker AI's JSON was cut off or broken beyond repair. Try again, or ${tokens}.`);
+    throw new Error('The tracker AI did not reply with JSON. A different model may follow the format better.');
+}
+
+/** Runs one tracker call for the AI message at `index`. Only one runs at a time. */
+function runUpdate(index) {
+    if (pending) return pending;
+    pending = (async () => {
+        const context = getContext();
+        const chat = context.chat ?? [];
+        const chatId = context.getCurrentChatId?.();
+        const message = chat[index];
+        if (!message || message.is_user || isSystemMessage(message)) return;
+        const textBefore = message.mes;
+        lastReply = null;
+        setStatus('busy', 'Updating trackers…');
+        try {
+            const { world } = compute(index, index);
+            const count = Math.max(1, Math.min(30, Number(worldSettings().contextMessages) || WORLD_DEFAULTS.contextMessages));
+            const recent = [];
+            for (let i = Math.max(0, index - count + 1); i <= index; i++) {
+                const m = chat[i];
+                const text = trackerText(chat, i);
+                // A reply consisting only of suggestions supplies no new event to track.
+                if (i === index && !text) {
+                    setStatus('idle');
+                    return;
+                }
+                if (text) recent.push({ name: m.is_user ? (context.name1 || 'Player') : (m.name || context.name2 || 'GM'), text });
+            }
+            const reply = await requestTrackers(buildTrackerRequest(world, recent));
+            lastReply = reply;
+            const { update, truncated } = readReply(reply);
+            if (truncated) console.info('[Momentum Companion] The tracker reply was cut off; kept what was complete.');
+            const now = getContext();
+            if (now.getCurrentChatId?.() !== chatId || now.chat?.[index] !== message || message.mes !== textBefore) {
+                setStatus('idle');
+                return;
+            }
+            message.extra ??= {};
+            message.extra.momentum_world = makeStored(message, update);
+            const swipe = Array.isArray(message.swipe_info) ? message.swipe_info[message.swipe_id] : null;
+            if (swipe && typeof swipe === 'object') swipe.extra = structuredClone(message.extra);
+            await now.saveChat();
+            setStatus('idle');
+        } catch (error) {
+            console.error('[Momentum Companion] Tracker update failed.', error, lastReply);
+            const reason = error?.cause?.message ?? error?.message ?? 'Unknown error';
+            setStatus('error', `Tracker update failed: ${reason}`);
+        }
+    })().finally(() => {
+        pending = null;
+        refreshWorld();
+    });
+    return pending;
+}
+
+/** Updates the trackers from the newest AI message (the ↻ button and /momentum-world update). */
+export function updateWorldNow() {
+    if (!isOn()) {
+        toastr.warning('Turn on World Trackers in Extensions → Momentum Companion first.');
+        return null;
+    }
+    const chat = getContext().chat ?? [];
+    let index = chat.length - 1;
+    while (index >= 0 && (chat[index]?.is_user || isSystemMessage(chat[index]))) index--;
+    if (index < 0) {
+        toastr.info('There is no AI message to read yet.');
+        return null;
+    }
+    return runUpdate(index);
+}
+
+/** After a new story reply: update when enough replies have passed and no battle is on. */
+export function onWorldMessageReceived(messageId, type) {
+    if (!isOn() || type === 'first_message') return;
+    const received = getContext().chat?.[Number(messageId)];
+    setTimeout(() => {
+        if (!isOn() || pending || isInCombat()) return;
+        const chat = getContext().chat ?? [];
+        const index = Number(messageId);
+        const message = chat[index];
+        if (!message || message !== received || message.is_user || isSystemMessage(message) || index !== chat.length - 1) return;
+        const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
+        if (frequency === 0 || storedUpdate(message)) return;
+        // The chat event already refreshed the bar and prompt. Only check the count if
+        // the tracker can actually skip this reply.
+        if (frequency > 1) {
+            const { repliesSince, lastTracked } = compute();
+            if (repliesSince < frequency && lastTracked >= 0) return;
+        }
+        runUpdate(index);
+    }, 50);
+}
+
+/** Before every generation: wait for a running update, then give the story AI the world block. */
+export async function worldInterceptor(_chat, _contextSize, _abort, type) {
+    if (!isOn() || worldSettings().injectPrompt === false) {
+        setPrompt('');
+        return;
+    }
+    const chat = getContext().chat ?? [];
+    const redo = (type === 'swipe' || type === 'continue' || type === 'regenerate') && chat.length && !chat[chat.length - 1].is_user;
+    if (pending && !redo && type !== 'quiet' && worldSettings().waitForUpdate !== false) {
+        let timer;
+        try {
+            await Promise.race([pending, new Promise((resolve) => { timer = setTimeout(resolve, MAX_WAIT_MS); })]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+    const end = redo ? chat.length - 2 : undefined;
+    const { world } = compute(end);
+    setPrompt(worldBlock(world, end));
+}
+
+/** The scene's Safe/Dangerous zone as of message `end` (null when trackers are off or it's unknown). */
+/** The trackers as they stand now, for Continue in a new chat (null when they're off or empty). */
+export function currentWorldSnapshot() {
+    if (!isOn()) return null;
+    const world = compute().world;
+    const empty = !world.scene && !world.alife && !world.npcs.length && !world.locations.length && !world.news.length;
+    return empty ? null : snapshotWorld(world);
+}
+
+export function getWorldZone(end) {
+    if (!isOn()) return null;
+    return compute(end).world?.scene?.zone || null;
+}
+
+export function getWorldStatePrompt() {
+    return worldBlock(compute().world);
+}
+
+function registerCommand() {
+    const { SlashCommandParser, SlashCommand, SlashCommandArgument, ARGUMENT_TYPE } = getContext();
+    if (!SlashCommandParser?.addCommandObject) return;
+    SlashCommandParser.addCommandObject(SlashCommand.fromProps({
+        name: 'momentum-world',
+        returns: 'the world block for "state", otherwise nothing',
+        unnamedArgumentList: [
+            SlashCommandArgument.fromProps({ description: 'update, codex or state', typeList: [ARGUMENT_TYPE.STRING], enumList: ['update', 'codex', 'state'] }),
+        ],
+        helpString: '<div>Momentum Companion world trackers: <code>update</code> runs a tracker update now, <code>codex</code> opens the NPC, location and news codex, <code>state</code> returns what the story AI is told.</div>',
+        callback: async (_args, value) => {
+            const what = String(value ?? '').trim().toLowerCase() || 'update';
+            if (!isOn()) {
+                toastr.warning('Turn on World Trackers in Extensions → Momentum Companion first.');
+                return '';
+            }
+            if (what === 'state') return getWorldStatePrompt();
+            if (what === 'codex') {
+                showCodex();
+                return '';
+            }
+            await updateWorldNow();
+            return '';
+        },
+    }));
+}
+
+export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo }) {
+    getSettingsRef = getSettings;
+    // 1.2.0 allowed 1500 tokens, too little for thinking models: move that default up once.
+    const world = getSettings().world;
+    if (world && world.tokenDefaults !== 2) {
+        if (Number(world.maxTokens) === 1500) world.maxTokens = WORLD_DEFAULTS.maxTokens;
+        world.tokenDefaults = 2;
+        getContext().saveSettingsDebounced();
+    }
+    isInCombat = inCombat;
+    if (readNpcInfo) npcInfo = readNpcInfo;
+    try {
+        registerCommand();
+    } catch (error) {
+        console.error('[Momentum Companion] Could not register /momentum-world.', error);
+    }
+}

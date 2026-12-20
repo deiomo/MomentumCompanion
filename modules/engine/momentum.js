@@ -1,0 +1,55 @@
+// The player's command is the only source of tier, cost and intended target.
+import { nameKey } from './text.js';
+
+// Share target resolution between the model's instructions and replay.
+export function skillScope(state, pending) {
+    const { target, tier } = pending;
+    const combat = state.combat;
+    const matches = (m) => nameKey(m.name) === nameKey(target);
+    const enemy = combat.enemies.find((e) => e.state === 'active' && matches(e));
+    return {
+        enemy,
+        ally: state.party.find(matches),
+        all: /^all( enemies| foes)?$/i.test(target),
+        party: /^(party|all allies|whole party)$/i.test(target),
+        persuade: Boolean(enemy?.line && !combat.locked && (tier < 2 || ordinary(combat.cls))),
+        escape: !combat.locked && (tier === 2 || (tier === 1 && ordinary(combat.cls))),
+    };
+}
+export const tiers = [
+    { name: 'Quick', cost: 25, damage: 1.5, heal: 0.25, party: 0, line: 15 },
+    { name: 'Strong', cost: 50, damage: 2.5, heal: 0.5, party: 0.25, line: 30 },
+    { name: 'Ultimate', cost: 100, damage: 4, heal: 1, party: 0.5, line: 100 },
+];
+export const awards = { 'NORMAL BATTLE': 10, 'MINI-BOSS': 25, BOSS: 60, 'CLIMAX BATTLE': 100 };
+export const gain = { miss: 5, glancing: 10, hit: 15, critical: 20, full: 10, clean: 15, counter: 20 };
+export const affordable = (actor, level, tier) => actor.momentum >= tier.cost && (tier.cost < 100 || level >= 3);
+export const ordinary = (cls) => ['NORMAL BATTLE', 'MINI-BOSS'].includes(cls);
+export const surrenderLine = (cls, flag) =>
+    flag === false ? 0 : cls === 'NORMAL BATTLE' ? 25 : cls === 'MINI-BOSS' || flag === true ? 20 : 0;
+export const canDemand = (e) => e.state === 'active' && e.hp * 100 <= e.line * e.maxHp;
+export const canFlee = (c) => !c.locked && ordinary(c.cls);
+export function change(member, delta, events) {
+    const before = member.momentum;
+    member.momentum = Math.min(100, Math.max(0, before + delta));
+    const actual = member.momentum - before;
+    events.push({
+        kind: actual >= 0 ? 'good' : 'info',
+        text: `${member.name} · ${actual >= 0 ? '+' : ''}${actual} Momentum (${member.momentum}/100)`,
+    });
+}
+export function command(text) {
+    const match = String(text)
+        .trim()
+        .match(
+            /^\[(FIGHT|SKILL|ITEM|DEFEND|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?:\s*(?:→|->)\s*([^\]]+))?\]\s*([\s\S]*)$/i,
+        );
+    if (!match) return null;
+    const [, action, tier, target, description] = match;
+    return {
+        action: action.toUpperCase().replace('DEMAND ', ''),
+        tier: tiers.findIndex((t) => t.name.toLowerCase() === tier?.toLowerCase()),
+        target: target?.trim(),
+        description: description.trim().slice(0, 600),
+    };
+}
