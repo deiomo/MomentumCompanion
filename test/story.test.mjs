@@ -98,25 +98,28 @@ test('WBU prose, tones, and NSFW toggles stay active through defense while story
     ];
     const story = [
         '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', // Scene Plan
-        'fa2c8d9b-10ec-4a17-b44f-9728bddb2220', // Director mode
+        '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', // Active Persona
+        '80f88f02-c8b7-484a-b5de-bd053e5fd389', // Director mode Parenthesis Override (kept)
         'e1167c02-4839-42be-ad1c-c3c7eee282d4', // Montage
         '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense (8+ sentences)
         '64f022e8-f581-40e1-b16c-ba841f48e3ab', // Dialogue Depth: Layered
-        'abca6ddc-85b4-432d-b745-1edcc455e2d8', // Charmed
-        '4e2f33b2-aac2-49e2-b584-9f404d549b21', // Consequence Persistence: Reset
         'cd9c2ef8-7321-4e9a-9a79-231931171f09', // Simple Director's Notes (kept)
         '0544a7b9-a161-49f8-801a-2befe87ed8bd', // Pregnancy Tracker (kept)
         'd62fca08-8ff7-467c-b323-d89dae49e6bc', // Plot Threads Tracker (kept)
     ];
-    // Redundant WBU trackers were stripped in favor of Momentum Companion's HUD & World Trackers
+    // Pruned redundant trackers, relics, gimmicks, non-RPG formats, assistants, and Director mode
     for (const removed of [
         '582516d9-f5f1-47dd-be64-1245aebf7a82', // (README! Trackers)
         'dae905da-c624-448d-8cff-d0835dff28f9', // Simple Roleplay Tracker
-        '2f120073-1ed7-4617-949d-3013c1ff6efa', // Inventory Tracker
-        '935fe0c6-edc3-46fc-8183-530146c6788f', // Currency
-        '63d26252-bab3-408e-a415-0e7c1455874b', // Health
+        '15e902fb-62ee-4420-a982-5f5946bd3ee0', // CYOA Director choices
+        'fa2c8d9b-10ec-4a17-b44f-9728bddb2220', // Director mode
+        'a7f9c955-24ae-4fc4-bc44-36a75f420587', // Pose Visuals
+        '96c4d2f2-fbae-49df-8cc7-0ccbb51680e7', // Kimi relic
+        'ccf5d4f0-c7c3-407e-98b9-9ef17b9f50f5', // Plot Director
+        'abca6ddc-85b4-432d-b745-1edcc455e2d8', // Charmed
+        '4e2f33b2-aac2-49e2-b584-9f404d549b21', // Consequence Persistence: Reset
     ]) {
-        assert.ok(!byId.has(removed), `redundant tracker ${removed} should be removed`);
+        assert.ok(!byId.has(removed), `pruned prompt ${removed} should be removed`);
     }
     const battle = ['momentum-battle'];
     const selections = [...shared, ...story, ...battle];
@@ -177,11 +180,11 @@ test('setup check accepts independent WBU tones and flags conflicting pick-one o
         'ad8639a1-3a06-46eb-b209-876776265d6d',
         '75496cc1-24a3-417d-a5dd-876d3468762a',
     ), []);
-    // Two PoVs (1st + 3rd) and two Narrative Modes (default Roleplay + Director) = 2 warnings
+    // Two PoVs (1st + 3rd) and two Narrative Modes (default Roleplay + Active Persona) = 2 warnings
     assert.equal(check(
         'dcc61800-5e09-4671-a74e-09d617ca1a19',
         'ad8639a1-3a06-46eb-b209-876776265d6d',
-        'fa2c8d9b-10ec-4a17-b44f-9728bddb2220',
+        '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5',
     ).length, 2);
 });
 

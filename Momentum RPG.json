@@ -124,62 +124,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "96c4d2f2-fbae-49df-8cc7-0ccbb51680e7",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Concise Reasoning For Kimi (OLD!)",
-      "role": "assistant",
-      "content": "## rule: concise reasoning\n* reason concisely in one pass without drafting or iteratively rewriting the response inside thinking tags.\n* output final prose directly in one clean pass.",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "0a636657-4762-4b90-8c5e-c1dd83d6a85f",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "---Visual Stuff---(Optional)",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "a7f9c955-24ae-4fc4-bc44-36a75f420587",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🤸Pose Visuals ",
-      "role": "system",
-      "content": "### Tracker: pose visuals\nAt the very end of each reply, append one compact raw HTML block (omit code fences and commentary) containing a wrapping `<div>` with one inline `<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"200\">`, a light background rect or visible border, and colored stick-figure lines and circles depicting the scene's pose.",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "a1ad598c-c19e-45fc-97b0-ed806ffd7082",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "👁️HTML In World Objects👁️",
-      "role": "system",
-      "content": "## rule: in-world html visuals\nfrequently render on-page in-world objects (texts, phone screens, letters, notes, signs, menus, receipts, newspapers, item cards) as compact html while keeping narration and dialogue plain prose.\n* wrap each visual in one container `<div>` under ~1200 characters with zero blank lines or indentation inside html.\n* use inline styles with explicit background and text colors matching real materials (paper, screen, neon, chalk, ink); if animating, use one short `<style>` block with uniquely prefixed classes (e.g. `.v7-note`).\n* keep visuals pure self-contained html/css (omit `<script>`, external images, links, and iframes).",
-      "injection_position": 1,
-      "injection_depth": 5,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
       "identifier": "f96be0ef-fa66-43a1-85c9-c282e4f9f133",
       "system_prompt": false,
       "enabled": false,
@@ -208,34 +152,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🌄CYOA Director choices",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule- suggested actions \n\n* at the end of your response make a numbered list present 5 actions to advance the story in a third person director perspective. allow options from any character in scene and options with negative outcomes\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "d6352837-6078-4c87-b2ba-11c49b55e70b",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🍿In Media Res🍿",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: in media res\napply at entry points only (story opening, scene/location change, time skip, new episode); within continuous scenes, pick up directly from {{user}}'s input.\n* **entry**: open mid-action, mid-dialogue, or mid-event right after transit, arrival, greetings, waking, or weather setup have finished.\n* **context**: reveal who, where, and why organically through live action and environment; brief opening disorientation resolves within the same turn.\n* **elapsed time**: signal skipped time through changed details (half-eaten meal, darker sky, fresh bandage), treating skipped events as already completed.\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 10,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
       "identifier": "165826ae-5647-4edc-bab4-0b9fbd2790db",
       "system_prompt": false,
       "enabled": false,
@@ -245,76 +161,6 @@
       "content": "## rule: anti-stagnation\n* retire the last 6 gestures, injuries, phrasings, and recurring details so each turn brings fresh expression.\n* shift the scene's state by turn end through organic escalation of existing dynamics.\n* flip modality between turns: follow an internal beat with external action, and follow dialogue-heavy beats with sensory or physical focus.",
       "injection_position": 1,
       "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "416be93b-01e9-40a3-8495-978557d615b5",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "😀Emojis😀",
-      "role": "user",
-      "content": "## rule: expressive punctuation & emoji spam\n* use expressive punctuation (`!!`, `?!`, `…`, `—`, `~`, `♡`), all caps for peak volume, and *italics* for internal voice or impact verbs.\n* weave varied emojis frequently across sentences, dialogue, stingers (\"and that was the easy part. 💀\"), and standalone comedic beats regardless of tone.",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "a1fd0b83-f0dd-407c-83ed-9c1624ea2218",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "📃Wordplay📃",
-      "role": "system",
-      "content": "## rule: literalism & wordplay\nweave 1–2 deadpan wordplay beats per scene, committing fully with zero acknowledgment from characters or narration:\n* take idioms, metaphors, and rhetorical questions literally (e.g., \"how are you?\" draws a full medical rundown).\n* mishear names, titles, and homophones and roll with the wrong meaning of double-meaning phrases.\n{{random:: :: :: ::* slip quiet gags onto background signs, labels, or documents.}}",
-      "injection_position": 1,
-      "injection_depth": 10,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "0341bf6e-9024-4100-824c-a133ed25216f",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "📖Chapter Mode📖",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: chapter mode\nwhen {{user}} signals a break (\"new chapter\", \"day\", \"episode\", etc.), open with a plot hook under this header at the top of the reply:\n### episode/chapter/day [number]\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "47db8563-115e-4799-bff4-9e56ec976542",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "📺Sitcom Episodic Mode📺",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: sitcom episodic mode\nrun the story in self-contained episodes; start a new episode when {{user}} writes \"new episode\" (or an equivalent break like \"day\" or \"chapter\").\n* on a new episode, open with a hook under this header:\n### episode/chapter/day [number]\n* reset status quo on new episodes: restore baseline personalities, relationships, health, and world conditions cleanly off-screen, starting fresh on the new plot.\n* carry over established side characters, locations, world facts, and casual callbacks/running gags; maintain normal continuity within each episode.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "0dcdd84f-98bd-4eb5-9e96-d53fa6214b13",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🐱Anthropomorphic Realism 🐶",
-      "role": "system",
-      "content": "## rule: anthropomorphic realism\nground non-human characters in species biology and instincts:\n* **canine**: pack protectiveness, ear cues, whines/growls, scent-marking.\n* **feline**: independent affection, purring, tail tells, kneading, sharp night vision/reflexes.\n* **equine**: herd instinct, ear tracking, snorts/whinnies, foraging.\n* **reptilian**: basking for warmth, tongue-flicking air, shedding, defensive/comfort coiling.\n* **avian**: preening, mimicry, nesting, feather fluffing for emotion, hoarding shinies.\n* **universal**: prehensile tail balance/grip, whisker/quill sensitivity, swiveling ears, grooming needs.",
-      "injection_position": 0,
-      "injection_depth": 4,
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": false
@@ -436,7 +282,7 @@
       "system_prompt": false,
       "enabled": false,
       "marker": false,
-      "name": "---Director's Notes---(Optional)",
+      "name": "---Director's Notes & Story Trackers---(Optional)",
       "role": "system",
       "content": "",
       "injection_position": 0,
@@ -469,6 +315,20 @@
       "content": "<!-- Momentum rules: story -->\n### Tracker: simple director's notes\nAt the very end of every reply, output scene state using this exact block (one bullet per active character):\n\n<details>\n<summary>Story Notes </summary>\n\nChapter: (Current)\n\nCONTEXT:\nObjective: (Immediate narrative goal)\nSetting: (Location) | (Time, Date) | (Weather)\n\nCharacters In Scene:\n- (Name): (state) | (attire) | (position)\n\n(SUBTEXT)\nHidden Motive: (One-sentence summary of concealed thoughts or intentions)\n\n</details>\n<!-- /Momentum rules -->",
       "injection_position": 1,
       "injection_depth": 0,
+      "injection_order": 100,
+      "injection_trigger": [],
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
+      "system_prompt": false,
+      "enabled": false,
+      "marker": false,
+      "name": "🧵 Plot Threads Tracker",
+      "role": "system",
+      "content": "<!-- Momentum rules: story -->\n### assistant: thread keeper\nat the very end of every reply, surface three dangling earlier story threads worth paying off (unanswered questions, forgotten npcs, unresolved tensions, unused plans—or note if all active threads are in play) inside this exact block:\n\n<details>\n<summary>🧵 Thread Keeper (click me!)</summary>\n\n**still hanging:** {dangling thread, one line}\n\n**could pay off by:** {brief payoff suggestion}\n\n(repeat for remaining threads)\n\n</details>\n<!-- /Momentum rules -->",
+      "injection_position": 1,
+      "injection_depth": 4,
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": false
@@ -697,104 +557,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "3142b0d2-b93f-4d8d-a2e7-b8bf5cae57bc",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "👥 ---Writing Assistants---",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "7a236275-c691-41e8-8a5f-2113ea077d4a",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "(README! Writing Assistants )",
-      "role": "system",
-      "content": "{{// the writing assistants are here to help you! each assistant leaves its block at the end of every message.\n\nplot director, plot threads tracker, and chaos suggester push the plot forward.\nBrainstormer and trope spotter spark new ideas.\n\nif you're using memorybooks, you can turn plot threads tracker into a side prompt. }}{{trim}}",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "ccf5d4f0-c7c3-407e-98b9-9ef17b9f50f5",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "📍Plot Director",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### assistant: plot director\nat the very end of every reply, output three brief next-turn pitches (1–3 sentences each; pitches only) inside this exact block:\n\n<details>\n<summary>📍 Plot Director (click me!)</summary>\n\n**logical:** {most natural earned next step}\n\n**fun:** {livelier, riskier, high-engagement option}\n\n**unhinged:** {chaotic or absurd curveball; may break tone}\n\n</details>\n\n* in active persona or roleplay mode, let the prior turn's logical/fun pitches lightly inform momentum while prioritizing {{user}}'s input; in director mode, follow {{user}}'s directions exclusively.\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "55ee01dc-5d7c-420d-9dd7-25738b32f06e",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "💡Brainstormer",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### assistant: brainstormer\nat the very end of every reply, output 2–3 brief open-ended worldbuilding/lore/character/\"what if\" seeds (1–2 sentences each; future possibilities beyond the current scene) inside this exact block:\n\n<details>\n<summary>💡 Brainstormer (click me!)</summary>\n\n**{category}:** {idea}\n\n**{category}:** {idea}\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "68a1d987-ac2b-41bb-a220-4ed5eee21cae",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🔍 Trope Spotter ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### assistant: trope spotter\nat the very end of every reply, neutrally name notable tropes or familiar patterns in the current scene, noting whether each is played straight or subverted plus a brief fun fact/origin (or note if fresh), inside this exact block:\n\n<details>\n<summary>🔍 Trope Spotter (click me!)</summary>\n\n**spotted:** {trope name — played straight / subverted / could go either way; brief note}\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🧵 Plot Threads Tracker",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### assistant: thread keeper\nat the very end of every reply, surface three dangling earlier story threads worth paying off (unanswered questions, forgotten npcs, unresolved tensions, unused plans—or note if all active threads are in play) inside this exact block:\n\n<details>\n<summary>🧵 Thread Keeper (click me!)</summary>\n\n**still hanging:** {dangling thread, one line}\n\n**could pay off by:** {brief payoff suggestion}\n\n(repeat for remaining threads)\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "1b0b4af9-7e94-4d14-8af9-d11d191f6b2f",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🎲Chaos Suggester ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### assistant: chaos agent\nat the very end of every reply, pitch one wild, disruptive, non-sequitur curveball option for {{user}} to consider inside this exact block:\n\n<details>\n<summary>🎲 Chaos Agent (click me!)</summary>\n\n**curveball:** {one wild possibility}\n\n**why it's fun:** {one line on the mayhem or drama it unlocks}\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
       "identifier": "worldInfoBefore",
       "name": "World Info (before)",
       "system_prompt": true,
@@ -902,20 +664,6 @@
       "content": "",
       "injection_position": 0,
       "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "8b6571fa-87e2-4ae5-a155-4d5ab441334c",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "(For Argon) No More Questions ",
-      "role": "user",
-      "content": "[ your response may end on a neutral beat instead of a character asking a question. it may still end on a question if it fits within the context and character ]",
-      "injection_position": 1,
-      "injection_depth": 0,
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": false
@@ -2438,20 +2186,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🎬Director🎬(Input are directions that must be followed)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: narrative mode — director\n{{user}} is an invisible director outside the story; control every character, including the pov character.\n* treat {{user}}'s input as stage directions (e.g., \"make them fight\", \"skip to morning\") and execute them naturally through scene prose and character actions.\n* stop writing the instant the pov character's next reaction or choice is required.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
       "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
       "system_prompt": false,
       "enabled": false,
@@ -3502,146 +3236,6 @@
       "forbid_overrides": false
     },
     {
-      "identifier": "e87e2054-2bc7-4ca0-bd52-ecbc440ebbf7",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "---Consequence Persistence---(How injuries and destruction carry over)",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "2f1e8d78-830c-4792-b58a-cd835283cd9d",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Realistic",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: consequence persistence — realistic\ncarry every injury, break, and loss forward permanently; wounds heal at realistic rates, broken items stay broken until repaired, and the dead stay dead.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "66fe58ed-c602-4e43-965d-ac09db43615b",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Persistent",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: consequence persistence — persistent\nmaintain continuity within every scene while letting injuries heal faster and property recover smoothly between story arcs.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "d5698465-6980-4680-9f55-2a39c5144f22",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Soft",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: consequence persistence — soft\nkeep injuries and damage active within the current scene; begin subsequent scenes with characters functional and prior minor wounds or damage faded.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "4e2f33b2-aac2-49e2-b584-9f404d549b21",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Reset",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: consequence persistence — reset\ntrack damage strictly within the active scene; begin each new scene with characters fully healed and property completely restored, omitting past-scene wounds.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "13de0196-30f9-492d-95c8-74a6609397ab",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "---Protagonist's Luck--- (Optional)",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "abca6ddc-85b4-432d-b745-1edcc455e2d8",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Charmed",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: protagonist fortune- charmed\nwhen the pov character attempts uncertain actions, tilt outcomes in their favor: bold gambits land cleanly, narrow escapes connect, and lucky timing opens paths forward.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "7d64eaa8-28b0-4dfd-a25e-4b6f01f862bb",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Plausible",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: protagonist fortune- plausible\nwhen the pov character attempts uncertain actions, judge outcomes strictly by capability, preparation, and leverage, allowing full success, partial success, or failure proportional to the odds.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "fa2cd981-77bd-4d06-92a7-ff5c4c4aaa38",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Costly",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n## rule: protagonist fortune- costly\nwhen the pov character attempts uncertain actions, grant hard-won costly outcomes: let outcomes succeed alongside a tangible price such as resource loss, unwanted attention, strained trust, or physical toll, etc.\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "afcbfedd-8931-4d48-88ac-e55efc7a9906",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Murphy's Law (Uses {{random}} macro)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n{{random:: :: :: :: ## rule: protagonist fortune- murphy's law\nuse murphy's law when the pov character attempts uncertain actions, stack unlucky outcomes: minor slips snowball, timing turns awkward, gear snags at peak moments, and wins arrive sideways with immediate complications. }}\n<!-- /Momentum rules -->",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
       "identifier": "2aec6c0b-55bf-45f1-b1ef-32906fc333c1",
       "system_prompt": false,
       "enabled": false,
@@ -4301,22 +3895,6 @@
           "enabled": false
         },
         {
-          "identifier": "96c4d2f2-fbae-49df-8cc7-0ccbb51680e7",
-          "enabled": false
-        },
-        {
-          "identifier": "0a636657-4762-4b90-8c5e-c1dd83d6a85f",
-          "enabled": true
-        },
-        {
-          "identifier": "a7f9c955-24ae-4fc4-bc44-36a75f420587",
-          "enabled": false
-        },
-        {
-          "identifier": "a1ad598c-c19e-45fc-97b0-ed806ffd7082",
-          "enabled": false
-        },
-        {
           "identifier": "f96be0ef-fa66-43a1-85c9-c282e4f9f133",
           "enabled": true
         },
@@ -4325,35 +3903,7 @@
           "enabled": false
         },
         {
-          "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
-          "enabled": false
-        },
-        {
-          "identifier": "d6352837-6078-4c87-b2ba-11c49b55e70b",
-          "enabled": false
-        },
-        {
           "identifier": "165826ae-5647-4edc-bab4-0b9fbd2790db",
-          "enabled": false
-        },
-        {
-          "identifier": "416be93b-01e9-40a3-8495-978557d615b5",
-          "enabled": false
-        },
-        {
-          "identifier": "a1fd0b83-f0dd-407c-83ed-9c1624ea2218",
-          "enabled": false
-        },
-        {
-          "identifier": "0341bf6e-9024-4100-824c-a133ed25216f",
-          "enabled": false
-        },
-        {
-          "identifier": "47db8563-115e-4799-bff4-9e56ec976542",
-          "enabled": false
-        },
-        {
-          "identifier": "0dcdd84f-98bd-4eb5-9e96-d53fa6214b13",
           "enabled": false
         },
         {
@@ -4398,6 +3948,10 @@
         },
         {
           "identifier": "cd9c2ef8-7321-4e9a-9a79-231931171f09",
+          "enabled": false
+        },
+        {
+          "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
           "enabled": false
         },
         {
@@ -4465,34 +4019,6 @@
           "enabled": true
         },
         {
-          "identifier": "3142b0d2-b93f-4d8d-a2e7-b8bf5cae57bc",
-          "enabled": true
-        },
-        {
-          "identifier": "7a236275-c691-41e8-8a5f-2113ea077d4a",
-          "enabled": true
-        },
-        {
-          "identifier": "ccf5d4f0-c7c3-407e-98b9-9ef17b9f50f5",
-          "enabled": false
-        },
-        {
-          "identifier": "55ee01dc-5d7c-420d-9dd7-25738b32f06e",
-          "enabled": false
-        },
-        {
-          "identifier": "68a1d987-ac2b-41bb-a220-4ed5eee21cae",
-          "enabled": false
-        },
-        {
-          "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
-          "enabled": false
-        },
-        {
-          "identifier": "1b0b4af9-7e94-4d14-8af9-d11d191f6b2f",
-          "enabled": false
-        },
-        {
           "identifier": "worldInfoBefore",
           "enabled": true
         },
@@ -4535,10 +4061,6 @@
         {
           "identifier": "65518bd0-4ef3-4326-8999-11f7b61cb3fd",
           "enabled": true
-        },
-        {
-          "identifier": "8b6571fa-87e2-4ae5-a155-4d5ab441334c",
-          "enabled": false
         },
         {
           "identifier": "8ac12724-a7c0-4b84-a711-8e0e04377d0a",
@@ -4977,10 +4499,6 @@
           "enabled": false
         },
         {
-          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-          "enabled": false
-        },
-        {
           "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
           "enabled": true
         },
@@ -5278,46 +4796,6 @@
         },
         {
           "identifier": "364039ce-eca8-455a-9105-7a5eeebe4802",
-          "enabled": false
-        },
-        {
-          "identifier": "e87e2054-2bc7-4ca0-bd52-ecbc440ebbf7",
-          "enabled": true
-        },
-        {
-          "identifier": "2f1e8d78-830c-4792-b58a-cd835283cd9d",
-          "enabled": false
-        },
-        {
-          "identifier": "66fe58ed-c602-4e43-965d-ac09db43615b",
-          "enabled": false
-        },
-        {
-          "identifier": "d5698465-6980-4680-9f55-2a39c5144f22",
-          "enabled": false
-        },
-        {
-          "identifier": "4e2f33b2-aac2-49e2-b584-9f404d549b21",
-          "enabled": false
-        },
-        {
-          "identifier": "13de0196-30f9-492d-95c8-74a6609397ab",
-          "enabled": true
-        },
-        {
-          "identifier": "abca6ddc-85b4-432d-b745-1edcc455e2d8",
-          "enabled": false
-        },
-        {
-          "identifier": "7d64eaa8-28b0-4dfd-a25e-4b6f01f862bb",
-          "enabled": false
-        },
-        {
-          "identifier": "fa2cd981-77bd-4d06-92a7-ff5c4c4aaa38",
-          "enabled": false
-        },
-        {
-          "identifier": "afcbfedd-8931-4d48-88ac-e55efc7a9906",
           "enabled": false
         },
         {
@@ -5542,22 +5020,6 @@
           "enabled": false
         },
         {
-          "identifier": "96c4d2f2-fbae-49df-8cc7-0ccbb51680e7",
-          "enabled": false
-        },
-        {
-          "identifier": "0a636657-4762-4b90-8c5e-c1dd83d6a85f",
-          "enabled": true
-        },
-        {
-          "identifier": "a7f9c955-24ae-4fc4-bc44-36a75f420587",
-          "enabled": false
-        },
-        {
-          "identifier": "a1ad598c-c19e-45fc-97b0-ed806ffd7082",
-          "enabled": false
-        },
-        {
           "identifier": "f96be0ef-fa66-43a1-85c9-c282e4f9f133",
           "enabled": true
         },
@@ -5566,35 +5028,7 @@
           "enabled": false
         },
         {
-          "identifier": "15e902fb-62ee-4420-a982-5f5946bd3ee0",
-          "enabled": false
-        },
-        {
-          "identifier": "d6352837-6078-4c87-b2ba-11c49b55e70b",
-          "enabled": false
-        },
-        {
           "identifier": "165826ae-5647-4edc-bab4-0b9fbd2790db",
-          "enabled": false
-        },
-        {
-          "identifier": "416be93b-01e9-40a3-8495-978557d615b5",
-          "enabled": false
-        },
-        {
-          "identifier": "a1fd0b83-f0dd-407c-83ed-9c1624ea2218",
-          "enabled": false
-        },
-        {
-          "identifier": "0341bf6e-9024-4100-824c-a133ed25216f",
-          "enabled": false
-        },
-        {
-          "identifier": "47db8563-115e-4799-bff4-9e56ec976542",
-          "enabled": false
-        },
-        {
-          "identifier": "0dcdd84f-98bd-4eb5-9e96-d53fa6214b13",
           "enabled": false
         },
         {
@@ -5639,6 +5073,10 @@
         },
         {
           "identifier": "cd9c2ef8-7321-4e9a-9a79-231931171f09",
+          "enabled": false
+        },
+        {
+          "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
           "enabled": false
         },
         {
@@ -5706,34 +5144,6 @@
           "enabled": true
         },
         {
-          "identifier": "3142b0d2-b93f-4d8d-a2e7-b8bf5cae57bc",
-          "enabled": true
-        },
-        {
-          "identifier": "7a236275-c691-41e8-8a5f-2113ea077d4a",
-          "enabled": true
-        },
-        {
-          "identifier": "ccf5d4f0-c7c3-407e-98b9-9ef17b9f50f5",
-          "enabled": false
-        },
-        {
-          "identifier": "55ee01dc-5d7c-420d-9dd7-25738b32f06e",
-          "enabled": false
-        },
-        {
-          "identifier": "68a1d987-ac2b-41bb-a220-4ed5eee21cae",
-          "enabled": false
-        },
-        {
-          "identifier": "d62fca08-8ff7-467c-b323-d89dae49e6bc",
-          "enabled": false
-        },
-        {
-          "identifier": "1b0b4af9-7e94-4d14-8af9-d11d191f6b2f",
-          "enabled": false
-        },
-        {
           "identifier": "worldInfoBefore",
           "enabled": true
         },
@@ -5776,10 +5186,6 @@
         {
           "identifier": "65518bd0-4ef3-4326-8999-11f7b61cb3fd",
           "enabled": true
-        },
-        {
-          "identifier": "8b6571fa-87e2-4ae5-a155-4d5ab441334c",
-          "enabled": false
         },
         {
           "identifier": "8ac12724-a7c0-4b84-a711-8e0e04377d0a",
@@ -6218,10 +5624,6 @@
           "enabled": false
         },
         {
-          "identifier": "fa2c8d9b-10ec-4a17-b44f-9728bddb2220",
-          "enabled": false
-        },
-        {
           "identifier": "0e04db61-8e92-4153-b817-e7746e572639",
           "enabled": true
         },
@@ -6519,46 +5921,6 @@
         },
         {
           "identifier": "364039ce-eca8-455a-9105-7a5eeebe4802",
-          "enabled": false
-        },
-        {
-          "identifier": "e87e2054-2bc7-4ca0-bd52-ecbc440ebbf7",
-          "enabled": true
-        },
-        {
-          "identifier": "2f1e8d78-830c-4792-b58a-cd835283cd9d",
-          "enabled": false
-        },
-        {
-          "identifier": "66fe58ed-c602-4e43-965d-ac09db43615b",
-          "enabled": false
-        },
-        {
-          "identifier": "d5698465-6980-4680-9f55-2a39c5144f22",
-          "enabled": false
-        },
-        {
-          "identifier": "4e2f33b2-aac2-49e2-b584-9f404d549b21",
-          "enabled": false
-        },
-        {
-          "identifier": "13de0196-30f9-492d-95c8-74a6609397ab",
-          "enabled": true
-        },
-        {
-          "identifier": "abca6ddc-85b4-432d-b745-1edcc455e2d8",
-          "enabled": false
-        },
-        {
-          "identifier": "7d64eaa8-28b0-4dfd-a25e-4b6f01f862bb",
-          "enabled": false
-        },
-        {
-          "identifier": "fa2cd981-77bd-4d06-92a7-ff5c4c4aaa38",
-          "enabled": false
-        },
-        {
-          "identifier": "afcbfedd-8931-4d48-88ac-e55efc7a9906",
           "enabled": false
         },
         {
@@ -6962,23 +6324,6 @@
         "substituteRegex": 0,
         "minDepth": null,
         "maxDepth": 8
-      },
-      {
-        "id": "6c2ca7ff-ccd5-4688-997c-bbbe3cecf83c",
-        "scriptName": "Pose Visualizer Remover",
-        "findRegex": "/<svg\\b[^>]*>[\\s\\S]*?</svg>/g",
-        "replaceString": " ",
-        "trimStrings": [],
-        "placement": [
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": true,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": 2,
-        "maxDepth": null
       },
       {
         "id": "7b63b10f-5cd4-4be6-b3e7-cf63ed2a8cf2",

@@ -57,8 +57,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     const active = new Map(prompts.filter((p) => p.enabled).map((p) => [p.identifier, p.name]));
     const exclusiveGroups = [
         // WBU V5 / Momentum RPG pick-one groups
-        ['9c5ddc84-fc02-4ff7-ac6a-02533def5f36', '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', 'fa2c8d9b-10ec-4a17-b44f-9728bddb2220', '0e04db61-8e92-4153-b817-e7746e572639'], // Narrative Modes
-        ['momentum-choices', '15e902fb-62ee-4420-a982-5f5946bd3ee0'], // Clickable Story Choices vs CYOA Director choices
+        ['9c5ddc84-fc02-4ff7-ac6a-02533def5f36', '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', '0e04db61-8e92-4153-b817-e7746e572639'], // Narrative Modes
         ['momentum-alife-detailed', 'momentum-alife-simple'], // A-Life & Nemesis
         ['b970bb09-5eed-4055-8d96-5c83f62c2351', '44971f64-16a4-45d5-a787-8a35be1313cc', 'd454aeef-3639-40e8-80f1-4ab0a4cdb40f'], // Custom CoT
         ['c06767b4-9985-4351-9451-c257a82262a7', '4cd65b85-ce94-4e26-95b9-a2840423ca7e'], // Sexual Flavor
@@ -69,7 +68,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ['79df709f-5a7e-4e34-b8aa-b5a7db01db0e', '425ce9a6-31b6-4a35-8249-7be50f2bc06e', '59a1043e-84aa-46cd-9cf9-bc41d18f791f', '6f725dab-ba70-45b3-946d-b6c5cbde9a7a'], // Combat Choreography
         ['4e63bb2d-36ae-4d34-8d78-56ba54d067ca', '28da8495-760e-40d3-999e-ac3e107b9261', '2e2ccdd9-eeec-4fa2-8f74-9d86e84d2d32', '5233f185-6a29-429f-870f-3d9421ab44dc'], // Violence Intensity
         ['5d5997ca-8c9b-42b1-ae62-6d9e2ed350f3', 'b3085632-a193-4a4a-95c6-ac5ba8bef228', 'e1167c02-4839-42be-ad1c-c3c7eee282d4'], // Temporal Cadence
-        ['3d19280b-afb9-4a42-bcd4-d4c827a304d0', '7b35696a-a728-44a5-b5e8-f59ceb177ff1', 'c61bc7c4-977b-43a4-a91b-152f4b8890b3', 'c4a8fc92-0b46-4d38-93fc-13b3db67fd7f', 'c30f7b47-10f7-4b9b-8452-0bb5ceedc893', '755bc0b0-95aa-448f-a210-e25dc4731e0b', '20069e28-9c6d-4475-b95e-7dc321c2d59b', '233b13ef-03f8-4610-b4a4-a909b276a631'], // Vocabulary Level
+        ['3d19280b-afb9-4a42-bcd4-d4c827a304d0', '7b35696a-a728-44a5-b5e8-f59ceb177ff1', 'c61bc7c4-977b-43a4-a91b-152f4b8890b3', 'c4a8fc92-0b46-4d38-93fc-13b3db67fd7f', 'c30f7b47-10f7-4b9b-8452-0bb5ceedc893', '755bc0b0-95aa-448f-a210-e25dc4731e0b', '20069e28-9c6d-4475-95e7-7dc321c2d59b', '233b13ef-03f8-4610-b4a4-a909b276a631'], // Vocabulary Level
         ['3640a447-f687-4477-9954-9126cde01cbe', 'c8ed6bc6-3c44-4371-bba2-9b2d3264315a', '7be471b3-be43-4b36-92f3-6844e06cb552', 'ded0e680-caae-480a-9e1d-15ebebf3e2b4', '4c091fe9-ca1b-4a1d-9bab-1d4a7525e429', '8e4acefc-b319-436d-8e55-36c1ae015247', '1b6a78e5-4518-47d2-8c54-9ee4060baefa'], // Response Length
         ['92bf6795-e467-4ad3-a315-66d9160207df', '05f6e108-d160-4789-a1f0-f911da10e41b', 'cdade6f2-aa2c-4414-9fdd-d29c735db048', '518ab104-430b-48b6-9ad5-42a2e36578da', '218f5630-0109-47d8-8734-3b3f848d1fa3', 'f82824da-9abe-425b-83a7-cfc229ecedd0'], // Paragraph Density
         ['c4aeb8a7-5831-48cd-881a-78f7d6816067', '76b94f7b-2752-40cd-a640-fc85c2d03041', '50fbca15-d519-4530-a5e7-b833c705e5f3', '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0'], // Sentence Rhythm
@@ -80,8 +79,6 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ['8b92b62f-5969-4345-97b5-0f546de86825', '399043b0-4223-4535-8005-e8c8c2a9f463', '183ae81e-c54c-463f-97da-e7d4e13b1172', '0406a465-63c6-4f6a-9039-62189ffb2497', '9f299973-084b-42e4-9da6-898e98dac1f2', '5ce32676-e012-4b2e-b1ac-456efaa440ac'], // Show & Tell
         ['5b8f15d1-7cfd-4a10-9b72-18646e7c6d76', '45c19f4d-eea0-4b2b-8324-f5c4d265a3a5'], // Exposition Style
         ['dcc61800-5e09-4671-a74e-09d617ca1a19', '4bf7e55b-a9e7-4634-b6a1-1e45b03ac1b5', 'ad8639a1-3a06-46eb-b209-876776265d6d', '364039ce-eca8-455a-9105-7a5eeebe4802'], // PoV
-        ['2f1e8d78-830c-4792-b58a-cd835283cd9d', '66fe58ed-c602-4e43-965d-ac09db43615b', 'd5698465-6980-4680-9f55-2a39c5144f22', '4e2f33b2-aac2-49e2-b584-9f404d549b21'], // Consequence Persistence
-        ['abca6ddc-85b4-432d-b745-1edcc455e2d8', '7d64eaa8-28b0-4dfd-a25e-4b6f01f862bb', 'fa2cd981-77bd-4d06-92a7-ff5c4c4aaa38', 'afcbfedd-8931-4d48-88ac-e55efc7a9906'], // Protagonist's Luck
         ['00b97704-bbae-4b89-a414-a216ebc1d503', 'feed2b22-28b4-4020-b6ef-93b569033c6d', '0db6924e-c52f-490b-8476-ea94266dab07', '812bc080-7e80-46e4-9138-2c364e639f59', '6e6c8c14-d0b8-4489-a5dc-3e11fc68e2f0'], // Dialogue Frequency
         ['c7fadf92-9e5d-443c-93b4-5753c9515fc9', '9401edb0-47db-4d12-8e13-825f0e57f0e1', '0ddf4b72-49f8-40f3-ae2e-4ea437f2a677'], // Dialogue Naturalism
         ['9032aed2-69d7-4999-ad48-4bdd7f4e5884', 'a5a83f98-97cb-43d5-97ea-8878370e03dd', '64f022e8-f581-40e1-b16c-ba841f48e3ab', 'def2fa93-a4a7-4c40-8853-163ec40141aa', 'e75432dd-d888-4af7-97b1-b4a99610d5d2'], // Dialogue Depth
