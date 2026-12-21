@@ -29,10 +29,17 @@ export const surrenderLine = (cls, flag) =>
     flag === false ? 0 : cls === 'NORMAL BATTLE' ? 25 : cls === 'MINI-BOSS' || flag === true ? 20 : 0;
 export const canDemand = (e) => e.state === 'active' && e.hp * 100 <= e.line * e.maxHp;
 export const canFlee = (c) => !c.locked && ordinary(c.cls);
-export function change(member, delta, events) {
+export function change(member, delta, events, { raw = false } = {}) {
     if (!member) return;
+    let amount = delta;
+    if (!raw && amount > 0) {
+        if (member.statuses?.SURGING > 0) amount *= 2;
+        if (member.statuses?.CHILLED > 0) amount = Math.round(amount * 0.5);
+        if (member.statuses?.AROUSED > 0) amount += 5;
+    }
+    const cap = !raw && member.statuses?.EDGED > 0 ? 75 : 100;
     const before = member.momentum;
-    member.momentum = Math.min(100, Math.max(0, before + delta));
+    member.momentum = Math.min(cap, Math.max(0, before + amount));
     const actual = member.momentum - before;
     events.push({
         kind: actual >= 0 ? 'good' : 'info',

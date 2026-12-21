@@ -165,6 +165,7 @@ export function computeEngine(upTo) {
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
         noGameOver: Boolean(settings.noGameOver),
+        nsfw: Boolean(battles.nsfw?.enabled),
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         upTo,

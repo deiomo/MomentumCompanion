@@ -1,7 +1,7 @@
 import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome } from './core.js';
-import { tiers, canDemand, skillScope } from './momentum.js';
+import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
-import { ENEMY_STATUSES } from './rules.js';
+import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS } from './rules.js';
 
 function skippedAttackNotes(s, foes) {
     const notes = [];
@@ -9,8 +9,15 @@ function skippedAttackNotes(s, foes) {
     if (stunned.length) notes.push(`${stunned.join(' and ')} ${stunned.length > 1 ? 'are' : 'is'} STUNNED and skips attacking this round.`);
     const afraid = foes.filter((e) => e.statuses?.FEAR > 0 && !(e.statuses?.STUNNED > 0)).map((e) => e.name);
     if (afraid.length) notes.push(`${afraid.join(' and ')} ${afraid.length > 1 ? 'have' : 'has'} FEAR and skips attacking this round.`);
+    if (ordinary(s.combat?.cls)) {
+        const enthralled = foes
+            .filter((e) => e.statuses?.ENTHRALLED > 0 && !(e.statuses?.STUNNED > 0) && !(e.statuses?.FEAR > 0))
+            .map((e) => e.name);
+        if (enthralled.length)
+            notes.push(`${enthralled.join(' and ')} ${enthralled.length > 1 ? 'are' : 'is'} ENTHRALLED and skips attacking this round.`);
+    }
     for (const e of foes) {
-        if (e.statuses?.STUNNED > 0 || e.statuses?.FEAR > 0) continue;
+        if (e.statuses?.STUNNED > 0 || e.statuses?.FEAR > 0 || (e.statuses?.ENTHRALLED > 0 && ordinary(s.combat?.cls))) continue;
         const wild = wildAttack(s, e);
         if (!wild || wild.kind === 'normal') continue;
         const what = { miss: 'misses everyone', self: 'hits itself', ally: `hits ${wild.target} instead` }[wild.kind];
@@ -82,9 +89,10 @@ function skillRules(s, actor, p) {
     const options = [];
     if (enemy || all) options.push(all ? 'damage — reduced per foe' : 'damage — one foe');
     if (ally || (party && tier.party)) options.push(party ? 'heal — whole party' : 'heal — one member');
-    if (ally) options.push('buff — add "buff":"empowered" or "shielded"');
+    if (ally) options.push('buff — add "buff" from ' + PARTY_BUFFS.map((x) => x.toLowerCase()).join(', '));
     if (enemy) {
-        const allowed = ENEMY_STATUSES.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
+        const pool = s.nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
+        const allowed = pool.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
         options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from ' + allowed.join(', '));
     }
     if (persuade) options.push('persuade or intimidate — ' +

@@ -212,6 +212,7 @@ export function createState({
     baseMaxHp = R.DEFAULT_PC_MAX_HP,
     currency = R.DEFAULT_CURRENCY,
     noGameOver = false,
+    nsfw = false,
 } = {}) {
     const maxHp = clamp(toInt(baseMaxHp) ?? R.DEFAULT_PC_MAX_HP, 1, 999);
     return {
@@ -228,6 +229,7 @@ export function createState({
         lastEvents: [],
         usesEngine: false,
         noGameOver: Boolean(noGameOver),
+        nsfw: Boolean(nsfw),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
         encounter: { calm: 99, pending: null },
         // Names for the World Trackers' NPC tiers: everyone who ever joined, and random-encounter foes.
@@ -447,7 +449,14 @@ function hasStatus(entity, status) {
  */
 export function wildAttack(state, enemy) {
     const combat = state?.combat;
-    if (!combat || !enemy || enemy.state !== 'active' || !hasStatus(enemy, 'CONFUSED') || hasStatus(enemy, 'FEAR'))
+    if (
+        !combat ||
+        !enemy ||
+        enemy.state !== 'active' ||
+        !hasStatus(enemy, 'CONFUSED') ||
+        hasStatus(enemy, 'FEAR') ||
+        (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(combat.cls))
+    )
         return null;
     const rng = makeRng(hashString(`${combat.seed ?? ''}|${combat.round}|${enemy.name}|confused`));
     const roll = rng();
@@ -463,9 +472,10 @@ export function wildAttack(state, enemy) {
     return { kind: 'normal' };
 }
 
-/** True when this enemy attacks the party this round (active, not afraid, not confused into a wild swing). */
+/** True when this enemy attacks the party this round (active, not disabled, not confused into a wild swing). */
 export function canAttack(state, enemy) {
     if (!enemy || enemy.state !== 'active' || hasStatus(enemy, 'STUNNED') || hasStatus(enemy, 'FEAR')) return false;
+    if (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(state?.combat?.cls)) return false;
     return (wildAttack(state, enemy)?.kind ?? 'normal') === 'normal';
 }
 
@@ -477,6 +487,42 @@ function giveStatus(state, entity, status, turns) {
 
 function useUp(entity, status) {
     if (entity?.statuses) delete entity.statuses[status];
+    if (status === 'PROVOKED' && entity && 'provokedBy' in entity) delete entity.provokedBy;
+}
+
+/**
+ * Applies a status with 2-step escalations (AROUSED → ON-THE-EDGE, CHILLED → STUNNED/BOUND,
+ * FLUSTERED → LUST-DRUNK in NSFW mode) and immediate on-apply side effects.
+ */
+function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, markFresh = true } = {}) {
+    const isEnemy = entity.line !== undefined;
+    let status = rawStatus;
+    let escalatedFrom = null;
+    if (status === 'AROUSED' && !isEnemy && hasStatus(entity, 'AROUSED')) {
+        useUp(entity, 'AROUSED');
+        status = 'ON-THE-EDGE';
+        escalatedFrom = 'AROUSED';
+    } else if (status === 'CHILLED' && hasStatus(entity, 'CHILLED')) {
+        useUp(entity, 'CHILLED');
+        status = isEnemy ? 'STUNNED' : 'BOUND';
+        escalatedFrom = 'CHILLED';
+    } else if (status === 'FLUSTERED' && isEnemy && state.nsfw && hasStatus(entity, 'FLUSTERED')) {
+        useUp(entity, 'FLUSTERED');
+        status = 'LUST-DRUNK';
+        escalatedFrom = 'FLUSTERED';
+    }
+    if (markFresh) giveStatus(state, entity, status, turns);
+    else entity.statuses[status] = turns;
+    if (isEnemy) {
+        if (['CORRODED', 'PROVOKED', 'UNDRESSED'].includes(status)) useUp(entity, 'GUARDED');
+        if (status === 'PROVOKED' && actor?.name) entity.provokedBy = actor.name;
+        if ((status === 'LUST-DRUNK' || status === 'TEASED') && !state.combat?.locked && entity.line > 0) {
+            entity.line = Math.min(100, entity.line + (status === 'LUST-DRUNK' ? 15 : 10));
+        }
+    } else if (status === 'EDGED' && entity.momentum > 75) {
+        entity.momentum = 75;
+    }
+    return { status, escalatedFrom };
 }
 
 // ---------- events ----------
@@ -688,19 +734,35 @@ function calcFightDamage(state, actor, target, roll, verdict) {
         }
     };
     if (damage > 0 && hasStatus(actor, 'INSPIRED')) mod(true, 'INSPIRED', 1.5);
+    if (damage > 0 && hasStatus(actor, 'CONCEALED')) mod(true, 'CONCEALED', 1.5);
     mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
     mod(hasStatus(target, 'EXPOSED'), 'EXPOSED', 1.5);
     mod(hasStatus(actor, 'RATTLED'), 'RATTLED', 0.75);
     mod(hasStatus(actor, 'EXHAUSTED'), 'EXHAUSTED', 0.75);
+    mod(hasStatus(actor, 'BLINDED'), 'BLINDED', 0.6);
+    mod(hasStatus(actor, 'HYPNOTIZED'), 'HYPNOTIZED', 0.5);
+    mod(hasStatus(actor, 'SHAMED'), 'SHAMED', 0.75);
     mod(hasStatus(target, 'OFF-BALANCE'), `${target.name} OFF-BALANCE`, 1.25);
     mod(hasStatus(target, 'BOUND'), `${target.name} BOUND`, 1.15);
+    mod(hasStatus(target, 'MARKED'), `${target.name} MARKED`, 1.25);
+    mod(hasStatus(target, 'CORRODED'), `${target.name} CORRODED`, 1.35);
+    mod(hasStatus(target, 'UNDRESSED'), `${target.name} UNDRESSED`, 1.25);
     mod(hasStatus(target, 'GUARDED'), `${target.name} GUARDED`, 0.5);
     damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
 }
 
 function calcSkillStrike(actor, target, base, mult) {
-    const scale = mult * (actor.statuses.EMPOWERED ? 1.5 : 1) * (target.statuses.EXPOSED ? 1.5 : 1) * (target.statuses.GUARDED ? 0.5 : 1);
+    const scale =
+        mult *
+        (actor.statuses.EMPOWERED ? 1.5 : 1) *
+        (actor.statuses.CONCEALED ? 1.5 : 1) *
+        (actor.statuses.BLINDED ? 0.6 : 1) *
+        (target.statuses.EXPOSED ? 1.5 : 1) *
+        (target.statuses.MARKED ? 1.25 : 1) *
+        (target.statuses.CORRODED ? 1.35 : 1) *
+        (target.statuses.UNDRESSED ? 1.25 : 1) *
+        (target.statuses.GUARDED ? 0.5 : 1);
     return { amount: Math.max(1, Math.round(base * scale)), scale };
 }
 
@@ -772,12 +834,14 @@ function doFight(state, data, rng, events) {
         const roll = state.combat.pending?.action === 'FIGHT' && state.combat.pending.roll ? state.combat.pending.roll : rollInt(rng, 1, 6);
         const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict);
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
+        if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
 
         if (!damage) {
             say(events, 'info', `${actor.name} missed ${target.name}.`, detail);
         } else {
             tally(state, 'dealt', damage);
             target.hp = Math.max(0, target.hp - damage);
+            if (hasStatus(target, 'MARKED')) M.change(actor, 10, events);
             say(
                 events,
                 'info',
@@ -803,7 +867,7 @@ function reserve(state, text, index, events) {
         a = currentActor(state);
     if (c.pending?.cost) {
         const prev = (c.pending.actor && findMember(state, c.pending.actor)) ?? a;
-        M.change(prev, c.pending.cost, events);
+        M.change(prev, c.pending.cost, events, { raw: true });
     }
     const p = (c.pending = M.command(text) ?? { action: 'FIGHT' });
     p.actor = a.name;
@@ -811,6 +875,11 @@ function reserve(state, text, index, events) {
     const foes = activeEnemies(state);
     if (p.action === 'FIGHT' && p.target && !foes.some((e) => norm(e.name) === norm(p.target))) p.invalid = true;
     if (p.action === 'SURRENDER') {
+        if (hasStatus(a, 'SHAMED')) {
+            p.invalid = true;
+            say(events, 'warn', `${a.name} is SHAMED and cannot demand surrender.`);
+            return;
+        }
         if (!p.target && foes.length === 1) p.target = foes[0].name;
         if (c.locked || !foes.some((e) => norm(e.name) === norm(p.target) && M.canDemand(e))) p.invalid = true;
     }
@@ -822,6 +891,11 @@ function reserve(state, text, index, events) {
         }
     }
     if (p.action === 'SKILL') {
+        if (hasStatus(a, 'SILENCED')) {
+            p.invalid = true;
+            say(events, 'warn', `${a.name} is SILENCED and cannot use skills.`);
+            return;
+        }
         const scope = p.target ? M.skillScope(state, p) : null;
         const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
         if (!tier || !p.description || !hasTarget || !M.affordable(a, state.level, tier)) {
@@ -830,7 +904,7 @@ function reserve(state, text, index, events) {
             return;
         }
         p.cost = tier.cost;
-        M.change(a, -p.cost, events);
+        M.change(a, -p.cost, events, { raw: true });
     }
     if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SKILL')) {
         p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
@@ -847,6 +921,7 @@ function strike(state, a, e, base, mult, events) {
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
     if (!e.hp) e.state = 'defeated';
+    if (hasStatus(e, 'MARKED')) M.change(a, 10, events);
     say(
         events,
         'good',
@@ -877,6 +952,7 @@ function skill(state, data, rng, events) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
             const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(state.level, a.pc);
             for (const e of all ? foes : [enemy]) strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events);
+            if (hasStatus(a, 'CONCEALED')) useUp(a, 'CONCEALED');
             return;
         }
         if (['heal', 'healparty'].includes(effect) && (ally || (party && t.party))) {
@@ -889,30 +965,43 @@ function skill(state, data, rng, events) {
             }
             return;
         }
-        const status = cleanText(data.buff ?? data.debuff ?? data.status, 24)
+        const rawStatus = cleanText(data.buff ?? data.debuff ?? data.status, 24)
             .toUpperCase()
             .replaceAll(' ', '-');
         const target = effect === 'buff' ? ally : enemy;
+        const allowedEnemy = state.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
         const valid =
             effect === 'buff'
-                ? ['EMPOWERED', 'SHIELDED'].includes(status)
+                ? R.PARTY_BUFFS.includes(rawStatus)
                 : (effect === 'debuff' || effect === 'status') &&
-                  R.ENEMY_STATUSES.includes(status) &&
-                  (status !== 'FEAR' || c.cls === 'NORMAL BATTLE');
+                  allowedEnemy.includes(rawStatus) &&
+                  (rawStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE');
         if (target && valid) {
-            target.statuses[status] = turns;
             // Offensive effects tick after the beneficiary's next opportunity to use them.
-            if (
-                (status === 'EMPOWERED' && (target === a || c.acted.includes(target.name))) ||
-                (['EXPOSED', 'OFF-BALANCE', 'BOUND'].includes(status) && waitingMembers(state).length === 0)
-            )
-                giveStatus(state, target, status, turns);
-            say(events, 'good', target.name + ' · ' + status + ' for ' + turns + ' round(s)');
+            const markFresh =
+                (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
+                    (target === a || c.acted.includes(target.name))) ||
+                (['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(rawStatus) &&
+                    waitingMembers(state).length === 0);
+            const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, turns, {
+                actor: a,
+                markFresh,
+            });
+            say(
+                events,
+                'good',
+                escalatedFrom
+                    ? `${target.name} · ${escalatedFrom} escalated to ${status} for ${turns} round(s)`
+                    : `${target.name} · ${status} for ${turns} round(s)`,
+            );
             return;
         }
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
             if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
-            else enemy.line = Math.min(100, enemy.line + t.line * strength);
+            else {
+                const gain = Math.round(t.line * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
+                enemy.line = Math.min(100, enemy.line + gain);
+            }
             say(
                 events,
                 'good',
@@ -926,7 +1015,7 @@ function skill(state, data, rng, events) {
         }
     }
     say(events, 'warn', 'Skill fizzled. Half the cost returned.');
-    M.change(a, p.cost / 2, events);
+    M.change(a, p.cost / 2, events, { raw: true });
 }
 function guard(state, data, rng, events) {
     const actor = currentActor(state);
@@ -981,11 +1070,15 @@ function doItem(state, data, events) {
                     target.downed = false;
                     parts.push(`${target.name} is back up`);
                 }
+                if (hasStatus(target, 'BLEEDING')) {
+                    useUp(target, 'BLEEDING');
+                    parts.push('bleeding stopped');
+                }
                 tally(state, 'healed', target.hp - before);
                 parts.push(`${target.name} recovered ${target.hp - before} HP (${target.hp}/${target.maxHp})`);
             }
             if (item.cure) {
-                R.PARTY_DEBUFFS.forEach((status) => useUp(target, status));
+                [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS].forEach((status) => useUp(target, status));
                 parts.push('statuses cured');
             }
             if (item.status && R.PARTY_BUFFS.includes(item.status)) {
@@ -1021,11 +1114,30 @@ function doAttack(state, data, rng, events) {
 
     const rawTarget = data.target ?? data.targets ?? 'PC';
     const names = Array.isArray(rawTarget) ? rawTarget : [rawTarget];
-    const all = names.some((n) => String(n).trim().toUpperCase() === 'ALL');
-    let targets = all ? state.party.filter((m) => !m.downed) : names.map((n) => findMember(state, n)).filter(Boolean);
+    const requestedAll = names.some((n) => String(n).trim().toUpperCase() === 'ALL');
+    const all = requestedAll && !hasStatus(attacker, 'SLOWED') && !hasStatus(attacker, 'SATISFIED');
+    const standing = state.party.filter((m) => !m.downed);
+    let targets = all ? standing : names.map((n) => findMember(state, n)).filter(Boolean);
     targets = [...new Set(targets)].filter((m) => !m.downed);
-    if (!targets.length) targets = state.party.filter((m) => !m.downed).slice(0, 1);
+    if (!targets.length) targets = standing.slice(0, 1);
     if (!targets.length) return;
+    if (!all && targets.length > 1 && (hasStatus(attacker, 'SLOWED') || hasStatus(attacker, 'SATISFIED'))) {
+        targets = targets.slice(0, 1);
+    }
+    // Single-target redirection: PROVOKED > TAUNTING > CONCEALED avoidance.
+    if (!all && targets.length === 1) {
+        const provoker =
+            hasStatus(attacker, 'PROVOKED') && attacker.provokedBy
+                ? standing.find((m) => m.name === attacker.provokedBy)
+                : null;
+        const taunter = standing.find((m) => hasStatus(m, 'TAUNTING'));
+        if (provoker) targets = [provoker];
+        else if (taunter) targets = [taunter];
+        else if (hasStatus(targets[0], 'CONCEALED')) {
+            const visible = standing.find((m) => !hasStatus(m, 'CONCEALED'));
+            if (visible) targets = [visible];
+        }
+    }
 
     const base = R.ATTACK_POWER[combat.cls];
     let power = base * (all && targets.length > 1 ? 0.75 : 1);
@@ -1041,12 +1153,18 @@ function doAttack(state, data, rng, events) {
         }
     };
     mod('WEAKENED', 0.6);
+    mod('BLINDED', 0.7);
+    mod('CHILLED', 0.85);
     mod('CHARMED', 0.85);
     mod('FLUSTERED', 0.85);
     mod('TIRED', 0.75);
     mod('ENRAGED', 1.25);
     mod('GUARDED', 0.5);
     mod('DISTRACTED', 0.85);
+    mod('LUST-DRUNK', 1.2);
+    mod('SATISFIED', 0.5);
+    mod('UNDRESSED', 0.8);
+    if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
 
     const name = cleanText(data.name ?? data.attack, 50) || 'Attack';
     const hits = targets.map((member) => {
@@ -1099,9 +1217,11 @@ function doDefend(state, data, rng, events) {
                     .slice(-3)
                     .some((x) => norm(x.move) === move);
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
+            if (verdict === 'counter' && hasStatus(member, 'HYPNOTIZED')) verdict = 'clean';
             M.change(member, M.gain[verdict] + (!repeated && move && result?.varied === true ? 5 : 0), events);
-            let damage = hit.damage * R.DEFENSE_VERDICTS[verdict];
-            const why = [`up to ${hit.damage}`, `${verdict} ${times(R.DEFENSE_VERDICTS[verdict])}`];
+            const defMult = verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? 0.75 : R.DEFENSE_VERDICTS[verdict];
+            let damage = hit.damage * defMult;
+            const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? ' (SENSITIVE)' : ''}`];
             if (damage && member.guard) {
                 damage *= 0.5;
                 member.guard = false;
@@ -1111,10 +1231,30 @@ function doDefend(state, data, rng, events) {
                 damage *= 0.5;
                 why.push('Shielded ×0.5');
             }
+            if (hasStatus(member, 'TAUNTING')) {
+                damage *= 0.75;
+                why.push('TAUNTING ×0.75');
+            }
             if (damage > 0 && hasStatus(member, 'BRACED')) {
                 damage *= 0.5;
                 why.push(`BRACED ${times(0.5)}`);
                 useUp(member, 'BRACED');
+            }
+            if (damage > 0 && hasStatus(member, 'SUNDERED')) {
+                damage *= 1.35;
+                why.push('SUNDERED ×1.35');
+            }
+            if (damage > 0 && hasStatus(member, 'AROUSED')) {
+                damage *= 1.25;
+                why.push('AROUSED ×1.25');
+            }
+            if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) {
+                damage *= 1.5;
+                why.push('ON-THE-EDGE ×1.5');
+            }
+            if (damage > 0 && hasStatus(member, 'STRIPPED')) {
+                damage *= 1.25;
+                why.push('STRIPPED ×1.25');
             }
             damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
             tally(state, 'taken', damage);
@@ -1128,13 +1268,16 @@ function doDefend(state, data, rng, events) {
                 `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
-            if (verdict === 'counter') {
+            const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
+            if (verdict === 'counter' || riposteClean) {
+                const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
+                if (riposteClean) useUp(member, 'RIPOSTE');
                 strike(
                     state,
                     member,
                     findEnemy(combat, attack.attacker),
                     rollInt(rng, 1, 6) + R.fightPower(state.level, member.pc),
-                    0.5,
+                    counterMult,
                     events,
                 );
             }
@@ -1208,6 +1351,31 @@ function applyWildAttacks(state, events) {
 }
 
 function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
+    const alive = isEnemy ? entity.state === 'active' : !entity.downed;
+    if (alive && !isEnemy && hasStatus(entity, 'REGENERATING') && entity.hp < entity.maxHp) {
+        const heal = Math.min(entity.maxHp - entity.hp, Math.max(1, Math.round(entity.maxHp * R.REGEN_SHARE)));
+        entity.hp += heal;
+        if (state) tally(state, 'healed', heal);
+        say(events, 'good', `${entity.name} regenerated ${heal} HP (${entity.hp}/${entity.maxHp}).`);
+    }
+    if (alive && hasStatus(entity, 'BLEEDING')) {
+        const damage = Math.max(1, Math.round(entity.maxHp * R.BLEED_SHARE));
+        const before = entity.hp;
+        entity.hp = Math.max(isEnemy ? 1 : 0, entity.hp - damage);
+        const dealt = before - entity.hp;
+        if (state && dealt) tally(state, isEnemy ? 'dealt' : 'taken', dealt);
+        say(
+            events,
+            'bad',
+            `${entity.name} bled for ${dealt} damage. HP ${entity.hp}/${entity.maxHp}.`,
+            `BLEEDING deals ${Math.round(R.BLEED_SHARE * 100)}% of max HP each round${isEnemy ? ' (never below 1 HP for enemies)' : ''}`,
+        );
+        if (!isEnemy && entity.hp === 0) {
+            entity.downed = true;
+            if (state) tally(state, 'downs');
+            say(events, 'bad', `${entity.name} is DOWNED.`);
+        }
+    }
     for (const status of R.TICK_STATUSES) {
         if (!hasStatus(entity, status)) continue;
         if (isEnemy ? entity.state !== 'active' : entity.downed) continue;
@@ -1220,6 +1388,9 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
             `${entity.name} took ${damage} from ${status}. HP ${entity.hp}/${entity.maxHp}.`,
             `${status} deals ${R.TICK_DAMAGE[0]}–${R.TICK_DAMAGE[1]} at the start of each round${isEnemy ? ' (never below 1 HP for enemies)' : ''}`,
         );
+        if (!isEnemy && status === 'APHRODISIAC' && entity.momentum > 0) {
+            M.change(entity, -R.APHRODISIAC_MOMENTUM_DRAIN, events, { raw: true });
+        }
         if (!isEnemy && entity.hp === 0) {
             entity.downed = true;
             if (state) tally(state, 'downs');
@@ -1229,7 +1400,7 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
     for (const status of Object.keys(entity.statuses)) {
         if (fresh.has(`${entity.name}|${status}`)) continue;
         entity.statuses[status] -= 1;
-        if (entity.statuses[status] <= 0) delete entity.statuses[status];
+        if (entity.statuses[status] <= 0) useUp(entity, status);
     }
 }
 
@@ -1317,10 +1488,10 @@ function endCombat(state, outcome, rng, events) {
 }
 
 function doStatus(state, data, events) {
-    const status = cleanText(data.status ?? data.name, 20)
+    const rawStatus = cleanText(data.status ?? data.name, 20)
         .toUpperCase()
         .replace(/\s+/g, '-');
-    if (!status) return;
+    if (!rawStatus) return;
     const turns = clamp(toInt(data.turns) ?? 1, 1, R.MAX_STATUS_TURNS);
     const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
     if (!target) {
@@ -1328,16 +1499,29 @@ function doStatus(state, data, events) {
         return;
     }
     if (data.remove === true || turns <= 0) {
-        useUp(target, status);
-        say(events, 'info', `${target.name} is no longer ${status}.`);
+        useUp(target, rawStatus);
+        say(events, 'info', `${target.name} is no longer ${rawStatus}.`);
         return;
     }
-    if (status === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && target.line !== undefined) {
+    if (
+        !state.nsfw &&
+        (R.NSFW_PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_ENEMY_STATUSES.includes(rawStatus))
+    ) {
+        return;
+    }
+    if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && target.line !== undefined) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
     }
-    giveStatus(state, target, status, turns);
-    say(events, 'info', `${target.name} is ${status} (${turns} turn${turns > 1 ? 's' : ''}).`);
+    const actor = data.actor ? findMember(state, data.actor) : currentActor(state);
+    const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, turns, { actor, markFresh: true });
+    say(
+        events,
+        'info',
+        escalatedFrom
+            ? `${target.name}: ${escalatedFrom} escalated to ${status} (${turns} turn${turns > 1 ? 's' : ''}).`
+            : `${target.name} is ${status} (${turns} turn${turns > 1 ? 's' : ''}).`,
+    );
 }
 
 /** Most HP a healing item from the story may restore: half the PC's max HP. */
@@ -1591,7 +1775,7 @@ function settle(state, rng, events) {
     if (state.combat?.pending && (state.combat.phase !== 'player' || currentActor(state)?.name !== state.combat.pending.actor)) {
         if (state.combat.pending.cost) {
             const payer = state.combat.pending.actor ? findMember(state, state.combat.pending.actor) : null;
-            M.change(payer, state.combat.pending.cost, events);
+            M.change(payer, state.combat.pending.cost, events, { raw: true });
         }
         delete state.combat.pending;
     }
@@ -1747,7 +1931,7 @@ export function applyMessage(state, message, index, tags = null) {
                 say(events, 'warn', 'Missing ' + pending.action + ' result. Retry this turn.');
             if (!acted && pending.cost) {
                 const payer = (pending.actor && findMember(state, pending.actor)) ?? currentActor(state);
-                M.change(payer, pending.cost, events);
+                M.change(payer, pending.cost, events, { raw: true });
                 say(events, 'warn', 'Missing skill verdict. Refunded the cost. Retry this turn.');
             }
             delete state.combat.pending;
@@ -1870,10 +2054,10 @@ function encounterAfter(state, message, wasFighting, answered = null) {
  */
 export function replayChat(chat, options = {}) {
     const last = Math.min(options.upTo ?? Infinity, (chat?.length ?? 0) - 1);
-    const { pcName, baseMaxHp, currency, noGameOver, encounters, carry } = options;
+    const { pcName, baseMaxHp, currency, noGameOver, nsfw, encounters, carry } = options;
     return replayMessages(chat, last, {
         cache: options.cache,
-        settings: { pcName, baseMaxHp, currency, noGameOver, encounters, carry },
+        settings: { pcName, baseMaxHp, currency, noGameOver, nsfw, encounters, carry },
         metadata(message) {
             const extra = message?.extra;
             const hasExtra = Boolean(extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null));

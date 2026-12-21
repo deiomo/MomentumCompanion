@@ -67,8 +67,40 @@ export const FIGHT_VERDICTS = { miss: 0, glancing: 0.5, hit: 1, critical: 1.5 };
 /** Damage multiplier for each defense verdict. */
 export const DEFENSE_VERDICTS = { full: 1, glancing: 0.5, clean: 0, counter: 0 };
 
-export const PARTY_BUFFS = ['SHIELDED', 'EMPOWERED', 'INSPIRED', 'BRACED', 'FOCUSED'];
-export const PARTY_DEBUFFS = ['BOUND', 'RATTLED', 'BURNING', 'POISONED', 'EXHAUSTED'];
+export const PARTY_BUFFS = [
+    'SHIELDED',
+    'EMPOWERED',
+    'INSPIRED',
+    'BRACED',
+    'FOCUSED',
+    'REGENERATING',
+    'SURGING',
+    'RIPOSTE',
+    'TAUNTING',
+    'CONCEALED',
+];
+export const PARTY_DEBUFFS = [
+    'BOUND',
+    'RATTLED',
+    'BURNING',
+    'POISONED',
+    'EXHAUSTED',
+    'BLEEDING',
+    'BLINDED',
+    'CHILLED',
+    'SUNDERED',
+    'SILENCED',
+];
+export const NSFW_PARTY_DEBUFFS = [
+    'AROUSED',
+    'ON-THE-EDGE',
+    'STRIPPED',
+    'APHRODISIAC',
+    'HYPNOTIZED',
+    'EDGED',
+    'SHAMED',
+    'SENSITIVE',
+];
 export const ENEMY_STATUSES = [
     'STUNNED',
     'EXPOSED',
@@ -85,9 +117,26 @@ export const ENEMY_STATUSES = [
     'GUARDED',
     'BURNING',
     'POISONED',
+    'BLEEDING',
+    'BLINDED',
+    'MARKED',
+    'PROVOKED',
+    'CORRODED',
+    'SLOWED',
+    'CHILLED',
 ];
-export const TICK_STATUSES = ['BURNING', 'POISONED'];
+export const NSFW_ENEMY_STATUSES = [
+    'LUST-DRUNK',
+    'TEASED',
+    'SATISFIED',
+    'ENTHRALLED',
+    'UNDRESSED',
+];
+export const TICK_STATUSES = ['BURNING', 'POISONED', 'APHRODISIAC'];
 export const TICK_DAMAGE = [2, 4];
+export const BLEED_SHARE = 0.1;
+export const REGEN_SHARE = 0.1;
+export const APHRODISIAC_MOMENTUM_DRAIN = 10;
 
 /** A CONFUSED enemy's attack each round: chance to miss everyone, hit itself or hit another enemy (else it attacks normally). */
 export const CONFUSED_ODDS = { miss: 0.3, self: 0.2, ally: 0.2 };
@@ -169,7 +218,7 @@ const STATUS_INFO = {
     INSPIRED: 'Next FIGHT deals ×1.5 damage.',
     TIRED: 'Deals ×0.75 damage.',
     GUARDED: 'Deals and receives half FIGHT damage.',
-    FLUSTERED: 'Deals ×0.85 damage.',
+    FLUSTERED: 'Deals ×0.85 damage (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
     CHARMED: 'Deals ×0.85 damage.',
     ENRAGED: 'Deals ×1.25 damage.',
     RATTLED: 'FIGHT damage ×0.75.',
@@ -179,6 +228,30 @@ const STATUS_INFO = {
     'OFF-BALANCE': 'Takes ×1.25 FIGHT damage, and its next attack is clumsier.',
     DISTRACTED: 'Its attack deals ×0.85 and is simpler (no follow-up, feint or hazard).',
     FEAR: "Skips its attack. Doesn't work on MINI-BOSS or stronger enemies.",
+    REGENERATING: 'Restores 10% max HP at the start of each round.',
+    SURGING: 'Doubles Momentum gained from attacks and defenses.',
+    RIPOSTE: 'Counter damage ×1.5; a clean defense automatically triggers a counter-strike (used up).',
+    TAUNTING: 'Draws single-target enemy attacks and takes ×0.75 damage.',
+    CONCEALED: 'Avoids single-target attacks while allies stand; next attack deals ×1.5 (used up).',
+    SUNDERED: 'Takes ×1.35 damage from incoming attacks.',
+    SILENCED: 'Cannot use SKILL commands until it wears off.',
+    MARKED: 'Takes ×1.25 damage and grants +10 bonus Momentum when hit or countered.',
+    PROVOKED: 'Forced to target the provoker with single-target attacks and drops GUARDED.',
+    CORRODED: 'Drops GUARDED and takes ×1.35 damage.',
+    SLOWED: 'Cannot use multi-target ALL sweeps; single-target attacks only.',
+    AROUSED: 'Takes ×1.25 pleasure damage and gains +5 bonus Momentum. Re-applying upgrades to ON-THE-EDGE.',
+    'ON-THE-EDGE': 'Takes ×1.5 pleasure damage; defenses are judged strictly.',
+    STRIPPED: 'Clothing compromised: takes ×1.25 pleasure damage.',
+    APHRODISIAC: `Takes ${TICK_DAMAGE[0]}–${TICK_DAMAGE[1]} pleasure damage and loses ${APHRODISIAC_MOMENTUM_DRAIN} Momentum each round.`,
+    HYPNOTIZED: 'FIGHT damage ×0.5 and cannot counter-attack during defense.',
+    EDGED: 'Momentum is capped at 75 (blocks Ultimate skills).',
+    SHAMED: 'FIGHT damage ×0.75 and cannot DEMAND SURRENDER.',
+    SENSITIVE: 'Glancing defenses take ×0.75 damage instead of ×0.5.',
+    'LUST-DRUNK': 'Deals ×1.2 reckless pleasure damage, but raises surrender line by +15%.',
+    TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills ×1.5 stronger.',
+    SATISFIED: 'Deals ×0.5 damage and cannot use multi-target ALL attacks.',
+    ENTHRALLED: 'Skips attacking in NORMAL and MINI-BOSS fights (deals ×0.75 in BOSS/CLIMAX).',
+    UNDRESSED: 'Drops GUARDED, takes ×1.25 damage, and deals ×0.8 attack damage.',
 };
 
 /** One status explained, for a party member or an enemy. */
@@ -188,7 +261,17 @@ export function statusInfo(status, isEnemy = false) {
         return isEnemy
             ? "Takes ×1.15 FIGHT damage, and can't dodge, flee or charge."
             : "Can't move: only BLOCK, ITEM or an ally's help work as defenses.";
-    if (TICK_STATUSES.includes(name))
+    if (name === 'BLEEDING')
+        return `Takes 10% max HP damage at the start of each round${isEnemy ? ' (never below 1 HP)' : ' (cured by healing items)'}.`;
+    if (name === 'BLINDED')
+        return isEnemy
+            ? 'Deals ×0.7 attack damage with wild, readable swings.'
+            : 'FIGHT and SKILL damage ×0.6.';
+    if (name === 'CHILLED')
+        return isEnemy
+            ? 'Deals ×0.85 damage. Re-applying freezes solid (STUNNED).'
+            : 'Halves Momentum gains. Re-applying freezes in place (BOUND).';
+    if (name === 'BURNING' || name === 'POISONED')
         return `Takes ${TICK_DAMAGE[0]}–${TICK_DAMAGE[1]} damage at the start of each round${isEnemy ? ' (never below 1 HP)' : ''}.`;
     if (name === 'CONFUSED') {
         const pct = (n) => Math.round(n * 100);

@@ -357,7 +357,7 @@ function enemyRow(enemy, state, send) {
     const head = el('div', 'momentum-enemy-head');
     head.append(el('span', 'momentum-name', enemy.name));
     if (enemy.state !== 'active') head.append(el('span', '', enemy.state));
-    else if (currentActor(state) && M.canDemand(enemy))
+    else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
         head.append(
             button('DEMAND SURRENDER', 'momentum-demand', () => send('[DEMAND SURRENDER → ' + enemy.name + ']', true)),
         );
@@ -485,7 +485,14 @@ function playerMenu(state, actor, send) {
         for (const text of items) field.append(new Option(text, text));
         return field;
     };
-    for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND']) row.append(menuToggle(name));
+    for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND']) {
+        const btn = menuToggle(name);
+        if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
+            btn.disabled = true;
+            btn.title = 'Silenced — cannot use skills';
+        }
+        row.append(btn);
+    }
     row.append(
         commandButton('FLEE', '', () => send('[FLEE]', true), {
             disabled: !M.canFlee(combat),
@@ -538,7 +545,12 @@ function playerMenu(state, actor, send) {
                 },
                 {
                     disabled: !M.affordable(actor, state.level, t),
-                    title: t.cost === 100 && state.level < 3 ? 'Unlocks at LV 3' : '',
+                    title:
+                        t.cost === 100 && actor.statuses?.EDGED > 0
+                            ? 'Blocked by EDGED (75 M cap)'
+                            : t.cost === 100 && state.level < 3
+                              ? 'Unlocks at LV 3'
+                              : '',
                 },
             ),
         );
