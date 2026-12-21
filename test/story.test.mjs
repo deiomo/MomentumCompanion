@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyMessage, createState, currentActor, parseTags, replayChat } from '../modules/engine/core.js';
+import { applyMessage, createState, currentActor, parseTags, previewOutcome, replayChat } from '../modules/engine/core.js';
 import { gateMessages, gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { checkSetup } from '../modules/setup/check.js';
@@ -485,6 +485,68 @@ test('winning a battle ends combat cleanly: SURRENDER excludes yielding foes and
     assert.match(dualPrompt, /excluding Scout if they yield/i);
 });
 
+test('pre-rolled FIGHT and SKILL outcome preview tells the AI when a killing blow ends the fight immediately', () => {
+    // 1. Solo foe at low HP (unmarked player attack -> implicit FIGHT): pre-roll predicts exact kill verdicts.
+    const solo = play();
+    solo.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Squirrel-Girl Peepers'] }));
+    // High HP first: no outcome preview, standard open-defeat wording.
+    solo.state.combat.enemies[0].hp = 99;
+    solo.user('Kou shoves them back.');
+    assert.equal(previewOutcome(solo.state), null);
+    const highPrompt = buildStatePrompt(solo.state);
+    assert.doesNotMatch(highPrompt, /OUTCOME PREVIEW/);
+    assert.match(highPrompt, /Leave injuries, defeat and victory open/);
+    solo.send(tag('FIGHT', { actor: 'Sol', target: 'Squirrel-Girl Peepers', verdict: 'miss' }));
+    // Clear enemy phase back to player for next test step.
+    solo.state.combat.phase = 'player';
+    solo.state.combat.acted = [];
 
+    // Drop HP to 2 so every non-miss verdict kills, matching the user's finishing-blow scenario.
+    solo.state.combat.enemies[0].hp = 2;
+    solo.user('Kou lands a decisive strike.');
+    const soloOutcome = previewOutcome(solo.state);
+    assert.ok(soloOutcome);
+    assert.equal(soloOutcome.action, 'FIGHT');
+    assert.equal(soloOutcome.endsFight, true);
+    assert.ok(soloOutcome.killsOn.includes('hit'));
+    assert.deepEqual(soloOutcome.survivesOn, ['miss']);
+    const soloPrompt = buildStatePrompt(solo.state);
+    assert.match(soloPrompt, /OUTCOME PREVIEW: if verdict is .*Squirrel-Girl Peepers is DEFEATED and the BATTLE ENDS IMMEDIATELY/);
+    assert.match(soloPrompt, /OMIT RPG_ATTACK/);
+    assert.match(soloPrompt, /Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW/);
+    // Applying the lowest predicted lethal verdict uses the exact pre-rolled die and ends combat in victory.
+    solo.send(tag('FIGHT', { actor: 'Sol', target: 'Squirrel-Girl Peepers', verdict: soloOutcome.killsOn[0] }));
+    assert.equal(solo.state.combat, null);
+    assert.equal(solo.state.aftermath?.outcome, 'victory');
 
+    // 2. Multi-enemy FIGHT: killing one foe does not end combat, but excludes the defeated foe from RPG_ATTACK.
+    const dual = play();
+    dual.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Scout', 'Brute'] }));
+    dual.state.combat.enemies[0].hp = 2;
+    dual.state.combat.enemies[1].hp = 50;
+    dual.user('[FIGHT → Scout] Quick slash');
+    const dualOutcome = previewOutcome(dual.state);
+    assert.equal(dualOutcome?.endsFight, false);
+    assert.deepEqual(dualOutcome?.remaining, ['Brute']);
+    const dualPrompt = buildStatePrompt(dual.state);
+    assert.match(dualPrompt, /OUTCOME PREVIEW: if verdict is .*Scout is DEFEATED immediately/);
+    assert.match(dualPrompt, /still fighting: Brute/);
+    assert.match(dualPrompt, /excluding Scout if verdict is/);
 
+    // 3. AoE SKILL wiping all remaining enemies: predicts endsOnClean and omits RPG_ATTACK.
+    const aoe = play();
+    aoe.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Imp A', 'Imp B'] }));
+    aoe.state.combat.enemies[0].hp = 3;
+    aoe.state.combat.enemies[1].hp = 3;
+    aoe.user('[SKILL Quick → All enemies] Sweeping arc');
+    const aoeOutcome = previewOutcome(aoe.state);
+    assert.equal(aoeOutcome?.action, 'SKILL');
+    assert.equal(aoeOutcome?.endsOnClean, true);
+    const aoePrompt = buildStatePrompt(aoe.state);
+    assert.match(aoePrompt, /OUTCOME PREVIEW: if effect is damage/);
+    assert.match(aoePrompt, /BATTLE ENDS IMMEDIATELY/);
+    assert.match(aoePrompt, /OMIT RPG_ATTACK/);
+    aoe.send(tag('SKILL', { actor: 'Sol', name: 'Sweeping arc', effect: 'damage', targets: ['All enemies'], verdict: 'clean' }));
+    assert.equal(aoe.state.combat, null);
+    assert.equal(aoe.state.aftermath?.outcome, 'victory');
+});

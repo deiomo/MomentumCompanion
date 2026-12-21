@@ -573,6 +573,93 @@ function pickTarget(state, name, events, label) {
     return null;
 }
 
+function calcFightDamage(state, actor, target, roll, verdict) {
+    const power = R.fightPower(getLv(state), actor.pc);
+    let damage = (roll + power) * R.FIGHT_VERDICTS[verdict];
+    const why = [
+        `1d6 rolled ${roll} + attack ${power} (LV ${getLv(state)}${actor.pc ? '' : ', companion'})`,
+        `${verdict} ${times(R.FIGHT_VERDICTS[verdict])}`,
+    ];
+    const mod = (on, label, factor) => {
+        if (on) {
+            damage *= factor;
+            why.push(`${label} ${times(factor)}`);
+        }
+    };
+    if (damage > 0 && hasStatus(actor, 'INSPIRED')) mod(true, 'INSPIRED', 1.5);
+    mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
+    mod(hasStatus(target, 'EXPOSED'), 'EXPOSED', 1.5);
+    mod(hasStatus(actor, 'RATTLED'), 'RATTLED', 0.75);
+    mod(hasStatus(actor, 'EXHAUSTED'), 'EXHAUSTED', 0.75);
+    mod(hasStatus(target, 'OFF-BALANCE'), `${target.name} OFF-BALANCE`, 1.25);
+    mod(hasStatus(target, 'BOUND'), `${target.name} BOUND`, 1.15);
+    mod(hasStatus(target, 'GUARDED'), `${target.name} GUARDED`, 0.5);
+    damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
+    return { damage, detail: `${why.join(' · ')} → ${damage}` };
+}
+
+function calcSkillStrike(actor, target, base, mult) {
+    const scale = mult * (actor.statuses.EMPOWERED ? 1.5 : 1) * (target.statuses.EXPOSED ? 1.5 : 1) * (target.statuses.GUARDED ? 0.5 : 1);
+    return { amount: Math.max(1, Math.round(base * scale)), scale };
+}
+
+/**
+ * Predicts exact lethal outcomes for a pending FIGHT or SKILL using its pre-rolled die,
+ * so the AI knows before writing whether a verdict defeats the target and ends the battle.
+ */
+export function previewOutcome(state) {
+    const c = state?.combat;
+    if (!c || c.phase !== 'player' || state.gameOver) return null;
+    const p = c.pending;
+    const actor = currentActor(state);
+    if (!actor || !p || p.invalid || !p.roll) return null;
+    const foes = activeEnemies(state);
+    if (p.action === 'FIGHT') {
+        const target =
+            (p.target ? foes.find((e) => norm(e.name) === norm(p.target)) : null) ??
+            (foes.length === 1 ? foes[0] : null);
+        if (!target) return null;
+        const verdicts = ['glancing', 'hit', 'critical'];
+        const killsOn = verdicts.filter((v) => calcFightDamage(state, actor, target, p.roll, v).damage >= target.hp);
+        if (!killsOn.length) return null;
+        const remaining = foes.filter((e) => e !== target);
+        return {
+            action: 'FIGHT',
+            target: target.name,
+            killsOn,
+            survivesOn: ['miss', ...verdicts.filter((v) => !killsOn.includes(v))],
+            endsFight: remaining.length === 0,
+            remaining: remaining.map((e) => e.name),
+        };
+    }
+    if (p.action === 'SKILL') {
+        const t = M.tiers[p.tier];
+        if (!t) return null;
+        const { enemy, all } = M.skillScope(state, p);
+        if (!enemy && !all) return null;
+        const targets = all ? foes : [enemy];
+        const base = p.roll + R.fightPower(state.level, actor.pc);
+        const killedAt = (strength) =>
+            targets
+                .filter((e) => calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1)).amount >= e.hp)
+                .map((e) => e.name);
+        const cleanKills = killedAt(1);
+        const partialKills = killedAt(0.5);
+        if (!cleanKills.length && !partialKills.length) return null;
+        const leftAfter = (killed) => foes.filter((e) => !killed.includes(e.name)).map((e) => e.name);
+        return {
+            action: 'SKILL',
+            cleanKills,
+            partialKills,
+            endsOnClean: cleanKills.length > 0 && leftAfter(cleanKills).length === 0,
+            endsOnPartial: partialKills.length > 0 && leftAfter(partialKills).length === 0,
+            remainingOnClean: leftAfter(cleanKills),
+            remainingOnPartial: leftAfter(partialKills),
+        };
+    }
+    return null;
+}
+
 function doFight(state, data, rng, events) {
     if (!canTakeTurn(state, 'FIGHT', events)) return;
     const actor = resolveActor(state, data, events);
@@ -581,32 +668,9 @@ function doFight(state, data, rng, events) {
     if (target) {
         const verdict = R.normalizeVerdict(data.verdict, R.FIGHT_VERDICTS, 'hit');
         M.change(actor, M.gain[verdict], events);
-        const roll = rollInt(rng, 1, 6);
-        const power = R.fightPower(getLv(state), actor.pc);
-        let damage = (roll + power) * R.FIGHT_VERDICTS[verdict];
-        const why = [
-            `1d6 rolled ${roll} + attack ${power} (LV ${getLv(state)}${actor.pc ? '' : ', companion'})`,
-            `${verdict} ${times(R.FIGHT_VERDICTS[verdict])}`,
-        ];
-        const mod = (on, label, factor) => {
-            if (on) {
-                damage *= factor;
-                why.push(`${label} ${times(factor)}`);
-            }
-        };
-        if (damage > 0 && hasStatus(actor, 'INSPIRED')) {
-            mod(true, 'INSPIRED', 1.5);
-            useUp(actor, 'INSPIRED');
-        }
-        mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
-        mod(hasStatus(target, 'EXPOSED'), 'EXPOSED', 1.5);
-        mod(hasStatus(actor, 'RATTLED'), 'RATTLED', 0.75);
-        mod(hasStatus(actor, 'EXHAUSTED'), 'EXHAUSTED', 0.75);
-        mod(hasStatus(target, 'OFF-BALANCE'), `${target.name} OFF-BALANCE`, 1.25);
-        mod(hasStatus(target, 'BOUND'), `${target.name} BOUND`, 1.15);
-        mod(hasStatus(target, 'GUARDED'), `${target.name} GUARDED`, 0.5);
-        damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
-        const detail = `${why.join(' · ')} → ${damage}`;
+        const roll = state.combat.pending?.action === 'FIGHT' && state.combat.pending.roll ? state.combat.pending.roll : rollInt(rng, 1, 6);
+        const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict);
+        if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
 
         if (!damage) {
             say(events, 'info', `${actor.name} missed ${target.name}.`, detail);
@@ -652,6 +716,9 @@ function reserve(state, text, index, events) {
         p.cost = tier.cost;
         M.change(a, -p.cost, events);
     }
+    if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SKILL')) {
+        p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
+    }
     if (p.action === 'FLEE') {
         p.roll = rollInt(makeRng(hashString(index + '|flee|' + c.seed)), 1, 6);
         p.success = M.canFlee(c) && p.roll >= (c.cls === 'MINI-BOSS' ? 5 : 4);
@@ -660,8 +727,7 @@ function reserve(state, text, index, events) {
 
 function strike(state, a, e, base, mult, events) {
     if (!e || e.state !== 'active') return;
-    const scale = mult * (a.statuses.EMPOWERED ? 1.5 : 1) * (e.statuses.EXPOSED ? 1.5 : 1) * (e.statuses.GUARDED ? 0.5 : 1);
-    const amount = Math.max(1, Math.round(base * scale));
+    const { amount, scale } = calcSkillStrike(a, e, base, mult);
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
     if (!e.hp) e.state = 'defeated';
@@ -693,7 +759,7 @@ function skill(state, data, rng, events) {
     useTurn(state, a, events);
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
-            const base = rollInt(rng, 1, 6) + R.fightPower(state.level, a.pc);
+            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(state.level, a.pc);
             for (const e of all ? foes : [enemy]) strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events);
             return;
         }

@@ -1,4 +1,4 @@
-import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack } from './core.js';
+import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome } from './core.js';
 import { tiers, canDemand, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import { ENEMY_STATUSES } from './rules.js';
@@ -17,6 +17,52 @@ function skippedAttackNotes(s, foes) {
         notes.push(`${e.name} is CONFUSED: its attack goes wild and ${what}. narrate that wild swing directly (leave RPG_ATTACK for normal attackers).`);
     }
     return notes;
+}
+
+function outcomePreviewLine(outcome, actor) {
+    if (!outcome) return null;
+    if (outcome.action === 'FIGHT') {
+        const kills = outcome.killsOn.join(' / ');
+        if (outcome.endsFight) {
+            return (
+                `OUTCOME PREVIEW: if verdict is ${kills}, ${outcome.target} is DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
+                `narrate ${actor.name}'s finishing blow and ${outcome.target}'s defeat, emit RPG_FIGHT, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). ` +
+                `Only if verdict is ${outcome.survivesOn.join(' or ')} does ${outcome.target} survive to attack.`
+            );
+        }
+        return (
+            `OUTCOME PREVIEW: if verdict is ${kills}, ${outcome.target} is DEFEATED immediately — ` +
+            `narrate ${outcome.target} going down and omit RPG_ATTACK for ${outcome.target} (still fighting: ${outcome.remaining.join(', ')}).`
+        );
+    }
+    if (outcome.action === 'SKILL') {
+        if (outcome.endsOnPartial) {
+            const who = outcome.partialKills.join(', ');
+            const verb = outcome.partialKills.length > 1 ? 'are' : 'is';
+            return (
+                `OUTCOME PREVIEW: if effect is damage with verdict partial or clean, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
+                `narrate ${actor.name}'s finishing skill and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).`
+            );
+        }
+        if (outcome.endsOnClean) {
+            const who = outcome.cleanKills.join(', ');
+            const verb = outcome.cleanKills.length > 1 ? 'are' : 'is';
+            const partialBit = outcome.partialKills.length
+                ? ` On partial damage, ${outcome.partialKills.join(', ')} ${outcome.partialKills.length > 1 ? 'drop' : 'drops'} (still fighting: ${outcome.remainingOnPartial.join(', ')}) and cannot attack.`
+                : '';
+            return (
+                `OUTCOME PREVIEW: if effect is damage with verdict clean, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
+                `narrate ${actor.name}'s finishing skill and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).${partialBit}`
+            );
+        }
+        const parts = [];
+        if (outcome.cleanKills.length)
+            parts.push(`clean damage defeats ${outcome.cleanKills.join(', ')} (still fighting: ${outcome.remainingOnClean.join(', ')})`);
+        if (outcome.partialKills.length)
+            parts.push(`partial damage defeats ${outcome.partialKills.join(', ')} (still fighting: ${outcome.remainingOnPartial.join(', ')})`);
+        return `OUTCOME PREVIEW: if effect is damage, ${parts.join('; ')} — narrate defeated foes going down and omit RPG_ATTACK for them.`;
+    }
+    return null;
 }
 
 const brief = (m) =>
@@ -42,8 +88,10 @@ function skillRules(s, actor, p) {
         options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from ' + allowed.join(', '));
     }
     if (persuade) options.push('persuade or intimidate — ' +
-        (p.tier === 2 ? 'clean secures a yield, partial raises the surrender line' : 'raise the surrender line'));
-    if (escape) options.push('escape — clean only, the party leaves');
+        (p.tier === 2
+            ? 'clean secures a yield (if no foes remain, battle ends immediately — omit RPG_ATTACK), partial raises the surrender line'
+            : 'raise the surrender line'));
+    if (escape) options.push('escape — clean only, the party leaves (battle ends immediately — omit RPG_ATTACK)');
     return [
         tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.',
@@ -122,10 +170,19 @@ function statePrompt(s, { encounter = null } = {}) {
     if (!c) return lines.concat(storyLines(s, encounter)).join('\n');
 
     const foes = activeEnemies(s), p = c.pending;
+    const outcome = previewOutcome(s);
+    const endsBattle = Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
+    const outcomeRule = endsBattle
+        ? 'Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
+        : outcome
+          ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
+          : 'Leave injuries, defeat and victory open until confirmed by the engine.';
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map(brief).join(' | '),
         'Arena: ' + JSON.stringify(c.env) +
-            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. Leave injuries, defeat and victory open until confirmed by the engine. Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
+            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
+            outcomeRule +
+            ' Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
     );
     if (c.theme) lines.push(`Encounter theme: ${c.theme}${c.foeGender ? ` (${c.foeGender} foe)` : ''} (keep it until the fight ends)`);
     if (c.locked) lines.push('Story locked. No surrender or flight.');
@@ -162,25 +219,44 @@ function statePrompt(s, { encounter = null } = {}) {
                     : `. if ${target} yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
+        const previewLine = outcomePreviewLine(outcome, actor);
+        if (previewLine) lines.push(previewLine);
         if (p.success) return lines.join('\n');
         const next = waitingMembers(s)[1];
-        if (next) return lines.concat('If the fight continues, ' + next.name + ' acts next. ' + ideas(next),
-            'Stop here. No enemy actions.').join('\n');
+        if (next) return lines.concat(
+            (endsBattle
+                ? 'Only if the fight continues (battle did not end on the OUTCOME PREVIEW above), '
+                : 'If the fight continues, ') + next.name + ' acts next. ' + ideas(next),
+            'Stop here. No enemy actions.',
+        ).join('\n');
         if (p.action === 'SURRENDER') surrenderNote = { target, others };
     }
     const attackers = foes.filter((e) => canAttack(s, e)).map((e) => e.name);
     const statusNotes = skippedAttackNotes(s, foes);
-    if (statusNotes.length) lines.push(...statusNotes);
-    if (attackers.length) lines.push(
-        (surrenderNote
-            ? `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `
-            : 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ') +
-        attackers.join(', ') +
-        ' (leaving out yielded, defeated, disabled, or escaped-from foes): ' +
-        event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
-        ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
-    );
-    else lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');
+    if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
+    if (attackers.length) {
+        let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
+        if (surrenderNote) {
+            attackLead = `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `;
+        } else if (outcome?.action === 'FIGHT' && outcome.endsFight) {
+            attackLead = `ONLY if verdict is ${outcome.survivesOn.join(' or ')} (if verdict is ${outcome.killsOn.join(' / ')}, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move from `;
+        } else if (outcome?.action === 'FIGHT') {
+            attackLead = `after RPG_FIGHT (excluding ${outcome.target} if verdict is ${outcome.killsOn.join(' / ')}), telegraph one incoming move per remaining active attacker from `;
+        } else if (outcome?.action === 'SKILL' && (outcome.endsOnClean || outcome.endsOnPartial)) {
+            attackLead = 'ONLY if active foes survive after RPG_SKILL (if your verdict defeats all remaining foes, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move per surviving active attacker from ';
+        } else if (outcome?.action === 'SKILL') {
+            attackLead = 'after RPG_SKILL (excluding any foe defeated by damage), telegraph one incoming move per remaining active attacker from ';
+        }
+        lines.push(
+            attackLead +
+            attackers.join(', ') +
+            ' (leaving out yielded, defeated, disabled, or escaped-from foes): ' +
+            event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
+            ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
+        );
+    } else {
+        lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');
+    }
     return lines.join('\n');
 }
 export function fxStateFromEngine(state) {
