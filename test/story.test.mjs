@@ -558,3 +558,34 @@ test('pre-rolled FIGHT and SKILL outcome preview tells the AI when a killing blo
     assert.equal(aoe.state.combat, null);
     assert.equal(aoe.state.aftermath?.outcome, 'victory');
 });
+
+test('prompt and ruleGate optimizations: omit empty fields, send Recent defenses on attack turns, and skip attack rules when stunned', () => {
+    const { state, send, user } = play();
+    // Before currency is set, RPG_SETUP is hinted; once currency is established, RPG_SETUP disappears.
+    assert.match(buildStatePrompt(state), /RPG_SETUP/);
+    send(tag('SETUP', { currency: 'Gil' }));
+    assert.doesNotMatch(buildStatePrompt(state), /RPG_SETUP/);
+
+    // Round 1 with empty env and no prior defenses: compact Arena, no empty Recent defenses: []
+    send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: ['Duelist'] }));
+    user('[SKIP]');
+    const r1AttackPrompt = buildStatePrompt(state);
+    assert.match(r1AttackPrompt, /Arena: open ground/);
+    assert.doesNotMatch(r1AttackPrompt, /Recent defenses/);
+    assert.ok(rulePhases(state).has('attack'));
+
+    send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Lunge' }));
+    assert.doesNotMatch(buildStatePrompt(state), /Recent defenses/);
+    user('I sidestep left');
+    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'clean', move: 'sidestep left', varied: true }] }));
+
+    // Round 2 attack turn: Recent defenses now appear BEFORE the enemy telegraphs RPG_ATTACK so bosses can bait habits!
+    user('[SKIP]');
+    const r2AttackPrompt = buildStatePrompt(state);
+    assert.match(r2AttackPrompt, /Recent defenses: .*"sidestep left"/);
+
+    // If all active enemies are STUNNED, rulePhases omits 'attack' so enemy attack rule blocks are skipped completely.
+    state.combat.enemies[0].statuses.STUNNED = 1;
+    assert.equal(rulePhases(state).has('attack'), false);
+});
+

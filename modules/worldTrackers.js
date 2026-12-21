@@ -5,7 +5,7 @@
 import { extension_prompt_roles, extension_prompt_types } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
-import { isSystemMessage, nameKey } from './engine/text.js';
+import { isOutOfCharacter, isSystemMessage, nameKey } from './engine/text.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
@@ -219,6 +219,8 @@ function readReply({ content, reasoning }) {
 /** Runs one tracker call for the AI message at `index`. Only one runs at a time. */
 function runUpdate(index) {
     if (pending) return pending;
+    const initialChat = getContext().chat ?? [];
+    if (!trackerText(initialChat, index)) return null;
     pending = (async () => {
         const context = getContext();
         const chat = context.chat ?? [];
@@ -285,7 +287,7 @@ export function updateWorldNow() {
     return runUpdate(index);
 }
 
-/** After a new story reply: update when enough replies have passed and no battle is on. */
+/** After a new story reply: update when enough replies have passed and no battle or OOC pause is on. */
 export function onWorldMessageReceived(messageId, type) {
     if (!isOn() || type === 'first_message') return;
     const received = getContext().chat?.[Number(messageId)];
@@ -296,7 +298,7 @@ export function onWorldMessageReceived(messageId, type) {
         const message = chat[index];
         if (!message || message !== received || message.is_user || isSystemMessage(message) || index !== chat.length - 1) return;
         const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
-        if (frequency === 0 || storedUpdate(message)) return;
+        if (frequency === 0 || storedUpdate(message) || !trackerText(chat, index)) return;
         // The chat event already refreshed the bar and prompt. Only check the count if
         // the tracker can actually skip this reply.
         if (frequency > 1) {
@@ -315,7 +317,9 @@ export async function worldInterceptor(_chat, _contextSize, _abort, type) {
     }
     const chat = getContext().chat ?? [];
     const redo = (type === 'swipe' || type === 'continue' || type === 'regenerate') && chat.length && !chat[chat.length - 1].is_user;
-    if (pending && !redo && type !== 'quiet' && worldSettings().waitForUpdate !== false) {
+    const end = redo ? chat.length - 2 : chat.length - 1;
+    const ooc = chat[end]?.is_user && isOutOfCharacter(chat[end]);
+    if (pending && !redo && !ooc && type !== 'quiet' && worldSettings().waitForUpdate !== false) {
         let timer;
         try {
             await Promise.race([pending, new Promise((resolve) => { timer = setTimeout(resolve, MAX_WAIT_MS); })]);
@@ -323,9 +327,9 @@ export async function worldInterceptor(_chat, _contextSize, _abort, type) {
             clearTimeout(timer);
         }
     }
-    const end = redo ? chat.length - 2 : undefined;
-    const { world } = compute(end);
-    setPrompt(worldBlock(world, end));
+    const upTo = redo ? chat.length - 2 : undefined;
+    const { world } = compute(upTo);
+    setPrompt(worldBlock(world, upTo));
 }
 
 /** The scene's Safe/Dangerous zone as of message `end` (null when trackers are off or it's unknown). */

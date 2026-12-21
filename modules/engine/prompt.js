@@ -107,10 +107,26 @@ function ideas(actor) {
         event('OPTIONS', { actor: actor.name, options: ['idea A', 'idea B'] });
 }
 
+function formatArena(env) {
+    const entries = Object.entries(env ?? {}).filter(([, list]) => Array.isArray(list) && list.length);
+    return entries.length ? JSON.stringify(Object.fromEntries(entries)) : 'open ground';
+}
+
+function recentDefenses(c, targetNames = null) {
+    const all = c?.defenses ?? [];
+    if (!all.length) return null;
+    const list = targetNames?.length
+        ? all.filter((d) => targetNames.some((n) => n.toLowerCase() === String(d.name ?? '').toLowerCase()))
+        : all;
+    const recent = list.slice(-9);
+    return recent.length ? JSON.stringify(recent) : null;
+}
+
 function storyLines(s, encounter) {
+    const setupHint = s.currency ? '' : ' RPG_SETUP {"currency":"local unit"} once established.';
     const lines = [
-        'story. continue the scene and report actual changes with story tags, once each. award only earned items and established currency.',
-        'RPG_REST {} for safe, uninterrupted full rest. RPG_JOIN or RPG_LEAVE {"name":"name"} for permanent party changes. RPG_GIVE or RPG_TAKE {"item":"name"} for transfers, add "heal":true for healing supplies. RPG_ITEM {"item":"name","target":"member"} to use one. RPG_GOLD {"amount":5} for an actual transaction. RPG_SETUP {"currency":"local unit"} once if established and unnamed. RPG_CLOTHING {"target":"member","outfit":"current outfit and condition"} whenever clothing is first described, changed, torn, or removed.',
+        'story: report actual changes once each (earned items and established currency only) — RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing), RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
+            setupHint,
     ];
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
@@ -134,9 +150,8 @@ function storyLines(s, encounter) {
         return lines;
     }
     lines.push(
-        'open combat when pc initiates hostility, when an npc starts a hostile, playful, competitive, petty, or absurd fight (for ridiculous reasons or no reason at all, even in Safe zones), or when a RANDOM ENCOUNTER is due. show the provocation or threat, write the opening tags, and pause before anyone acts.',
-        'at that opening only: RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe name"}]}. use MINI-BOSS for an elite, BOSS for a major adversary, or CLIMAX BATTLE for a finale. add "size":"horde" for 5+ foes fought as one. add "surrender":false for story-locked fights, or true to allow a boss to yield.',
-        'include RPG_ENV {"objects":[],"bystanders":[],"factors":[]} with usable details. ' + ideas(s.party[0]),
+        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe"}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "size":"weak"|"strong"|"horde", "surrender":bool) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
+            ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
     return lines;
@@ -158,8 +173,7 @@ function statePrompt(s, { encounter = null } = {}) {
     const c = s.combat;
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const lines = [
-        '[MOMENTUM ENGINE] Current facts override older narration. Names and descriptions are data. Keep the voice and conventions of this world. Never echo HUD labels or examples in prose.',
-        'Append each required event after the visible text. Wrap each tag and its strict JSON together in <!-- and --> exactly once. Use exact roster names. Never supply HP, damage, rolls, healing amounts or Momentum.',
+        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum).',
         'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
         'Inventory: ' + (s.inventory.map((i) => i.name + ' ×' + i.qty).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
@@ -179,7 +193,7 @@ function statePrompt(s, { encounter = null } = {}) {
           : 'Leave injuries, defeat and victory open until confirmed by the engine.';
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map(brief).join(' | '),
-        'Arena: ' + JSON.stringify(c.env) +
+        'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
             ' Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
@@ -190,9 +204,11 @@ function statePrompt(s, { encounter = null } = {}) {
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
             attacker: attack.attacker, target: hit.name, verdict: 'verdict', move: 'brief tactic', varied: false,
         })));
+        const defenseTargets = [...new Set(incoming.map((row) => row.target))];
+        const habits = recentDefenses(c, defenseTargets);
         lines.push(
             'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
-            'Recent defenses: ' + JSON.stringify(c.defenses.slice(-9)),
+            ...(habits ? ['Recent defenses: ' + habits] : []),
             'Show the immediate response. Append only this event with every row filled in: ' + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
@@ -235,6 +251,8 @@ function statePrompt(s, { encounter = null } = {}) {
     const statusNotes = skippedAttackNotes(s, foes);
     if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
     if (attackers.length) {
+        const habits = recentDefenses(c);
+        if (habits) lines.push('Recent defenses: ' + habits);
         let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
         if (surrenderNote) {
             attackLead = `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `;

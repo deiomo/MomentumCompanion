@@ -310,11 +310,14 @@ export function activeEnemies(state) {
 export function previewTurn(state) {
     const combat = state?.combat;
     if (!combat || state.gameOver) return { attacksDue: false };
-    if (combat.phase === 'enemy') return { attacksDue: activeEnemies(state).length > 0 };
+    const anyCanAttack = activeEnemies(state).some((e) => canAttack(state, e));
+    if (combat.phase === 'enemy') return { attacksDue: anyCanAttack };
     if (combat.phase !== 'player') return { attacksDue: false };
     const pending = combat.pending;
+    if (pending?.invalid) return { attacksDue: false };
     if (pending?.action === 'FLEE' && pending.success) return { fleeSuccess: true, attacksDue: false };
     const waiting = waitingMembers(state).length;
+    const due = waiting === 1 && anyCanAttack;
     if (pending?.action === 'SURRENDER') {
         const foes = activeEnemies(state);
         const target =
@@ -322,10 +325,10 @@ export function previewTurn(state) {
             (foes.length === 1 ? foes[0] : null);
         if (target && M.canDemand(target) && !combat.locked) {
             const remaining = foes.filter((e) => e !== target);
-            return { surrender: { target, remaining }, attacksDue: waiting === 1 };
+            return { surrender: { target, remaining }, attacksDue: due };
         }
     }
-    return { attacksDue: waiting === 1 };
+    return { attacksDue: due };
 }
 
 export function currentActor(state) {

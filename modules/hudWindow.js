@@ -1,6 +1,8 @@
 // Lets the battle HUD float as a window on desktop: drag it by its top row, resize it from
 // the corner, and it remembers where it was. Phones always keep it docked above the chat box.
 
+import { notifyHudCutout } from './visualFx.js';
+
 const DEFAULT_WIDTH = 440;
 const MIN_VISIBLE = 48;
 // The same breakpoint as the phone layout in style.css.
@@ -50,6 +52,7 @@ function apply(hud, rect) {
     hud.style.top = `${r.y}px`;
     hud.style.width = `${r.w}px`;
     hud.style.height = r.h ? `${Math.round(r.h)}px` : '';
+    notifyHudCutout();
 }
 
 function currentRect(hud) {
@@ -95,6 +98,7 @@ function onPointerMove(event) {
     const r = clamp({ x: event.clientX - drag.dx, y: event.clientY - drag.dy, w: hud.offsetWidth });
     hud.style.left = `${r.x}px`;
     hud.style.top = `${r.y}px`;
+    notifyHudCutout();
 }
 
 function onPointerUp(event) {
@@ -162,4 +166,5 @@ export function placeHud(hud, options) {
         }
         window.removeEventListener('resize', onWindowResize);
     }
+    notifyHudCutout();
 }

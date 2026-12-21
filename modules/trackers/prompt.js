@@ -85,26 +85,42 @@ function byTier(list, majors, minors) {
 const norm = nameKey;
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const boundaryRegexCache = new Map();
+const MAX_REGEX_CACHE = 512;
+
+function boundaryRegex(word, flags) {
+    const key = `${flags}|${word}`;
+    let regex = boundaryRegexCache.get(key);
+    if (!regex) {
+        if (boundaryRegexCache.size >= MAX_REGEX_CACHE) boundaryRegexCache.clear();
+        const literal = escapeRegex(word);
+        regex = new RegExp(`(^|[^\\p{L}\\p{N}])${literal}(?=$|[^\\p{L}\\p{N}])`, flags);
+        boundaryRegexCache.set(key, regex);
+    }
+    return regex;
+}
+
 /**
  * Whether `text` names this NPC or place: the full name or nickname (any case), or the first
  * word (3+ letters) of a longer name when written capitalised ("Jimble" for "Jimble Pebblesworth").
  */
-export function isMentioned(entry, text) {
+export function isMentioned(entry, text, textLower = text ? text.toLowerCase() : '') {
     if (!text) return false;
     // Japanese, Chinese and Thai don't put spaces between words: any occurrence counts there.
-    const found = (word, flags) => {
-        if (NO_SPACES.test(word)) return text.toLowerCase().includes(word.toLowerCase());
-        // Most names are absent. Only compile the Unicode word boundaries for candidates.
-        const literal = escapeRegex(word);
-        if (!new RegExp(literal, flags).test(text)) return false;
-        return new RegExp(`(^|[^\\p{L}\\p{N}])${literal}(?=$|[^\\p{L}\\p{N}])`, flags).test(text);
+    const found = (word, caseInsensitive) => {
+        if (caseInsensitive) {
+            if (!textLower.includes(word.toLowerCase())) return false;
+            return NO_SPACES.test(word) ? true : boundaryRegex(word, 'iu').test(text);
+        }
+        if (!text.includes(word)) return false;
+        return NO_SPACES.test(word) ? true : boundaryRegex(word, 'u').test(text);
     };
     for (const label of [entry.name, entry.nickname]) {
         const value = String(label ?? '').trim();
-        if (value.length >= 2 && found(value, 'iu')) return true;
+        if (value.length >= 2 && found(value, true)) return true;
     }
     const short = shortName(entry.name);
-    return Boolean(short) && /^\p{Lu}/u.test(short) && found(short, 'u');
+    return Boolean(short) && /^\p{Lu}/u.test(short) && found(short, false);
 }
 
 const MAX_MENTIONED_NPCS = 4;
@@ -137,11 +153,12 @@ export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) 
         const parts = Object.entries(alife).filter(([, list]) => list?.length).map(([key, list]) => `${key}: ${list.join('; ')}`);
         if (parts.length) lines.push(`*  A-Life: ${cut(parts.join(' | '), 900)}`);
     }
+    const mentionsLower = mentions ? mentions.toLowerCase() : '';
     const present = new Set((scene?.npcs ?? []).map(norm));
     const here = world.npcs.filter((npc) => [npc.name, npc.nickname, shortName(npc.name)].some((label) => label && present.has(norm(label))));
     if (here.length) lines.push('**NPCs present** :', ...byTier(here, battle ? 4 : 6, battle ? 2 : 4).map(npcSummary));
     // Newest first, so a recently met NPC wins over an old one with the same first name.
-    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
+    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
     if (named.length) lines.push('**NPCs just mentioned (off scene)** :', ...named.map(npcSummary));
     const others = world.npcs.filter((npc) => !here.includes(npc) && !named.includes(npc));
     if (others.length && !battle) {
@@ -154,7 +171,7 @@ export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) 
     const place = world.locations.find((loc) => scene && (norm(loc.name) === norm(scene.location) || (loc.nickname && norm(loc.nickname) === norm(scene.location))));
     if (place) lines.push(`*  This place: ${cut([place.layout, place.atmosphere, place.alife].filter(Boolean).join('; '), battle ? 250 : 400)}`);
     if (battle) return lines.length > 1 ? lines.join('\n') : '';
-    const places = world.locations.filter((loc) => loc !== place && isMentioned(loc, mentions)).reverse().slice(0, MAX_MENTIONED_PLACES);
+    const places = world.locations.filter((loc) => loc !== place && isMentioned(loc, mentions, mentionsLower)).reverse().slice(0, MAX_MENTIONED_PLACES);
     for (const loc of places) {
         const where = loc.region ? ` (${loc.region})` : '';
         lines.push(`*  Mentioned place, ${loc.name}${where}: ${cut([loc.layout, loc.atmosphere, loc.alife].filter(Boolean).join('; ') || 'no notes yet', 300)}`);

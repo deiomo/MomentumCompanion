@@ -93,12 +93,26 @@ function readCombatState() {
     return refreshEngine() ?? parseCombatState(getContext().chat, stoppedMessages);
 }
 
+let evalTimer = null;
+
 async function evaluateState() {
+    clearTimeout(evalTimer);
+    evalTimer = null;
     await applyState(readCombatState());
     refreshWorld();
 }
 
+function scheduleEvaluate() {
+    clearTimeout(evalTimer);
+    evalTimer = setTimeout(() => {
+        evalTimer = null;
+        evaluateState().catch((error) => console.error('[Momentum Companion]', error));
+    }, 16);
+}
+
 async function restoreState() {
+    clearTimeout(evalTimer);
+    evalTimer = null;
     const state = readCombatState();
     // Revisiting chat history restores the ongoing effects without replaying cues.
     await applyState(state, state);
@@ -117,12 +131,16 @@ async function momentumInterceptor(...args) {
 }
 
 async function handleChatChanged() {
+    clearTimeout(evalTimer);
+    evalTimer = null;
     stopAllAudio();
     clearVisualFx();
     await restoreState();
 }
 
 async function stopBattle() {
+    clearTimeout(evalTimer);
+    evalTimer = null;
     try {
         await resetEngineBattle();
     } catch (error) {
@@ -257,11 +275,22 @@ function bindSettingsUI() {
         const el = document.querySelector(selector);
         if (!el) return;
         el.value = getter() ?? '';
+        let timer = null;
+        const flush = () => {
+            if (!onChange) return;
+            clearTimeout(timer);
+            timer = null;
+            onChange();
+        };
         el.addEventListener('input', () => {
             setter(el.value);
             saveSettingsDebounced();
-            if (onChange) onChange();
+            if (onChange) {
+                clearTimeout(timer);
+                timer = setTimeout(flush, 150);
+            }
         });
+        if (onChange) el.addEventListener('change', flush);
     };
 
     // Master toggle
@@ -421,7 +450,7 @@ function bindSettingsUI() {
             nsfw().female = intIn(femaleEl.value, 0, 100, 50);
             showFemale();
             saveSettingsDebounced();
-            evaluateState();
+            scheduleEvaluate();
         });
     }
     showFemale();
@@ -537,15 +566,15 @@ async function init() {
         console.error('[Momentum Companion] Failed to load settings.html:', err);
     }
 
-    eventSource.on(event_types.MESSAGE_RECEIVED, evaluateState);
+    eventSource.on(event_types.MESSAGE_RECEIVED, scheduleEvaluate);
     eventSource.on(event_types.MESSAGE_RECEIVED, onWorldMessageReceived);
-    eventSource.on(event_types.MESSAGE_SWIPED, evaluateState);
+    eventSource.on(event_types.MESSAGE_SWIPED, scheduleEvaluate);
     eventSource.on(event_types.MESSAGE_DELETED, restoreState);
     eventSource.on(event_types.CHAT_CHANGED, handleChatChanged);
     if (event_types.CHAT_COMPLETION_PROMPT_READY) eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, gateRulePrompts);
     eventSource.on(event_types.MESSAGE_EDITED, restoreState);
-    eventSource.on(event_types.MESSAGE_SWIPE_DELETED, evaluateState);
-    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, evaluateState);
+    eventSource.on(event_types.MESSAGE_SWIPE_DELETED, scheduleEvaluate);
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, scheduleEvaluate);
     eventSource.on(event_types.USER_MESSAGE_RENDERED, redrawEngine);
     eventSource.on(event_types.MESSAGE_UPDATED, redrawEngine);
     eventSource.on(event_types.MORE_MESSAGES_LOADED, redrawEngine);

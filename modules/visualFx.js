@@ -57,11 +57,33 @@ function ensureOverlayRoot() {
 }
 
 // Persistent Duskfall overlays are above the chat and floating HUD. Cut out the HUD's
-// actual rectangle, even while it is being dragged, resized, docked or redrawn.
+// actual rectangle via event-driven observers + drag/layout notifications (0 FPS when idle).
+let cutoutEnabled = false;
 let hudCutoutFrame = null;
 let lastHudCutout = '';
+let cutoutObserver = null;
+let observedHud = null;
+let observedSheld = null;
 
-function updateHudCutout() {
+function syncCutoutTargets() {
+    if (!cutoutObserver) return;
+    const hud = document.getElementById('momentum-hud');
+    if (hud !== observedHud) {
+        if (observedHud) cutoutObserver.unobserve(observedHud);
+        observedHud = hud;
+        if (observedHud) cutoutObserver.observe(observedHud);
+    }
+    const sheld = document.getElementById('sheld');
+    if (sheld !== observedSheld) {
+        if (observedSheld) cutoutObserver.unobserve(observedSheld);
+        observedSheld = sheld;
+        if (observedSheld) cutoutObserver.observe(observedSheld);
+    }
+}
+
+function applyHudCutout() {
+    if (!cutoutEnabled || !overlayRoot) return;
+    syncCutoutTargets();
     const hud = document.getElementById('momentum-hud');
     const rect = hud?.getBoundingClientRect();
     const viewport = overlayRoot.getBoundingClientRect();
@@ -81,16 +103,50 @@ function updateHudCutout() {
         else overlayRoot.style.removeProperty('--momentum-hud-cutout');
         lastHudCutout = cutout;
     }
-    hudCutoutFrame = requestAnimationFrame(updateHudCutout);
+}
+
+function flushHudCutout() {
+    hudCutoutFrame = null;
+    applyHudCutout();
+}
+
+export function notifyHudCutout() {
+    if (!cutoutEnabled) return;
+    if (typeof requestAnimationFrame === 'function') {
+        if (hudCutoutFrame === null) hudCutoutFrame = requestAnimationFrame(flushHudCutout);
+    } else {
+        applyHudCutout();
+    }
 }
 
 function syncHudCutout(enabled) {
     if (enabled) {
-        if (hudCutoutFrame === null) updateHudCutout();
+        const wasEnabled = cutoutEnabled;
+        cutoutEnabled = true;
+        if (!wasEnabled) {
+            if (typeof ResizeObserver === 'function') {
+                cutoutObserver = new ResizeObserver(notifyHudCutout);
+                if (overlayRoot) cutoutObserver.observe(overlayRoot);
+            }
+            if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                window.addEventListener('resize', notifyHudCutout);
+                window.addEventListener('scroll', notifyHudCutout, { passive: true, capture: true });
+            }
+        }
+        applyHudCutout();
         return;
     }
-    if (hudCutoutFrame !== null) cancelAnimationFrame(hudCutoutFrame);
+    cutoutEnabled = false;
+    if (hudCutoutFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(hudCutoutFrame);
     hudCutoutFrame = null;
+    cutoutObserver?.disconnect();
+    cutoutObserver = null;
+    observedHud = null;
+    observedSheld = null;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', notifyHudCutout);
+        window.removeEventListener('scroll', notifyHudCutout, { capture: true });
+    }
     overlayRoot?.style.removeProperty('--momentum-hud-cutout');
     lastHudCutout = '';
 }

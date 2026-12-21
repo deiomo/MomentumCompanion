@@ -5,6 +5,7 @@ import * as M from './engine/momentum.js';
 import { activeEnemies, currentActor, getLv, recapLine } from './engine/core.js';
 import { money, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
+import { notifyHudCutout } from './visualFx.js';
 
 const HUD_ID = 'momentum-hud';
 // Result breakdowns the player opened, by message, line and text.
@@ -721,6 +722,7 @@ export function renderHud(
     const storyChoices = choices?.list?.length && !state?.combat && !state?.gameOver && !writing ? choices : null;
     if (!enabled || !state || !host) {
         hud?.remove();
+        notifyHudCutout();
         return;
     }
     if (!hud) {
@@ -800,6 +802,7 @@ export function renderHud(
     const finish = () => {
         const target = restoreKey && hud.querySelector(`[data-momentum-key="${CSS.escape(restoreKey)}"]`);
         if (target && !target.disabled) target.focus({ preventScroll: true });
+        notifyHudCutout();
     };
     if (collapsed) return finish();
     if (ui.detailsOpen)
@@ -871,6 +874,7 @@ function refreshHud() {
 
 export function removeHud() {
     document.getElementById(HUD_ID)?.remove();
+    notifyHudCutout();
 }
 
 function isTextField(node) {
