@@ -27,6 +27,7 @@ export const TAG_NAMES = [
     'JOIN',
     'LEAVE',
     'SETUP',
+    'CLOTHING',
     'ENV',
     'REST',
 ];
@@ -147,7 +148,7 @@ const norm = nameKey;
 // ---------- state ----------
 
 function makeMember(name, maxHp, pc = false) {
-    return { momentum: 0, recent: [], name, hp: maxHp, maxHp, lvBonus: 0, statuses: {}, downed: false, pc };
+    return { momentum: 0, recent: [], name, hp: maxHp, maxHp, lvBonus: 0, statuses: {}, clothing: '', downed: false, pc };
 }
 
 export function createState({
@@ -193,7 +194,7 @@ function logNpc(state, list, name) {
 // ---------- carrying a campaign into a new chat ----------
 
 /**
- * What carries into a new chat: the party (HP, max HP and LV bonus), items, gold, XP and
+ * What carries into a new chat: the party (HP, max HP, LV bonus and clothing), items, gold, XP and
  * currency. Only between fights; null during one or after a game over.
  */
 export function snapshotState(state) {
@@ -209,6 +210,7 @@ export function snapshotState(state) {
             hp: member.hp,
             maxHp: member.maxHp,
             lvBonus: member.lvBonus ?? 0,
+            clothing: member.clothing || '',
             pc: Boolean(member.pc),
         })),
         inventory: state.inventory.map((item) => ({ ...item })),
@@ -235,6 +237,7 @@ function applyCarry(state, carry) {
         member.lvBonus = int(from.lvBonus, 0, member.maxHp - 1, 0);
         // Between fights nobody is down: a carried 0 HP comes back as 1.
         member.hp = int(from.hp, 1, member.maxHp, member.maxHp);
+        member.clothing = cleanText(from.clothing, 180);
     };
     const pc = people.find((m) => m.pc === true) ?? people[0];
     if (pc) sizeUp(state.party[0], pc);
@@ -1262,6 +1265,19 @@ function doSetup(state, data, events) {
         );
 }
 
+function doClothing(state, data, events) {
+    const target = data.target ? findMember(state, data.target) : state.party[0];
+    if (!target) {
+        say(events, 'warn', `CLOTHING: unknown party member "${cleanText(data.target) || '?'}".`);
+        return;
+    }
+    const outfit = data.clear
+        ? ''
+        : cleanText(data.outfit ?? data.clothing ?? data.wearing ?? data.wear ?? data.text ?? data.description ?? '', 180);
+    target.clothing = outfit;
+    say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
+}
+
 // ---------- manual fixes (from /momentum) ----------
 
 function applyFix(state, fix, rng, events) {
@@ -1297,6 +1313,9 @@ function applyFix(state, fix, rng, events) {
             break;
         case 'leave':
             doLeave(state, fix, events);
+            break;
+        case 'clothing':
+            doClothing(state, fix, events);
             break;
         case 'end':
             endCombat(state, 'reset', rng, events);
@@ -1334,6 +1353,7 @@ const HANDLERS = {
     DEFEND: (s, d, rng, ev) => doDefend(s, d, rng, ev),
 
     STATUS: (s, d, rng, ev) => doStatus(s, d, ev),
+    CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
     GIVE: (s, d, rng, ev) => doGive(s, d, ev),
     TAKE: (s, d, rng, ev) => doTake(s, d, ev),
     GOLD: (s, d, rng, ev) => doGold(s, d, ev),
@@ -1498,7 +1518,7 @@ export function applyMessage(state, message, index, tags = null) {
                 if (phase === 'enemy' || (phase === 'player' && acted)) doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) doDefend(state, { results }, rng, events);
-            } else if (['OPTIONS', 'ENV', 'STATUS', 'ENCOUNTER'].includes(name)) {
+            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {

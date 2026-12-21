@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState } from '../modules/engine/core.js';
+import { createState, replayChat, snapshotState } from '../modules/engine/core.js';
+import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
 function makeDom() {
@@ -140,12 +141,13 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
         state.party[0].hp = 24;
         state.party[0].momentum = 50;
         state.party[0].statuses = { GUARD: 1 };
+        state.party[0].clothing = 'Oversized hoodie, dark jeans, sneakers';
         state.level = 3;
         state.xp = 85;
         state.gold = 145;
         state.currency = 'Gold';
         state.inventory = [{ name: 'Medkit', qty: 2, heal: 8 }];
-        state.party.push({ name: 'Lyra', hp: 18, maxHp: 22, momentum: 75, statuses: {}, downed: false });
+        state.party.push({ name: 'Lyra', hp: 18, maxHp: 22, momentum: 75, statuses: {}, clothing: 'Leather jacket', downed: false });
 
         // Fresh chat (usesEngine is false, no combat, no story choices) still renders the HUD.
         assert.equal(state.usesEngine, false);
@@ -176,7 +178,8 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
         assert.match(card.textContent, /MOMENTUM.*50 \/ 100 M/);
         assert.match(card.textContent, /XP TO LV 4.*85 \/ 120/);
         assert.match(card.textContent, /GUARD 1t/);
-        assert.match(card.textContent, /Lyra/);
+        assert.match(card.textContent, /CLOTHING.*Oversized hoodie, dark jeans, sneakers/);
+        assert.match(card.textContent, /Lyra: Leather jacket/);
         assert.match(card.textContent, /Medkit ×2 \(heals 8\)/);
 
         // Float button switches layout; floating mode mounts HUD on body with coordinates and Duskfall skin.
@@ -203,6 +206,27 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
         delete globalThis.window;
         delete globalThis.CSS;
     }
+});
+
+test('RPG_CLOTHING tracks outfits in story and combat, feeds engine prompt, and carries across chats', () => {
+    const chat = [
+        { is_user: false, mes: 'You step into the rain. <!-- RPG_CLOTHING {"outfit":"Trench coat, boots"} --><!-- RPG_JOIN {"name":"Lyra"} --><!-- RPG_CLOTHING {"target":"Lyra","outfit":"School blazer"} -->' },
+        { is_user: false, mes: 'Ambush! <!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Thug","size":"weak"}]} -->' },
+        { is_user: true, mes: '[FIGHT → Thug] Slash!' },
+        { is_user: false, mes: 'Coat snags! <!-- RPG_FIGHT {"target":"Thug","verdict":"critical"} --><!-- RPG_CLOTHING {"outfit":"Torn trench coat, boots"} -->' },
+    ];
+    const { state } = replayChat(chat, { pcName: 'Rowan' });
+    assert.ok(state.combat, 'combat is still active after first blow');
+    assert.equal(state.party[0].clothing, 'Torn trench coat, boots');
+    assert.equal(state.party[1].clothing, 'School blazer');
+    const prompt = buildStatePrompt(state);
+    assert.match(prompt, /Clothing: Rowan: Torn trench coat, boots \| Lyra: School blazer/);
+
+    chat.push({ is_user: false, mes: 'Cleared.', extra: { momentum_fixes: [{ op: 'end' }] } });
+    const ended = replayChat(chat, { pcName: 'Rowan' }).state;
+    const carried = replayChat([], { pcName: 'Rowan', carry: snapshotState(ended) }).state;
+    assert.equal(carried.party[0].clothing, 'Torn trench coat, boots');
+    assert.equal(carried.party[1].clothing, 'School blazer');
 });
 
 test('style.css places #momentum-hud.is-floating overrides after base #momentum-hud rules', () => {

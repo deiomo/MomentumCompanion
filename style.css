@@ -1899,6 +1899,21 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     color: var(--hud-gold, #ffe14d);
 }
 
+.momentum-status-clothing .momentum-status-caption {
+    color: var(--hud-pink, #ff7eb6);
+}
+
+.momentum-clothing-text,
+.momentum-clothing-ally {
+    font-size: 0.88em;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.momentum-clothing-ally {
+    opacity: 0.88;
+}
+
 .momentum-inv-list {
     display: flex;
     flex-wrap: wrap;

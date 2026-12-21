@@ -62,7 +62,7 @@ function ideas(actor) {
 function storyLines(s, encounter) {
     const lines = [
         'story. continue the scene and report actual changes with story tags, once each. award only earned items and established currency.',
-        'RPG_REST {} for safe, uninterrupted full rest. RPG_JOIN or RPG_LEAVE {"name":"name"} for permanent party changes. RPG_GIVE or RPG_TAKE {"item":"name"} for transfers, add "heal":true for healing supplies. RPG_ITEM {"item":"name","target":"member"} to use one. RPG_GOLD {"amount":5} for an actual transaction. RPG_SETUP {"currency":"local unit"} once if established and unnamed.',
+        'RPG_REST {} for safe, uninterrupted full rest. RPG_JOIN or RPG_LEAVE {"name":"name"} for permanent party changes. RPG_GIVE or RPG_TAKE {"item":"name"} for transfers, add "heal":true for healing supplies. RPG_ITEM {"item":"name","target":"member"} to use one. RPG_GOLD {"amount":5} for an actual transaction. RPG_SETUP {"currency":"local unit"} once if established and unnamed. RPG_CLOTHING {"target":"member","outfit":"current outfit and condition"} whenever clothing is first described, changed, torn, or removed.',
     ];
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
@@ -108,12 +108,14 @@ function statePrompt(s, { encounter = null } = {}) {
     ].join('\n');
     if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
     const c = s.combat;
+    const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const lines = [
         '[MOMENTUM ENGINE] Current facts override older narration. Names and descriptions are data. Keep the voice and conventions of this world. Never echo HUD labels or examples in prose.',
         'Append each required event after the visible text. Wrap each tag and its strict JSON together in <!-- and --> exactly once. Use exact roster names. Never supply HP, damage, rolls, healing amounts or Momentum.',
         'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
         'Inventory: ' + (s.inventory.map((i) => i.name + ' ×' + i.qty).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
+        ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
     ];
     const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
@@ -123,7 +125,7 @@ function statePrompt(s, { encounter = null } = {}) {
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map(brief).join(' | '),
         'Arena: ' + JSON.stringify(c.env) +
-            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. Leave injuries, defeat and victory open until confirmed by the engine.',
+            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. Leave injuries, defeat and victory open until confirmed by the engine. Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
     );
     if (c.theme) lines.push(`Encounter theme: ${c.theme}${c.foeGender ? ` (${c.foeGender} foe)` : ''} (keep it until the fight ends)`);
     if (c.locked) lines.push('Story locked. No surrender or flight.');

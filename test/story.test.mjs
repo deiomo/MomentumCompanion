@@ -104,8 +104,20 @@ test('WBU prose, tones, and NSFW toggles stay active through defense while story
         '64f022e8-f581-40e1-b16c-ba841f48e3ab', // Dialogue Depth: Layered
         'abca6ddc-85b4-432d-b745-1edcc455e2d8', // Charmed
         '4e2f33b2-aac2-49e2-b584-9f404d549b21', // Consequence Persistence: Reset
-        'dae905da-c624-448d-8cff-d0835dff28f9', // Simple Roleplay Tracker
+        'cd9c2ef8-7321-4e9a-9a79-231931171f09', // Simple Director's Notes (kept)
+        '0544a7b9-a161-49f8-801a-2befe87ed8bd', // Pregnancy Tracker (kept)
+        'd62fca08-8ff7-467c-b323-d89dae49e6bc', // Plot Threads Tracker (kept)
     ];
+    // Redundant WBU trackers were stripped in favor of Momentum Companion's HUD & World Trackers
+    for (const removed of [
+        '582516d9-f5f1-47dd-be64-1245aebf7a82', // (README! Trackers)
+        'dae905da-c624-448d-8cff-d0835dff28f9', // Simple Roleplay Tracker
+        '2f120073-1ed7-4617-949d-3013c1ff6efa', // Inventory Tracker
+        '935fe0c6-edc3-46fc-8183-530146c6788f', // Currency
+        '63d26252-bab3-408e-a415-0e7c1455874b', // Health
+    ]) {
+        assert.ok(!byId.has(removed), `redundant tracker ${removed} should be removed`);
+    }
     const battle = ['momentum-battle'];
     const selections = [...shared, ...story, ...battle];
     for (const id of selections) assert.ok(byId.get(id)?.content, id);

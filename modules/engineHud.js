@@ -286,6 +286,20 @@ function renderDetails(state, { onContinue = null } = {}) {
     const pcStatus = statusChips(pc, false);
     statusCard.append(pcStatus ?? el('div', 'momentum-muted', 'Healthy'));
 
+    const clothingCard = el('div', 'momentum-status-box momentum-status-clothing');
+    clothingCard.append(el('div', 'momentum-status-caption', '▸ CLOTHING'));
+    if (pc.clothing) {
+        clothingCard.append(el('div', 'momentum-clothing-text', pc.clothing));
+    } else {
+        clothingCard.append(el('div', 'momentum-muted', 'Not set'));
+    }
+    for (const member of state.party.slice(1)) {
+        if (!member.clothing) continue;
+        const line = el('div', 'momentum-clothing-ally');
+        line.append(el('span', 'momentum-name', `${member.name}: `), el('span', '', member.clothing));
+        clothingCard.append(line);
+    }
+
     const partyCard = el('div', 'momentum-status-box');
     partyCard.append(el('div', 'momentum-status-caption', '▸ ACTIVE PARTY'));
     const companions = state.party.slice(1);
@@ -321,7 +335,7 @@ function renderDetails(state, { onContinue = null } = {}) {
         invCard.append(list);
     }
 
-    grid.append(statusCard, partyCard, invCard);
+    grid.append(statusCard, clothingCard, partyCard, invCard);
     box.append(grid);
 
     if (state.carried) box.append(el('div', 'momentum-muted momentum-carried', 'Carried over from an earlier chat.'));

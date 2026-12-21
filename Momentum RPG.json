@@ -436,67 +436,11 @@
       "system_prompt": false,
       "enabled": false,
       "marker": false,
-      "name": "---Complete Tracker Setups---(Optional)",
+      "name": "---Director's Notes---(Optional)",
       "role": "system",
       "content": "",
       "injection_position": 0,
       "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "582516d9-f5f1-47dd-be64-1245aebf7a82",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "(README! Trackers)",
-      "role": "system",
-      "content": "{{//  trackers\n\nfancy vs simple\nits purely cosmetic. the fancy trackers use html to look nice, while simple is only just a collapsible block to be subtle. \n \nwhich tracker to use? \n\nall the complete tracker setups can track the date,  characters in scene, their clothing and position in the area.  \n\nif you are using the preset for co-writing and directing, use the directors notes. it exclusively comes with a subtext tracker (will explicitly tell you hidden emotions/meanings/whatever), chapter tracker and tracks the active goals in the scene.\n\nif you are roleplaying, use the  roleplay trackers to track background activity, hunger, thirst, ailments, status effects, currency. \n\nif you dont want all those extra stuff, use the bare essentials tracker that only tracks the date, characters, their clothing and position\n\nthe standalone trackers are features from directors and roleplay trackers you can use by themselves. don't use the standalone trackers if you are using directors notes or roleplay trackers. it'll be redundant.\n\nmomentum companion note: if you already enabled World Trackers inside Momentum Companion, you don't need overlapping inline trackers (and the Companion HUD already tracks HP, Momentum, Inventory, and Currency). any WBU trackers you turn on will automatically pause during active combat turns and come back in story mode}} \n{{trim}}",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "b1521a1d-2927-4929-a0b7-82f2cbd59d77",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🏕️Fancy Roleplay Tracker (Regex Needed)",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: fancy roleplay survival\nAt the very end of every reply, output state variables using these exact mini-tags (keep tag names verbatim):\n\n<svt>\n<dy>Day [number]</dy>\n<ob>Immediate short-term goal</ob>\n<ph>Injuries (severity, heal time; omit once healed), fatigue, tension</ph>\n<in>Concealed emotion or bias</in>\n<at>Clothing, damage, held items</at>\n<wl>Current currency</wl>\n<hg>Hunger state (starvation weakens or kills)</hg>\n<th>Thirst state (dehydration weakens or kills)</th>\n<ai>Diseases, disorders, exposure</ai>\n<cs>Name: state, attire, position • Name: state, attire, position (all active characters separated by •)</cs>\n<lc>Specific current setting</lc>\n<tm>Time of day, Date</tm>\n<wx>Environmental conditions</wx>\n<bg>Three background events, rumors, or NPC actions independent of {{user}}</bg>\n</svt>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "dae905da-c624-448d-8cff-d0835dff28f9",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🏕️Simple Roleplay Tracker ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: simple roleplay\nAt the very end of every reply, output protagonist and world state using this exact block (one bullet per active character):\n\n<details>\n<summary>World Tracker</summary>\n\nDays Counter:\n\n{{user}} Status\nObjective: [Immediate short-term goal]\nPhysical State: [Injuries with severity and heal time (omit when healed), fatigue, tension]\nInternal State: [Concealed emotion or bias]\nEquipped/Attire: [Clothing, damage, held items]\nWealth: [Current currency]\nHunger: [Severe hunger weakens {{user}} and leads to death if unfed]\nThirst: [Severe dehydration weakens {{user}} and leads to death]\nTemporary Ailments: [Diseases, disorders, exposure]\n\nCharacters In Scene:\n- (Name): (state) | (attire) | (position)\n\n[ The Active World ]\nLocation: [Specific setting]\nTime & Weather: [Time, Date] | [Conditions]\nBackground Activity: [Three off-screen events, rumors, or NPC actions]\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "2f120073-1ed7-4617-949d-3013c1ff6efa",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Inventory Tracker",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: inventory\nAt the very end of every reply, list unique items in the POV character's inventory using this exact block:\n\n<details>\n<summary>Inventory </summary>\n- (unique item)\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
       "injection_order": 100,
       "injection_trigger": [],
       "forbid_overrides": false
@@ -523,104 +467,6 @@
       "name": "📝Simple Director's Notes",
       "role": "system",
       "content": "<!-- Momentum rules: story -->\n### Tracker: simple director's notes\nAt the very end of every reply, output scene state using this exact block (one bullet per active character):\n\n<details>\n<summary>Story Notes </summary>\n\nChapter: (Current)\n\nCONTEXT:\nObjective: (Immediate narrative goal)\nSetting: (Location) | (Time, Date) | (Weather)\n\nCharacters In Scene:\n- (Name): (state) | (attire) | (position)\n\n(SUBTEXT)\nHidden Motive: (One-sentence summary of concealed thoughts or intentions)\n\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "11c42b1b-e51f-458c-8306-43aba61ac10c",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "🔍Bare Essentials Trackers",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: bare essentials\nAt the very end of every reply, output scene state using these exact mini-tags (keep tag names verbatim):\n\n<bst>\n<lc>Specific current location</lc>\n<dt>Date, Day</dt>\n<tm>Time of day</tm>\n<wx>Weather</wx>\n<cs>Name — attire • position • Name — attire • position (all present characters separated by •)</cs>\n</bst>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "2794c5f8-e980-4413-913c-d55e74205739",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "---Standalone Trackers (Ignore if using Roleplay and Director  Trackers)---",
-      "role": "system",
-      "content": "",
-      "injection_position": 0,
-      "injection_depth": 4,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "935fe0c6-edc3-46fc-8183-530146c6788f",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Currency ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: currency\nAt the very end of every reply, output the POV character's current money using this exact line:\n\n💰 Currency: (amount)\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "8b3d34a7-c3b2-4b6e-8e16-0f89890e4dd5",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Background detail ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: world activity\nAt the very end of every reply, list three background events, rumors, or NPC actions independent of {{user}} using this exact block:\n\n<details>\n<summary>World Activity </summary>\n- (Background event)\n- (Background event)\n- (Background event)\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "65c33901-bc70-4b92-a238-ee8da9faee42",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Objective",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: objective\nAt the very end of every reply, output the current goal using this exact block:\n\n<details>\n<summary> 🎯Objective </summary>\n- (current goal)\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "e70787d4-9a92-4f77-8ce2-6aa0bac81a1a",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Subtext",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: subtext\nAt the very end of every reply, state the scene's hidden or implied meaning behind actions and dialogue using this exact block:\n\n<details>\n<summary>Subtext</summary>\n- (hidden or implied meaning)\n</details>\n<!-- /Momentum rules -->",
-      "injection_position": 1,
-      "injection_depth": 0,
-      "injection_order": 100,
-      "injection_trigger": [],
-      "forbid_overrides": false
-    },
-    {
-      "identifier": "63d26252-bab3-408e-a415-0e7c1455874b",
-      "system_prompt": false,
-      "enabled": false,
-      "marker": false,
-      "name": "Health ",
-      "role": "system",
-      "content": "<!-- Momentum rules: story -->\n### Tracker: health\nAt the very end of every reply, track health for the POV character and active cast using this exact block:\n\n<details>\n<summary> Health </summary>\n- (POV character): (status and percentage)\n- (other character): (status and percentage)\n</details>\n<!-- /Momentum rules -->",
       "injection_position": 1,
       "injection_depth": 0,
       "injection_order": 100,
@@ -4547,55 +4393,11 @@
           "enabled": true
         },
         {
-          "identifier": "582516d9-f5f1-47dd-be64-1245aebf7a82",
-          "enabled": true
-        },
-        {
-          "identifier": "b1521a1d-2927-4929-a0b7-82f2cbd59d77",
-          "enabled": false
-        },
-        {
-          "identifier": "dae905da-c624-448d-8cff-d0835dff28f9",
-          "enabled": false
-        },
-        {
-          "identifier": "2f120073-1ed7-4617-949d-3013c1ff6efa",
-          "enabled": false
-        },
-        {
           "identifier": "92a32587-0af8-4715-aa67-7116f8fa83b4",
           "enabled": false
         },
         {
           "identifier": "cd9c2ef8-7321-4e9a-9a79-231931171f09",
-          "enabled": false
-        },
-        {
-          "identifier": "11c42b1b-e51f-458c-8306-43aba61ac10c",
-          "enabled": false
-        },
-        {
-          "identifier": "2794c5f8-e980-4413-913c-d55e74205739",
-          "enabled": true
-        },
-        {
-          "identifier": "935fe0c6-edc3-46fc-8183-530146c6788f",
-          "enabled": false
-        },
-        {
-          "identifier": "8b3d34a7-c3b2-4b6e-8e16-0f89890e4dd5",
-          "enabled": false
-        },
-        {
-          "identifier": "65c33901-bc70-4b92-a238-ee8da9faee42",
-          "enabled": false
-        },
-        {
-          "identifier": "e70787d4-9a92-4f77-8ce2-6aa0bac81a1a",
-          "enabled": false
-        },
-        {
-          "identifier": "63d26252-bab3-408e-a415-0e7c1455874b",
           "enabled": false
         },
         {
@@ -5832,55 +5634,11 @@
           "enabled": true
         },
         {
-          "identifier": "582516d9-f5f1-47dd-be64-1245aebf7a82",
-          "enabled": true
-        },
-        {
-          "identifier": "b1521a1d-2927-4929-a0b7-82f2cbd59d77",
-          "enabled": false
-        },
-        {
-          "identifier": "dae905da-c624-448d-8cff-d0835dff28f9",
-          "enabled": false
-        },
-        {
-          "identifier": "2f120073-1ed7-4617-949d-3013c1ff6efa",
-          "enabled": false
-        },
-        {
           "identifier": "92a32587-0af8-4715-aa67-7116f8fa83b4",
           "enabled": false
         },
         {
           "identifier": "cd9c2ef8-7321-4e9a-9a79-231931171f09",
-          "enabled": false
-        },
-        {
-          "identifier": "11c42b1b-e51f-458c-8306-43aba61ac10c",
-          "enabled": false
-        },
-        {
-          "identifier": "2794c5f8-e980-4413-913c-d55e74205739",
-          "enabled": true
-        },
-        {
-          "identifier": "935fe0c6-edc3-46fc-8183-530146c6788f",
-          "enabled": false
-        },
-        {
-          "identifier": "8b3d34a7-c3b2-4b6e-8e16-0f89890e4dd5",
-          "enabled": false
-        },
-        {
-          "identifier": "65c33901-bc70-4b92-a238-ee8da9faee42",
-          "enabled": false
-        },
-        {
-          "identifier": "e70787d4-9a92-4f77-8ce2-6aa0bac81a1a",
-          "enabled": false
-        },
-        {
-          "identifier": "63d26252-bab3-408e-a415-0e7c1455874b",
           "enabled": false
         },
         {
@@ -7102,40 +6860,6 @@
         "maxDepth": null
       },
       {
-        "id": "c8166dfe-73af-4e8c-bca6-dc7d01c738e2",
-        "scriptName": "Fancy Roleplay Cleaner",
-        "findRegex": "/<svt>[\\s\\S]*?<\\/svt>/g",
-        "replaceString": " ",
-        "trimStrings": [],
-        "placement": [
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": true,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": 4,
-        "maxDepth": null
-      },
-      {
-        "id": "a200ba3a-c1bc-41dd-ab23-75e542bb8218",
-        "scriptName": "Simple Roleplay Tracker Cleaner",
-        "findRegex": "/<details>\\s*<summary>World Tracker<\\/summary>[\\s\\S]*?<\\/details>/g",
-        "replaceString": " ",
-        "trimStrings": [],
-        "placement": [
-          1
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": true,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": 4,
-        "maxDepth": null
-      },
-      {
         "id": "8b6d04f5-cce3-4f7c-8421-ee79caeb4e6a",
         "scriptName": "Simple Director's Notes Tracker Cleaner",
         "findRegex": "/<details>\\s*<summary>Story Notes[\\s\\S]*?<\\/details>/g",
@@ -7148,23 +6872,6 @@
         "markdownOnly": true,
         "promptOnly": true,
         "runOnEdit": false,
-        "substituteRegex": 0,
-        "minDepth": 4,
-        "maxDepth": null
-      },
-      {
-        "id": "c6c9c4f8-6bb8-40b3-8180-2b2370dcd662",
-        "scriptName": "Fancy Bare Essentials Cleaner",
-        "findRegex": "/<bst>[\\s\\S]*?<\\/bst>/g",
-        "replaceString": "  ",
-        "trimStrings": [],
-        "placement": [
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": true,
-        "runOnEdit": true,
         "substituteRegex": 0,
         "minDepth": 4,
         "maxDepth": null
@@ -7185,58 +6892,6 @@
         "substituteRegex": 0,
         "minDepth": null,
         "maxDepth": 8
-      },
-      {
-        "id": "0fa3ddc0-7178-4d64-a8d3-5b00dfe250f3",
-        "scriptName": "Fancy Roleplay Tracker",
-        "findRegex": "/<dy>([\\s\\S]*?)<\\/dy>[\\s\\S]*?<ob>([\\s\\S]*?)<\\/ob>[\\s\\S]*?<ph>([\\s\\S]*?)<\\/ph>[\\s\\S]*?<in>([\\s\\S]*?)<\\/in>[\\s\\S]*?<at>([\\s\\S]*?)<\\/at>[\\s\\S]*?<wl>([\\s\\S]*?)<\\/wl>[\\s\\S]*?<hg>([\\s\\S]*?)<\\/hg>[\\s\\S]*?<th>([\\s\\S]*?)<\\/th>[\\s\\S]*?<ai>([\\s\\S]*?)<\\/ai>[\\s\\S]*?<cs>([\\s\\S]*?)<\\/cs>[\\s\\S]*?<lc>([\\s\\S]*?)<\\/lc>[\\s\\S]*?<tm>([\\s\\S]*?)<\\/tm>[\\s\\S]*?<wx>([\\s\\S]*?)<\\/wx>[\\s\\S]*?<bg>([\\s\\S]*?)<\\/bg>/gm",
-        "replaceString": "\n<div class=\"wbsv-root\" style=\"position:relative;isolation:isolate;overflow:hidden;margin:14px 0;border:1px solid #6b4a98;border-radius:18px;color:#eae7fa;background:radial-gradient(ellipse at 95% -10%,#342451 0%,transparent 47%),linear-gradient(135deg,#101027,#0b0d1c 62%,#100e21);box-shadow:0 16px 44px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.08);font-family:Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:13px;line-height:1.52;letter-spacing:.01em;overflow-wrap:anywhere;\">\n\n  <div class=\"wbsv-beam\" aria-hidden=\"true\" style=\"position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,transparent,#9773e2 30%,#f3ce9f 50%,#8bcde8 72%,transparent);opacity:.86;\"></div>\n\n  <div class=\"wbsv-scan\" aria-hidden=\"true\" style=\"position:absolute;inset:0;pointer-events:none;opacity:.22;background:repeating-linear-gradient(0deg,transparent,transparent 5px,rgba(196,175,255,.025) 6px);\"></div>\n\n  <div class=\"wbsv-head\" style=\"position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:17px 19px 15px;border-bottom:1px solid rgba(178,150,232,.16);background:linear-gradient(90deg,rgba(121,76,196,.18),transparent 73%);\">\n    <div style=\"display:flex;align-items:center;gap:12px;min-width:0;\">\n      <div class=\"wbsv-mark\" aria-hidden=\"true\" style=\"position:relative;display:flex;align-items:center;justify-content:center;flex:0 0 42px;width:42px;height:42px;border:1px solid rgba(178,148,255,.54);border-radius:12px;background:linear-gradient(145deg,#35244f,#171729);box-shadow:inset 0 0 16px rgba(171,123,248,.14);color:#dbc6ff;font-size:24px;\">✦</div>\n      <div style=\"min-width:0;\">\n        <div style=\"font:600 9px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.27em;color:#9c95ba;text-transform:uppercase;\">WORLDSTATE / FIELD JOURNAL</div>\n        <div class=\"wbsv-title\" style=\"margin-top:4px;font-size:19px;font-weight:800;line-height:1.12;letter-spacing:.065em;color:#f5f0ff;text-transform:uppercase;\">SURVIVAL <span style=\"font-weight:400;color:#c7a7ff;\">TRACKER</span></div>\n      </div>\n    </div>\n    <div class=\"wbsv-live\" style=\"display:inline-flex;align-items:center;gap:7px;border:1px solid #394861;border-radius:999px;background:#17202d;padding:5px 10px;color:#aee3d8;font:700 9px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.16em;white-space:nowrap;\">\n      <span class=\"wbsv-dot\" style=\"display:inline-block;width:6px;height:6px;border-radius:50%;background:#8df1cf;box-shadow:0 0 7px #72d7bd;\"></span>LIVE STATE\n    </div>\n  </div>\n\n  <div class=\"wbsv-body\" style=\"position:relative;padding:17px 18px 15px;\">\n    <div class=\"wbsv-dayrow\" style=\"display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 13px;\">\n      <span class=\"wbsv-day\" style=\"display:inline-flex;align-items:center;gap:9px;background:linear-gradient(100deg,#443060,#302440);border:1px solid #78599f;border-radius:8px;padding:8px 13px;color:#f1e4ff;font-weight:800;letter-spacing:.05em;font-size:14px;\">\n        <span style=\"color:#f0d0a0;\">◈</span>$1\n      </span>\n      <span style=\"color:#807e9c;font:600 9px/1 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.18em;\">// CONTINUITY ONLINE</span>\n    </div>\n\n    <div class=\"wbsv-objective wbsv-panel\" style=\"position:relative;margin-bottom:16px;border:1px solid #66558b;border-left:3px solid #c3a5fc;border-radius:10px;background:linear-gradient(120deg,rgba(101,74,148,.28),rgba(24,22,45,.84));padding:13px 15px;box-shadow:inset 0 1px 0 rgba(255,255,255,.05);\">\n      <div class=\"wbsv-eyebrow\" style=\"color:#c5b2f2;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.19em;text-transform:uppercase;\">◎ &nbsp; CURRENT OBJECTIVE</div>\n      <div class=\"wbsv-objective-text\" style=\"margin-top:7px;color:#faf6ff;font-size:15px;font-weight:620;line-height:1.56;\">$2</div>\n    </div>\n\n    <div class=\"wbsv-section\" style=\"display:flex;align-items:center;gap:10px;margin-bottom:9px;font:700 10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.2em;color:#a999c8;text-transform:uppercase;\">\n      <span>01 / CHARACTER STATE</span>\n      <span style=\"height:1px;flex:1;background:linear-gradient(90deg,#5a497b,transparent);\"></span>\n    </div>\n\n    <div class=\"wbsv-grid-2\" style=\"display:flex;flex-wrap:wrap;gap:9px;margin-bottom:16px;\">\n      <div class=\"wbsv-panel wbsv-physical\" style=\"flex:1 1 205px;min-width:0;background:#19162d;border:1px solid #393450;border-radius:10px;padding:12px 13px;\">\n        <div class=\"wbsv-label\" style=\"color:#d1aaf3;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.13em;\">✚ &nbsp; PHYSICAL CONDITION</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eeeafa;line-height:1.58;white-space:pre-wrap;\">$3</div>\n      </div>\n      <div class=\"wbsv-panel wbsv-mental\" style=\"flex:1 1 205px;min-width:0;background:#19162d;border:1px solid #393450;border-radius:10px;padding:12px 13px;\">\n        <div class=\"wbsv-label\" style=\"color:#8cdbd6;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.13em;\">◉ &nbsp; INTERNAL STATE</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eeeafa;line-height:1.58;white-space:pre-wrap;\">$4</div>\n      </div>\n      <div class=\"wbsv-panel wbsv-gear\" style=\"flex:1 1 205px;min-width:0;background:#19162d;border:1px solid #393450;border-radius:10px;padding:12px 13px;\">\n        <div class=\"wbsv-label\" style=\"color:#b7b5e9;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.13em;\">▤ &nbsp; EQUIPMENT / ATTIRE</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eeeafa;line-height:1.58;white-space:pre-wrap;\">$5</div>\n      </div>\n      <div class=\"wbsv-panel wbsv-wealth\" style=\"flex:1 1 205px;min-width:0;background:#19162d;border:1px solid #393450;border-radius:10px;padding:12px 13px;\">\n        <div class=\"wbsv-label\" style=\"color:#f0cd8f;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.13em;\">◇ &nbsp; FUNDS / CURRENCY</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#ffebc4;font-size:15px;font-weight:750;line-height:1.58;white-space:pre-wrap;\">$6</div>\n      </div>\n    </div>\n\n    <div class=\"wbsv-section\" style=\"display:flex;align-items:center;gap:10px;margin-bottom:9px;font:700 10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.2em;color:#a999c8;text-transform:uppercase;\">\n      <span>02 / SURVIVAL VITALS</span>\n      <span style=\"height:1px;flex:1;background:linear-gradient(90deg,#5a497b,transparent);\"></span>\n    </div>\n\n    <div class=\"wbsv-grid-3\" style=\"display:flex;flex-wrap:wrap;gap:9px;margin-bottom:16px;\">\n      <div class=\"wbsv-panel wbsv-hunger\" style=\"flex:1 1 132px;min-width:0;border:1px solid #654c40;border-radius:10px;background:linear-gradient(155deg,#30211f,#1b1723);padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#f4b783;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">◈ &nbsp; HUNGER</div>\n        <div class=\"wbsv-vital-value\" style=\"margin-top:7px;color:#f4ded1;line-height:1.55;white-space:pre-wrap;\">$7</div>\n        <div class=\"wbsv-vital-track\" aria-hidden=\"true\" style=\"height:2px;border-radius:3px;background:linear-gradient(90deg,#faad71 0%,#794b43 70%,transparent 100%);margin-top:12px;opacity:.7;\"></div>\n      </div>\n      <div class=\"wbsv-panel wbsv-thirst\" style=\"flex:1 1 132px;min-width:0;border:1px solid #33576c;border-radius:10px;background:linear-gradient(155deg,#182b37,#181824);padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#8bd8ed;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">≈ &nbsp; HYDRATION</div>\n        <div class=\"wbsv-vital-value\" style=\"margin-top:7px;color:#d5edf6;line-height:1.55;white-space:pre-wrap;\">$8</div>\n        <div class=\"wbsv-vital-track\" aria-hidden=\"true\" style=\"height:2px;border-radius:3px;background:linear-gradient(90deg,#8bd8ed 0%,#3d7288 70%,transparent 100%);margin-top:12px;opacity:.7;\"></div>\n      </div>\n      <div class=\"wbsv-panel wbsv-ailments\" style=\"flex:1 1 132px;min-width:0;border:1px solid #69515b;border-radius:10px;background:linear-gradient(155deg,#2e202c,#1a1726);padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#f4a9ba;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">✳ &nbsp; AFFLICTIONS</div>\n        <div class=\"wbsv-vital-value\" style=\"margin-top:7px;color:#f5dce6;line-height:1.55;white-space:pre-wrap;\">$9</div>\n        <div class=\"wbsv-vital-track\" aria-hidden=\"true\" style=\"height:2px;border-radius:3px;background:linear-gradient(90deg,#e89aaf 0%,#825164 70%,transparent 100%);margin-top:12px;opacity:.7;\"></div>\n      </div>\n    </div>\n\n    <div class=\"wbsv-section\" style=\"display:flex;align-items:center;gap:10px;margin-bottom:9px;font:700 10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.2em;color:#a999c8;text-transform:uppercase;\">\n      <span>03 / ACTIVE CAST</span>\n      <span style=\"height:1px;flex:1;background:linear-gradient(90deg,#5a497b,transparent);\"></span>\n    </div>\n\n    <div class=\"wbsv-panel wbsv-cast\" style=\"margin-bottom:16px;background:linear-gradient(95deg,#1f1a35,#151526);border:1px solid #44395c;border-radius:10px;padding:12px 14px;\">\n      <div style=\"display:flex;gap:9px;align-items:flex-start;\">\n        <span style=\"flex:0 0 24px;width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:#302347;color:#c8afff;font-size:16px;\">♧</span>\n        <div class=\"wbsv-value\" style=\"flex:1;min-width:0;color:#eee9ff;white-space:pre-wrap;line-height:1.7;\">$10</div>\n      </div>\n    </div>\n\n    <div class=\"wbsv-section\" style=\"display:flex;align-items:center;gap:10px;margin-bottom:9px;font:700 10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.2em;color:#a999c8;text-transform:uppercase;\">\n      <span>04 / WORLD CONDITIONS</span>\n      <span style=\"height:1px;flex:1;background:linear-gradient(90deg,#5a497b,transparent);\"></span>\n    </div>\n\n    <div class=\"wbsv-grid-3 wbsv-scene\" style=\"display:flex;flex-wrap:wrap;gap:9px;margin-bottom:13px;\">\n      <div class=\"wbsv-panel wbsv-location\" style=\"flex:1 1 132px;min-width:0;background:#17182b;border:1px solid #3b3c59;border-radius:10px;padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#beb0ec;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">⌖ &nbsp; LOCATION</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eae8fa;white-space:pre-wrap;line-height:1.55;\">$11</div>\n      </div>\n      <div class=\"wbsv-panel wbsv-time\" style=\"flex:1 1 132px;min-width:0;background:#17182b;border:1px solid #3b3c59;border-radius:10px;padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#beb0ec;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">◷ &nbsp; TIME / DATE</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eae8fa;white-space:pre-wrap;line-height:1.55;\">$12</div>\n      </div>\n      <div class=\"wbsv-panel wbsv-weather\" style=\"flex:1 1 132px;min-width:0;background:#17182b;border:1px solid #3b3c59;border-radius:10px;padding:11px 12px;\">\n        <div class=\"wbsv-label\" style=\"color:#beb0ec;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">☁ &nbsp; WEATHER</div>\n        <div class=\"wbsv-value\" style=\"margin-top:7px;color:#eae8fa;white-space:pre-wrap;line-height:1.55;\">$13</div>\n      </div>\n    </div>\n\n    <div class=\"wbsv-background wbsv-panel\" style=\"position:relative;border:1px solid #42415f;border-left:3px solid #83c8cc;border-radius:10px;background:linear-gradient(110deg,#192733,#171a2c 70%);padding:12px 14px;\">\n      <div class=\"wbsv-label\" style=\"color:#99d8dd;font:700 10px/1.3 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.14em;\">✧ &nbsp; THE WORLD MOVES ON</div>\n      <div class=\"wbsv-value\" style=\"margin-top:7px;color:#dce9f1;line-height:1.68;white-space:pre-wrap;\">$14</div>\n    </div>\n  </div>\n\n  <div class=\"wbsv-footer\" style=\"position:relative;display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap;padding:9px 18px;border-top:1px solid #302b49;color:#7f819e;background:rgba(3,5,18,.25);font:700 9px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.2em;\">\n    <span>WRITER'S BLOCK // CHRONICLE SYSTEM</span>\n    <span>◌ &nbsp; END OF RECORD</span>\n  </div>\n</div>\n",
-        "trimStrings": [],
-        "placement": [
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": false,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": null,
-        "maxDepth": 8
-      },
-      {
-        "id": "76b539c8-236b-4699-828d-400b8d655074",
-        "scriptName": "Fancy Bare Essentials Tracker",
-        "findRegex": "/<lc>([\\s\\S]*?)<\\/lc>[\\s\\S]*?<dt>([\\s\\S]*?)<\\/dt>[\\s\\S]*?<tm>([\\s\\S]*?)<\\/tm>[\\s\\S]*?<wx>([\\s\\S]*?)<\\/wx>[\\s\\S]*?<cs>([\\s\\S]*?)<\\/cs>/gm",
-        "replaceString": "<style>\n.wbx{position:relative;overflow:hidden;margin:12px 0;padding:1.5px;border-radius:16px;background:rgba(196,160,255,.22);box-shadow:0 6px 24px rgba(90,40,170,.45),0 0 40px rgba(160,100,255,.15);animation:wbxRise .9s cubic-bezier(.2,.8,.2,1) both}\n.wbx::before{content:'';position:absolute;top:50%;left:50%;width:200%;aspect-ratio:1/1;background:conic-gradient(from 0deg,transparent 0deg,rgba(232,199,122,.95) 35deg,transparent 75deg,transparent 180deg,rgba(196,150,255,.9) 215deg,transparent 255deg);animation:wbxSpin 9s linear infinite}\n.wbx-in{position:relative;overflow:hidden;border-radius:14.5px;padding:16px 18px 14px;background:radial-gradient(ellipse at 85% 0%,rgba(190,140,255,.28),transparent 55%),linear-gradient(160deg,#1a0d33 0%,#120826 55%,#0b0518 100%);font-family:Georgia,'Palatino Linotype',serif;color:#ecdfff}\n.wbx-stars{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none;background-image:radial-gradient(1.5px 1.5px at 12% 22%,#fff,transparent),radial-gradient(1px 1px at 30% 70%,#e6d4ff,transparent),radial-gradient(1.5px 1.5px at 48% 15%,#fff,transparent),radial-gradient(1px 1px at 62% 82%,#d9c2ff,transparent),radial-gradient(1.5px 1.5px at 75% 45%,#fff,transparent),radial-gradient(1px 1px at 90% 88%,#efe3ff,transparent),radial-gradient(1px 1px at 22% 92%,#fff,transparent),radial-gradient(1.5px 1.5px at 40% 50%,#f3eaff,transparent);animation:wbxTwinkle 4s ease-in-out infinite}\n.wbx-stars.wbx-b{background-image:radial-gradient(1px 1px at 8% 60%,#fff,transparent),radial-gradient(1.5px 1.5px at 35% 35%,#e6d4ff,transparent),radial-gradient(1px 1px at 55% 60%,#fff,transparent),radial-gradient(1.5px 1.5px at 82% 20%,#fff,transparent),radial-gradient(1px 1px at 68% 30%,#d9c2ff,transparent);animation-delay:2s}\n.wbx-mote{position:absolute;bottom:-6px;width:3px;height:3px;border-radius:50%;pointer-events:none;background:#f3e3b5;box-shadow:0 0 6px 1px rgba(232,199,122,.8);opacity:0;animation:wbxMote 9s ease-in infinite}\n.wbx-o1{left:14%}\n.wbx-o2{left:38%;animation-delay:2.5s;animation-duration:11s}\n.wbx-o3{left:63%;animation-delay:5s}\n.wbx-o4{left:86%;animation-delay:1.2s;animation-duration:12s}\n.wbx-met{position:absolute;width:90px;height:1.5px;border-radius:999px;pointer-events:none;opacity:0;background:linear-gradient(90deg,#fff,rgba(232,215,255,.85) 18%,rgba(201,166,255,0));filter:drop-shadow(0 0 3px #e6d4ff);transform:rotate(-29deg)}\n.wbx-m1{top:-4px;left:58%;animation:wbxMeteor 6s linear 4}\n.wbx-m2{top:-4px;left:84%;animation:wbxMeteor 7.5s linear 1.8s 4}\n.wbx-m3{top:22%;left:98%;animation:wbxMeteor 6.8s linear 3.4s 4}\n.wbx-ribbon{position:absolute;left:-40%;top:55%;width:180%;height:38px;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(196,150,255,.10),rgba(232,210,255,.18),rgba(196,150,255,.10),transparent);transform:rotate(-8deg);animation:wbxDrift 10s ease-in-out infinite alternate}\n.wbx-moon{position:absolute;top:-38px;right:-30px;width:120px;height:120px;border-radius:50%;overflow:hidden;pointer-events:none;opacity:.9;background:radial-gradient(circle at 38% 36%,#f3e8ff 0%,#d4b8ff 30%,#a77ee8 62%,#7a4fc4 100%);animation:wbxGlow 6s ease-in-out infinite,wbxFloat 9s ease-in-out infinite}\n.wbx-crat{position:absolute;top:0;left:0;right:0;bottom:0;border-radius:50%;background:radial-gradient(circle at 30% 60%,rgba(120,70,190,.35) 0 9%,transparent 10%),radial-gradient(circle at 62% 30%,rgba(120,70,190,.3) 0 7%,transparent 8%),radial-gradient(circle at 55% 72%,rgba(120,70,190,.25) 0 12%,transparent 13%);animation:wbxRot 90s linear infinite}\n.wbx-shade{position:absolute;top:0;left:0;right:0;bottom:0;border-radius:50%;animation:wbxPhase 16s ease-in-out infinite alternate}\n.wbx-head{position:relative;display:flex;align-items:center;gap:10px;margin-bottom:12px;padding-right:70px}\n.wbx-cres{flex:none;width:16px;height:16px;border-radius:50%;box-shadow:-4px 2px 0 0 #e8c77a;transform:rotate(-20deg);filter:drop-shadow(0 0 4px rgba(232,199,122,.7));animation:wbxRock 5s ease-in-out infinite}\n.wbx-loc{font-size:1.15em;font-weight:600;letter-spacing:.06em;background:linear-gradient(90deg,#e8c77a 0%,#fff3d1 25%,#e8c77a 50%,#c9a6ff 75%,#e8c77a 100%);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:wbxShimmer 6s linear infinite}\n.wbx-pills{position:relative;display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}\n.wbx-pill{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:.82em;letter-spacing:.03em;color:#f1e6ff;background:rgba(40,20,80,.55);border:1px solid rgba(232,199,122,.45);box-shadow:inset 0 0 10px rgba(160,100,255,.25);animation:wbxPop .6s cubic-bezier(.2,.8,.2,1) .25s both}\n.wbx-pill:nth-child(2){animation-delay:.38s}\n.wbx-pill:nth-child(3){animation-delay:.51s}\n.wbx-pill::after{content:'';position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,240,210,.35),transparent);transform:skewX(-20deg);animation:wbxSheen 7s ease-in-out 1.2s infinite}\n.wbx-pill:nth-child(2)::after{animation-delay:1.5s}\n.wbx-pill:nth-child(3)::after{animation-delay:1.8s}\n.wbx-pill b{color:#e8c77a;font-weight:600}\n.wbx-div{position:relative;height:1px;margin:2px 0 12px;background:linear-gradient(90deg,transparent,rgba(232,199,122,.7),rgba(196,160,255,.7),transparent)}\n.wbx-div::after{content:'✦';position:absolute;left:50%;top:50%;transform:translate(-50%,-55%);font-size:.7em;color:#e8c77a;background:#150a2b;padding:0 6px;text-shadow:0 0 6px rgba(232,199,122,.8);animation:wbxStar 3s ease-in-out infinite}\n.wbx-label{position:relative;display:block;margin-bottom:5px;font-size:.85em;font-style:italic;letter-spacing:.06em;color:#c9a6ff}\n.wbx-cast{position:relative;font-size:.92em;line-height:1.65;color:#ecdfff;padding:8px 12px;border-left:2px solid rgba(232,199,122,.6);background:linear-gradient(90deg,rgba(120,70,200,.18),transparent);border-radius:0;animation:wbxFade .9s ease-out .6s both}\n.wbx-cast .wbl-ch{display:block;padding:4px 0;border-bottom:1px solid rgba(196,160,255,.14)}\n.wbx-cast .wbl-ch:last-child{border-bottom:none}\n@keyframes wbxRise{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}\n@keyframes wbxSpin{from{transform:translate(-50%,-50%) rotate(0)}to{transform:translate(-50%,-50%) rotate(360deg)}}\n@keyframes wbxTwinkle{0%,100%{opacity:.35}50%{opacity:1}}\n@keyframes wbxMote{0%{opacity:0;transform:translateY(0)}15%{opacity:.9}100%{opacity:0;transform:translate(14px,-170px)}}\n@keyframes wbxMeteor{0%{opacity:0;transform:rotate(-29deg) translateX(0)}3%{opacity:1}14%{opacity:0;transform:rotate(-29deg) translateX(-380px)}100%{opacity:0;transform:rotate(-29deg) translateX(-380px)}}\n@keyframes wbxDrift{from{transform:translateX(-10%) rotate(-8deg)}to{transform:translateX(10%) rotate(-8deg)}}\n@keyframes wbxGlow{0%,100%{box-shadow:0 0 30px rgba(200,160,255,.55),0 0 70px rgba(160,100,255,.3)}50%{box-shadow:0 0 45px rgba(220,190,255,.8),0 0 100px rgba(170,110,255,.45)}}\n@keyframes wbxFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(6px)}}\n@keyframes wbxRot{to{transform:rotate(360deg)}}\n@keyframes wbxPhase{from{box-shadow:inset 26px -6px 34px -8px rgba(30,8,70,.75)}to{box-shadow:inset -26px 6px 34px -8px rgba(30,8,70,.75)}}\n@keyframes wbxRock{0%,100%{transform:rotate(-20deg)}50%{transform:rotate(-8deg)}}\n@keyframes wbxShimmer{to{background-position:200% center}}\n@keyframes wbxPop{from{opacity:0;transform:translateY(6px) scale(.9)}to{opacity:1;transform:none}}\n@keyframes wbxSheen{0%,70%{left:-60%}100%{left:160%}}\n@keyframes wbxStar{0%,100%{opacity:.6}50%{opacity:1}}\n@keyframes wbxFade{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}\n@media (prefers-reduced-motion:reduce){.wbx,.wbx::before,.wbx-stars,.wbx-mote,.wbx-met,.wbx-ribbon,.wbx-moon,.wbx-crat,.wbx-shade,.wbx-cres,.wbx-loc,.wbx-pill,.wbx-pill::after,.wbx-div::after,.wbx-cast{animation:none!important}.wbx::before{transform:translate(-50%,-50%)}}\n</style>\n<div class=\"wbx\"><div class=\"wbx-in\">\n<div class=\"wbx-stars\"></div><div class=\"wbx-stars wbx-b\"></div><div class=\"wbx-mote wbx-o1\"></div><div class=\"wbx-mote wbx-o2\"></div><div class=\"wbx-mote wbx-o3\"></div><div class=\"wbx-mote wbx-o4\"></div><div class=\"wbx-met wbx-m1\"></div><div class=\"wbx-met wbx-m2\"></div><div class=\"wbx-met wbx-m3\"></div><div class=\"wbx-ribbon\"></div><div class=\"wbx-moon\"><div class=\"wbx-crat\"></div><div class=\"wbx-shade\"></div></div>\n<div class=\"wbx-head\"><span class=\"wbx-cres\"></span><span class=\"wbx-loc\">$1</span></div>\n<div class=\"wbx-pills\"><span class=\"wbx-pill\"><b>☾</b> $2</span><span class=\"wbx-pill\"><b>✧</b> $3</span><span class=\"wbx-pill\"><b>☁</b> $4</span></div>\n<div class=\"wbx-div\"></div>\n<span class=\"wbx-label\">beneath the moon</span>\n<div class=\"wbx-cast\">$5</div>\n</div></div>",
-        "trimStrings": [],
-        "placement": [
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": false,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": null,
-        "maxDepth": 2
-      },
-      {
-        "id": "f9d00ca3-a083-422f-ba7d-31afedf53f1f",
-        "scriptName": "Currency tracker cleaner",
-        "findRegex": "/💰 Currency:.*$/gm",
-        "replaceString": "",
-        "trimStrings": [],
-        "placement": [
-          1,
-          2
-        ],
-        "disabled": false,
-        "markdownOnly": true,
-        "promptOnly": true,
-        "runOnEdit": true,
-        "substituteRegex": 0,
-        "minDepth": 5,
-        "maxDepth": null
       },
       {
         "id": "b1ada6b5-ea9e-4f72-936c-22b26f5daacc",

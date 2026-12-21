@@ -500,6 +500,7 @@ const USAGE = [
     '/momentum gold <n>',
     '/momentum give <item> [x<qty>] [heal <n>] [cure], /momentum take <item> [x<qty>]',
     '/momentum join <name> [maxhp], /momentum leave <name>',
+    '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',
     '/momentum check: check the preset and settings for setup problems',
     '/momentum continue: start a new chat with the party, items and trackers carried over',
@@ -545,6 +546,15 @@ export function parseFixCommand(input) {
         }
         case 'leave':
             return words.length ? { op, name: words.join(' ') } : null;
+        case 'clothing': case 'outfit': {
+            const rest = words.join(' ').trim();
+            if (!rest) return null;
+            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
+            const target = sep ? sep[1].trim() : 'PC';
+            const raw = (sep ? sep[2] : rest).trim();
+            const clear = /^clear$/i.test(raw);
+            return { op: 'clothing', target, outfit: clear ? '' : raw, clear };
+        }
         case 'end': case 'revive':
             return { op };
         default:
