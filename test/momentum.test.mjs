@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createState, applyMessage, replayChat, snapshotState, currentActor, makeRng } from '../modules/engine/core.js';
 import { findChoices } from '../modules/engine/choices.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
@@ -10,7 +9,9 @@ import { resolveEncounterRules } from '../modules/engine/encounters.js';
 import { checkSetup } from '../modules/setup/check.js';
 import { undoRange } from '../modules/engine/undo.js';
 import { fightPower } from '../modules/engine/rules.js';
+import { loadPreset } from './loadPreset.mjs';
 
+const preset = loadPreset();
 const tag = (name, data = {}) => '<!-- RPG_' + name + ' ' + JSON.stringify(data) + ' -->';
 const attack = tag('ATTACK', { attacker: 'Guard', target: 'Kai' });
 const skill = (effect, verdict = 'clean', extra = {}) => tag('SKILL', { effect, verdict, ...extra });
@@ -25,8 +26,8 @@ function game(cls = 'NORMAL BATTLE', extra = {}, team = false) {
     send(tag('ENCOUNTER', { class: cls, enemies: ['Guard'], ...extra }));
     return { s, send, user: (t) => send(t, true), chat, a: s.party[0], e: s.combat.enemies[0] };
 }
-test('preset imports with matching orders, story gate, setup check and choices', () => {
-    const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
+test('preset imports with matching orders, story gate, setup check and choices', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const ids = preset.prompts.map((p) => p.identifier);
     assert.equal(new Set(ids).size, ids.length);
     for (const o of preset.prompt_order)
@@ -212,9 +213,10 @@ test('alternate prefix replays consistently and history cleaner leaves visible p
     const other = mes.replace('RPG_', 'MOM_');
     assert.deepEqual(replayChat([{ mes }]).state, replayChat([{ mes: other }]).state);
     assert.match(buildStatePrompt(createState(), { tagPrefix: 'MOM_' }), /MOM_ENCOUNTER/);
-    const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
-    const pattern = preset.extensions.regex_scripts[0].findRegex;
-    assert.equal(('Scene' + mes + other).replace(new RegExp(pattern.slice(1, -2), 'g'), ''), 'Scene');
+    if (preset) {
+        const pattern = preset.extensions.regex_scripts[0].findRegex;
+        assert.equal(('Scene' + mes + other).replace(new RegExp(pattern.slice(1, -2), 'g'), ''), 'Scene');
+    }
 });
 test('shield, empowered, exposure, weakened and persuasion scale with tier', () => {
     for (const [effect, key, target] of [

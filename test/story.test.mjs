@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { applyMessage, createState, currentActor, parseTags, previewOutcome, replayChat } from '../modules/engine/core.js';
 import { gateMessages, gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
@@ -8,10 +7,11 @@ import { checkSetup } from '../modules/setup/check.js';
 import { findChoices } from '../modules/engine/choices.js';
 import { parseSheets, storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
 import { ENCOUNTER_DEFAULTS, encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
+import { loadPreset } from './loadPreset.mjs';
 
-const preset = JSON.parse(readFileSync(new URL('../Momentum RPG.json', import.meta.url)));
+const preset = loadPreset();
 const tag = (name, body) => '<!-- RPG_' + name + ' ' + JSON.stringify(body) + ' -->';
-const byId = new Map(preset.prompts.map((p) => [p.identifier, p]));
+const byId = new Map((preset?.prompts ?? []).map((p) => [p.identifier, p]));
 function enabled(group, extras = []) {
     const ids = new Set(group.order.filter((p) => p.enabled).map((p) => p.identifier).concat(extras));
     return preset.prompts.filter((p) => ids.has(p.identifier)).map((p) => ({ ...p, enabled: true }));
@@ -23,7 +23,8 @@ function play() {
     return { state, send, user: (mes) => send(mes, true) };
 }
 
-test('both prompt orders retain WBU voice, world tones, and prose through combat while pausing story-only rules', () => {
+test('both prompt orders retain WBU voice, world tones, and prose through combat while pausing story-only rules', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const narratorWarm = '66280dac-9b5a-4689-95ff-3accf2f252a7'; // Warm (narrator)
     const worldWonder = '9ff60a7b-b786-49a8-aa32-0c7c8a03d5d1'; // Wondrous (World)
     const scenePlan = '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5'; // 🔮Scene Plan 🔮
@@ -64,7 +65,8 @@ test('both prompt orders retain WBU voice, world tones, and prose through combat
     }
 });
 
-test('all WBU NSFW toggles and adult tones are preserved verbatim as opt-ins in both prompt orders', () => {
+test('all WBU NSFW toggles and adult tones are preserved verbatim as opt-ins in both prompt orders', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const nsfwIds = [
         '04acaa73-f3b2-4eec-ba3e-b383a98c5229', // 🔞Allow Explicit Content Toggle🔞
         'ad329e8c-45d0-4e18-a678-eae110517100', // 🫦 Sexual Variety
@@ -86,7 +88,8 @@ test('all WBU NSFW toggles and adult tones are preserved verbatim as opt-ins in 
     assert.match(byId.get('04acaa73-f3b2-4eec-ba3e-b383a98c5229').content, /render violence, gore, horror, profanity, and sexual acts as explicit/i);
 });
 
-test('WBU prose, tones, and NSFW toggles stay active through defense while story pacing/trackers pause even in merged system messages', () => {
+test('WBU prose, tones, and NSFW toggles stay active through defense while story pacing/trackers pause even in merged system messages', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const shared = [
         '66280dac-9b5a-4689-95ff-3accf2f252a7', // Narrator: Warm
         '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0', // Sentence Rhythm: Dynamic
@@ -167,7 +170,8 @@ test('WBU Scene Plan and inline trackers are stripped cleanly from storyText and
     assert.equal(storyText(reply), 'The lantern gutters out near the gate.');
 });
 
-test('setup check accepts independent WBU tones and flags conflicting pick-one options', () => {
+test('setup check accepts independent WBU tones and flags conflicting pick-one options', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const check = (...extras) => checkSetup({
         settings: { enabled: true, engine: { enabled: true } },
         prompts: enabled(preset.prompt_order[1], extras),
@@ -241,17 +245,19 @@ test('VOHAD battle frequency rules: dangerous public/travel zones, held rolls fi
     assert.match(encounterLines(pending).join(' '), /theme is "Prank war" throughout/);
     assert.match(encounterLines({ ...pending, waited: 1 }).join(' '), /already held for one scene\. start it now\./i);
 
-    const encPrompt = byId.get('momentum-encounters');
-    assert.ok(encPrompt, 'momentum-encounters prompt should exist');
-    assert.match(encPrompt.content, /ridiculous reasons or no reason at all/i);
-    for (const group of preset.prompt_order) {
-        assert.equal(group.order.find((p) => p.identifier === 'momentum-encounters')?.enabled, true);
-    }
     const { state, send } = play();
     assert.match(buildStatePrompt(state), /ridiculous reasons or no reason at all/i);
-    assert.ok(gateText(encPrompt.content, rulePhases(state)).includes('## Rule: encounters'));
-    send(tag('ENCOUNTER', { enemies: ['Grumpy Baker'] }));
-    assert.equal(gateText(encPrompt.content, rulePhases(state)).trim(), '');
+    if (preset) {
+        const encPrompt = byId.get('momentum-encounters');
+        assert.ok(encPrompt, 'momentum-encounters prompt should exist');
+        assert.match(encPrompt.content, /ridiculous reasons or no reason at all/i);
+        for (const group of preset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === 'momentum-encounters')?.enabled, true);
+        }
+        assert.ok(gateText(encPrompt.content, rulePhases(state)).includes('## Rule: encounters'));
+        send(tag('ENCOUNTER', { enemies: ['Grumpy Baker'] }));
+        assert.equal(gateText(encPrompt.content, rulePhases(state)).trim(), '');
+    }
 });
 
 test('explicit OOC questions cannot roll an encounter, spend a turn or answer an incoming attack', () => {
@@ -330,7 +336,8 @@ test('STUNNED, FEAR, and CONFUSED wild swings are reported to the AI in enemy at
     assert.fail('Expected ConfusedFoe to roll a wild swing within 30 rounds');
 });
 
-test('new combat rules and opt-in DoL mode exist in both prompt orders with correct phase gating', () => {
+test('new combat rules and opt-in DoL mode exist in both prompt orders with correct phase gating', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const activeIds = ['momentum-classes', 'momentum-defense', 'momentum-statuses', 'momentum-party', 'momentum-gameover'];
     for (const id of activeIds) {
         assert.ok(byId.has(id), `missing ${id}`);
@@ -367,7 +374,8 @@ test('new combat rules and opt-in DoL mode exist in both prompt orders with corr
     assert.doesNotMatch(gateText(byId.get('momentum-defense').content, defPhases), /## Rule: enemy attacks/);
 });
 
-test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumCompanion and pause during combat', () => {
+test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumCompanion and pause during combat', (t) => {
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
     const onIds = ['momentum-alife-detailed', 'momentum-reply-struct', 'momentum-sheet-scene', 'momentum-sheet-alife', 'momentum-sheet-codex'];
     const offIds = ['momentum-alife-simple', 'momentum-companion-trackers'];
     for (const id of onIds) {
