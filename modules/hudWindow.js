@@ -23,14 +23,20 @@ export function canFloat() {
 
 /** Keeps at least the title row on screen. */
 function clamp(rect) {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const w = Math.min(Math.max(280, rect.w ?? DEFAULT_WIDTH), vw);
+    const vw = window.innerWidth || DEFAULT_WIDTH;
+    const vh = window.innerHeight || 600;
+    const fallback = Number.isFinite(rect?.x) && Number.isFinite(rect?.y) ? null : defaultRect();
+    const rawW = Number.isFinite(rect?.w) && rect.w > 0 ? rect.w : DEFAULT_WIDTH;
+    const w = Math.min(Math.max(280, rawW), vw);
+    const rx = Number.isFinite(rect?.x) ? rect.x : fallback.x;
+    const ry = Number.isFinite(rect?.y) ? rect.y : fallback.y;
+    const h = Number.isFinite(rect?.h) && rect.h >= MIN_VISIBLE ? Math.round(rect.h) : null;
     return {
         ...rect,
         w,
-        x: Math.round(Math.min(Math.max(rect.x, MIN_VISIBLE - w), vw - MIN_VISIBLE)),
-        y: Math.round(Math.min(Math.max(rect.y, 0), vh - MIN_VISIBLE)),
+        h,
+        x: Math.round(Math.min(Math.max(rx, MIN_VISIBLE - w), vw - MIN_VISIBLE)),
+        y: Math.round(Math.min(Math.max(ry, 0), vh - MIN_VISIBLE)),
     };
 }
 
@@ -51,7 +57,7 @@ function apply(hud, rect) {
     hud.style.left = `${r.x}px`;
     hud.style.top = `${r.y}px`;
     hud.style.width = `${r.w}px`;
-    hud.style.height = r.h ? `${Math.round(r.h)}px` : '';
+    hud.style.height = r.h ? `${r.h}px` : '';
     notifyHudCutout();
 }
 
@@ -121,9 +127,11 @@ function onPointerUp(event) {
 
 /** After the browser window changes size: the whole HUD back on screen if it fits. */
 function fit(rect) {
-    const vw = window.innerWidth;
-    const w = Math.min(Math.max(280, rect.w ?? DEFAULT_WIDTH), vw);
-    return { ...rect, x: Math.max(0, Math.min(rect.x, vw - w)) };
+    const vw = window.innerWidth || DEFAULT_WIDTH;
+    const rawW = Number.isFinite(rect?.w) && rect.w > 0 ? rect.w : DEFAULT_WIDTH;
+    const w = Math.min(Math.max(280, rawW), vw);
+    const rx = Number.isFinite(rect?.x) ? rect.x : defaultRect().x;
+    return { ...rect, w, x: Math.max(0, Math.min(rx, vw - w)) };
 }
 
 function onWindowResize() {
@@ -153,8 +161,9 @@ export function placeHud(hud, options) {
         if (hud.parentElement !== document.body) document.body.append(hud);
         if (!hud.classList.contains('is-floating')) {
             hud.classList.add('is-floating');
-            placedByUser = Boolean(options.rect?.w);
-            saved = placedByUser ? { ...options.rect } : defaultRect();
+            const r = options.rect;
+            placedByUser = Boolean(r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && r.w > 0);
+            saved = placedByUser ? { ...r } : defaultRect();
             apply(hud, placedByUser ? fit(saved) : saved);
         }
         window.addEventListener('resize', onWindowResize);

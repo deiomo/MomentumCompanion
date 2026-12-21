@@ -30,6 +30,7 @@ export const surrenderLine = (cls, flag) =>
 export const canDemand = (e) => e.state === 'active' && e.hp * 100 <= e.line * e.maxHp;
 export const canFlee = (c) => !c.locked && ordinary(c.cls);
 export function change(member, delta, events) {
+    if (!member) return;
     const before = member.momentum;
     member.momentum = Math.min(100, Math.max(0, before + delta));
     const actual = member.momentum - before;
@@ -39,17 +40,36 @@ export function change(member, delta, events) {
     });
 }
 export function command(text) {
-    const match = String(text)
-        .trim()
-        .match(
-            /^\[(FIGHT|SKILL|ITEM|DEFEND|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?:\s*(?:→|->)\s*([^\]]+))?\]\s*([\s\S]*)$/i,
-        );
-    if (!match) return null;
-    const [, action, tier, target, description] = match;
+    const trimmed = String(text ?? '').trim();
+    const head = trimmed.match(
+        /^\[(FIGHT|SKILL|ITEM|DEFEND|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?=\s*(?:→|->|\])|$)/i,
+    );
+    if (!head) return null;
+    const [, action, tier] = head;
+    const rest = trimmed.slice(head[0].length);
+    let depth = 1;
+    let closeAt = -1;
+    for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '[') depth++;
+        else if (rest[i] === ']' && --depth === 0) {
+            closeAt = i;
+            break;
+        }
+    }
+    if (closeAt < 0) closeAt = rest.indexOf(']');
+    if (closeAt < 0) return null;
+    const inside = rest.slice(0, closeAt).trim();
+    let target;
+    if (inside) {
+        const arrow = inside.match(/^(?:→|->)\s*([\s\S]+)$/);
+        if (!arrow) return null;
+        target = arrow[1].trim();
+    }
+    const description = rest.slice(closeAt + 1).trim().slice(0, 600);
     return {
         action: action.toUpperCase().replace('DEMAND ', ''),
         tier: tiers.findIndex((t) => t.name.toLowerCase() === tier?.toLowerCase()),
-        target: target?.trim(),
-        description: description.trim().slice(0, 600),
+        target,
+        description,
     };
 }

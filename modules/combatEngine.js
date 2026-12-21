@@ -2,7 +2,7 @@
 
 import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
-import { replayChat, findMember, snapshotState } from './engine/core.js';
+import { replayChat, findCombatant, snapshotState } from './engine/core.js';
 import { buildStatePrompt, fxStateFromEngine } from './engine/prompt.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices } from './engine/choices.js';
@@ -597,8 +597,7 @@ function registerCommand() {
             }
             if (fix.op === 'hp' || fix.op === 'maxhp') {
                 const { state } = computeEngine();
-                const known = findMember(state, fix.target) || state.combat?.enemies.some((e) => e.name.toLowerCase().includes(fix.target.toLowerCase()));
-                if (!known) {
+                if (!findCombatant(state, fix.target)) {
                     toastr.error(`No party member or enemy called "${fix.target}".`, 'Momentum');
                     return '';
                 }

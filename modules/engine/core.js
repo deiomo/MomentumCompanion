@@ -5,7 +5,7 @@ import * as M from './momentum.js';
 import * as R from './rules.js';
 import { replayMessages } from '../replay.js';
 import { HOLD_REPLIES, rollEncounter } from './encounters.js';
-import { isSystemMessage, isOutOfCharacter, nameKey, textOf } from './text.js';
+import { isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
 export const TAG_NAMES = [
     'ENCOUNTER',
@@ -35,20 +35,55 @@ export const TAG_NAMES = [
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
 const LINE_TAG = /^[ \t]*\[?RPG_([A-Z_]+)[ \t]*(\{.*\})[ \t]*\]?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
+const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
 const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
+const PLACEHOLDER_NAMES = new Set(['none', 'null', 'n/a', 'na', 'nothing', 'empty']);
+const RESERVED_COMBAT_NAMES = new Set([
+    ...PC_ALIASES,
+    ...PLACEHOLDER_NAMES,
+    'all',
+    'all enemies',
+    'all foes',
+    'party',
+    'all allies',
+    'whole party',
+]);
+const MAX_ITEM_QTY = 999;
+const MAX_BATTLE_ENEMIES = 24;
 
 // ---------- parsing ----------
+
+function extractFirstObject(text) {
+    const start = text.indexOf('{');
+    if (start < 0) return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+        const c = text[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === '"') inString = false;
+            continue;
+        }
+        if (c === '"') inString = true;
+        else if (c === '{') depth++;
+        else if (c === '}' && --depth === 0) return text.slice(start, i + 1);
+    }
+    return null;
+}
 
 function parseJsonLoose(body) {
     const text = String(body ?? '').trim();
     if (!text) return {};
-    const attempts = [
-        text,
-        text
-            .replace(/[“”]/g, '"')
-            .replace(/[‘’]/g, "'")
-            .replace(/,\s*([}\]])/g, '$1'),
-    ];
+    const cleaned = text
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/,\s*([}\]])/g, '$1');
+    const attempts = [text, cleaned];
+    const extracted = extractFirstObject(cleaned);
+    if (extracted && extracted !== cleaned) attempts.push(extracted);
     for (const attempt of attempts) {
         try {
             const value = JSON.parse(attempt);
@@ -62,15 +97,36 @@ function parseJsonLoose(body) {
 
 const INNER_TAG = /RPG_([A-Z_]+)\b/g;
 
-/** Splits one HTML comment that may hold several tags. */
+/** Splits one HTML comment that may hold several tags, ignoring tag words inside JSON strings. */
 function readComment(body, offset, raw, found) {
     const starts = [];
-    INNER_TAG.lastIndex = 0;
-    let match;
-    while ((match = INNER_TAG.exec(body)))
-        starts.push({ at: match.index, name: match[1].toUpperCase(), len: match[0].length });
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < body.length; i++) {
+        const c = body[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === '"') inString = false;
+            continue;
+        }
+        if (c === '"' || c === '“' || c === '”') {
+            inString = true;
+            continue;
+        }
+        if (c === 'R' && body.startsWith('RPG_', i) && (i === 0 || !/[A-Za-z0-9_]/.test(body[i - 1]))) {
+            INNER_TAG.lastIndex = i;
+            const match = INNER_TAG.exec(body);
+            if (match && match.index === i) {
+                const name = match[1].toUpperCase();
+                if (TAG_NAMES.includes(name)) {
+                    starts.push({ at: i, name, len: match[0].length });
+                    i += match[0].length - 1;
+                }
+            }
+        }
+    }
     starts.forEach((start, i) => {
-        if (!TAG_NAMES.includes(start.name)) return;
         const end = i + 1 < starts.length ? starts[i + 1].at : body.length;
         const json = body.slice(start.at + start.len, end);
         found.push({
@@ -85,7 +141,7 @@ function readComment(body, offset, raw, found) {
 /** Finds every RPG tag in a message, in the order written. */
 export function parseTags(text) {
     // Accept both prefixes across setting changes. Canonicalization keeps the dice stable.
-    const source = String(text ?? '').replace(/\bMOM_(?=[A-Z_]+\b)/g, 'RPG_');
+    const source = String(text ?? '').replace(MOM_TAG_PREFIX, 'RPG_');
     const found = [];
     const covered = [];
     COMMENT_TAG.lastIndex = 0;
@@ -244,7 +300,8 @@ function applyCarry(state, carry) {
     for (const raw of people) {
         if (raw === pc || state.party.length > R.MAX_COMPANIONS) continue;
         const name = cleanText(raw.name, 40);
-        if (!name || PC_ALIASES.has(name.toLowerCase()) || state.party.some((m) => norm(m.name) === norm(name))) continue;
+        if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((m) => norm(m.name) === norm(name)))
+            continue;
         const member = makeMember(name, 1);
         sizeUp(member, raw);
         state.party.push(member);
@@ -254,11 +311,11 @@ function applyCarry(state, carry) {
     for (const raw of items.slice(0, 100)) {
         if (!raw || typeof raw !== 'object') continue;
         const name = cleanText(raw.name, 40);
-        const qty = int(raw.qty, 0, 99, 0);
-        if (!name || !qty) continue;
+        const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
+        if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase()) || !qty) continue;
         const same = state.inventory.find((item) => norm(item.name) === norm(name));
         if (same) {
-            same.qty = Math.min(99, same.qty + qty);
+            same.qty = Math.min(MAX_ITEM_QTY, same.qty + qty);
             continue;
         }
         const status = cleanText(raw.status, 20).toUpperCase();
@@ -280,14 +337,36 @@ export function getLv(state) {
     return state.level;
 }
 
+function wordKeys(value) {
+    return (
+        textOf(value)
+            .normalize('NFKD')
+            .replace(/[̀-ͯ]/g, '')
+            .toLowerCase()
+            .match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
+    );
+}
+
 function findByName(list, name) {
     const key = norm(name);
     if (!key) return null;
     const exact = list.find((item) => norm(item.name) === key);
     if (exact) return exact;
-    for (const test of [(n) => n.startsWith(key) || key.startsWith(n), (n) => n.includes(key) || key.includes(n)]) {
-        const hits = list.filter((item) => norm(item.name) && test(norm(item.name)));
-        if (hits.length === 1) return hits[0];
+    const qWords = wordKeys(name);
+    if (qWords.length) {
+        const wordHits = list.filter((item) => {
+            const iWords = wordKeys(item.name);
+            if (!iWords.length) return false;
+            return qWords.every((w) => iWords.includes(w)) || iWords.every((w) => qWords.includes(w));
+        });
+        if (wordHits.length === 1) return wordHits[0];
+    }
+    if (NO_SPACES.test(textOf(name))) {
+        const cjkHits = list.filter((item) => {
+            const n = norm(item.name);
+            return n && (n.includes(key) || key.includes(n));
+        });
+        if (cjkHits.length === 1) return cjkHits[0];
     }
     return null;
 }
@@ -301,6 +380,20 @@ function findEnemy(combat, name, { activeOnly = false } = {}) {
     if (!combat) return null;
     const list = activeOnly ? combat.enemies.filter((e) => e.state === 'active') : combat.enemies;
     return findByName(list, name);
+}
+
+/** Resolves a party member or enemy, preferring exact matches across both rosters before fuzzy word matching. */
+export function findCombatant(state, name, { activeEnemiesOnly = false } = {}) {
+    if (PC_ALIASES.has(textOf(name).trim().toLowerCase())) return state.party[0];
+    const key = norm(name);
+    if (!key) return null;
+    const foes = state.combat
+        ? activeEnemiesOnly
+            ? state.combat.enemies.filter((e) => e.state === 'active')
+            : state.combat.enemies
+        : [];
+    const pool = [...state.party, ...foes];
+    return pool.find((item) => norm(item.name) === key) ?? findByName(pool, name);
 }
 
 export function activeEnemies(state) {
@@ -432,7 +525,8 @@ function earnXp(state, count, events) {
 function enemyMaxHp(state, cls, entry, rng) {
     const [min, max] = R.ENEMY_HP[cls];
     const scale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (getLv(state) - 1);
-    const size = R.ENEMY_SIZE[String(entry?.size ?? '').toLowerCase()] ?? 1;
+    const sizeKey = String(entry?.size ?? '').toLowerCase();
+    const size = Object.hasOwn(R.ENEMY_SIZE, sizeKey) ? R.ENEMY_SIZE[sizeKey] : 1;
     const lo = Math.round(min * scale * size);
     const hi = Math.round(max * scale * size);
     return rollInt(rng, lo, hi);
@@ -447,7 +541,10 @@ function startOrJoinEncounter(state, data, rng, events) {
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
         .map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
-        .filter((entry) => cleanText(entry?.name));
+        .filter((entry) => {
+            const name = cleanText(entry?.name, 40);
+            return Boolean(name && !RESERVED_COMBAT_NAMES.has(name.toLowerCase()));
+        });
 
     if (!state.combat) {
         if (!entries.length) {
@@ -483,8 +580,9 @@ function startOrJoinEncounter(state, data, rng, events) {
     }
 
     for (const entry of entries.slice(0, 8)) {
+        if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
         const name = cleanText(entry.name, 40);
-        if (findEnemy(state.combat, name) && norm(findEnemy(state.combat, name).name) === norm(name)) continue;
+        if (state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
         const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng);
         state.combat.enemies.push({
             name,
@@ -703,15 +801,30 @@ function doFight(state, data, rng, events) {
 function reserve(state, text, index, events) {
     const c = state.combat,
         a = currentActor(state);
-    if (c.pending?.cost) M.change(a, c.pending.cost, events);
+    if (c.pending?.cost) {
+        const prev = (c.pending.actor && findMember(state, c.pending.actor)) ?? a;
+        M.change(prev, c.pending.cost, events);
+    }
     const p = (c.pending = M.command(text) ?? { action: 'FIGHT' });
+    p.actor = a.name;
     const tier = M.tiers[p.tier];
-    if (p.action === 'FIGHT' && p.target && !activeEnemies(state).some((e) => norm(e.name) === norm(p.target)))
-        p.invalid = true;
-    if (p.action === 'SURRENDER' && !activeEnemies(state).some((e) => norm(e.name) === norm(p.target) && M.canDemand(e)))
-        p.invalid = true;
+    const foes = activeEnemies(state);
+    if (p.action === 'FIGHT' && p.target && !foes.some((e) => norm(e.name) === norm(p.target))) p.invalid = true;
+    if (p.action === 'SURRENDER') {
+        if (!p.target && foes.length === 1) p.target = foes[0].name;
+        if (c.locked || !foes.some((e) => norm(e.name) === norm(p.target) && M.canDemand(e))) p.invalid = true;
+    }
+    if (p.action === 'ITEM') {
+        if (!p.description || !findItem(state, p.description) || (p.target && !findMember(state, p.target))) {
+            p.invalid = true;
+            say(events, 'warn', 'Check the item name and recipient.');
+            return;
+        }
+    }
     if (p.action === 'SKILL') {
-        if (!tier || !p.description || !p.target || !M.affordable(a, state.level, tier)) {
+        const scope = p.target ? M.skillScope(state, p) : null;
+        const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
+        if (!tier || !p.description || !hasTarget || !M.affordable(a, state.level, tier)) {
             p.invalid = true;
             say(events, 'warn', 'Check the skill tier, target, description and available Momentum.');
             return;
@@ -783,23 +896,21 @@ function skill(state, data, rng, events) {
         const valid =
             effect === 'buff'
                 ? ['EMPOWERED', 'SHIELDED'].includes(status)
-                : effect === 'debuff'
-                  ? ['EXPOSED', 'WEAKENED'].includes(status)
-                  : effect === 'status' &&
-                    R.ENEMY_STATUSES.includes(status) &&
-                    (status !== 'FEAR' || c.cls === 'NORMAL BATTLE');
+                : (effect === 'debuff' || effect === 'status') &&
+                  R.ENEMY_STATUSES.includes(status) &&
+                  (status !== 'FEAR' || c.cls === 'NORMAL BATTLE');
         if (target && valid) {
             target.statuses[status] = turns;
             // Offensive effects tick after the beneficiary's next opportunity to use them.
             if (
                 (status === 'EMPOWERED' && (target === a || c.acted.includes(target.name))) ||
-                (status === 'EXPOSED' && waitingMembers(state).length === 0)
+                (['EXPOSED', 'OFF-BALANCE', 'BOUND'].includes(status) && waitingMembers(state).length === 0)
             )
                 giveStatus(state, target, status, turns);
             say(events, 'good', target.name + ' · ' + status + ' for ' + turns + ' round(s)');
             return;
         }
-        if (['persuade', 'intimidate'].includes(effect) && persuade) {
+        if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
             if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
             else enemy.line = Math.min(100, enemy.line + t.line * strength);
             say(
@@ -830,7 +941,9 @@ function flee(state, data, rng, events) {
     else useTurn(state, currentActor(state), events);
 }
 function demand(state, data, rng, events) {
-    const enemy = activeEnemies(state).find((e) => norm(e.name) === norm(state.combat.pending.target));
+    const foes = activeEnemies(state);
+    const targetName = state.combat.pending?.target;
+    const enemy = (targetName ? foes.find((e) => norm(e.name) === norm(targetName)) : null) ?? (foes.length === 1 ? foes[0] : null);
     if (!enemy || !M.canDemand(enemy) || state.combat.locked) return;
     if (norm(data.verdict) === 'yields') enemy.state = 'yielded';
     say(events, 'info', enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' refused.'));
@@ -1209,7 +1322,7 @@ function doStatus(state, data, events) {
         .replace(/\s+/g, '-');
     if (!status) return;
     const turns = clamp(toInt(data.turns) ?? 1, 1, R.MAX_STATUS_TURNS);
-    const target = findMember(state, data.target) ?? findEnemy(state.combat, data.target, { activeOnly: true });
+    const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
     if (!target) {
         say(events, 'warn', `STATUS: unknown target "${cleanText(data.target) || '?'}".`);
         return;
@@ -1234,8 +1347,8 @@ export function itemHealCap(state) {
 
 function doGive(state, data, events, { uncapped = false } = {}) {
     const name = cleanText(data.item ?? data.name, 40);
-    if (!name) return;
-    const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, 99);
+    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+    const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
     let item = state.inventory.find((entry) => norm(entry.name) === norm(name));
     if (!item) {
         let heal = clamp(toInt(data.heal) ?? 0, 0, 999);
@@ -1255,7 +1368,7 @@ function doGive(state, data, events, { uncapped = false } = {}) {
         };
         state.inventory.push(item);
     }
-    item.qty += qty;
+    item.qty = Math.min(MAX_ITEM_QTY, item.qty + qty);
     say(events, 'good', `Got ${item.name}${qty > 1 ? ` ×${qty}` : ''}.`);
 }
 
@@ -1265,7 +1378,7 @@ function doTake(state, data, events) {
         say(events, 'warn', `Could not remove "${cleanText(data.item ?? data.name) || '?'}": not in the inventory.`);
         return;
     }
-    const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, 99);
+    const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, MAX_ITEM_QTY);
     const removed = Math.min(qty, item.qty);
     item.qty -= removed;
     state.inventory = state.inventory.filter((entry) => entry.qty > 0);
@@ -1289,8 +1402,8 @@ function doGold(state, data, events) {
 
 function doJoin(state, data, events) {
     const name = cleanText(data.name, 40);
-    // Already in the party under any case or spelling of the name (or it's the PC by another word).
-    if (!name || PC_ALIASES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
+    // Already in the party under any case or spelling of the name (or a reserved target keyword).
+    if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
         return;
     if (state.party.length > R.MAX_COMPANIONS) {
         say(events, 'warn', `The party is full (${R.MAX_COMPANIONS} companions); ${name} could not join.`);
@@ -1355,9 +1468,12 @@ function applyFix(state, fix, rng, events) {
         case 'hp':
         case 'maxhp': {
             const value = toInt(fix.value);
-            const target = findMember(state, fix.target ?? 'PC') ?? findEnemy(state.combat, fix.target);
+            const target = findCombatant(state, fix.target ?? 'PC');
             if (!target || value === null) break;
-            if (fix.op === 'maxhp') target.maxHp = clamp(value, 1, 9999);
+            if (fix.op === 'maxhp') {
+                target.maxHp = clamp(value, 1, 9999);
+                if (target.lvBonus !== undefined) target.lvBonus = clamp(target.lvBonus, 0, target.maxHp - 1);
+            }
             target.hp = clamp(fix.op === 'hp' ? value : target.hp, 0, target.maxHp);
             if (target.state === 'active' && !target.hp) target.state = 'defeated';
             if (target.downed !== undefined) target.downed = target.hp === 0;
@@ -1441,9 +1557,8 @@ const HANDLERS = {
 
 /** Things that hold no matter which tags came in. */
 function settle(state, rng, events) {
-    const combat = state.combat;
-    if (combat && !activeEnemies(state).length) endCombat(state, 'victory', rng, events);
-    if (state.combat && !state.party.some((m) => !m.downed)) {
+    const checkPartyWipe = () => {
+        if (!state.combat || state.party.some((m) => !m.downed)) return;
         if (state.noGameOver) {
             endCombat(state, 'defeat', rng, events);
         } else {
@@ -1456,7 +1571,9 @@ function settle(state, rng, events) {
             state.gameOver = true;
             state.combat = null;
         }
-    }
+    };
+    if (state.combat && !activeEnemies(state).length) endCombat(state, 'victory', rng, events);
+    checkPartyWipe();
     const pc = state.party[0];
     if (!state.combat && pc.hp === 0 && !state.gameOver) {
         if (state.noGameOver) {
@@ -1471,6 +1588,13 @@ function settle(state, rng, events) {
     if (state.combat && state.combat.phase === 'player' && !waitingMembers(state).length) {
         state.combat.phase = 'enemy';
     }
+    if (state.combat?.pending && (state.combat.phase !== 'player' || currentActor(state)?.name !== state.combat.pending.actor)) {
+        if (state.combat.pending.cost) {
+            const payer = state.combat.pending.actor ? findMember(state, state.combat.pending.actor) : null;
+            M.change(payer, state.combat.pending.cost, events);
+        }
+        delete state.combat.pending;
+    }
     // The enemies' turn has come (or its attacks are in): CONFUSED enemies swing wildly.
     if (state.combat && (state.combat.phase === 'enemy' || state.combat.phase === 'defense'))
         applyWildAttacks(state, events);
@@ -1484,6 +1608,7 @@ function settle(state, rng, events) {
             allAfraid ? 'Every enemy is too afraid to attack. Next round.' : 'No enemy can attack this round. Next round.',
         );
         startNextRound(state, rng, events);
+        checkPartyWipe();
     }
 }
 
@@ -1516,7 +1641,11 @@ export function applyMessage(state, message, index, tags = null) {
         if (found.length) state.usesEngine = true;
         const owedDrop = state.aftermath?.drop === true;
         state.aftermath = null;
-        if (owedDrop && !found.some((tag) => tag.name === 'GIVE' && tag.data)) {
+        const hasValidGive = found.some((tag) => {
+            const itemName = tag.name === 'GIVE' && tag.data ? cleanText(tag.data.item ?? tag.data.name, 40) : '';
+            return Boolean(itemName && !PLACEHOLDER_NAMES.has(itemName.toLowerCase()));
+        });
+        if (owedDrop && !hasValidGive) {
             say(
                 events,
                 'warn',
@@ -1524,12 +1653,12 @@ export function applyMessage(state, message, index, tags = null) {
             );
         }
         // These commands require no judgment. Never let a missing or altered echo change them.
-        if (phase === 'player' && ['DEFEND', 'FLEE', 'ITEM', 'SKIP'].includes(pending?.action)) {
+        const actorNow = currentActor(state);
+        if (phase === 'player' && actorNow && !pending?.invalid && ['DEFEND', 'FLEE', 'ITEM', 'SKIP'].includes(pending?.action)) {
             const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
-            const actor = currentActor(state);
             HANDLERS[name](
                 state,
-                { actor: actor.name, item: pending.description, target: pending.target },
+                { actor: actorNow.name, item: pending.description, target: pending.target },
                 makeRng(index),
                 events,
             );
@@ -1545,8 +1674,11 @@ export function applyMessage(state, message, index, tags = null) {
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
             if (['SKILL', 'SURRENDER', 'FIGHT', 'ITEM', 'GUARD', 'FLEE', 'SKIP'].includes(name)) {
-                if (!phase && !state.combat && name === 'ITEM') {
+                if (!phase && name === 'ITEM') {
+                    const savedCombat = state.combat;
+                    state.combat = null;
                     doItem(state, data, events);
+                    state.combat = savedCombat;
                     return;
                 }
                 if (phase === 'defense' && name === 'ITEM') {
@@ -1584,7 +1716,8 @@ export function applyMessage(state, message, index, tags = null) {
                     events,
                 );
             } else if (name === 'ATTACK') {
-                if (phase === 'enemy' || (phase === 'player' && acted)) doAttack(state, data, rng, events);
+                if (phase === 'enemy' || ((phase === 'player' || (!phase && state.combat)) && acted))
+                    doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) doDefend(state, { results }, rng, events);
             } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
@@ -1595,18 +1728,26 @@ export function applyMessage(state, message, index, tags = null) {
                     state.gameOver = true;
                     say(events, 'bad', 'GAME OVER.');
                 }
-            } else if (!phase && !state.combat && name !== 'END') {
+            } else if (!phase && name !== 'END') {
                 if (name === 'JOIN') doJoin(state, { name: data.name }, events);
-                else if (name === 'GIVE') doGive(state, { ...data, heal: data.heal ? itemHealCap(state) : 0 }, events);
-                else HANDLERS[name]?.(state, data, rng, events);
+                else if (name === 'GIVE') {
+                    const wantsHeal =
+                        data.heal === true ||
+                        /^(true|yes)$/i.test(String(data.heal ?? '')) ||
+                        (toInt(data.heal) ?? 0) > 0;
+                    doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events);
+                } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
         if (phase === 'defense' && !defenses.length) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
+        if (phase === 'enemy' && state.combat?.phase === 'enemy' && activeEnemies(state).some((e) => canAttack(state, e)))
+            say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');
         if (state.combat && pending) {
             if (!acted && !pending.invalid && !pending.cost)
                 say(events, 'warn', 'Missing ' + pending.action + ' result. Retry this turn.');
             if (!acted && pending.cost) {
-                M.change(currentActor(state), pending.cost, events);
+                const payer = (pending.actor && findMember(state, pending.actor)) ?? currentActor(state);
+                M.change(payer, pending.cost, events);
                 say(events, 'warn', 'Missing skill verdict. Refunded the cost. Retry this turn.');
             }
             delete state.combat.pending;
@@ -1735,7 +1876,9 @@ export function replayChat(chat, options = {}) {
         settings: { pcName, baseMaxHp, currency, noGameOver, encounters, carry },
         metadata(message) {
             const extra = message?.extra;
-            if (!message?.is_user && !extra?.momentum_fixes && extra?.momentum_enc_told == null) return;
+            const hasExtra = Boolean(extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null));
+            if (!message?.is_user && !hasExtra) return;
+            if (!hasExtra) return String(message?.send_date ?? '');
             return JSON.stringify([
                 message?.send_date,
                 extra?.momentum_fixes,

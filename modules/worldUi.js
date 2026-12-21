@@ -259,7 +259,10 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null } =
         let tier = null;
         if (npcs && state.selected && state.selected.major !== undefined) {
             const pins = getPins() ?? {};
-            const pinned = [state.selected.name, state.selected.nickname].some((label) => label && pins[nameKey(label)]);
+            const pinned = [state.selected.name, state.selected.nickname].some((label) => {
+                const k = label ? nameKey(label) : '';
+                return Boolean(k && Object.hasOwn(pins, k) && pins[k]);
+            });
             tier = tierRow(state.selected, pinned, onPin && ((npc, value) => {
                 world = onPin(npc, value) ?? world;
                 draw();

@@ -100,7 +100,7 @@ export function resolveEncounterRules(settings, nsfw = null) {
                   cooldown: clampInt(s.cooldown, 0, 50, ENCOUNTER_DEFAULTS.cooldown),
                   interrupt: Boolean(s.anywhere),
               }
-            : (ENCOUNTER_MODES[s.mode] ?? ENCOUNTER_MODES[ENCOUNTER_DEFAULTS.mode]);
+            : (Object.hasOwn(ENCOUNTER_MODES, s.mode) ? ENCOUNTER_MODES[s.mode] : ENCOUNTER_MODES[ENCOUNTER_DEFAULTS.mode]);
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
         return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female };

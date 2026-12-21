@@ -22,7 +22,8 @@ const LIST_LENGTH = 8;
 const norm = nameKey;
 
 function cleanText(value, max = FIELD_LENGTH) {
-    if (value === null || value === undefined) return '';
+    if (value === null || value === undefined || typeof value === 'boolean') return '';
+    if (typeof value === 'number' && !Number.isFinite(value)) return '';
     if (Array.isArray(value)) return cleanText(value.map((item) => cleanText(item, max)).filter(Boolean).join('; '), max);
     if (typeof value === 'object') return cleanText(value.name ?? value.text ?? '', max);
     return String(value).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -48,7 +49,7 @@ function fieldKey(raw) {
         nick: 'nickname', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
         relation: 'relations', goal: 'goals', zonetype: 'zone',
     };
-    return aliases[key] ?? key;
+    return Object.hasOwn(aliases, key) ? aliases[key] : key;
 }
 
 /** "major" or "minor" from what an AI or a chat file says, else ''. */
@@ -338,7 +339,7 @@ function noteEvidence(world, update) {
  *   engine (party members ever, random-encounter foes) and the player's pins ({key: 'major'|'minor'})
  */
 function majorWhy(npc, labels, { party, foes, pins } = {}) {
-    const pin = labels.map((label) => pins?.[label]).find(Boolean);
+    const pin = pins ? labels.map((label) => (Object.hasOwn(pins, label) ? pins[label] : '')).find(Boolean) : '';
     if (pin) return pin === 'major' ? 'pinned' : '';
     if (labels.some((label) => party?.has(label))) return 'party';
     if ((npc.seen?.length ?? 0) >= MAJOR_SCENES) return 'recurring';
@@ -366,7 +367,8 @@ export function tierNames({ party = [], foes = [], pins = null } = {}) {
     const cleanPins = {};
     for (const [key, value] of Object.entries(pins && typeof pins === 'object' ? pins : {})) {
         const tier = cleanTier(value);
-        if (tier && norm(key)) cleanPins[norm(key)] = tier;
+        const k = norm(key);
+        if (tier && k && k !== '__proto__') cleanPins[k] = tier;
     }
     return {
         party: new Set(party.map(norm).filter(Boolean)),
@@ -461,6 +463,7 @@ export function readTrackerReply(text) {
     const body = String(text ?? '')
         .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
         .replace(/^[\s\S]*<\/think(?:ing)?>/i, '')
+        .replace(/<think(?:ing)?>[\s\S]*$/i, '')
         .replace(/```(?:json)?/gi, '');
     let hadJson = false;
     let from = body.indexOf('{');
@@ -565,7 +568,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
     return replayMessages(chat, last, {
         cache,
         settings: { readSheets, start, tiers },
-        metadata: (message, index) => index === skipStoredAt ? undefined : JSON.stringify(message?.extra?.momentum_world),
+        metadata: (message, index) => {
+            const w = index === skipStoredAt ? undefined : message?.extra?.momentum_world;
+            return w === undefined ? undefined : JSON.stringify(w);
+        },
         create() {
             const world = createWorld();
             // A carried snapshot is older than every message.
@@ -622,8 +628,8 @@ export function trackerText(chat, index, max) {
 
 function visibleText(text) {
     return String(text ?? '')
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/\[PLAN\][\s\S]*?\[\/PLAN\]/gi, '')
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+        .replace(/\[PLAN\][\s\S]*?(?:\[\/PLAN\]|$)/gi, '')
         .replace(/<(style|script|details|svt|trk|bst|svg)\b[\s\S]*?<\/\1>/gi, '')
         .replace(/<[^>]*>/g, '')
         .replace(/\r/g, '')

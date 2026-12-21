@@ -5,7 +5,7 @@
  * name ({"name": "Mossie"}), a list joined with commas. Anything else is empty.
  */
 export function textOf(value) {
-    if (value === null || value === undefined) return '';
+    if (value === null || value === undefined || typeof value === 'boolean') return '';
     if (Array.isArray(value)) return value.map(textOf).filter(Boolean).join(', ');
     if (typeof value === 'object') return textOf(value.name ?? value.text ?? value.label ?? '');
     if (typeof value === 'number' && !Number.isFinite(value)) return '';
