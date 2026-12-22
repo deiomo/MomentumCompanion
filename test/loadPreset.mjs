@@ -3,7 +3,10 @@ import { fileURLToPath } from 'node:url';
 
 const CANDIDATES = process.env.MOMENTUM_PRESET_PATH
     ? [process.env.MOMENTUM_PRESET_PATH]
-    : [fileURLToPath(new URL('../../MomentumRPG/Momentum RPG.json', import.meta.url))];
+    : [
+        fileURLToPath(new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url)),
+        fileURLToPath(new URL('../../MomentumRPG/Momentum RPG.json', import.meta.url)),
+    ];
 
 const SIMPLE_CANDIDATES = process.env.MOMENTUM_SIMPLE_PRESET_PATH
     ? [process.env.MOMENTUM_SIMPLE_PRESET_PATH]
