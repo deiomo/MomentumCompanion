@@ -73,6 +73,7 @@ test('pre-filled concrete prompt templates and literal placeholder fallbacks pro
     s.combat.enemies[0].maxHp = 50;
 
     // 1. SKILL prompt pre-fills actual skill name, scope-matched effect ("damage"), and valid verdict ("clean")
+    s.party[0].momentum = 25;
     applyMessage(s, { is_user: true, mes: '[SKILL Quick → Goblin] Firebolt' }, 1);
     const skillPrompt = buildStatePrompt(s);
     assert.match(skillPrompt, /"name":"Firebolt","effect":"damage","targets":\["Goblin"\],"verdict":"clean"/);

@@ -117,6 +117,7 @@ export function rollEncounter(rules, rng) {
     const female = (rules.female ?? 50) / 100;
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
+    result.ambush = rng() < 0.3;
     return result;
 }
 
@@ -134,9 +135,12 @@ export function encounterLines(pending, zone = null) {
     const details = [
         pending.gender ? `the foe is ${pending.gender}` : '',
         pending.theme ? `theme is "${pending.theme}" throughout` : '',
+        pending.ambush ? 'AMBUSH ("ambush":true — enemy strikes first!)' : '',
     ].filter(Boolean);
     const lines = [
-        `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
+        pending.ambush
+            ? `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}; ${details.join('; ')}. fit foes to the scene, write \`RPG_ENCOUNTER\` (with \`"ambush":true\`), \`RPG_ENV\`, and opening \`RPG_ATTACK\` tag(s) pausing right before impact so the party defends first.`
+            : `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
         'when the player starts a fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.',
     ];
     if (!pending.anywhere && !dangerous) {

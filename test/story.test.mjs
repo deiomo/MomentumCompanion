@@ -196,6 +196,8 @@ test('setup check accepts independent WBU tones and flags conflicting pick-one o
 test('a prepaid skill restricts the effect list and offers ideas for the next actor', () => {
     const {state, send, user} = play();
     send(tag('JOIN', {name:'Paz'}) + tag('ENCOUNTER', {class:'BOSS', enemies:['Warden'], surrender:false}));
+    state.party[0].momentum = 25;
+    state.party[1].momentum = 25;
     user('[SKILL Quick → Warden] Redirect');
     const prompt = () => buildStatePrompt(state, { tagPrefix:'MOM_' });
     assert.doesNotMatch(prompt(), /heal —|persuade or intimidate|escape —|FEAR|MOM_ATTACK|RPG_/);
@@ -211,6 +213,7 @@ test('a prepaid skill restricts the effect list and offers ideas for the next ac
 test('unusable verdicts refund a prepaid skill and ignore premature attacks, explicit fizzle costs half', () => {
     const {state, send, user} = play();
     send(tag('ENCOUNTER', {enemies:['Rival']}));
+    state.party[0].momentum = 25;
     for (const verdict of [undefined, 'unknown', 'fizzle']) {
         user('[SKILL Quick → Rival] Sweep');
         assert.equal(state.party[0].momentum, 0);
@@ -278,7 +281,7 @@ test('explicit OOC questions cannot roll an encounter, spend a turn or answer an
     assert.match(buildStatePrompt(state), /Play paused/);
     assert.equal(rulePhases(state).size, 0);
     send(tag('FIGHT', { verdict: 'hit', target: 'Drone' }));
-    assert.equal(currentActor(state).momentum, 25);
+    assert.equal(currentActor(state).momentum, 0);
     user('I shove it back');
     send(tag('FIGHT', { verdict: 'hit', target: 'Drone' }) + tag('ATTACK', { attacker: 'Drone', target: 'Sol' }));
     assert.equal(state.combat.phase, 'defense');
@@ -545,6 +548,7 @@ test('pre-rolled FIGHT and SKILL outcome preview tells the AI when a killing blo
     // 3. AoE SKILL wiping all remaining enemies: predicts endsOnClean and omits RPG_ATTACK.
     const aoe = play();
     aoe.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Imp A', 'Imp B'] }));
+    aoe.state.party[0].momentum = 25;
     aoe.state.combat.enemies[0].hp = 3;
     aoe.state.combat.enemies[1].hp = 3;
     aoe.user('[SKILL Quick → All enemies] Sweeping arc');

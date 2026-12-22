@@ -39,12 +39,14 @@ test('SFW vs NSFW gating hides NSFW statuses when nsfw is false and unlocks them
     assert.equal(sfw.s.party[0].statuses.AROUSED, undefined, 'SFW mode ignores NSFW party status');
     assert.equal(sfw.s.combat.enemies[0].statuses.TEASED, undefined, 'SFW mode ignores NSFW enemy status');
 
+    sfw.s.party[0].momentum = 25;
     sfw.user('[SKILL Quick → Guard] Tease');
     const sfwPrompt = buildStatePrompt(sfw.s);
     assert.doesNotMatch(sfwPrompt, /LUST-DRUNK|TEASED|ENTHRALLED|SATISFIED|UNDRESSED/);
     assert.match(sfwPrompt, /CORRODED|MARKED|PROVOKED|CHILLED/);
 
     const nsfw = startFight({ nsfw: true });
+    nsfw.s.party[0].momentum = 25;
     nsfw.user('[SKILL Quick → Guard] Tease');
     const nsfwPrompt = buildStatePrompt(nsfw.s);
     assert.match(nsfwPrompt, /LUST-DRUNK.*TEASED.*SATISFIED.*ENTHRALLED.*UNDRESSED/);

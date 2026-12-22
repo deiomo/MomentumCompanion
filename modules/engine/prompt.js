@@ -78,7 +78,9 @@ const brief = (m) =>
         m.downed ? 'down' : m.hp + '/' + m.maxHp,
         m.momentum != null ? 'M ' + m.momentum : '',
         m.guard ? 'guarded' : '',
-        ...Object.keys(m.statuses),
+        m.armored && m.statuses?.GUARDED > 0 ? '[Armored]' : '',
+        m.cleave ? '[Cleave]' : '',
+        ...Object.keys(m.statuses).map((st) => (st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st)),
     ].filter(Boolean).join(' ');
 
 const event = (name, data) => '<!-- RPG_' + name + ' ' + JSON.stringify(data) + ' -->';
@@ -191,7 +193,7 @@ function storyLines(s, encounter) {
         return lines;
     }
     lines.push(
-        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe"}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "size":"weak"|"strong"|"horde", "surrender":bool) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
+        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe"}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
@@ -290,7 +292,8 @@ function statePrompt(s, { encounter = null } = {}) {
         ).join('\n');
         if (p.action === 'SURRENDER') surrenderNote = { target, others };
     }
-    const attackers = foes.filter((e) => canAttack(s, e)).map((e) => e.name);
+    const attackerFoes = foes.filter((e) => canAttack(s, e));
+    const attackers = attackerFoes.map((e) => e.name);
     const statusNotes = skippedAttackNotes(s, foes);
     if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
     if (attackers.length) {
@@ -308,16 +311,33 @@ function statePrompt(s, { encounter = null } = {}) {
         } else if (outcome?.action === 'SKILL') {
             attackLead = 'after RPG_SKILL (excluding any foe defeated by damage), telegraph one incoming move per remaining active attacker from ';
         }
-        const standing = s.party.filter((m) => !m.downed).map((m) => m.name);
-        const attackExamples = attackers
+        const standingMembers = s.party.filter((m) => !m.downed);
+        const standing = standingMembers.map((m) => m.name);
+        const taunter = standingMembers.find((m) => m.statuses?.TAUNTING > 0)?.name ?? null;
+        const attackExamples = attackerFoes
             .slice(0, 3)
-            .map((foe, idx) =>
-                event('ATTACK', {
-                    attacker: foe,
-                    name: 'Strike',
-                    target: standing[idx % Math.max(1, standing.length)] || s.party[0].name,
-                }),
-            )
+            .map((foeObj, idx) => {
+                const provoker =
+                    foeObj.statuses?.PROVOKED > 0 && foeObj.provokedBy && standing.includes(foeObj.provokedBy)
+                        ? foeObj.provokedBy
+                        : null;
+                const canSweep =
+                    foeObj.cleave &&
+                    standing.length > 1 &&
+                    !(foeObj.statuses?.SLOWED > 0) &&
+                    !(foeObj.statuses?.SATISFIED > 0) &&
+                    !provoker &&
+                    !taunter;
+                const prefilledTarget =
+                    canSweep
+                        ? 'ALL'
+                        : provoker || taunter || standing[idx % Math.max(1, standing.length)] || s.party[0].name;
+                return event('ATTACK', {
+                    attacker: foeObj.name,
+                    name: canSweep ? 'Sweep' : 'Strike',
+                    target: prefilledTarget,
+                });
+            })
             .join(' ');
         const targetHint = standing.length > 1 ? ` (target: ${standing.join(', ')}, or "ALL")` : '';
         lines.push(

@@ -34,6 +34,9 @@ export const ENGINE_DEFAULTS = {
     trimRules: true,
     // Auto-recover missing combat tags when a smaller/cheaper model writes prose without tags.
     forgiving: true,
+    // Enable surprise enemy Ambush rounds (~30%) and Armored/Cleave enemy spawn traits (~30%).
+    ambushes: true,
+    enemyTraits: true,
     // Numbered choices at the end of a story reply become buttons in the HUD.
     storyChoices: true,
     // While the AI writes, shrink the HUD to its top row: 'phone', 'always' or 'never'.
@@ -175,6 +178,8 @@ export function computeEngine(upTo) {
         noGameOver: Boolean(settings.noGameOver),
         nsfw: Boolean(battles.nsfw?.enabled),
         forgiving: settings.forgiving !== false,
+        ambushes: settings.ambushes !== false,
+        enemyTraits: settings.enemyTraits !== false,
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         upTo,

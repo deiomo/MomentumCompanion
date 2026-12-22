@@ -36,10 +36,10 @@ export const ENEMY_SIZE = { weak: 0.6, normal: 1, strong: 1.4, horde: 2 };
 
 /** Share of the target's max HP before LV bonuses that one enemy attack deals on a full hit. */
 export const ATTACK_POWER = {
-    'NORMAL BATTLE': 0.2,
-    'MINI-BOSS': 0.3,
-    BOSS: 0.5,
-    'CLIMAX BATTLE': 0.5,
+    'NORMAL BATTLE': 0.3,
+    'MINI-BOSS': 0.42,
+    BOSS: 0.6,
+    'CLIMAX BATTLE': 0.65,
 };
 
 export const REWARD_MULTIPLIER = {
@@ -65,7 +65,10 @@ export const MIN_ITEM_HEAL_CAP = 4;
 export const FIGHT_VERDICTS = { miss: 0, glancing: 0.5, hit: 1, critical: 1.5 };
 
 /** Damage multiplier for each defense verdict. */
-export const DEFENSE_VERDICTS = { full: 1, glancing: 0.5, clean: 0, counter: 0 };
+export const DEFENSE_VERDICTS = { full: 1, glancing: 0.65, clean: 0, counter: 0 };
+export const SENSITIVE_GLANCING_MULT = 0.85;
+export const AMBUSH_CHANCE = 0.3;
+export const ENEMY_TRAIT_CHANCE = 0.3;
 
 export const PARTY_BUFFS = [
     'SHIELDED',
@@ -217,12 +220,12 @@ const STATUS_INFO = {
     WEAKENED: 'Deals ×0.6 damage.',
     INSPIRED: 'Next FIGHT deals ×1.5 damage.',
     TIRED: 'Deals ×0.75 damage.',
-    GUARDED: 'Deals and receives half FIGHT damage.',
+    GUARDED: 'Receives half damage (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, or UNDRESSED.',
     FLUSTERED: 'Deals ×0.85 damage (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
     CHARMED: 'Deals ×0.85 damage.',
     ENRAGED: 'Deals ×1.25 damage.',
     RATTLED: 'FIGHT damage ×0.75.',
-    EXHAUSTED: 'FIGHT damage ×0.75.',
+    EXHAUSTED: 'FIGHT damage ×0.75 (lingers after being DOWNED until cured or rested).',
     BRACED: 'The next hit taken deals ×0.5. Used up by that hit.',
     FOCUSED: 'Wider defense timing: the AI judges clean and counter defenses more generously.',
     'OFF-BALANCE': 'Takes ×1.25 FIGHT damage, and its next attack is clumsier.',
@@ -246,7 +249,7 @@ const STATUS_INFO = {
     HYPNOTIZED: 'FIGHT damage ×0.5 and cannot counter-attack during defense.',
     EDGED: 'Momentum is capped at 75 (blocks Ultimate skills).',
     SHAMED: 'FIGHT damage ×0.75 and cannot DEMAND SURRENDER.',
-    SENSITIVE: 'Glancing defenses take ×0.75 damage instead of ×0.5.',
+    SENSITIVE: 'Glancing defenses take ×0.85 damage instead of ×0.65.',
     'LUST-DRUNK': 'Deals ×1.2 reckless pleasure damage, but raises surrender line by +15%.',
     TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills ×1.5 stronger.',
     SATISFIED: 'Deals ×0.5 damage and cannot use multi-target ALL attacks.',

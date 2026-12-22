@@ -60,6 +60,7 @@ test('DoT downing the party on a skipped enemy turn resolves game over or defeat
         applyMessage(s, { mes: tag('ENCOUNTER', { enemies: ['Mage'] }), is_user: false }, 0);
         applyMessage(s, { mes: tag('STATUS', { target: 'Kai', status: 'BURNING', turns: 2 }), is_user: false }, 1);
         s.party[0].hp = 2;
+        s.party[0].momentum = 25;
         applyMessage(s, { mes: '[SKILL Quick → Mage] Stun', is_user: true }, 2);
         applyMessage(s, { mes: tag('SKILL', { effect: 'status', status: 'STUNNED', verdict: 'clean' }), is_user: false }, 3);
         assert.equal(s.combat, null);
@@ -77,13 +78,19 @@ test('refunding a reserved skill never crashes when the actor is downed or phase
         { mes: tag('JOIN', { name: 'Rin' }) + tag('ENCOUNTER', { enemies: ['Guard'] }), is_user: false },
         { mes: '[DEFEND]', is_user: true },
         { mes: '', is_user: false },
+        { mes: '[DEFEND]', is_user: true },
+        { mes: tag('ATTACK', { attacker: 'Guard', target: 'ALL' }), is_user: false },
+        { mes: 'dodge', is_user: true },
+        { mes: tag('DEFEND', { results: [{ target: 'Kai', verdict: 'clean' }, { target: 'Rin', verdict: 'clean' }] }), is_user: false },
+        { mes: '[DEFEND]', is_user: true },
+        { mes: '', is_user: false },
         { mes: '[SKILL Quick → Guard] Slash', is_user: true, extra: { momentum_fixes: [{ op: 'hp', target: 'Rin', value: 0 }] } },
         { mes: tag('ATTACK', { attacker: 'Guard', target: 'Kai' }), is_user: false },
     ];
     const { state } = replayChat(chat, { pcName: 'Kai' });
     assertInvariants(state, 'downed-pending-refund');
     assert.equal(state.combat?.phase, 'defense');
-    assert.equal(state.party[1].momentum, 25, 'Rin receives her prepaid Momentum back when downed before resolution');
+    assert.equal(state.party[1].momentum, 35, 'Rin receives her prepaid Momentum back when downed before resolution');
 });
 
 test('bracketed enemy and companion names work in FIGHT, SKILL, ITEM, and DEMAND SURRENDER commands', () => {
@@ -105,6 +112,7 @@ test('bracketed enemy and companion names work in FIGHT, SKILL, ITEM, and DEMAND
     assert.equal(s.combat.pending.target, '[Elite] Drone [04]');
     assert.equal(s.combat.pending.description, 'Slash [fast]');
 
+    s.party[0].momentum = 25;
     applyMessage(s, { mes: `[SKILL Quick → ${foe.name}] Pulse`, is_user: true }, 2);
     assert.ok(!s.combat.pending?.invalid);
     assert.equal(M.skillScope(s, s.combat.pending).enemy, foe);

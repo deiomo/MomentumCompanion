@@ -212,7 +212,8 @@ test('armor and accessories reduce enemy hit damage and protect against resisted
     assert.equal(unarmored.state.party[0].statuses.BURNING, undefined);
     unarmored.send(tag('UNEQUIP', { slot: 'accessory' }));
 
-    // Combat defense: 7 DEF reduces BOSS full hit (50% of 50 = 25) by 42% -> round(25 * 0.58) = 15 vs 25
+    // Combat defense: BOSS full hit is 60% of 50 = 30, plus Claw inflicts BLEEDING (10% of 50 = 5 tick -> 35 total);
+    // 7 DEF reduces 30 by 42% -> round(30 * 0.58) = 17, and Dragonscale Mail resists Claw's BLEEDING!
     unarmored.send(tag('ENCOUNTER', { class: 'BOSS', enemies: ['Wyrm'] }));
     armored.send(tag('ENCOUNTER', { class: 'BOSS', enemies: ['Wyrm'] }));
     unarmored.user('[SKIP]');
@@ -224,8 +225,8 @@ test('armor and accessories reduce enemy hit damage and protect against resisted
     unarmored.send(tag('DEFEND', { results: [{ attacker: 'Wyrm', target: 'Sol', verdict: 'full', move: 'stumble' }] }));
     armored.send(tag('DEFEND', { results: [{ attacker: 'Wyrm', target: 'Sol', verdict: 'full', move: 'stumble' }] }));
 
-    assert.equal(50 - unarmored.state.party[0].hp, 25);
-    assert.equal(50 - armored.state.party[0].hp, 15);
+    assert.equal(50 - unarmored.state.party[0].hp, 35);
+    assert.equal(50 - armored.state.party[0].hp, 17);
 });
 
 test('companion gear, /momentum fix commands, chat carry-over, and HUD Equip/Unequip buttons work end-to-end', () => {

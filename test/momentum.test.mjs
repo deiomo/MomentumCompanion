@@ -55,16 +55,22 @@ test('preset imports with matching orders, story gate, setup check and choices',
 test('prepayment, command ownership, prompt gating, deterministic replay and undo', () => {
     const { s, a, user, send, chat, e } = game();
     assert.doesNotMatch(buildStatePrompt(s), /RPG_SKILL/);
-    user('[SKILL Quick → Guard] Slice');
     assert.equal(a.momentum, 0);
+    user('[DEFEND]');
+    send(attack);
+    user('sidestep');
+    send(tag('DEFEND', { target: 'Kai', verdict: 'clean' }));
+    assert.equal(a.momentum, 35);
+    user('[SKILL Quick → Guard] Slice');
+    assert.equal(a.momentum, 10);
     assert.match(buildStatePrompt(s), /Quick already paid/);
     const hp = e.hp;
     send(skill('damage', 'clean', { tier: 'Ultimate', damage: 999, targets: ['Kai'] }) + attack);
     assert.ok(hp - e.hp >= 3 && hp - e.hp <= 11);
     assert.doesNotMatch(buildStatePrompt(s), /RPG_SKILL/);
     assert.deepEqual(replayChat(chat, { pcName: 'Kai' }).state, s);
-    assert.deepEqual(undoRange(chat), [2, 1]);
-    assert.equal(replayChat(chat.slice(0, -2)).state.party[0].momentum, 25);
+    assert.deepEqual(undoRange(chat), [6, 5]);
+    assert.equal(replayChat(chat.slice(0, -2), { pcName: 'Kai' }).state.party[0].momentum, 35);
 });
 test('partial, fizzle, invalid and missing verdict recovery', () => {
     for (const [v, expected] of [
@@ -74,12 +80,14 @@ test('partial, fizzle, invalid and missing verdict recovery', () => {
     ]) {
         const { user, send, a } = game();
         a.hp = 5;
+        a.momentum = 25;
         user('[SKILL Quick → Kai] mend');
         send(v ? skill('heal', v) : '<!-- RPG_SKILL { -->');
         assert.equal(a.momentum, expected);
         assert.equal(a.hp, v === 'partial' ? 8 : 5);
     }
     const { user, send, a, s } = game();
+    a.momentum = 25;
     for (const t of ['Strong', 'Ultimate']) {
         user('[SKILL ' + t + ' → Guard] overpower');
         send(skill('damage') + attack);
@@ -95,20 +103,20 @@ test('party turn ownership, no early or duplicate attacks, guard, creative count
     user('[FIGHT → Guard]');
     send(tag('FIGHT', { actor: 'Kai', verdict: 'miss' }) + attack + attack);
     assert.equal(s.combat.attacks.length, 1);
-    assert.equal(s.party[1].momentum, 30);
+    assert.equal(s.party[1].momentum, 5);
     const hp = e.hp;
     user('turn');
     send(tag('DEFEND', { target: 'Kai', move: 'turn', verdict: 'counter', varied: true }));
     assert.ok(e.hp < hp);
-    assert.equal(a.momentum, 70);
+    assert.equal(a.momentum, 45);
     user('[SKIP]');
     send('');
     user('[SKIP]');
     send(attack);
     user('turn');
     send(tag('DEFEND', { target: 'Kai', move: 'turn', verdict: 'glancing', varied: true }));
-    assert.equal(a.hp, 15);
-    assert.equal(a.momentum, 80);
+    assert.equal(a.hp, 14);
+    assert.equal(a.momentum, 35);
 });
 test('surrender awards XP and level gains apply to everyone and survive carry', () => {
     const { s, user, send, e } = game('NORMAL BATTLE', {}, true);
@@ -157,6 +165,7 @@ test('flee is rolled before narration, no XP on escape', () => {
 test('revive with item preserves charge, Strong group healing and multi-target damage', () => {
     const { s, a, user, send } = game('BOSS', { enemies: ['Guard', 'Officer'] }, true);
     const ally = s.party[1];
+    a.momentum = 10;
     ally.hp = 0;
     ally.downed = true;
     ally.momentum = 65;
@@ -176,6 +185,7 @@ test('revive with item preserves charge, Strong group healing and multi-target d
 });
 test('status duration, persuasion, skill recovery, unlock and victory', () => {
     const { s, user, send, e, a } = game();
+    a.momentum = 25;
     user('[SKILL Quick → Guard] Trip');
     send(skill('status', 'clean', { status: 'stunned', name: 'Trip' }) + attack);
     assert.equal(s.combat.round, 2);
@@ -202,7 +212,8 @@ test('random encounters and malformed tag fuzzing', () => {
     const bad = [null, [], {}, true, 0, 1e12, '__proto__', 'constructor', '<tag>'];
     for (let i = 0; i < 1000; i++) {
         const value = bad[Math.floor(rng() * bad.length)];
-        const { s, user, send } = game();
+        const { s, a, user, send } = game();
+        a.momentum = 25;
         user('[SKILL Quick → Guard] test');
         send(skill(value, value, { name: value, status: value }) + tag('ATTACK', { attacker: value, target: value }));
         assert.ok(s.party.every((m) => Number.isFinite(m.hp) && m.momentum >= 0 && m.momentum <= 100));
@@ -234,7 +245,7 @@ test('shield, empowered, exposure, weakened and persuasion scale with tier', () 
         else assert.equal(e.line, 55);
         user('block');
         send(tag('DEFEND', { target: 'Kai', verdict: 'full' }));
-        assert.equal(a.hp, ['shielded', 'weakened'].includes(key) ? 18 : 16);
+        assert.equal(a.hp, key === 'shielded' ? 17 : key === 'weakened' ? 16 : 14);
     }
 });
 test('party wipe clears Momentum, defeat option and safe rest recover HP', () => {

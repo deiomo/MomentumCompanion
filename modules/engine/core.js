@@ -486,6 +486,8 @@ export function createState({
     noGameOver = false,
     nsfw = false,
     forgiving = false,
+    ambushes = false,
+    enemyTraits = false,
 } = {}) {
     const maxHp = clamp(toInt(baseMaxHp) ?? R.DEFAULT_PC_MAX_HP, 1, 999);
     return {
@@ -504,6 +506,8 @@ export function createState({
         noGameOver: Boolean(noGameOver),
         nsfw: Boolean(nsfw),
         ...(forgiving ? { forgiving: true } : {}),
+        ...(ambushes ? { ambushes: true } : {}),
+        ...(enemyTraits ? { enemyTraits: true } : {}),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
         encounter: { calm: 99, pending: null },
         // Names for the World Trackers' NPC tiers: everyone who ever joined, and random-encounter foes.
@@ -623,6 +627,7 @@ export function snapshotState(state) {
                     armor: cloneGearItem(eq.armor),
                     accessory: cloneGearItem(eq.accessory),
                 },
+                ...(member.wounded ? { wounded: true } : {}),
                 pc: Boolean(member.pc),
             };
         }),
@@ -657,6 +662,10 @@ function applyCarry(state, carry) {
                 const gear = sanitizeCarriedItem(from.equipment[slot], { forceSlot: slot });
                 if (gear) member.equipment[slot] = { ...gear, qty: 1 };
             }
+        }
+        if (isBoolTrue(from.wounded) && !memberResistingGear(member, 'EXHAUSTED')) {
+            member.wounded = true;
+            member.statuses.EXHAUSTED = 1;
         }
     };
     const pc = people.find((m) => m.pc === true) ?? people[0];
@@ -935,7 +944,10 @@ function enemyMaxHp(state, cls, entry, rng) {
     return rollInt(rng, lo, hi);
 }
 
-function startOrJoinEncounter(state, data, rng, events) {
+const ARMORED_NAME_RE = /\b(armored|armoured|shielded|shieldbearer|plated|juggernaut|sentinel|colossus|ironclad|shell)\b/i;
+const CLEAVE_NAME_RE = /\b(cleave|cleaver|whirlwind|hydra|swarm|horde|dragon|wyvern|wyrm|giant|titan|behemoth)\b/i;
+
+function startOrJoinEncounter(state, data, rng, events, index = 0, answered = null) {
     if (state.gameOver) {
         say(events, 'warn', 'Ignored a new encounter after game over.');
         return;
@@ -954,15 +966,31 @@ function startOrJoinEncounter(state, data, rng, events) {
             say(events, 'warn', 'Encounter had no enemies, so it was ignored.');
             return;
         }
-        for (const m of state.party) m.momentum = 25;
-        // seed: ties CONFUSED rolls to this fight without using the tag's dice (enemy HP stays as it was).
+        for (const m of state.party) m.momentum = 0;
+        // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanText(entry.name, 40)).join('|')}`);
+        const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
+        const pendingEnc = state.encounter?.pending;
+        const hasToldPending = Boolean(
+            pendingEnc &&
+                R.RANDOM_ENCOUNTER_CLASSES.includes(cls) &&
+                !notRandom &&
+                (!pendingEnc.tracked || !answered || encounterWasTold(pendingEnc, answered)),
+        );
+        let ambush = false;
+        if (isBoolTrue(data.ambush)) ambush = true;
+        else if (isBoolFalse(data.ambush)) ambush = false;
+        else if (hasToldPending && typeof pendingEnc.ambush === 'boolean') ambush = pendingEnc.ambush;
+        else if (state.ambushes === true && M.ordinary(cls))
+            ambush = makeRng(hashString(`ambush|${seed}|${index}`))() < R.AMBUSH_CHANCE;
+
         state.combat = {
             cls,
             round: 1,
-            phase: 'player',
+            phase: ambush ? 'enemy' : 'player',
+            ...(ambush ? { ambush: true } : {}),
             enemies: [],
-            acted: [],
+            acted: ambush ? state.party.filter((m) => !m.downed).map((m) => m.name) : [],
             attacks: [],
             locked: data.surrender === false,
             surrender: data.surrender,
@@ -974,9 +1002,10 @@ function startOrJoinEncounter(state, data, rng, events) {
             seed,
         };
         // "random": false: the AI ran the player's or the story's fight instead of a rolled encounter.
-        if (data.random === false || /^(false|no)$/i.test(String(data.random ?? ''))) state.combat.notRandom = true;
+        if (notRandom) state.combat.notRandom = true;
         state.aftermath = null;
         say(events, 'info', `${cls} begins!`);
+        if (ambush) say(events, 'bad', 'AMBUSH! The enemy strikes first!');
     } else if (data.class || data.cls) {
         state.combat.cls = cls;
         if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
@@ -987,16 +1016,47 @@ function startOrJoinEncounter(state, data, rng, events) {
         const name = cleanText(entry.name, 40);
         if (state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
         const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng);
-        state.combat.enemies.push({
+        const rawTrait = cleanText(entry?.trait, 24).toLowerCase();
+        const sizeKey = String(entry?.size ?? '').toLowerCase();
+        const isArmored =
+            isBoolTrue(entry?.guarded) ||
+            isBoolTrue(entry?.armored) ||
+            rawTrait === 'guarded' ||
+            rawTrait === 'armored' ||
+            (!isBoolFalse(entry?.guarded) &&
+                !isBoolFalse(entry?.armored) &&
+                (ARMORED_NAME_RE.test(name) ||
+                    (state.enemyTraits === true &&
+                        makeRng(hashString(`trait-guard|${state.combat.seed}|${index}|${name}`))() <
+                            R.ENEMY_TRAIT_CHANCE)));
+        const isCleave =
+            isBoolTrue(entry?.cleave) ||
+            rawTrait === 'cleave' ||
+            (!isBoolFalse(entry?.cleave) &&
+                (sizeKey === 'strong' ||
+                    sizeKey === 'horde' ||
+                    CLEAVE_NAME_RE.test(name) ||
+                    (state.enemyTraits === true &&
+                        makeRng(hashString(`trait-cleave|${state.combat.seed}|${index}|${name}`))() <
+                            R.ENEMY_TRAIT_CHANCE)));
+        const foeObj = {
             name,
             hp: maxHp,
             maxHp,
             line: M.surrenderLine(state.combat.cls, state.combat.surrender),
             statuses: {},
             state: 'active',
-        });
+            ...(isArmored ? { armored: true } : {}),
+            ...(isCleave ? { cleave: true } : {}),
+        };
+        state.combat.enemies.push(foeObj);
+        if (isArmored) {
+            if (state.combat.phase !== 'player') giveStatus(state, foeObj, 'GUARDED', 2);
+            else foeObj.statuses.GUARDED = 2;
+        }
+        const traitTags = [isArmored ? 'Armored: GUARDED' : '', isCleave ? 'Cleave' : ''].filter(Boolean);
         if (state.combat.random) logNpc(state, 'foes', name);
-        say(events, 'info', `${name} appears (HP ${maxHp}).`);
+        say(events, 'info', `${name} appears (HP ${maxHp}${traitTags.length ? ` · ${traitTags.join(', ')}` : ''}).`);
     }
     if (data.env && typeof data.env === 'object' && !Array.isArray(data.env)) setEnv(state, data.env);
 }
@@ -1204,6 +1264,13 @@ export function previewOutcome(state) {
     return null;
 }
 
+function checkBloodiedFury(state, enemy, events) {
+    if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || enemy.bloodied || enemy.hp * 2 > enemy.maxHp) return;
+    enemy.bloodied = true;
+    applyStatusEffect(state, enemy, 'ENRAGED', 2, { markFresh: state.combat?.phase === 'defense' });
+    say(events, 'bad', `${enemy.name} is bloodied and becomes ENRAGED (×1.25 attack)!`);
+}
+
 function doFight(state, data, rng, events) {
     if (!canTakeTurn(state, 'FIGHT', events)) return;
     const actor = resolveActor(state, data, events);
@@ -1238,6 +1305,7 @@ function doFight(state, data, rng, events) {
                     say(events, 'good', `${target.name} was defeated.`);
                 }
             } else {
+                checkBloodiedFury(state, target, events);
                 const procMult = verdict === 'critical' ? 1.5 : verdict === 'glancing' ? 0.5 : 1;
                 tryWeaponInflict(state, actor, target, rng, events, procMult);
             }
@@ -1302,6 +1370,7 @@ function reserve(state, text, index, events) {
 
 function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fromDefense = false } = {}) {
     if (!e || e.state !== 'active') return;
+    const wasGuarded = hasStatus(e, 'GUARDED');
     const { amount, scale } = calcSkillStrike(a, e, base, mult);
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
@@ -1313,7 +1382,14 @@ function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fro
         a.name + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
         base + ' ' + times(scale),
     );
-    if (rng && e.hp > 0) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
+    if (e.hp > 0) {
+        if (wasGuarded) {
+            useUp(e, 'GUARDED');
+            say(events, 'good', `${e.name}'s GUARDED stance was shattered!`);
+        }
+        checkBloodiedFury(state, e, events);
+        if (rng) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
+    }
 }
 
 function normalizeSkillVerdict(raw) {
@@ -1515,6 +1591,8 @@ function doItem(state, data, events) {
             }
             if (item.cure) {
                 [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS].forEach((status) => useUp(target, status));
+                delete target.wounded;
+                delete target.wasDowned;
                 parts.push('statuses cured');
             }
             if (item.status && R.PARTY_BUFFS.includes(item.status)) {
@@ -1558,11 +1636,17 @@ function doAttack(state, data, rng, events) {
     }
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
-    const rawTarget = data.target ?? data.targets ?? 'PC';
+    const standing = state.party.filter((m) => !m.downed);
+    const forcedSingle =
+        (hasStatus(attacker, 'PROVOKED') &&
+            attacker.provokedBy &&
+            standing.some((m) => m.name === attacker.provokedBy)) ||
+        standing.some((m) => hasStatus(m, 'TAUNTING'));
+    const defaultTarget = attacker.cleave && standing.length > 1 && !forcedSingle ? 'ALL' : 'PC';
+    const rawTarget = data.target ?? data.targets ?? defaultTarget;
     const names = Array.isArray(rawTarget) ? rawTarget : [rawTarget];
     const requestedAll = names.some((n) => String(n).trim().toUpperCase() === 'ALL');
     const all = requestedAll && !hasStatus(attacker, 'SLOWED') && !hasStatus(attacker, 'SATISFIED');
-    const standing = state.party.filter((m) => !m.downed);
     let targets = all ? standing : names.map((n) => findMember(state, n)).filter(Boolean);
     targets = [...new Set(targets)].filter((m) => !m.downed);
     if (!targets.length) targets = standing.slice(0, 1);
@@ -1605,7 +1689,7 @@ function doAttack(state, data, rng, events) {
     mod('FLUSTERED', 0.85);
     mod('TIRED', 0.75);
     mod('ENRAGED', 1.25);
-    mod('GUARDED', 0.5);
+    if (!attacker.armored) mod('GUARDED', 0.5);
     mod('DISTRACTED', 0.85);
     mod('LUST-DRUNK', 1.2);
     mod('SATISFIED', 0.5);
@@ -1628,6 +1712,43 @@ function doAttack(state, data, rng, events) {
         `${attacker.name}: ${name} → ${hits.map((h) => `${h.name} (up to ${h.damage})`).join(', ')}.`,
         `${why.join(' · ')}. ${hits.map((h) => h.why).join('; ')}. Your defense decides how much lands.`,
     );
+}
+
+/** Picks a thematic party debuff for any damaging enemy hit (1t on glancing, 2t on full). */
+function inferEnemyHitStatus(state, attack) {
+    const cue = `${attack.attacker ?? ''} ${attack.name ?? ''}`;
+    if (state.nsfw) {
+        if (/\b(tear|tore|torn|rip|shred|strip|unbutton|undress|snatch|tug|skirt|cloth|bodice)/i.test(cue))
+            return 'STRIPPED';
+        if (/\b(spank|lash|crop|whip|pinch|slap|nipple|clit|groin|tickl)/i.test(cue)) return 'SENSITIVE';
+        if (/\b(spore|pollen|scent|perfume|musk|nectar|pheromon|aphrodis|potion|mist|vapor|kiss)/i.test(cue))
+            return 'APHRODISIAC';
+        if (/\b(hypno|trance|gaze|stare|spiral|pendulum|whisper|siren|mesmer)/i.test(cue)) return 'HYPNOTIZED';
+        if (/\b(edge|edging|deny|denial|teas|withhold)/i.test(cue)) return 'EDGED';
+        if (/\b(mock|taunt|jeer|humiliat|sham|expos|collar|leash|kneel|beg\b|crowd)/i.test(cue)) return 'SHAMED';
+        if (/\b(caress|fondl|strok|lick|tongue|grop|grind|thrust|hump|tentacl|succub|incub|seduc|pleasur|lust|embrac|rub\b|rubb)/i.test(cue))
+            return 'AROUSED';
+    }
+    if (/\b(fire|flam|burn|scorch|ember|blaz|infern|magma|pyro|torch|breath)/i.test(cue)) return 'BURNING';
+    if (/\b(poison|venom|toxic|acid|sting|stung|fang|spider|viper|serpent|plague|blight|dart|spit)/i.test(cue))
+        return 'POISONED';
+    if (/\b(frost|ice\b|icy|chill|freez|frozen|blizzard|rime|glaci|cryo|snow|cold|wraith)/i.test(cue)) return 'CHILLED';
+    if (/\b(claw|slash|cut\b|cutt|slic|bleed|bite|biting|rend|gore|cleav|blade|sword|dagger|knife|knives|spear|arrow|bolt|thorn|spik|talon)/i.test(cue))
+        return 'BLEEDING';
+    if (/\b(blind|flash|sand|dust|smok|ink\b|mud\b|dazzl|flar|shadow|dark)/i.test(cue)) return 'BLINDED';
+    if (/\b(silenc|mute|chok|throat|strangl|hex|curs|cultist|banshee|scream|shriek|gag\b|gagg)/i.test(cue))
+        return 'SILENCED';
+    if (/\b(bind|bound|web\b|webb|net\b|nett|vine|chain|rope|grappl|pin\b|pinn|snar|root|grab|coil|constrict|shackl)/i.test(cue))
+        return 'BOUND';
+    if (/\b(smash|slam|crush|hammer|maul|mace|club|stomp|charg|ram\b|ramm|shatter|sunder|crack|heavy|boulder)/i.test(cue))
+        return 'SUNDERED';
+    if (/\b(drain|sap\b|sapp|exhaust|leech|wither|fatigu|weary|siphon)/i.test(cue)) return 'EXHAUSTED';
+
+    const fallback = state.nsfw
+        ? ['AROUSED', 'SENSITIVE', 'RATTLED', 'SHAMED', 'STRIPPED']
+        : ['RATTLED', 'SUNDERED', 'EXHAUSTED', 'BLINDED'];
+    const h = hashString(`${state.combat?.seed ?? ''}|${state.combat?.round ?? 1}|${cue}|onhit`);
+    return fallback[h % fallback.length];
 }
 
 function doDefend(state, data, rng, events) {
@@ -1669,8 +1790,15 @@ function doDefend(state, data, rng, events) {
                     .some((x) => norm(x.move) === move);
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
             if (verdict === 'counter' && hasStatus(member, 'HYPNOTIZED')) verdict = 'clean';
-            M.change(member, M.gain[verdict] + (!repeated && move && result?.varied === true ? 5 : 0), events);
-            const defMult = verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? 0.75 : R.DEFENSE_VERDICTS[verdict];
+            M.change(
+                member,
+                M.gain[verdict] + (verdict !== 'full' && !repeated && move && result?.varied === true ? 5 : 0),
+                events,
+            );
+            const defMult =
+                verdict === 'glancing' && hasStatus(member, 'SENSITIVE')
+                    ? R.SENSITIVE_GLANCING_MULT
+                    : R.DEFENSE_VERDICTS[verdict];
             let damage = hit.damage * defMult;
             const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? ' (SENSITIVE)' : ''}`];
             const gearDef = memberDefBonus(member);
@@ -1725,6 +1853,28 @@ function doDefend(state, data, rng, events) {
                 `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
+            if (damage > 0 && member.hp > 0) {
+                const hitStatus = inferEnemyHitStatus(state, attack);
+                const statusTurns = verdict === 'full' ? 2 : 1;
+                const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
+                    state,
+                    member,
+                    hitStatus,
+                    statusTurns,
+                    { markFresh: true },
+                );
+                if (blockedBy) {
+                    say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
+                } else {
+                    say(
+                        events,
+                        'bad',
+                        escalatedFrom
+                            ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`
+                            : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
+                    );
+                }
+            }
             const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
             if (verdict === 'counter' || riposteClean) {
                 const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
@@ -1741,6 +1891,7 @@ function doDefend(state, data, rng, events) {
             }
             if (member.hp === 0) {
                 member.downed = true;
+                member.wasDowned = true;
                 tally(state, 'downs');
                 say(events, 'bad', `${member.name} is DOWNED.`);
             }
@@ -1808,6 +1959,7 @@ function applyWildAttacks(state, events) {
                 : `${enemy.name} is CONFUSED and hits ${whom}, but ${target === enemy ? 'it' : target.name} hangs on at 1 HP.`,
             `A wild hit takes ${Math.round(R.CONFUSED_DAMAGE[0] * 100)}–${Math.round(R.CONFUSED_DAMAGE[1] * 100)}% of ${target.name}'s max HP (${target.maxHp}): ${damage}${dealt < damage ? `, stopped at 1 HP → ${dealt}` : ''}`,
         );
+        if (dealt > 0) checkBloodiedFury(state, target, events);
     }
 }
 
@@ -1833,6 +1985,7 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         );
         if (!isEnemy && entity.hp === 0) {
             entity.downed = true;
+            entity.wasDowned = true;
             if (state) tally(state, 'downs');
             say(events, 'bad', `${entity.name} is DOWNED.`);
         }
@@ -1854,15 +2007,21 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         }
         if (!isEnemy && entity.hp === 0) {
             entity.downed = true;
+            entity.wasDowned = true;
             if (state) tally(state, 'downs');
             say(events, 'bad', `${entity.name} is DOWNED.`);
         }
     }
     for (const status of Object.keys(entity.statuses)) {
+        if (!isEnemy && status === 'EXHAUSTED' && entity.wounded) {
+            entity.statuses.EXHAUSTED = 1;
+            continue;
+        }
         if (fresh.has(`${entity.name}|${status}`)) continue;
         entity.statuses[status] -= 1;
         if (entity.statuses[status] <= 0) useUp(entity, status);
     }
+    if (isEnemy && state) checkBloodiedFury(state, entity, events);
 }
 
 function startNextRound(state, rng, events) {
@@ -1935,6 +2094,9 @@ function endCombat(state, outcome, rng, events) {
         events.push({ kind: 'recap', text: `Recap: ${recapLine(aftermath.recap)}.`, playerOnly: true });
     }
     for (const member of state.party) {
+        const gotKnockedOut = Boolean(member.downed || member.wasDowned);
+        const keepWound = outcome !== 'reset' && (gotKnockedOut || Boolean(member.wounded));
+        delete member.wasDowned;
         member.momentum = 0;
         member.guard = false;
         member.statuses = {};
@@ -1942,6 +2104,16 @@ function endCombat(state, outcome, rng, events) {
             member.downed = false;
             member.hp = 1;
             say(events, 'info', `${member.name} gets back up (1 HP).`);
+        }
+        if (keepWound && !memberResistingGear(member, 'EXHAUSTED')) {
+            const newlyWounded = !member.wounded;
+            member.wounded = true;
+            member.statuses.EXHAUSTED = 1;
+            if (newlyWounded) {
+                say(events, 'bad', `${member.name} suffers a lingering wound: EXHAUSTED until cured or rested.`);
+            }
+        } else {
+            delete member.wounded;
         }
     }
     state.combat = null;
@@ -1962,6 +2134,7 @@ function doStatus(state, data, events) {
     }
     if (isBoolTrue(data.remove) || (rawTurns !== null && rawTurns <= 0)) {
         useUp(target, rawStatus);
+        if (rawStatus === 'EXHAUSTED' && target.line === undefined) delete target.wounded;
         say(events, 'info', `${target.name} is no longer ${rawStatus}.`);
         return;
     }
@@ -2496,6 +2669,7 @@ function doEquip(state, data, rng, events, { uncapped = false, dropTier = null }
 
     const purged = [];
     for (const st of eq[slot].resist ?? []) {
+        if (st === 'EXHAUSTED') delete target.wounded;
         if (hasStatus(target, st)) {
             useUp(target, st);
             purged.push(st);
@@ -2603,7 +2777,7 @@ function doJoin(state, data, events) {
         1,
         Math.round(pcMax * 1.5),
     );
-    state.party.push({ ...makeMember(name, maxHp), lvBonus: state.party[0].lvBonus, momentum: state.combat ? 25 : 0 });
+    state.party.push({ ...makeMember(name, maxHp), lvBonus: state.party[0].lvBonus, momentum: 0 });
     logNpc(state, 'party', name);
     say(events, 'good', `${name} joined the party (HP ${maxHp}).`);
 }
@@ -2823,7 +2997,10 @@ function applyFix(state, fix, rng, events) {
             }
             target.hp = clamp(fix.op === 'hp' ? value : target.hp, 0, target.maxHp);
             if (target.state === 'active' && !target.hp) target.state = 'defeated';
-            if (target.downed !== undefined) target.downed = target.hp === 0;
+            if (target.downed !== undefined) {
+                target.downed = target.hp === 0;
+                if (target.downed && state.combat) target.wasDowned = true;
+            }
             say(events, 'fix', `${target.name} HP set to ${target.hp}/${target.maxHp}.`);
             break;
         }
@@ -2862,6 +3039,9 @@ function applyFix(state, fix, rng, events) {
             state.gameOver = false;
             for (const member of state.party) {
                 member.downed = false;
+                delete member.wounded;
+                delete member.wasDowned;
+                useUp(member, 'EXHAUSTED');
                 member.hp = Math.max(member.hp, 1);
             }
             say(events, 'fix', 'Game over cleared; the party is back on its feet.');
@@ -2877,7 +3057,7 @@ function applyFix(state, fix, rng, events) {
 // ---------- one message ----------
 
 const HANDLERS = {
-    ENCOUNTER: (s, d, rng, ev) => startOrJoinEncounter(s, d, rng, ev),
+    ENCOUNTER: (s, d, rng, ev, idx, ans) => startOrJoinEncounter(s, d, rng, ev, idx, ans),
     OPTIONS: (s, d) => setOptions(s, d),
     ENV: (s, d) => setEnv(s, d),
     FIGHT: (s, d, rng, ev) => doFight(s, d, rng, ev),
@@ -2903,6 +3083,8 @@ const HANDLERS = {
         for (const m of s.party) {
             m.hp = m.maxHp;
             m.downed = false;
+            delete m.wounded;
+            delete m.wasDowned;
             m.statuses = {};
         }
         say(ev, 'good', 'Rested. Party HP restored.');
@@ -2921,6 +3103,8 @@ function settle(state, rng, events) {
             for (const m of state.party) {
                 m.momentum = 0;
                 m.guard = false;
+                delete m.wounded;
+                delete m.wasDowned;
                 m.statuses = {};
             }
             state.gameOver = true;
@@ -2983,7 +3167,7 @@ function hasVisibleCombatProse(mes) {
     return cleanText(stripped, 40).length > 0;
 }
 
-export function applyMessage(state, message, index, tags = null) {
+export function applyMessage(state, message, index, tags = null, answered = null) {
     const events = [];
     if (!message) return events;
     if (message.is_user) {
@@ -3098,7 +3282,11 @@ export function applyMessage(state, message, index, tags = null) {
                 );
                 flushDeferredGear();
             } else if (name === 'ATTACK') {
-                if (phase === 'enemy' || ((phase === 'player' || (!phase && state.combat)) && acted))
+                if (
+                    phase === 'enemy' ||
+                    (!phase && state.combat?.phase === 'enemy') ||
+                    ((phase === 'player' || (!phase && state.combat)) && acted)
+                )
                     doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) {
@@ -3115,7 +3303,7 @@ export function applyMessage(state, message, index, tags = null) {
                     doUnequip(state, data, events);
                 }
             } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
-                HANDLERS[name](state, data, rng, events);
+                HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
                     state.combat = null;
@@ -3130,6 +3318,26 @@ export function applyMessage(state, message, index, tags = null) {
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        // Opening Ambush Round: if combat just began as an ambush and the reply didn't supply RPG_ATTACK,
+        // automatically trigger opening enemy attacks so Round 1 lands directly in defense phase.
+        if (
+            !phase &&
+            !state.gameOver &&
+            state.combat?.ambush &&
+            state.combat.phase === 'enemy' &&
+            !state.combat.attacks.length
+        ) {
+            const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
+            const standing = state.party.filter((m) => !m.downed);
+            if (dueFoes.length && standing.length) {
+                for (const foe of dueFoes) {
+                    const autoRng = makeRng(hashString(`${index}|ambush-attack|${foe.name}`));
+                    const target =
+                        foe.cleave && standing.length > 1 ? 'ALL' : standing[Math.floor(autoRng() * standing.length)].name;
+                    doAttack(state, { attacker: foe.name, target, name: 'Ambush Strike' }, autoRng, events);
+                }
+            }
+        }
         // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
         // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
         if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
@@ -3188,8 +3396,11 @@ export function applyMessage(state, message, index, tags = null) {
                     state.usesEngine = true;
                     for (const foe of dueFoes) {
                         const autoRng = makeRng(hashString(`${index}|auto-attack|${foe.name}`));
-                        const target = standing[Math.floor(autoRng() * standing.length)];
-                        doAttack(state, { attacker: foe.name, target: target.name, name: 'Attack' }, autoRng, events);
+                        const target =
+                            foe.cleave && standing.length > 1
+                                ? 'ALL'
+                                : standing[Math.floor(autoRng() * standing.length)].name;
+                        doAttack(state, { attacker: foe.name, target, name: 'Attack' }, autoRng, events);
                     }
                 }
             }
@@ -3235,6 +3446,7 @@ function storedRoll(saved) {
         foes: cleanText(saved.foes, 120) || '1 enemy',
         gender: ['male', 'female'].includes(saved.gender) ? saved.gender : null,
         theme: cleanText(saved.theme, 200) || null,
+        ...(typeof saved.ambush === 'boolean' ? { ambush: saved.ambush } : {}),
         ...(typeof saved.anywhere === 'boolean' ? { anywhere: saved.anywhere } : {}),
         ...(typeof saved.interrupt === 'boolean' ? { interrupt: saved.interrupt } : {}),
         // Saved by 1.13.1+, which also records on each answered message whether the AI was told.
@@ -3261,13 +3473,14 @@ function encounterOnUser(state, message, index, rules) {
         result: { ...result, anywhere: stored?.anywhere ?? rules.anywhere, interrupt: stored?.interrupt ?? rules.interrupt },
     };
     if (!result.hit) return;
-    const { roll, foes, gender, theme } = result;
+    const { roll, foes, gender, theme, ambush } = result;
     enc.pending = {
         at: index,
         roll,
         foes,
         gender: gender ?? null,
         theme: theme ?? null,
+        ambush: Boolean(ambush),
         tracked: stored?.tracked === true,
         anywhere: stored?.anywhere ?? rules.anywhere,
         interrupt: stored?.interrupt ?? rules.interrupt,
@@ -3326,10 +3539,22 @@ function encounterAfter(state, message, wasFighting, answered = null) {
  */
 export function replayChat(chat, options = {}) {
     const last = Math.min(options.upTo ?? Infinity, (chat?.length ?? 0) - 1);
-    const { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving, encounters, carry } = options;
+    const { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving, ambushes, enemyTraits, encounters, carry } =
+        options;
     return replayMessages(chat, last, {
         cache: options.cache,
-        settings: { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving: Boolean(forgiving), encounters, carry },
+        settings: {
+            pcName,
+            baseMaxHp,
+            currency,
+            noGameOver,
+            nsfw,
+            forgiving: Boolean(forgiving),
+            ambushes: Boolean(ambushes),
+            enemyTraits: Boolean(enemyTraits),
+            encounters,
+            carry,
+        },
         metadata(message) {
             const extra = message?.extra;
             const hasExtra = Boolean(extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null));
@@ -3367,8 +3592,9 @@ export function replayChat(chat, options = {}) {
             const paused = message?.is_user ? isOutOfCharacter(message) : state.paused;
             if (options.encounters && message?.is_user && !paused && !fighting && !state.gameOver)
                 encounterOnUser(state, message, index, options.encounters);
-            const happened = applyMessage(state, message, index, tags);
-            if (message && !paused) encounterAfter(state, message, fighting, index > 0 ? chat[index - 1] : null);
+            const answered = index > 0 ? chat[index - 1] : null;
+            const happened = applyMessage(state, message, index, tags, answered);
+            if (message && !paused) encounterAfter(state, message, fighting, answered);
             if (happened.length) events.set(index, happened);
             if (message && !paused && !isSystemMessage(message)) {
                 if (message.is_user) {

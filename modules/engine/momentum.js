@@ -22,7 +22,7 @@ export const tiers = [
     { name: 'Ultimate', cost: 100, damage: 4, heal: 1, party: 0.5, line: 100 },
 ];
 export const awards = { 'NORMAL BATTLE': 10, 'MINI-BOSS': 25, BOSS: 60, 'CLIMAX BATTLE': 100 };
-export const gain = { miss: 5, glancing: 10, hit: 15, critical: 20, full: 10, clean: 15, counter: 20 };
+export const gain = { miss: 5, glancing: 10, hit: 15, critical: 20, full: -10, clean: 15, counter: 20 };
 export const affordable = (actor, level, tier) => actor.momentum >= tier.cost && (tier.cost < 100 || level >= 3);
 export const ordinary = (cls) => ['NORMAL BATTLE', 'MINI-BOSS'].includes(cls);
 export const surrenderLine = (cls, flag) =>
@@ -42,7 +42,7 @@ export function change(member, delta, events, { raw = false } = {}) {
     member.momentum = Math.min(cap, Math.max(0, before + amount));
     const actual = member.momentum - before;
     events.push({
-        kind: actual >= 0 ? 'good' : 'info',
+        kind: actual > 0 ? 'good' : actual < 0 ? 'bad' : 'info',
         text: `${member.name} · ${actual >= 0 ? '+' : ''}${actual} Momentum (${member.momentum}/100)`,
     });
 }
