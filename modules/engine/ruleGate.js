@@ -4,7 +4,7 @@
 // preset, so editing them needs no extension update. Blocks without markers are always sent.
 
 import { activeEnemies, previewTurn } from './core.js';
-export const RULE_PHASES = ['story', 'aftermath', 'combat', 'turn', 'action', 'attack', 'defense', 'climax'];
+export const RULE_PHASES = ['story', 'sheets', 'aftermath', 'combat', 'turn', 'action', 'attack', 'defense', 'climax'];
 
 // The body can't contain another start marker, so a block whose end marker was deleted doesn't
 // swallow the next block: its start marker is dropped and its text is kept.
@@ -16,14 +16,16 @@ const LONE_MARKER = /<!--\s*\/?\s*Momentum rules\b[^>]*-->[ \t]*\n?/gi;
  * What the next reply has to do, as rule phases.
  * @param {object} state engine state
  * @param {string} [playerMessage] the message the reply answers
+ * @param {{sheets?: boolean}} [options] sheets=false omits inline prose sheet rules when World Trackers handle them
  * @returns {Set<string>}
  */
-export function rulePhases(state, playerMessage = '') {
+export function rulePhases(state, playerMessage = '', { sheets = true } = {}) {
     const phases = new Set();
     if (state?.gameOver || state?.paused) return phases;
     const combat = state?.combat;
     if (!combat) {
         phases.add('story');
+        if (sheets) phases.add('sheets');
         if (state?.aftermath) phases.add('aftermath');
         return phases;
     }

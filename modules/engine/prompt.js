@@ -100,11 +100,28 @@ function skillRules(s, actor, p) {
             ? 'clean secures a yield (if no foes remain, battle ends immediately — omit RPG_ATTACK), partial raises the surrender line'
             : 'raise the surrender line'));
     if (escape) options.push('escape — clean only, the party leaves (battle ends immediately — omit RPG_ATTACK)');
+    const defaultEffect =
+        enemy || all
+            ? 'damage'
+            : ally || (party && tier.party)
+              ? 'heal'
+              : persuade
+                ? 'persuade'
+                : escape
+                  ? 'escape'
+                  : 'fizzle';
+    const prefilledName = String(p.description ?? '').trim().slice(0, 32) || 'Skill';
     return [
         tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.',
-        'Use the declared name or a short local name. Replace placeholders in ' +
-            event('SKILL', { actor: actor.name, name: 'skill name', effect: 'effect', targets: [p.target], verdict: 'verdict' }),
+        'Set "verdict" to "clean", "partial", or "fizzle" and choose the matching "effect" in ' +
+            event('SKILL', {
+                actor: actor.name,
+                name: prefilledName,
+                effect: defaultEffect,
+                targets: [p.target],
+                verdict: options.length ? 'clean' : 'fizzle',
+            }),
         ...(options.length ? ['Choose ONE matching effect:', ...options] : ['No compatible effect. Report the attempted effect as a fizzle.']),
         'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
     ];
@@ -228,14 +245,14 @@ function statePrompt(s, { encounter = null } = {}) {
     if (c.locked) lines.push('Story locked. No surrender or flight.');
     if (c.phase === 'defense') {
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
-            attacker: attack.attacker, target: hit.name, verdict: 'verdict', move: 'brief tactic', varied: false,
+            attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false,
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
         const habits = recentDefenses(c, defenseTargets);
         lines.push(
             'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
             ...(habits ? ['Recent defenses: ' + habits] : []),
-            'Show the immediate response. Append only this event with every row filled in: ' + event('DEFEND', { results: incoming }),
+            'Show the immediate response. Append only this event with every row\'s verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ' + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
         return lines.join('\n');
@@ -291,11 +308,25 @@ function statePrompt(s, { encounter = null } = {}) {
         } else if (outcome?.action === 'SKILL') {
             attackLead = 'after RPG_SKILL (excluding any foe defeated by damage), telegraph one incoming move per remaining active attacker from ';
         }
+        const standing = s.party.filter((m) => !m.downed).map((m) => m.name);
+        const attackExamples = attackers
+            .slice(0, 3)
+            .map((foe, idx) =>
+                event('ATTACK', {
+                    attacker: foe,
+                    name: 'Strike',
+                    target: standing[idx % Math.max(1, standing.length)] || s.party[0].name,
+                }),
+            )
+            .join(' ');
+        const targetHint = standing.length > 1 ? ` (target: ${standing.join(', ')}, or "ALL")` : '';
         lines.push(
             attackLead +
             attackers.join(', ') +
-            ' (leaving out yielded, defeated, disabled, or escaped-from foes): ' +
-            event('ATTACK', { attacker: 'foe name', name: 'move', target: 'standing member' }) +
+            ' (leaving out yielded, defeated, disabled, or escaped-from foes)' +
+            targetHint +
+            ': ' +
+            attackExamples +
             ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
         );
     } else {

@@ -373,6 +373,7 @@ function bindSettingsUI() {
     bindCheckbox('#momentum_engine_keyboard', () => settings.engine.keyboard, (v) => { settings.engine.keyboard = v; }, redrawEngine);
     bindCheckbox('#momentum_engine_choices', () => settings.engine.storyChoices !== false, (v) => { settings.engine.storyChoices = v; }, redrawEngine);
     bindCheckbox('#momentum_engine_trim_rules', () => settings.engine.trimRules !== false, (v) => { settings.engine.trimRules = v; }, () => {});
+    bindCheckbox('#momentum_engine_forgiving', () => settings.engine.forgiving !== false, (v) => { settings.engine.forgiving = v; }, evaluateState);
     document.getElementById('momentum_engine_layout_reset')?.addEventListener('click', () => resetHudWindow());
     const skinSelect = document.getElementById('momentum_engine_hudskin');
     if (skinSelect) {

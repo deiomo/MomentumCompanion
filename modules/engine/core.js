@@ -35,8 +35,13 @@ export const TAG_NAMES = [
 ];
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
-const LINE_TAG = /^[ \t]*\[?RPG_([A-Z_]+)[ \t]*(\{.*\})[ \t]*\]?[ \t]*$/gm;
+const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
+const ZERO_ARG_TAGS = new Set(['SKIP', 'FLEE', 'GUARD', 'REST', 'END']);
+const LINE_TAG =
+    /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
+const THINK_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
+const DETAILS_OR_PLAN_BLOCK = /<details\b[^>]*>[\s\S]*?<\/details>|\[PLAN\][\s\S]*?\[\/PLAN\]/gi;
 const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
 const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 const PLACEHOLDER_NAMES = new Set(['none', 'null', 'n/a', 'na', 'nothing', 'empty']);
@@ -76,8 +81,163 @@ function extractFirstObject(text) {
     return null;
 }
 
+/** Converts single-quoted JSON strings into double-quoted strings without breaking apostrophes in unquoted words. */
+function convertSingleQuotedStrings(input) {
+    let out = '';
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < input.length; i++) {
+        const c = input[i];
+        if (quote === '"') {
+            out += c;
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === '"') quote = null;
+            continue;
+        }
+        if (quote === "'") {
+            if (escaped) {
+                escaped = false;
+                out += c === "'" ? "'" : c === '"' ? '\\"' : '\\' + c;
+            } else if (c === '\\') {
+                escaped = true;
+            } else if (c === "'") {
+                const next = input.slice(i + 1).match(/^\s*(.)/)?.[1] ?? '';
+                // Closing quote of a JSON key or value sits right before :, ,, }, ], or end-of-input.
+                if (!next || /^[:,}\]]$/.test(next)) {
+                    out += '"';
+                    quote = null;
+                } else {
+                    out += "'";
+                }
+            } else if (c === '"') {
+                out += '\\"';
+            } else {
+                out += c;
+            }
+            continue;
+        }
+        if (c === '"') {
+            quote = '"';
+            out += c;
+        } else if (c === "'") {
+            const prev = i === 0 ? '' : input.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
+            if (!prev || /^[{[:,]$/.test(prev)) {
+                quote = "'";
+                out += '"';
+            } else {
+                out += c;
+            }
+        } else {
+            out += c;
+        }
+    }
+    if (quote === "'") out += '"';
+    return out;
+}
+
+const JSON_NUMBER_RE = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+function quoteBareToken(raw) {
+    const trimmed = raw.trim();
+    if (!trimmed || /^(?:true|false|null)$/i.test(trimmed) || JSON_NUMBER_RE.test(trimmed)) return raw;
+    return raw.replace(trimmed, `"${trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+}
+
+/** Repairs small-model pseudo-JSON: single quotes, unquoted keys/values, +numbers, True/False/None, and cut-off '}'. */
+function repairLooseJson(raw) {
+    const start = raw.indexOf('{');
+    if (start < 0) return '';
+    let s = convertSingleQuotedStrings(raw.slice(start));
+    // Split into alternating [outsideDoubleQuotes, insideDoubleQuotes, ...] segments.
+    const parts = [];
+    let cur = '';
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (inStr) {
+            cur += c;
+            if (esc) esc = false;
+            else if (c === '\\') esc = true;
+            else if (c === '"') {
+                parts.push({ str: true, text: cur });
+                cur = '';
+                inStr = false;
+            }
+        } else if (c === '"') {
+            if (cur) parts.push({ str: false, text: cur });
+            cur = '"';
+            inStr = true;
+        } else {
+            cur += c;
+        }
+    }
+    if (cur) parts.push({ str: inStr, text: cur });
+
+    let joined = parts
+        .map((p) => {
+            if (p.str) return p.text;
+            return p.text
+                .replace(/\bTrue\b/g, 'true')
+                .replace(/\bFalse\b/g, 'false')
+                .replace(/\bNone\b/g, 'null')
+                .replace(/([:,\[][\s]*)\+(\d)/g, '$1$2')
+                .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)/g, '$1"$2"$3');
+        })
+        .join('');
+
+    // Re-scan outside quotes to wrap bareword scalar/array values (e.g. {target: Goblin Scout, resist: [BURNING, POISONED]}).
+    const parts2 = [];
+    cur = '';
+    inStr = false;
+    esc = false;
+    for (let i = 0; i < joined.length; i++) {
+        const c = joined[i];
+        if (inStr) {
+            cur += c;
+            if (esc) esc = false;
+            else if (c === '\\') esc = true;
+            else if (c === '"') {
+                parts2.push({ str: true, text: cur });
+                cur = '';
+                inStr = false;
+            }
+        } else if (c === '"') {
+            if (cur) parts2.push({ str: false, text: cur });
+            cur = '"';
+            inStr = true;
+        } else {
+            cur += c;
+        }
+    }
+    if (cur) parts2.push({ str: inStr, text: cur });
+
+    joined = parts2
+        .map((p) => {
+            if (p.str) return p.text;
+            return p.text
+                .replace(/(:\s*)([^"{}\[\],]+?)(\s*(?:[,}\]]|$))/g, (_m, pre, val, post) => pre + quoteBareToken(val) + post)
+                .replace(/(\[\s*)([^"{}\[\]]+?)(\s*\])/g, (_m, open, inner, close) => {
+                    const fixed = inner
+                        .split(',')
+                        .map((tok) => (tok.trim() ? quoteBareToken(tok) : tok))
+                        .join(',');
+                    return open + fixed + close;
+                })
+                .replace(/,\s*([}\]])/g, '$1');
+        })
+        .join('');
+
+    return joined;
+}
+
 function parseJsonLoose(body) {
-    const text = String(body ?? '').trim();
+    const text = String(body ?? '')
+        .trim()
+        .replace(/^```(?:json|js|html)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
     if (!text) return {};
     const cleaned = text
         .replace(/[“”]/g, '"')
@@ -86,6 +246,13 @@ function parseJsonLoose(body) {
     const attempts = [text, cleaned];
     const extracted = extractFirstObject(cleaned);
     if (extracted && extracted !== cleaned) attempts.push(extracted);
+    const repaired = repairLooseJson(cleaned);
+    if (repaired) {
+        attempts.push(repaired);
+        const repExtracted = extractFirstObject(repaired);
+        if (repExtracted && repExtracted !== repaired) attempts.push(repExtracted);
+        if (repaired.includes(':') && !repExtracted) attempts.push(repaired.replace(/,\s*$/, '') + '}');
+    }
     for (const attempt of attempts) {
         try {
             const value = JSON.parse(attempt);
@@ -102,19 +269,27 @@ const INNER_TAG = /RPG_([A-Z_]+)\b/g;
 /** Splits one HTML comment that may hold several tags, ignoring tag words inside JSON strings. */
 function readComment(body, offset, raw, found) {
     const starts = [];
-    let inString = false;
+    let quote = null;
     let escaped = false;
     for (let i = 0; i < body.length; i++) {
         const c = body[i];
-        if (inString) {
+        if (quote) {
             if (escaped) escaped = false;
             else if (c === '\\') escaped = true;
-            else if (c === '"') inString = false;
+            else if (quote === '"' && (c === '"' || c === '”')) quote = null;
+            else if (quote === "'" && (c === "'" || c === '’')) quote = null;
             continue;
         }
         if (c === '"' || c === '“' || c === '”') {
-            inString = true;
+            quote = '"';
             continue;
+        }
+        if (c === "'") {
+            const prev = i === 0 ? '' : body.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
+            if (!prev || /^[{[:,]$/.test(prev)) {
+                quote = "'";
+                continue;
+            }
         }
         if (c === 'R' && body.startsWith('RPG_', i) && (i === 0 || !/[A-Za-z0-9_]/.test(body[i - 1]))) {
             INNER_TAG.lastIndex = i;
@@ -140,10 +315,7 @@ function readComment(body, offset, raw, found) {
     });
 }
 
-/** Finds every RPG tag in a message, in the order written. */
-export function parseTags(text) {
-    // Accept both prefixes across setting changes. Canonicalization keeps the dice stable.
-    const source = String(text ?? '').replace(MOM_TAG_PREFIX, 'RPG_');
+function extractTagsFromSource(source) {
     const found = [];
     const covered = [];
     COMMENT_TAG.lastIndex = 0;
@@ -153,18 +325,42 @@ export function parseTags(text) {
         const bodyStart = match[0].indexOf('RPG_');
         readComment(match[0].slice(bodyStart, -3), match.index + bodyStart, match[0], found);
     }
+    const unclosed = UNCLOSED_COMMENT_TAG.exec(source);
+    if (unclosed && !covered.some(([from, to]) => unclosed.index >= from && unclosed.index < to)) {
+        covered.push([unclosed.index, source.length]);
+        const bodyStart = unclosed[0].indexOf('RPG_');
+        readComment(unclosed[0].slice(bodyStart), unclosed.index + bodyStart, unclosed[0].trim(), found);
+    }
     LINE_TAG.lastIndex = 0;
     while ((match = LINE_TAG.exec(source))) {
         const at = match.index;
         if (covered.some(([from, to]) => at >= from && at < to)) continue;
-        const name = match[1].toUpperCase();
+        const [, openBracket, rawName, jsonBody, closeBracket] = match;
+        const name = rawName.toUpperCase();
         if (!TAG_NAMES.includes(name)) continue;
-        found.push({ name, data: parseJsonLoose(match[2]), at, raw: match[0].trim() });
+        const hasWrapper = Boolean((openBracket && closeBracket) || /[`*]/.test(match[0]));
+        if (!jsonBody && !hasWrapper && !ZERO_ARG_TAGS.has(name)) continue;
+        found.push({ name, data: jsonBody ? parseJsonLoose(jsonBody) : {}, at, raw: match[0].trim() });
     }
     if (GAME_OVER.test(source)) {
         found.push({ name: 'GAME_OVER', data: {}, at: source.search(GAME_OVER), raw: '<!-- game_over -->' });
     }
     return found.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Finds every RPG tag in a message, in the order written.
+ * Ignores draft tags inside <think> blocks, and prefers tags outside [PLAN]/<details> blocks
+ * (only falling back to inside <details>/[PLAN] if a model placed its sole tags there).
+ */
+export function parseTags(text) {
+    // Accept both prefixes across setting changes. Canonicalization keeps the dice stable.
+    const canonical = String(text ?? '').replace(MOM_TAG_PREFIX, 'RPG_');
+    const noThoughts = canonical.replace(THINK_BLOCK, (m) => ' '.repeat(m.length));
+    const outsidePlan = noThoughts.replace(DETAILS_OR_PLAN_BLOCK, (m) => ' '.repeat(m.length));
+    const found = extractTagsFromSource(outsidePlan);
+    if (found.length || outsidePlan === noThoughts) return found;
+    return extractTagsFromSource(noThoughts);
 }
 
 // ---------- dice ----------
@@ -289,6 +485,7 @@ export function createState({
     currency = R.DEFAULT_CURRENCY,
     noGameOver = false,
     nsfw = false,
+    forgiving = false,
 } = {}) {
     const maxHp = clamp(toInt(baseMaxHp) ?? R.DEFAULT_PC_MAX_HP, 1, 999);
     return {
@@ -306,6 +503,7 @@ export function createState({
         usesEngine: false,
         noGameOver: Boolean(noGameOver),
         nsfw: Boolean(nsfw),
+        ...(forgiving ? { forgiving: true } : {}),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
         encounter: { calm: 99, pending: null },
         // Names for the World Trackers' NPC tiers: everyone who ever joined, and random-encounter foes.
@@ -805,14 +1003,13 @@ function startOrJoinEncounter(state, data, rng, events) {
 
 function setOptions(state, data) {
     if (!state.combat) return;
-    if (Array.isArray(data.options))
-        state.combat.options = {
-            actor: cleanText(data.actor),
-            ideas: data.options
-                .map((x) => cleanText(x, 80))
-                .filter(Boolean)
-                .slice(0, 4),
-        };
+    if (Array.isArray(data.options)) {
+        const ideas = data.options
+            .map((x) => cleanText(x, 80))
+            .filter((x) => x && !/^(idea [ab12]|option [ab12]|\.{2,})$/i.test(x))
+            .slice(0, 4);
+        if (ideas.length) state.combat.options = { actor: cleanText(data.actor), ideas };
+    }
 }
 
 /** The arena: usable props, bystanders and conditions. Each list replaces the old one when given. */
@@ -1119,17 +1316,38 @@ function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fro
     if (rng && e.hp > 0) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
 }
 
+function normalizeSkillVerdict(raw) {
+    const s = String(raw ?? '').trim();
+    if (/^(verdict|clean[|/]partial[|/]fizzle)$/i.test(s)) return 'partial';
+    const v = norm(s);
+    return ['clean', 'partial', 'fizzle'].includes(v) ? v : '';
+}
+
 function skill(state, data, rng, events) {
     const c = state.combat,
         a = currentActor(state),
         p = c.pending,
         t = M.tiers[p.tier];
-    const name = cleanText(data.name, 45) || cleanText(p.description, 32);
-    const effect = norm(data.effect),
-        v = norm(data.verdict);
-    const strength = v === 'clean' ? 1 : v === 'partial' ? 0.5 : 0;
+    const rawName = cleanText(data.name, 45);
+    const name = (rawName && !/^skill name$/i.test(rawName) ? rawName : '') || cleanText(p.description, 32) || 'Skill';
     const foes = activeEnemies(state);
     const { enemy, ally, all, party, persuade, escape } = M.skillScope(state, p);
+    const rawStatusField = cleanText(data.buff ?? data.debuff ?? data.status, 24);
+    let effect = norm(data.effect);
+    if (!effect || effect === 'effect') {
+        if (data.buff && ally) effect = 'buff';
+        else if ((data.debuff || data.status) && enemy) effect = 'status';
+        else if (rawStatusField && ally && R.PARTY_BUFFS.includes(rawStatusField.toUpperCase().replaceAll(' ', '-')))
+            effect = 'buff';
+        else if (all) effect = 'damageall';
+        else if (enemy) effect = 'damage';
+        else if (party && t.party) effect = 'healparty';
+        else if (ally) effect = 'heal';
+        else if (persuade) effect = 'persuade';
+        else if (escape) effect = 'escape';
+    }
+    const v = normalizeSkillVerdict(data.verdict);
+    const strength = v === 'clean' ? 1 : v === 'partial' ? 0.5 : 0;
     const turns = Math.ceil((p.tier + 1) * strength);
     a.recent = [
         { name, tier: p.tier, description: p.description, target: p.target },
@@ -1320,14 +1538,24 @@ function doSkip(state, data, events) {
     useTurn(state, actor, events);
 }
 
+const PLACEHOLDER_ATTACKER_RE = /^(foe|foe name|enemy|enemy name|attacker)$/i;
+const PLACEHOLDER_MOVE_RE = /^(brief tactic|tactic|move|attack name)$/i;
+const PLACEHOLDER_DEF_VERDICT_RE = /^(verdict|full[|/]glancing[|/]clean[|/]counter)$/i;
+
 function doAttack(state, data, rng, events) {
     const combat = state.combat;
     if (!combat) {
         say(events, 'warn', 'An enemy attack outside combat was ignored.');
         return;
     }
-    if (!activeEnemies(state).length || waitingMembers(state).length || combat.attacks.some((a) => a.attacker === data.attacker)) return;
-    const attacker = findEnemy(combat, data.attacker ?? data.enemy);
+    if (!activeEnemies(state).length || waitingMembers(state).length) return;
+    const rawAttacker = cleanText(data.attacker ?? data.enemy, 40);
+    let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
+    if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
+        attacker = activeEnemies(state).find(
+            (e) => canAttack(state, e) && !combat.attacks.some((a) => a.attacker === e.name),
+        );
+    }
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
     const rawTarget = data.target ?? data.targets ?? 'PC';
@@ -1384,7 +1612,8 @@ function doAttack(state, data, rng, events) {
     mod('UNDRESSED', 0.8);
     if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
 
-    const name = cleanText(data.name ?? data.attack, 50) || 'Attack';
+    const rawAttackName = cleanText(data.name ?? data.attack, 50);
+    const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
     const hits = targets.map((member) => {
         // Based on max HP before LV bonuses, so the HP that LV adds is real protection.
         const baseHp = Math.max(1, member.maxHp - (member.lvBonus ?? 0));
@@ -1422,12 +1651,16 @@ function doDefend(state, data, rng, events) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
             const result = lookup(attack, member);
-            let verdict = R.normalizeVerdict(result?.verdict, R.DEFENSE_VERDICTS, null);
+            const rawVerdict = String(result?.verdict ?? '').trim();
+            let verdict = PLACEHOLDER_DEF_VERDICT_RE.test(rawVerdict)
+                ? 'glancing'
+                : R.normalizeVerdict(result?.verdict, R.DEFENSE_VERDICTS, null);
             if (!verdict) {
                 say(events, 'warn', `No defense verdict for ${member.name} against ${attack.name}; counted as a full hit.`);
                 verdict = 'full';
             }
-            const move = norm(cleanText(result?.move, 80));
+            const rawMove = cleanText(result?.move, 80);
+            const move = rawMove && !PLACEHOLDER_MOVE_RE.test(rawMove) ? norm(rawMove) : '';
             const repeated =
                 move &&
                 combat.defenses
@@ -1526,13 +1759,16 @@ function logDefenses(state, results) {
     for (const result of results) {
         const member = result?.target ? findMember(state, result.target) : null;
         const move = cleanText(result?.move ?? result?.defense ?? result?.action, 80);
-        if (!member || !move) continue;
+        if (!member || !move || PLACEHOLDER_MOVE_RE.test(move)) continue;
         if (combat.defenses.some((entry) => entry.round === combat.round && entry.name === member.name)) continue;
+        const rawVerdict = String(result?.verdict ?? '').trim();
         combat.defenses.push({
             round: combat.round,
             name: member.name,
             move,
-            verdict: R.normalizeVerdict(result.verdict, R.DEFENSE_VERDICTS, null),
+            verdict: PLACEHOLDER_DEF_VERDICT_RE.test(rawVerdict)
+                ? 'glancing'
+                : R.normalizeVerdict(result.verdict, R.DEFENSE_VERDICTS, null),
         });
     }
     combat.defenses = combat.defenses.slice(-R.DEFENSE_LOG_SIZE);
@@ -2737,6 +2973,16 @@ function settle(state, rng, events) {
  * @param {{mes?: string, is_user?: boolean, is_system?: boolean, extra?: object}} message
  * @param {number} index
  */
+function hasVisibleCombatProse(mes) {
+    const stripped = String(mes ?? '')
+        .replace(MOM_TAG_PREFIX, 'RPG_')
+        .replace(THINK_BLOCK, ' ')
+        .replace(DETAILS_OR_PLAN_BLOCK, ' ')
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+        .replace(LINE_TAG, ' ');
+    return cleanText(stripped, 40).length > 0;
+}
+
 export function applyMessage(state, message, index, tags = null) {
     const events = [];
     if (!message) return events;
@@ -2834,7 +3080,7 @@ export function applyMessage(state, message, index, tags = null) {
                     !a ||
                     !pending ||
                     pending.invalid ||
-                    (name === 'SKILL' && !['clean', 'partial', 'fizzle'].includes(norm(data.verdict))) ||
+                    (name === 'SKILL' && !normalizeSkillVerdict(data.verdict)) ||
                     name !== (pending.action === 'DEFEND' ? 'GUARD' : pending.action)
                 )
                     return;
@@ -2884,8 +3130,72 @@ export function applyMessage(state, message, index, tags = null) {
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
+        // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
+        if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
+            if (phase === 'player' && state.combat.phase === 'player' && !acted && pending && !pending.invalid) {
+                const a = currentActor(state);
+                if (a && pending.action === 'FIGHT') {
+                    acted = true;
+                    state.usesEngine = true;
+                    doFight(
+                        state,
+                        { actor: a.name, target: pending.target, verdict: 'hit' },
+                        makeRng(hashString(`${index}|auto-fight`)),
+                        events,
+                    );
+                    flushDeferredGear();
+                } else if (a && pending.action === 'SKILL') {
+                    acted = true;
+                    state.usesEngine = true;
+                    skill(
+                        state,
+                        { actor: a.name, name: pending.description, verdict: 'partial' },
+                        makeRng(hashString(`${index}|auto-skill`)),
+                        events,
+                    );
+                    flushDeferredGear();
+                } else if (a && pending.action === 'SURRENDER') {
+                    acted = true;
+                    state.usesEngine = true;
+                    demand(
+                        state,
+                        { enemy: pending.target, verdict: 'refuses' },
+                        makeRng(hashString(`${index}|auto-surrender`)),
+                        events,
+                    );
+                    flushDeferredGear();
+                }
+            } else if (phase === 'defense' && state.combat.phase === 'defense' && !defended && !defenses.length) {
+                const autoResults = state.combat.attacks.flatMap((att) =>
+                    att.hits.map((h) => ({ attacker: att.attacker, target: h.name, verdict: 'glancing' })),
+                );
+                state.usesEngine = true;
+                doDefend(state, { results: autoResults }, makeRng(hashString(`${index}|auto-defend`)), events);
+                defended = true;
+                flushDeferredGear();
+            }
+            if (
+                state.combat &&
+                !state.combat.attacks.length &&
+                (phase === 'enemy' || (phase === 'player' && acted)) &&
+                activeEnemies(state).length > 0 &&
+                !waitingMembers(state).length
+            ) {
+                const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
+                const standing = state.party.filter((m) => !m.downed);
+                if (dueFoes.length && standing.length) {
+                    state.usesEngine = true;
+                    for (const foe of dueFoes) {
+                        const autoRng = makeRng(hashString(`${index}|auto-attack|${foe.name}`));
+                        const target = standing[Math.floor(autoRng() * standing.length)];
+                        doAttack(state, { attacker: foe.name, target: target.name, name: 'Attack' }, autoRng, events);
+                    }
+                }
+            }
+        }
         flushDeferredGear();
-        if (phase === 'defense' && !defenses.length) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
+        if (phase === 'defense' && !defended) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
         if (phase === 'enemy' && state.combat?.phase === 'enemy' && activeEnemies(state).some((e) => canAttack(state, e)))
             say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');
         if (state.combat && pending) {
@@ -3016,10 +3326,10 @@ function encounterAfter(state, message, wasFighting, answered = null) {
  */
 export function replayChat(chat, options = {}) {
     const last = Math.min(options.upTo ?? Infinity, (chat?.length ?? 0) - 1);
-    const { pcName, baseMaxHp, currency, noGameOver, nsfw, encounters, carry } = options;
+    const { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving, encounters, carry } = options;
     return replayMessages(chat, last, {
         cache: options.cache,
-        settings: { pcName, baseMaxHp, currency, noGameOver, nsfw, encounters, carry },
+        settings: { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving: Boolean(forgiving), encounters, carry },
         metadata(message) {
             const extra = message?.extra;
             const hasExtra = Boolean(extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null));

@@ -32,6 +32,8 @@ export const ENGINE_DEFAULTS = {
     keyboard: true,
     // Send only the marked preset blocks that match the next phase.
     trimRules: true,
+    // Auto-recover missing combat tags when a smaller/cheaper model writes prose without tags.
+    forgiving: true,
     // Numbered choices at the end of a story reply become buttons in the HUD.
     storyChoices: true,
     // While the AI writes, shrink the HUD to its top row: 'phone', 'always' or 'never'.
@@ -60,6 +62,11 @@ let phasesNow = null;
 
 function engineSettings() {
     return getSettingsRef().engine ?? ENGINE_DEFAULTS;
+}
+
+function worldTrackersActive() {
+    const settings = getSettingsRef();
+    return Boolean(settings.enabled && settings.world?.enabled);
 }
 
 function isOn() {
@@ -167,6 +174,7 @@ export function computeEngine(upTo) {
         currency: settings.currency || ENGINE_DEFAULTS.currency,
         noGameOver: Boolean(settings.noGameOver),
         nsfw: Boolean(battles.nsfw?.enabled),
+        forgiving: settings.forgiving !== false,
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         upTo,
@@ -186,7 +194,7 @@ export function engineDebug() {
         combat: state.combat ? `${state.combat.cls ?? 'battle'}, ${state.combat.phase} phase, round ${state.combat.round ?? '?'}` : '',
         gameOver: Boolean(state.gameOver),
         carried: Boolean(state.carried),
-        phases: trimming ? [...rulePhases(state)] : [],
+        phases: trimming ? [...rulePhases(state, '', { sheets: !worldTrackersActive() })] : [],
         prompt: buildStatePrompt(state, { tagPrefix:engineSettings().tagPrefix, encounter: { zone: safeZone(chat.length - 1) } }),
         events,
     };
@@ -242,7 +250,7 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
     markEncounterTold(state, answering, encounter);
     const playerMessage = answering?.is_user ? answering.mes : '';
     setPrompt(buildStatePrompt(state, { tagPrefix:engineSettings().tagPrefix, playerMessage, encounter }));
-    phasesNow = rulePhases(state, playerMessage);
+    phasesNow = rulePhases(state, playerMessage, { sheets: !worldTrackersActive() });
 }
 
 /**
@@ -389,7 +397,7 @@ export function refreshEngine() {
     }
     latest = computeEngine();
     setPrompt(buildStatePrompt(latest.state,{tagPrefix:engineSettings().tagPrefix}));
-    phasesNow = rulePhases(latest.state);
+    phasesNow = rulePhases(latest.state, '', { sheets: !worldTrackersActive() });
     clearTimeout(renderTimer);
     renderTimer = setTimeout(draw, 30);
     return latest.state.usesEngine ? fxStateFromEngine(latest.state) : null;
