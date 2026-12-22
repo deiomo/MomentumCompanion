@@ -202,6 +202,8 @@ const cleanText = (value, max = 60) =>
         .trim()
         .slice(0, max);
 const norm = nameKey;
+const isBoolTrue = (val) => val === true || /^(true|yes|1)$/i.test(String(val ?? '').trim());
+const isBoolFalse = (val) => val === false || /^(false|no|0)$/i.test(String(val ?? '').trim());
 
 // ---------- state ----------
 
@@ -344,6 +346,8 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
     const slotCandidate = forceSlot ?? cleanText(raw.slot, 16).toLowerCase();
     const slot = R.EQUIP_SLOTS.includes(slotCandidate) ? slotCandidate : null;
     if (slot) {
+        const qty = forceSlot ? 1 : int(raw.qty, 0, MAX_ITEM_QTY, 0);
+        if (!qty) return null;
         const tierRaw = cleanText(raw.tier, 16).toLowerCase();
         const tier = R.EQUIP_TIERS.includes(tierRaw) ? tierRaw : 'common';
         const atk = int(raw.atk, 0, 50, 0);
@@ -363,7 +367,7 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
         ].slice(0, 3);
         return {
             name,
-            qty: int(raw.qty, 1, MAX_ITEM_QTY, 1),
+            qty,
             slot,
             tier,
             atk,
@@ -380,14 +384,19 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
     const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
     if (!qty) return null;
     const status = cleanText(raw.status, 20).toUpperCase();
+    const buffStatus = R.PARTY_BUFFS.includes(status) ? status : null;
     const heal = int(raw.heal, 0, 999, 0);
+    const cure = isBoolTrue(raw.cure);
     return {
         name,
         qty,
         heal,
-        cure: raw.cure === true,
-        status: R.PARTY_BUFFS.includes(status) ? status : null,
-        consumable: typeof raw.consumable === 'boolean' ? raw.consumable : Boolean(heal || raw.cure === true || status),
+        cure,
+        status: buffStatus,
+        consumable:
+            raw.consumable === undefined || raw.consumable === null
+                ? Boolean(heal || cure || buffStatus)
+                : !isBoolFalse(raw.consumable),
     };
 }
 
@@ -872,13 +881,14 @@ function pickTarget(state, name, events, label) {
 
 function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDefense = false } = {}) {
     if (!target || target.state !== 'active' || target.hp <= 0) return;
+    const othersWaiting = waitingMembers(state).some((m) => m !== actor);
     for (const perk of memberInflicts(state, actor)) {
         const effChance = clamp(Math.round(perk.chance * mult), 5, 95);
         if (rollInt(rng, 1, 100) > effChance) continue;
         const markFresh =
             fromDefense ||
             (['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(perk.status) &&
-                waitingMembers(state).length <= 1);
+                !othersWaiting);
         const { status, escalatedFrom } = applyStatusEffect(state, target, perk.status, 2, {
             actor,
             markFresh,
@@ -1023,7 +1033,7 @@ function doFight(state, data, rng, events) {
                 detail,
             );
             if (target.hp === 0) {
-                if (data.lethal === true || String(data.lethal).toLowerCase() === 'true') {
+                if (isBoolTrue(data.lethal)) {
                     target.state = 'killed';
                     say(events, 'bad', `${target.name} was killed.`);
                 } else {
@@ -1222,10 +1232,35 @@ function demand(state, data, rng, events) {
     useTurn(state, currentActor(state), events);
 }
 
-function findItem(state, name) {
-    return findByName(
+function findMatchingItem(list, name, { allowShorthand = true } = {}) {
+    const key = norm(name);
+    if (!key) return null;
+    const exact = list.find((item) => norm(item.name) === key);
+    if (exact) return exact;
+    if (!allowShorthand) return null;
+    const qWords = wordKeys(name);
+    if (qWords.length) {
+        const wordHits = list.filter((item) => {
+            const iWords = wordKeys(item.name);
+            return iWords.length > 0 && qWords.every((w) => iWords.includes(w));
+        });
+        if (wordHits.length === 1) return wordHits[0];
+    }
+    if (NO_SPACES.test(textOf(name))) {
+        const cjkHits = list.filter((item) => {
+            const n = norm(item.name);
+            return Boolean(n && n.includes(key));
+        });
+        if (cjkHits.length === 1) return cjkHits[0];
+    }
+    return null;
+}
+
+function findItem(state, name, options) {
+    return findMatchingItem(
         state.inventory.filter((item) => item.qty > 0),
         name,
+        options,
     );
 }
 
@@ -1682,13 +1717,14 @@ function doStatus(state, data, events) {
         .toUpperCase()
         .replace(/\s+/g, '-');
     if (!rawStatus) return;
-    const turns = clamp(toInt(data.turns) ?? 1, 1, R.MAX_STATUS_TURNS);
+    const rawTurns = toInt(data.turns);
+    const turns = clamp(rawTurns ?? 1, 1, R.MAX_STATUS_TURNS);
     const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
     if (!target) {
         say(events, 'warn', `STATUS: unknown target "${cleanText(data.target) || '?'}".`);
         return;
     }
-    if (data.remove === true || turns <= 0) {
+    if (isBoolTrue(data.remove) || (rawTurns !== null && rawTurns <= 0)) {
         useUp(target, rawStatus);
         say(events, 'info', `${target.name} is no longer ${rawStatus}.`);
         return;
@@ -1840,6 +1876,13 @@ const ARMOR_NAME_RE =
 const ACCESSORY_NAME_RE =
     /(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
 
+const GEAR_NOUN_RE = new RegExp(
+    `(${WEAPON_NAME_RE.source}|${ARMOR_NAME_RE.source}|${ACCESSORY_NAME_RE.source})`,
+    'i',
+);
+const ITEM_ADJ_RE =
+    /^(leather|plate|chain|scale|iron|steel|bronze|copper|silver|gold|golden|mithril|mythril|adamant|adamantine|dragon|dragonscale|bone|wood|wooden|cloth|silk|linen|padded|studded|quilted|heavy|light|medium|power|combat|body|battle|mage|arcane|holy|dark|shadow|royal|knight|scrap|chitin|fur|hide|secret|ancient|improvised|magic|cursed|blessed|enchanted|masterwork|fine|sturdy|reinforced|common|uncommon|rare|epic|legendary|mythic)$/i;
+
 function isTruthyEquipFlag(val) {
     if (val === true) return true;
     if (typeof val === 'string') {
@@ -1849,31 +1892,73 @@ function isTruthyEquipFlag(val) {
     return false;
 }
 
+function pickSlotString(val) {
+    return typeof val === 'string' && val.trim() && !isBoolTrue(val) && !isBoolFalse(val) ? val : '';
+}
+
+function extractGearTagName(data) {
+    if (!data || typeof data !== 'object') return { name: '', inferredSlot: undefined };
+    const primary = cleanText(data.item, 40) || cleanText(data.name, 40);
+    if (primary) return { name: primary, inferredSlot: data.slot };
+    const w = cleanText(pickSlotString(data.weapon), 40);
+    if (w) return { name: w, inferredSlot: data.slot ?? 'weapon' };
+    const a = cleanText(pickSlotString(data.armor), 40);
+    if (a) return { name: a, inferredSlot: data.slot ?? 'armor' };
+    const acc = cleanText(pickSlotString(data.accessory), 40);
+    if (acc) return { name: acc, inferredSlot: data.slot ?? 'accessory' };
+    return { name: '', inferredSlot: data.slot };
+}
+
+function parseInflictStatus(raw) {
+    const cleaned = cleanText(raw, 24).toUpperCase().replace(/\s+/g, '-');
+    if (!cleaned) return null;
+    const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
+    return allEnemyStatuses.includes(cleaned) ? cleaned : null;
+}
+
+function parseResistList(raw) {
+    if (!raw) return [];
+    const list = Array.isArray(raw) ? raw : String(raw).split(/[,/|;]+/);
+    const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
+    return [
+        ...new Set(
+            list
+                .map((s) => cleanText(s, 24).toUpperCase().replace(/\s+/g, '-'))
+                .filter((s) => allDebuffs.includes(s)),
+        ),
+    ].slice(0, 3);
+}
+
+function hasExplicitGearStats(data) {
+    const rawTier = cleanText(data.tier ?? data.rarity ?? data.quality, 20)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+    return (
+        (toInt(data.atk ?? data.attack) ?? 0) > 0 ||
+        (toInt(data.def ?? data.defense) ?? 0) > 0 ||
+        parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit) !== null ||
+        parseResistList(data.resist ?? data.resists ?? data.ward ?? data.immune ?? data.protects).length > 0 ||
+        Boolean(rawTier && Object.hasOwn(TIER_ALIASES, rawTier))
+    );
+}
+
 function resolveGearSlot(data, name, { forceGear = false } = {}) {
     const rawSlot = cleanText(data.slot ?? data.type ?? data.kind, 24)
         .toLowerCase()
         .replace(/[^a-z]/g, '');
     if (rawSlot && Object.hasOwn(SLOT_ALIASES, rawSlot)) return SLOT_ALIASES[rawSlot];
-    if (data.weapon === true) return 'weapon';
-    if (data.armor === true) return 'armor';
-    if (data.accessory === true) return 'accessory';
+    if (isBoolTrue(data.weapon)) return 'weapon';
+    if (isBoolTrue(data.armor)) return 'armor';
+    if (isBoolTrue(data.accessory)) return 'accessory';
 
-    const hasGearHints =
-        forceGear ||
-        isTruthyEquipFlag(data.equip) ||
-        data.atk !== undefined ||
-        data.attack !== undefined ||
-        data.def !== undefined ||
-        data.defense !== undefined ||
-        Boolean(data.inflict || data.onHit || data.on_hit) ||
-        Boolean(data.resist || data.resists || data.ward || data.immune || data.protects) ||
-        Boolean(data.tier || data.rarity);
+    const hasGearHints = forceGear || isTruthyEquipFlag(data.equip) || hasExplicitGearStats(data);
     if (!hasGearHints) return null;
 
     if (WEAPON_NAME_RE.test(name)) return 'weapon';
     if (ARMOR_NAME_RE.test(name)) return 'armor';
     if (ACCESSORY_NAME_RE.test(name)) return 'accessory';
-    if ((toInt(data.atk ?? data.attack) ?? 0) > 0 || data.inflict || data.onHit || data.on_hit) return 'weapon';
+    if ((toInt(data.atk ?? data.attack) ?? 0) > 0 || parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit))
+        return 'weapon';
     if ((toInt(data.def ?? data.defense) ?? 0) > 0) return 'armor';
     return 'accessory';
 }
@@ -1917,19 +2002,6 @@ function inferResistFromName(name, nsfw) {
     return [...new Set(out)].slice(0, 2);
 }
 
-function parseResistList(raw) {
-    if (!raw) return [];
-    const list = Array.isArray(raw) ? raw : String(raw).split(/[,/|;]+/);
-    const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
-    return [
-        ...new Set(
-            list
-                .map((s) => cleanText(s, 24).toUpperCase().replace(/\s+/g, '-'))
-                .filter((s) => allDebuffs.includes(s)),
-        ),
-    ].slice(0, 3);
-}
-
 /**
  * Builds and clamps initial weapon/armor/accessory stats. Uses AI-supplied values when given
  * (clamped to level/slot balance limits) and deterministically rolls missing values via rng.
@@ -1951,11 +2023,7 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
             : 2 + Math.floor(lvScale / 2);
     const maxDef = uncapped ? R.MAX_TOTAL_DEF : slot === 'armor' ? 5 : slot === 'accessory' ? 3 : 2;
 
-    const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
-    const rawInflict = cleanText(data.inflict ?? data.onHit ?? data.on_hit, 24)
-        .toUpperCase()
-        .replace(/\s+/g, '-');
-    let inflict = allEnemyStatuses.includes(rawInflict) ? rawInflict : null;
+    let inflict = parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit);
     let resist = parseResistList(data.resist ?? data.resists ?? data.ward ?? data.immune ?? data.protects);
 
     const rawAtk = toInt(data.atk ?? data.attack);
@@ -1975,7 +2043,7 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
         if (!resist.length) {
             const rollWard =
                 slot === 'accessory'
-                    ? tier !== 'common' || rawAtk === null && rawDef === null && rng() < 0.5
+                    ? tier !== 'common' || (rawAtk === null && rawDef === null && rng() < 0.5)
                     : (tier === 'rare' || tier === 'epic') && rng() < (tier === 'epic' ? 0.75 : 0.45);
             if (rollWard) resist = [resistRolls[Math.floor(rng() * resistRolls.length)]];
         }
@@ -2046,6 +2114,9 @@ function returnGearToInventory(state, gearItem) {
     if (!gearItem || !gearItem.name) return;
     const existing = state.inventory.find((entry) => norm(entry.name) === norm(gearItem.name));
     if (existing) {
+        if (!existing.slot && !existing.consumable && !existing.heal && !existing.cure && !existing.status) {
+            Object.assign(existing, { ...cloneGearItem(gearItem), name: existing.name, qty: existing.qty });
+        }
         existing.qty = Math.min(MAX_ITEM_QTY, existing.qty + 1);
     } else {
         state.inventory.push({ ...cloneGearItem(gearItem), qty: 1 });
@@ -2066,15 +2137,19 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
     if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
     const dice = rng ?? makeRng(hashString(`give|${name}|${state.level}`));
     const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
+    const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
+    const wantsCure = isBoolTrue(data.cure);
     let item = state.inventory.find((entry) => norm(entry.name) === norm(name));
+    if (item && !item.slot && !item.consumable && !item.heal && !item.cure && !item.status && !wantsHeal && !wantsCure) {
+        const upgraded = buildGearItem(state, { ...data, item: item.name }, dice, { uncapped, dropTier });
+        if (upgraded) Object.assign(item, { ...upgraded, qty: item.qty });
+    }
     if (!item) {
         const knownGear = findKnownGearTemplate(state, name);
-        const wantsHeal =
-            data.heal === true || /^(true|yes)$/i.test(String(data.heal ?? '')) || (toInt(data.heal) ?? 0) > 0;
         const gear =
             knownGear
                 ? { ...cloneGearItem(knownGear), qty: 0 }
-                : !wantsHeal && !data.cure
+                : !wantsHeal && !wantsCure
                   ? buildGearItem(state, { ...data, item: name }, dice, { uncapped, dropTier })
                   : null;
         if (gear) {
@@ -2087,13 +2162,17 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
                 heal = cap;
             }
             const status = cleanText(data.status, 20).toUpperCase();
+            const buffStatus = R.PARTY_BUFFS.includes(status) ? status : null;
             item = {
                 name,
                 qty: 0,
                 heal,
-                cure: data.cure === true,
-                status: R.PARTY_BUFFS.includes(status) ? status : null,
-                consumable: data.consumable === undefined ? Boolean(heal || data.cure || status) : data.consumable !== false,
+                cure: wantsCure,
+                status: buffStatus,
+                consumable:
+                    data.consumable === undefined || data.consumable === null
+                        ? Boolean(heal || wantsCure || buffStatus)
+                        : !isBoolFalse(data.consumable),
             };
         }
         state.inventory.push(item);
@@ -2108,31 +2187,21 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
     }
 }
 
-function doEquip(state, data, rng, events, { uncapped = false } = {}) {
+function doEquip(state, data, rng, events, { uncapped = false, dropTier = null } = {}) {
     const targetName = data.target ?? data.member ?? data.actor;
     const target = targetName ? findMember(state, targetName) : state.party[0];
     if (!target) {
         say(events, 'warn', `EQUIP: unknown party member "${cleanText(targetName) || '?'}".`);
         return;
     }
-    const rawName = data.item ?? data.name ?? data.weapon ?? data.armor ?? data.accessory;
-    const inferredSlotFromKey =
-        !data.slot && !data.item && !data.name
-            ? data.weapon
-                ? 'weapon'
-                : data.armor
-                  ? 'armor'
-                  : data.accessory
-                    ? 'accessory'
-                    : undefined
-            : data.slot;
-    const name = cleanText(rawName, 40);
+    const { name, inferredSlot: inferredSlotFromKey } = extractGearTagName(data);
     if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
     const dice = rng ?? makeRng(hashString(`equip|${target.name}|${name}|${state.level}`));
     const eq = ensureEquipment(target);
 
     let gearToEquip = null;
-    const invItem = findItem(state, name);
+    let transferredFrom = null;
+    const invItem = findItem(state, name, { allowShorthand: !hasExplicitGearStats(data) });
     if (invItem) {
         if (!invItem.slot) {
             if (invItem.consumable || invItem.heal > 0 || invItem.cure || invItem.status) {
@@ -2143,8 +2212,11 @@ function doEquip(state, data, rng, events, { uncapped = false } = {}) {
                 state,
                 { ...data, item: invItem.name, slot: inferredSlotFromKey },
                 dice,
-                { uncapped, forceGear: true },
+                { uncapped, forceGear: true, dropTier },
             );
+            if (gearToEquip && invItem.qty > 1) {
+                Object.assign(invItem, { ...cloneGearItem(gearToEquip), qty: invItem.qty });
+            }
         } else {
             gearToEquip = { ...cloneGearItem(invItem), qty: 1 };
         }
@@ -2156,15 +2228,28 @@ function doEquip(state, data, rng, events, { uncapped = false } = {}) {
             say(events, 'info', `${target.name} already has ${alreadyOnTarget.name} equipped.`);
             return;
         }
-        const known = findKnownGearTemplate(state, name);
-        gearToEquip = known
-            ? { ...cloneGearItem(known), qty: 1 }
-            : buildGearItem(
-                  state,
-                  { ...data, item: name, slot: inferredSlotFromKey },
-                  dice,
-                  { uncapped, forceGear: true },
-              );
+        for (const other of state.party) {
+            if (other === target) continue;
+            const otherEq = ensureEquipment(other);
+            const heldSlot = R.EQUIP_SLOTS.find((s) => otherEq[s] && norm(otherEq[s].name) === norm(name));
+            if (heldSlot) {
+                gearToEquip = { ...cloneGearItem(otherEq[heldSlot]), qty: 1 };
+                otherEq[heldSlot] = null;
+                transferredFrom = other.name;
+                break;
+            }
+        }
+        if (!gearToEquip) {
+            const known = findKnownGearTemplate(state, name);
+            gearToEquip = known
+                ? { ...cloneGearItem(known), qty: 1 }
+                : buildGearItem(
+                      state,
+                      { ...data, item: name, slot: inferredSlotFromKey },
+                      dice,
+                      { uncapped, forceGear: true, dropTier },
+                  );
+        }
     }
     if (!gearToEquip || !gearToEquip.slot) return;
 
@@ -2184,7 +2269,7 @@ function doEquip(state, data, rng, events, { uncapped = false } = {}) {
     say(
         events,
         'good',
-        `${target.name} equipped ${eq[slot].name} (${slot}${summary ? `: ${summary}` : ''})${prev ? ` — unequipped ${prev.name}` : ''}${purged.length ? ` — cleared ${purged.join(', ')}` : ''}.`,
+        `${target.name} equipped ${eq[slot].name} (${slot}${summary ? `: ${summary}` : ''})${transferredFrom ? ` — transferred from ${transferredFrom}` : ''}${prev ? ` — unequipped ${prev.name}` : ''}${purged.length ? ` — cleared ${purged.join(', ')}` : ''}.`,
     );
 }
 
@@ -2214,11 +2299,8 @@ function doUnequip(state, data, events) {
     const slotAlias = SLOT_ALIASES[rawSlot.toLowerCase().replace(/[^a-z]/g, '')];
     let slot = slotAlias && R.EQUIP_SLOTS.includes(slotAlias) ? slotAlias : null;
     if (!slot) {
-        slot = R.EQUIP_SLOTS.find((s) => eq[s] && norm(eq[s].name) === norm(rawSlot)) ?? null;
-        if (!slot) {
-            const matched = findByName(equippedItems(target), rawSlot);
-            if (matched) slot = matched.slot;
-        }
+        const matched = findMatchingItem(equippedItems(target), rawSlot);
+        if (matched) slot = matched.slot;
     }
     if (!slot || !eq[slot]) {
         say(events, 'warn', `${target.name} does not have "${rawSlot}" equipped.`);
@@ -2244,7 +2326,7 @@ function doTake(state, data, events) {
     // Fallback: check if the item being removed is currently equipped on a party member.
     for (const member of state.party) {
         const eq = ensureEquipment(member);
-        const matched = findByName(equippedItems(member), query);
+        const matched = findMatchingItem(equippedItems(member), query);
         if (matched && eq[matched.slot] === matched) {
             eq[matched.slot] = null;
             say(events, 'info', `Lost ${matched.name} (unequipped from ${member.name}).`);
@@ -2339,35 +2421,81 @@ function splitNameNumber(words) {
         : { name: words.join(' '), value: null };
 }
 
-function parseGearTokens(words, fix) {
-    const nameWords = [];
-    for (let i = 0; i < words.length; i++) {
+function readModifierTail(words, start, op) {
+    const units = [];
+    for (let i = start; i < words.length; i++) {
         const word = words[i];
         const low = word.toLowerCase();
         const qty = word.match(/^[x×](\d+)$/i);
-        if (qty && fix.op !== 'equip') fix.qty = Number(qty[1]);
-        else if (low === 'heal' && Number.isFinite(Number(words[i + 1]))) fix.heal = Number(words[++i]);
-        else if (low === 'cure') fix.cure = true;
-        else if (low === 'equip') fix.equip = true;
-        else if (R.EQUIP_SLOTS.includes(low)) fix.slot = low;
+        if (qty && op !== 'equip') units.push({ kind: 'qty', value: Number(qty[1]), word });
+        else if (low === 'heal' && Number.isFinite(Number(words[i + 1])))
+            units.push({ kind: 'heal', value: Number(words[++i]), word });
+        else if (low === 'cure') units.push({ kind: 'cure', word });
+        else if (low === 'equip' && op !== 'equip') units.push({ kind: 'equip', word });
         else if (low === 'slot' && words[i + 1] && Object.hasOwn(SLOT_ALIASES, words[i + 1].toLowerCase()))
-            fix.slot = SLOT_ALIASES[words[++i].toLowerCase()];
+            units.push({ kind: 'slot', value: SLOT_ALIASES[words[++i].toLowerCase()], word });
         else if (low === 'tier' && words[i + 1] && Object.hasOwn(TIER_ALIASES, words[i + 1].toLowerCase()))
-            fix.tier = TIER_ALIASES[words[++i].toLowerCase()];
-        else if (R.EQUIP_TIERS.includes(low)) fix.tier = low;
+            units.push({ kind: 'tier', value: TIER_ALIASES[words[++i].toLowerCase()], word });
+        else if (R.EQUIP_SLOTS.includes(low)) units.push({ kind: 'bareSlot', value: low, word });
+        else if (R.EQUIP_TIERS.includes(low)) units.push({ kind: 'bareTier', value: low, word });
         else if ((low === 'atk' || low === 'attack') && Number.isFinite(Number(words[i + 1])))
-            fix.atk = Number(words[++i]);
+            units.push({ kind: 'atk', value: Number(words[++i]), word });
         else if ((low === 'def' || low === 'defense') && Number.isFinite(Number(words[i + 1])))
-            fix.def = Number(words[++i]);
+            units.push({ kind: 'def', value: Number(words[++i]), word });
         else if ((low === 'chance' || low === 'proc') && Number.isFinite(Number(words[i + 1])))
-            fix.chance = Number(words[++i]);
-        else if (low === 'inflict' && words[i + 1]) fix.inflict = words[++i].toUpperCase();
-        else if ((low === 'resist' || low === 'ward') && words[i + 1]) {
-            fix.resist ??= [];
-            fix.resist.push(...words[++i].toUpperCase().split(/[,/]+/));
-        } else nameWords.push(word);
+            units.push({ kind: 'chance', value: Number(words[++i]), word });
+        else if (low === 'inflict' && words[i + 1])
+            units.push({ kind: 'inflict', value: words[++i].toUpperCase(), word });
+        else if ((low === 'resist' || low === 'ward') && words[i + 1])
+            units.push({ kind: 'resist', value: words[++i].toUpperCase().split(/[,/]+/), word });
+        else return null;
     }
-    return nameWords.join(' ').trim();
+    return units;
+}
+
+function parseGearTokens(words, fix) {
+    if (!words.length) return '';
+    let tailStart = words.length;
+    let units = [];
+    for (let s = 1; s < words.length; s++) {
+        const parsed = readModifierTail(words, s, fix.op);
+        if (parsed) {
+            tailStart = s;
+            units = parsed;
+            break;
+        }
+    }
+    // Keep noun words like "Armor" or "Weapon" in item names such as "Leather Armor", "Epic Weapon", or "/momentum equip Leather Armor".
+    while (units.length && units[0].kind === 'bareSlot') {
+        const prefix = words.slice(0, tailStart).join(' ');
+        const prevWord = words[tailStart - 1] ?? '';
+        const capitalized =
+            units[0].word[0] === units[0].word[0].toUpperCase() &&
+            units[0].word[0] !== units[0].word[0].toLowerCase();
+        const isNounOfName =
+            (fix.op === 'equip' && units.length === 1) ||
+            (!GEAR_NOUN_RE.test(prefix) && (capitalized || ITEM_ADJ_RE.test(prevWord)));
+        if (!isNounOfName) break;
+        tailStart += 1;
+        units.shift();
+    }
+    for (const u of units) {
+        if (u.kind === 'qty') fix.qty = u.value;
+        else if (u.kind === 'heal') fix.heal = u.value;
+        else if (u.kind === 'cure') fix.cure = true;
+        else if (u.kind === 'equip') fix.equip = true;
+        else if (u.kind === 'slot' || u.kind === 'bareSlot') fix.slot = u.value;
+        else if (u.kind === 'tier' || u.kind === 'bareTier') fix.tier = u.value;
+        else if (u.kind === 'atk') fix.atk = u.value;
+        else if (u.kind === 'def') fix.def = u.value;
+        else if (u.kind === 'chance') fix.chance = u.value;
+        else if (u.kind === 'inflict') fix.inflict = u.value;
+        else if (u.kind === 'resist') {
+            fix.resist ??= [];
+            fix.resist.push(...u.value);
+        }
+    }
+    return words.slice(0, tailStart).join(' ').trim();
 }
 
 /** Parses "/momentum ..." into a fix object. Pure and exported for tests and combatEngine.js. */
@@ -2641,9 +2769,7 @@ export function applyMessage(state, message, index, tags = null) {
         state.aftermath = null;
         const hasValidGive = found.some((tag) => {
             const itemName =
-                (tag.name === 'GIVE' || tag.name === 'EQUIP') && tag.data
-                    ? cleanText(tag.data.item ?? tag.data.name ?? tag.data.weapon ?? tag.data.armor ?? tag.data.accessory, 40)
-                    : '';
+                (tag.name === 'GIVE' || tag.name === 'EQUIP') && tag.data ? extractGearTagName(tag.data).name : '';
             return Boolean(itemName && !PLACEHOLDER_NAMES.has(itemName.toLowerCase()));
         });
         if (owedDrop && !hasValidGive) {
@@ -2665,6 +2791,14 @@ export function applyMessage(state, message, index, tags = null) {
             );
             acted = true;
         }
+        let defended = false;
+        const deferredGear = [];
+        const flushDeferredGear = () => {
+            while (deferredGear.length) {
+                const g = deferredGear.shift();
+                if (!state.gameOver) HANDLERS[g.name](state, g.data, g.rng, events);
+            }
+        };
         found.forEach((tag, n) => {
             if (!tag.data) {
                 say(events, 'warn', `RPG_${tag.name} had unreadable JSON and was ignored.`);
@@ -2716,12 +2850,25 @@ export function applyMessage(state, message, index, tags = null) {
                     rng,
                     events,
                 );
+                flushDeferredGear();
             } else if (name === 'ATTACK') {
                 if (phase === 'enemy' || ((phase === 'player' || (!phase && state.combat)) && acted))
                     doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
-                if (phase === 'defense' && tag === defenses[0]) doDefend(state, { results }, rng, events);
-            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'EQUIP', 'UNEQUIP', 'ENCOUNTER'].includes(name)) {
+                if (phase === 'defense' && tag === defenses[0]) {
+                    doDefend(state, { results }, rng, events);
+                    defended = true;
+                    flushDeferredGear();
+                }
+            } else if (name === 'EQUIP' || name === 'UNEQUIP') {
+                if ((phase === 'player' && !acted) || (phase === 'defense' && !defended)) {
+                    deferredGear.push({ name, data, rng });
+                } else if (name === 'EQUIP') {
+                    doEquip(state, data, rng, events, { dropTier: !phase ? dropTier : null });
+                } else {
+                    doUnequip(state, data, events);
+                }
+            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
@@ -2732,14 +2879,12 @@ export function applyMessage(state, message, index, tags = null) {
             } else if (!phase && name !== 'END') {
                 if (name === 'JOIN') doJoin(state, { name: data.name }, events);
                 else if (name === 'GIVE') {
-                    const wantsHeal =
-                        data.heal === true ||
-                        /^(true|yes)$/i.test(String(data.heal ?? '')) ||
-                        (toInt(data.heal) ?? 0) > 0;
+                    const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
                     doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        flushDeferredGear();
         if (phase === 'defense' && !defenses.length) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
         if (phase === 'enemy' && state.combat?.phase === 'enemy' && activeEnemies(state).some((e) => canAttack(state, e)))
             say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');

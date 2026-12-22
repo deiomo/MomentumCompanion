@@ -1,15 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    activeEnemies,
     applyMessage,
     createState,
+    currentActor,
+    ensureEquipment,
+    makeRng,
     memberAtkBonus,
     memberDefBonus,
+    memberInflicts,
     parseFixCommand,
     previewOutcome,
     replayChat,
     snapshotState,
 } from '../modules/engine/core.js';
+import * as M from '../modules/engine/momentum.js';
+import * as R from '../modules/engine/rules.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
@@ -328,6 +335,14 @@ test('companion gear, /momentum fix commands, chat carry-over, and HUD Equip/Une
                 contains: (c) => set().has(c),
             };
         }
+        contains(node) {
+            let cur = node;
+            while (cur) {
+                if (cur === this) return true;
+                cur = cur.parentElement;
+            }
+            return false;
+        }
         setAttribute(k, v) {
             this.attrs[k] = String(v);
         }
@@ -448,4 +463,261 @@ test('companion gear, /momentum fix commands, chat carry-over, and HUD Equip/Une
         assert.match(bridge.content, /equipment/i);
         assert.match(bridge.content, /RPG_EQUIP/);
     }
+});
+
+test('equipment edge cases: string booleans, zero-fill JSON, unique transfers, hijack safety, name parsing, mid-turn preview parity, and carry-over sanitization', () => {
+    // 1. String booleans ("false" / "true") & full-schema zero-filled story items
+    const g1 = play();
+    g1.send(
+        tag('GIVE', { item: 'Iron Cuirass', slot: 'armor', def: 3, heal: 'false', cure: 'false', consumable: 'false' }) +
+            tag('GIVE', { item: 'Brass Key', slot: null, atk: 0, def: 0, inflict: null, resist: [] }) +
+            tag('EQUIP', { weapon: false, armor: 'Steel Plate', def: 4 }) +
+            tag('STATUS', { target: 'Sol', status: 'POISONED', turns: 3 }) +
+            tag('STATUS', { target: 'Sol', status: 'POISONED', remove: 'true' }),
+    );
+    const cuirass = g1.state.inventory.find((i) => i.name === 'Iron Cuirass');
+    assert.equal(cuirass?.slot, 'armor');
+    assert.equal(cuirass?.def, 3);
+    assert.equal(cuirass?.consumable, false);
+    assert.equal(g1.state.inventory.find((i) => i.name === 'Brass Key')?.slot, undefined);
+    assert.equal(g1.state.party[0].equipment.armor?.name, 'Steel Plate');
+    assert.equal(g1.state.party[0].equipment.weapon, null);
+    assert.equal(g1.state.party[0].statuses.POISONED, undefined);
+
+    // 2. Unique equipped gear transfers cleanly between companions without duplicating
+    const g2 = play();
+    g2.send(
+        tag('JOIN', { name: 'Lyra' }) +
+            tag('GIVE', { item: 'Unique Relic Ring', slot: 'accessory', def: 2, resist: ['BURNING'], equip: 'Sol' }),
+    );
+    assert.equal(g2.state.party[0].equipment.accessory?.name, 'Unique Relic Ring');
+    assert.equal(g2.state.inventory.length, 0);
+    g2.send(tag('EQUIP', { item: 'Unique Relic Ring', target: 'Lyra' }));
+    assert.equal(g2.state.party[0].equipment.accessory, null);
+    assert.equal(g2.state.party[1].equipment.accessory?.name, 'Unique Relic Ring');
+    assert.equal(g2.state.inventory.length, 0);
+
+    // 3. Generic 1-word items ("Sword") never hijack specific multi-word gear ("Legendary Flamebrand Sword")
+    const g3 = play();
+    g3.send(
+        tag('GIVE', { item: 'Sword', slot: 'weapon', atk: 1 }) +
+            tag('EQUIP', { item: 'Legendary Flamebrand Sword', atk: 5, inflict: 'BURNING' }) +
+            tag('TAKE', { item: 'Cursed Demon Sword' }),
+    );
+    assert.equal(g3.state.party[0].equipment.weapon?.name, 'Legendary Flamebrand Sword');
+    assert.equal(g3.state.party[0].equipment.weapon?.atk, 5);
+    assert.equal(g3.state.inventory.find((i) => i.name === 'Sword')?.qty, 1);
+
+    // 4. Plain story items upgrade cleanly in place when equipped or given gear stats
+    const g4 = play();
+    g4.send(tag('GIVE', { item: 'Ancient Ring', qty: 2 }));
+    assert.equal(g4.state.inventory[0].slot, undefined);
+    g4.send(tag('EQUIP', { item: 'Ancient Ring', def: 2, resist: ['RATTLED'] }));
+    assert.equal(g4.state.party[0].equipment.accessory?.def, 2);
+    assert.equal(g4.state.inventory.find((i) => i.name === 'Ancient Ring')?.slot, 'accessory');
+    assert.equal(g4.state.inventory.find((i) => i.name === 'Ancient Ring')?.def, 2);
+
+    // 5. /momentum slash command parser preserves item names containing Armor / Weapon / Rare / Epic / Cure
+    assert.deepEqual(parseFixCommand('equip Leather Armor'), { op: 'equip', target: 'PC', item: 'Leather Armor' });
+    assert.deepEqual(parseFixCommand('give Leather Armor def 3'), { op: 'give', qty: 1, def: 3, item: 'Leather Armor' });
+    assert.deepEqual(parseFixCommand('equip Rare Jade Ring'), { op: 'equip', target: 'PC', item: 'Rare Jade Ring' });
+    assert.deepEqual(parseFixCommand('give Rare Jade Ring def 2'), { op: 'give', qty: 1, def: 2, item: 'Rare Jade Ring' });
+    assert.deepEqual(parseFixCommand('equip Epic Weapon'), { op: 'equip', target: 'PC', item: 'Epic Weapon' });
+    assert.deepEqual(parseFixCommand('give Cure Potion heal 10'), { op: 'give', qty: 1, heal: 10, item: 'Cure Potion' });
+
+    // 6. Mid-reply RPG_UNEQUIP / RPG_EQUIP before RPG_FIGHT defers until after the turn action so previewOutcome stays exact
+    const g5 = play();
+    g5.send(tag('EQUIP', { item: 'Knight Blade', slot: 'weapon', atk: 6 }) + tag('ENCOUNTER', { enemies: ['Bandit'] }));
+    g5.state.combat.enemies[0].hp = 8;
+    g5.user('[FIGHT → Bandit]');
+    const preview = previewOutcome(g5.state);
+    assert.ok(preview?.killsOn.includes('hit') && preview.endsFight);
+    g5.send(tag('UNEQUIP', { slot: 'weapon' }) + tag('FIGHT', { target: 'Bandit', verdict: 'hit' }));
+    assert.equal(g5.state.combat, null);
+    assert.equal(g5.state.party[0].equipment.weapon, null);
+
+    // 7. Corrupted carry-over drops 0/negative-qty inventory gear and sanitizes invalid slot/status fields
+    const carried = replayChat([], {
+        pcName: 'Sol',
+        carry: {
+            v: 1,
+            level: 2,
+            party: [
+                {
+                    name: 'Sol',
+                    pc: true,
+                    hp: 20,
+                    maxHp: 24,
+                    equipment: {
+                        weapon: { name: 'Hellblade', slot: 'armor', tier: '__proto__', atk: 999, inflict: 'GUARDED' },
+                        accessory: { name: 'None', slot: 'accessory', def: 2 },
+                    },
+                },
+            ],
+            inventory: [
+                { name: 'Zero Gear', slot: 'armor', qty: 0, def: 3 },
+                { name: 'Negative Gear', slot: 'weapon', qty: -4, atk: 2 },
+                { name: 'Spare Shield', slot: 'armor', qty: 2, def: 3 },
+            ],
+        },
+    }).state;
+    assert.equal(carried.inventory.length, 1);
+    assert.equal(carried.inventory[0].name, 'Spare Shield');
+    assert.equal(carried.party[0].equipment.weapon?.slot, 'weapon');
+    assert.equal(carried.party[0].equipment.weapon?.inflict, null);
+    assert.equal(carried.party[0].equipment.accessory, null);
+});
+
+test('3,000-message multi-scenario equipment stress simulation preserves gear invariants, cached replay parity, and previewOutcome accuracy', () => {
+    const rng = makeRng(20261222);
+    const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+    const gearPool = [
+        'Flamebrand Greatsword',
+        'Frostbite Dagger',
+        'Venomfang Spear',
+        'Thunderclap Hammer',
+        'Succubus Lash',
+        'Dragonmail Cuirass',
+        'Leather Armor',
+        'Rare Jade Ring',
+        'Fireproof Cloak',
+        'Antivenom Ring',
+        'Chastity Ribbon',
+        'Sword',
+        'Legendary Flamebrand Sword',
+        '__proto__',
+        'constructor',
+        'None',
+    ];
+    const statusPool = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES, ...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS, 'GUARDED', 'FAKE'];
+
+    const checkInvariants = (s, at) => {
+        for (const item of s.inventory) {
+            assert.ok(item.qty >= 1 && item.qty <= 999, `${at}: bad qty`);
+            if (item.slot) {
+                assert.ok(R.EQUIP_SLOTS.includes(item.slot), `${at}: bad slot`);
+                assert.ok(R.EQUIP_TIERS.includes(item.tier), `${at}: bad tier`);
+                assert.equal(item.consumable, false, `${at}: gear marked consumable`);
+                assert.notEqual(item.inflict, 'GUARDED', `${at}: GUARDED inflict`);
+            }
+        }
+        for (const m of s.party) {
+            const eq = ensureEquipment(m);
+            for (const slot of R.EQUIP_SLOTS) {
+                const g = eq[slot];
+                if (!g) continue;
+                assert.equal(g.slot, slot, `${at}: wrong slot`);
+                assert.equal(g.qty, 1, `${at}: equipped qty`);
+                for (const st of g.resist ?? []) {
+                    assert.equal(m.statuses[st], undefined, `${at}: active resisted status ${st}`);
+                }
+            }
+            if (!s.nsfw) {
+                for (const inf of memberInflicts(s, m)) {
+                    assert.ok(!R.NSFW_ENEMY_STATUSES.includes(inf.status), `${at}: leaked NSFW inflict`);
+                }
+            }
+        }
+    };
+
+    let chat = [];
+    let carry = null;
+    let cache = {};
+    let tagCache = new WeakMap();
+    let previewChecks = 0;
+
+    for (let step = 0; step < 1500; step++) {
+        const nsfw = step % 300 < 150;
+        const opts = { pcName: 'Sol', baseMaxHp: 24, noGameOver: true, nsfw, carry };
+        const { state: s } = replayChat(chat, { ...opts, cache, tagCache });
+        checkInvariants(s, `step=${step}`);
+
+        if (step > 0 && step % 500 === 0 && !s.combat) {
+            carry = snapshotState(s);
+            chat = [];
+            cache = {};
+            tagCache = new WeakMap();
+            continue;
+        }
+
+        if (!s.combat) {
+            chat.push({ is_user: true, mes: `Explore ${step}`, send_date: `d-${step}` });
+            const tags = [];
+            if (rng() < 0.5) {
+                tags.push(
+                    tag('GIVE', {
+                        item: pick(gearPool),
+                        slot: pick(['weapon', 'armor', 'accessory', 'ring', null, undefined]),
+                        tier: pick(['common', 'uncommon', 'rare', 'epic', 'constructor', undefined]),
+                        atk: pick([undefined, 0, 3, 99]),
+                        def: pick([undefined, 0, 2, 50]),
+                        inflict: pick(statusPool),
+                        resist: [pick(statusPool)],
+                        heal: pick([false, 'false', undefined]),
+                        cure: pick([false, 'false', undefined]),
+                        equip: rng() < 0.35 ? pick([true, 'true', 'false', pick(s.party).name]) : undefined,
+                    }),
+                );
+            }
+            if (rng() < 0.25) tags.push(tag('EQUIP', { item: pick(gearPool), target: pick(s.party).name }));
+            if (rng() < 0.18) tags.push(tag('UNEQUIP', { slot: pick(['weapon', 'armor', 'accessory', 'all']), target: pick(s.party).name }));
+            if (rng() < 0.15) tags.push(tag('STATUS', { target: pick(s.party).name, status: pick(statusPool), turns: 2 }));
+            if (rng() < 0.1) tags.push(tag('JOIN', { name: pick(['Lyra', 'Bram', 'Kira']) }));
+            if (rng() < 0.05 && s.party.length > 1) tags.push(tag('LEAVE', { name: pick(s.party.slice(1)).name }));
+            if (rng() < 0.35) tags.push(tag('ENCOUNTER', { class: pick(R.BATTLE_CLASSES), enemies: [pick(['Orc', 'Wraith', 'Golem'])] }));
+            chat.push({ is_user: false, mes: tags.join('\n') || 'Quiet road.' });
+        } else if (s.combat.phase === 'player') {
+            const actor = currentActor(s);
+            const foe = pick(activeEnemies(s));
+            const useSkill = actor.momentum >= 25 && !(actor.statuses.SILENCED > 0) && rng() < 0.4;
+            chat.push({
+                is_user: true,
+                mes: useSkill ? `[SKILL Quick → ${foe.name}] Surge` : `[FIGHT → ${foe.name}] Strike`,
+            });
+            const mid = replayChat(chat, { ...opts, cache, tagCache }).state;
+            const out = previewOutcome(mid);
+            const verdict = useSkill ? pick(['clean', 'partial', 'fizzle']) : pick(['miss', 'glancing', 'hit', 'critical']);
+            const actTag = useSkill
+                ? tag('SKILL', { actor: actor.name, name: 'Surge', effect: 'damage', verdict })
+                : tag('FIGHT', { actor: actor.name, target: foe.name, verdict });
+            const swapTag = rng() < 0.15 ? tag('EQUIP', { item: pick(gearPool), target: actor.name, atk: 5 }) : '';
+            const pre = rng() < 0.5 ? swapTag : '';
+            const postSwap = pre ? '' : swapTag;
+            const atkTags = activeEnemies(mid).map((f) => tag('ATTACK', { attacker: f.name, target: actor.name, name: 'Hit' }));
+            chat.push({ is_user: false, mes: [pre, actTag, postSwap, ...atkTags].filter(Boolean).join('\n') });
+
+            const after = replayChat(chat, { ...opts, cache, tagCache }).state;
+            if (!useSkill && out) {
+                previewChecks++;
+                if (out.endsFight && out.killsOn.includes(verdict)) assert.equal(after.combat, null);
+            }
+            if (useSkill && out) {
+                previewChecks++;
+                if ((verdict === 'clean' && out.endsOnClean) || (verdict === 'partial' && out.endsOnPartial)) {
+                    assert.equal(after.combat, null);
+                }
+            }
+        } else if (s.combat.phase === 'defense') {
+            chat.push({ is_user: true, mes: 'Parry' });
+            const results = s.combat.attacks.flatMap((a) =>
+                a.hits.map((h) => ({
+                    attacker: a.attacker,
+                    target: h.name,
+                    verdict: pick(['full', 'glancing', 'clean', 'counter']),
+                    move: `m-${step % 5}`,
+                })),
+            );
+            chat.push({ is_user: false, mes: tag('DEFEND', { results }) });
+        } else {
+            chat.push({ is_user: true, mes: 'Wait' });
+            chat.push({ is_user: false, mes: tag('ATTACK', { attacker: activeEnemies(s)[0].name, target: 'Sol' }) });
+        }
+    }
+
+    const finalOpts = { pcName: 'Sol', baseMaxHp: 24, noGameOver: true, nsfw: true, carry };
+    const cached = replayChat(chat, { ...finalOpts, cache, tagCache });
+    const uncached = replayChat(chat, finalOpts);
+    assert.deepEqual(cached.state, uncached.state);
+    assert.deepEqual(cached.events, uncached.events);
+    assert.ok(previewChecks > 50);
 });
