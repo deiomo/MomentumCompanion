@@ -279,3 +279,36 @@ export function statusInfo(status, isEnemy = false) {
     }
     return STATUS_INFO[name] ?? 'A story status: the AI decides what it does.';
 }
+
+// ---------- weapons, armor & accessories ----------
+
+export const EQUIP_SLOTS = ['weapon', 'armor', 'accessory'];
+export const EQUIP_TIERS = ['common', 'uncommon', 'rare', 'epic'];
+export const SLOT_ICONS = { weapon: '⚔', armor: '🛡', accessory: '◈' };
+export const SLOT_LABELS = { weapon: 'Weapon', armor: 'Armor', accessory: 'Accessory' };
+
+/** Each point of DEF reduces incoming enemy hit damage by 6%, capped at 7 total DEF (42% reduction). */
+export const DEF_MITIGATION_PER_POINT = 0.06;
+export const MAX_TOTAL_DEF = 7;
+
+export const GEAR_TIER_RANGES = {
+    common: { weaponAtk: [1, 2], armorDef: [1, 2], accStat: [1, 1], chance: 30 },
+    uncommon: { weaponAtk: [2, 3], armorDef: [2, 3], accStat: [1, 2], chance: 35 },
+    rare: { weaponAtk: [3, 4], armorDef: [3, 4], accStat: [2, 2], chance: 45 },
+    epic: { weaponAtk: [4, 6], armorDef: [4, 5], accStat: [2, 3], chance: 55 },
+};
+
+/** Compact stat summary for an equipment item (used in prompts, HUD, and carry-over). */
+export function formatGearStats(item, { showMitigation = false } = {}) {
+    if (!item || !item.slot) return '';
+    const parts = [];
+    if (item.atk > 0) parts.push(`+${item.atk} ATK`);
+    if (item.def > 0) {
+        const pct = Math.round(item.def * DEF_MITIGATION_PER_POINT * 100);
+        parts.push(showMitigation ? `+${item.def} DEF (-${pct}%)` : `+${item.def} DEF`);
+    }
+    if (item.inflict) parts.push(`${item.inflict} ${item.chance ?? 35}%`);
+    if (Array.isArray(item.resist) && item.resist.length) parts.push(`resists ${item.resist.join('/')}`);
+    return parts.join(', ');
+}
+

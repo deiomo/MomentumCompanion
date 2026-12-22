@@ -28,6 +28,8 @@ export const TAG_NAMES = [
     'LEAVE',
     'SETUP',
     'CLOTHING',
+    'EQUIP',
+    'UNEQUIP',
     'ENV',
     'REST',
 ];
@@ -203,8 +205,80 @@ const norm = nameKey;
 
 // ---------- state ----------
 
+function emptyEquipment() {
+    return { weapon: null, armor: null, accessory: null };
+}
+
+export function ensureEquipment(member) {
+    if (!member || typeof member !== 'object') return emptyEquipment();
+    if (!member.equipment || typeof member.equipment !== 'object' || Array.isArray(member.equipment)) {
+        member.equipment = emptyEquipment();
+    } else {
+        for (const slot of R.EQUIP_SLOTS) {
+            if (!(slot in member.equipment)) member.equipment[slot] = null;
+        }
+    }
+    return member.equipment;
+}
+
+export function equippedItems(member) {
+    const eq = member?.equipment;
+    if (!eq || typeof eq !== 'object') return [];
+    return R.EQUIP_SLOTS.map((slot) => eq[slot]).filter((item) => item && typeof item === 'object' && item.name);
+}
+
+export function memberAtkBonus(member) {
+    return equippedItems(member).reduce((sum, item) => sum + Math.max(0, toInt(item.atk) ?? 0), 0);
+}
+
+export function memberDefBonus(member) {
+    const total = equippedItems(member).reduce((sum, item) => sum + Math.max(0, toInt(item.def) ?? 0), 0);
+    return clamp(total, 0, R.MAX_TOTAL_DEF);
+}
+
+export function memberAllResists(member) {
+    const set = new Set();
+    for (const item of equippedItems(member)) {
+        if (Array.isArray(item.resist)) {
+            for (const st of item.resist) if (st) set.add(st);
+        }
+    }
+    return [...set];
+}
+
+export function memberResistingGear(member, status) {
+    if (!status || (!R.PARTY_DEBUFFS.includes(status) && !R.NSFW_PARTY_DEBUFFS.includes(status))) return null;
+    for (const item of equippedItems(member)) {
+        if (Array.isArray(item.resist) && item.resist.includes(status)) return item;
+    }
+    return null;
+}
+
+export function memberInflicts(state, member) {
+    const allowed = state?.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
+    const out = [];
+    for (const item of equippedItems(member)) {
+        if (!item.inflict || !allowed.includes(item.inflict) || item.inflict === 'GUARDED') continue;
+        if (item.inflict === 'FEAR' && state?.combat && state.combat.cls !== 'NORMAL BATTLE') continue;
+        out.push({ status: item.inflict, chance: clamp(toInt(item.chance) ?? 35, 1, 100), name: item.name });
+    }
+    return out;
+}
+
 function makeMember(name, maxHp, pc = false) {
-    return { momentum: 0, recent: [], name, hp: maxHp, maxHp, lvBonus: 0, statuses: {}, clothing: '', downed: false, pc };
+    return {
+        momentum: 0,
+        recent: [],
+        name,
+        hp: maxHp,
+        maxHp,
+        lvBonus: 0,
+        statuses: {},
+        clothing: '',
+        equipment: emptyEquipment(),
+        downed: false,
+        pc,
+    };
 }
 
 export function createState({
@@ -251,9 +325,75 @@ function logNpc(state, list, name) {
 
 // ---------- carrying a campaign into a new chat ----------
 
+function cloneGearItem(item) {
+    if (!item || typeof item !== 'object') return null;
+    return {
+        ...item,
+        ...(Array.isArray(item.resist) ? { resist: [...item.resist] } : {}),
+    };
+}
+
+function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
+    if (!raw || typeof raw !== 'object') return null;
+    const int = (value, lo, hi, fallback) => {
+        const n = toInt(value);
+        return n === null ? fallback : clamp(n, lo, hi);
+    };
+    const name = cleanText(raw.name, 40);
+    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return null;
+    const slotCandidate = forceSlot ?? cleanText(raw.slot, 16).toLowerCase();
+    const slot = R.EQUIP_SLOTS.includes(slotCandidate) ? slotCandidate : null;
+    if (slot) {
+        const tierRaw = cleanText(raw.tier, 16).toLowerCase();
+        const tier = R.EQUIP_TIERS.includes(tierRaw) ? tierRaw : 'common';
+        const atk = int(raw.atk, 0, 50, 0);
+        const def = int(raw.def, 0, R.MAX_TOTAL_DEF, 0);
+        const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
+        const rawInflict = cleanText(raw.inflict, 24).toUpperCase().replace(/\s+/g, '-');
+        const inflict = allEnemyStatuses.includes(rawInflict) ? rawInflict : null;
+        const chance = inflict ? int(raw.chance, 15, 100, R.GEAR_TIER_RANGES[tier].chance) : 0;
+        const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
+        const rawResist = Array.isArray(raw.resist) ? raw.resist : [];
+        const resist = [
+            ...new Set(
+                rawResist
+                    .map((s) => cleanText(s, 24).toUpperCase().replace(/\s+/g, '-'))
+                    .filter((s) => allDebuffs.includes(s)),
+            ),
+        ].slice(0, 3);
+        return {
+            name,
+            qty: int(raw.qty, 1, MAX_ITEM_QTY, 1),
+            slot,
+            tier,
+            atk,
+            def,
+            inflict,
+            chance,
+            resist,
+            heal: 0,
+            cure: false,
+            status: null,
+            consumable: false,
+        };
+    }
+    const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
+    if (!qty) return null;
+    const status = cleanText(raw.status, 20).toUpperCase();
+    const heal = int(raw.heal, 0, 999, 0);
+    return {
+        name,
+        qty,
+        heal,
+        cure: raw.cure === true,
+        status: R.PARTY_BUFFS.includes(status) ? status : null,
+        consumable: typeof raw.consumable === 'boolean' ? raw.consumable : Boolean(heal || raw.cure === true || status),
+    };
+}
+
 /**
- * What carries into a new chat: the party (HP, max HP, LV bonus and clothing), items, gold, XP and
- * currency. Only between fights; null during one or after a game over.
+ * What carries into a new chat: the party (HP, max HP, LV bonus, clothing and equipped gear),
+ * items, gold, XP and currency. Only between fights; null during one or after a game over.
  */
 export function snapshotState(state) {
     if (!state || state.combat || state.gameOver) return null;
@@ -263,15 +403,23 @@ export function snapshotState(state) {
         level: state.level,
         gold: state.gold,
         currency: state.currency,
-        party: state.party.map((member) => ({
-            name: member.name,
-            hp: member.hp,
-            maxHp: member.maxHp,
-            lvBonus: member.lvBonus ?? 0,
-            clothing: member.clothing || '',
-            pc: Boolean(member.pc),
-        })),
-        inventory: state.inventory.map((item) => ({ ...item })),
+        party: state.party.map((member) => {
+            const eq = ensureEquipment(member);
+            return {
+                name: member.name,
+                hp: member.hp,
+                maxHp: member.maxHp,
+                lvBonus: member.lvBonus ?? 0,
+                clothing: member.clothing || '',
+                equipment: {
+                    weapon: cloneGearItem(eq.weapon),
+                    armor: cloneGearItem(eq.armor),
+                    accessory: cloneGearItem(eq.accessory),
+                },
+                pc: Boolean(member.pc),
+            };
+        }),
+        inventory: state.inventory.map((item) => cloneGearItem(item)),
     };
 }
 
@@ -296,6 +444,13 @@ function applyCarry(state, carry) {
         // Between fights nobody is down: a carried 0 HP comes back as 1.
         member.hp = int(from.hp, 1, member.maxHp, member.maxHp);
         member.clothing = cleanText(from.clothing, 180);
+        member.equipment = emptyEquipment();
+        if (from.equipment && typeof from.equipment === 'object' && !Array.isArray(from.equipment)) {
+            for (const slot of R.EQUIP_SLOTS) {
+                const gear = sanitizeCarriedItem(from.equipment[slot], { forceSlot: slot });
+                if (gear) member.equipment[slot] = { ...gear, qty: 1 };
+            }
+        }
     };
     const pc = people.find((m) => m.pc === true) ?? people[0];
     if (pc) sizeUp(state.party[0], pc);
@@ -311,25 +466,14 @@ function applyCarry(state, carry) {
     }
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
     for (const raw of items.slice(0, 100)) {
-        if (!raw || typeof raw !== 'object') continue;
-        const name = cleanText(raw.name, 40);
-        const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
-        if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase()) || !qty) continue;
-        const same = state.inventory.find((item) => norm(item.name) === norm(name));
+        const cleaned = sanitizeCarriedItem(raw);
+        if (!cleaned) continue;
+        const same = state.inventory.find((item) => norm(item.name) === norm(cleaned.name));
         if (same) {
-            same.qty = Math.min(MAX_ITEM_QTY, same.qty + qty);
+            same.qty = Math.min(MAX_ITEM_QTY, same.qty + cleaned.qty);
             continue;
         }
-        const status = cleanText(raw.status, 20).toUpperCase();
-        const heal = int(raw.heal, 0, 999, 0);
-        state.inventory.push({
-            name,
-            qty,
-            heal,
-            cure: raw.cure === true,
-            status: R.PARTY_BUFFS.includes(status) ? status : null,
-            consumable: typeof raw.consumable === 'boolean' ? raw.consumable : Boolean(heal || raw.cure === true || status),
-        });
+        state.inventory.push(cleaned);
     }
     state.usesEngine = true;
     state.carried = true;
@@ -492,25 +636,31 @@ function useUp(entity, status) {
 
 /**
  * Applies a status with 2-step escalations (AROUSED → ON-THE-EDGE, CHILLED → STUNNED/BOUND,
- * FLUSTERED → LUST-DRUNK in NSFW mode) and immediate on-apply side effects.
+ * FLUSTERED → LUST-DRUNK in NSFW mode), equipment resistance checks, and immediate side effects.
  */
 function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, markFresh = true } = {}) {
     const isEnemy = entity.line !== undefined;
+    if (!isEnemy) {
+        const directWard = memberResistingGear(entity, rawStatus);
+        if (directWard) return { status: rawStatus, escalatedFrom: null, blockedBy: directWard.name };
+    }
     let status = rawStatus;
     let escalatedFrom = null;
     if (status === 'AROUSED' && !isEnemy && hasStatus(entity, 'AROUSED')) {
-        useUp(entity, 'AROUSED');
         status = 'ON-THE-EDGE';
         escalatedFrom = 'AROUSED';
     } else if (status === 'CHILLED' && hasStatus(entity, 'CHILLED')) {
-        useUp(entity, 'CHILLED');
         status = isEnemy ? 'STUNNED' : 'BOUND';
         escalatedFrom = 'CHILLED';
     } else if (status === 'FLUSTERED' && isEnemy && state.nsfw && hasStatus(entity, 'FLUSTERED')) {
-        useUp(entity, 'FLUSTERED');
         status = 'LUST-DRUNK';
         escalatedFrom = 'FLUSTERED';
     }
+    if (!isEnemy && escalatedFrom) {
+        const escalatedWard = memberResistingGear(entity, status);
+        if (escalatedWard) return { status, escalatedFrom: null, blockedBy: escalatedWard.name };
+    }
+    if (escalatedFrom) useUp(entity, escalatedFrom);
     if (markFresh) giveStatus(state, entity, status, turns);
     else entity.statuses[status] = turns;
     if (isEnemy) {
@@ -522,7 +672,7 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     } else if (status === 'EDGED' && entity.momentum > 75) {
         entity.momentum = 75;
     }
-    return { status, escalatedFrom };
+    return { status, escalatedFrom, blockedBy: null };
 }
 
 // ---------- events ----------
@@ -720,11 +870,35 @@ function pickTarget(state, name, events, label) {
     return null;
 }
 
+function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDefense = false } = {}) {
+    if (!target || target.state !== 'active' || target.hp <= 0) return;
+    for (const perk of memberInflicts(state, actor)) {
+        const effChance = clamp(Math.round(perk.chance * mult), 5, 95);
+        if (rollInt(rng, 1, 100) > effChance) continue;
+        const markFresh =
+            fromDefense ||
+            (['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(perk.status) &&
+                waitingMembers(state).length <= 1);
+        const { status, escalatedFrom } = applyStatusEffect(state, target, perk.status, 2, {
+            actor,
+            markFresh,
+        });
+        say(
+            events,
+            'good',
+            escalatedFrom
+                ? `${perk.name} afflicted ${target.name}: ${escalatedFrom} escalated to ${status} (2 turns)!`
+                : `${perk.name} inflicted ${status} on ${target.name} (2 turns)!`,
+        );
+    }
+}
+
 function calcFightDamage(state, actor, target, roll, verdict) {
     const power = R.fightPower(getLv(state), actor.pc);
-    let damage = (roll + power) * R.FIGHT_VERDICTS[verdict];
+    const gearAtk = memberAtkBonus(actor);
+    let damage = (roll + power + gearAtk) * R.FIGHT_VERDICTS[verdict];
     const why = [
-        `1d6 rolled ${roll} + attack ${power} (LV ${getLv(state)}${actor.pc ? '' : ', companion'})`,
+        `1d6 rolled ${roll} + attack ${power} (LV ${getLv(state)}${actor.pc ? '' : ', companion'})${gearAtk ? ` + gear +${gearAtk}` : ''}`,
         `${verdict} ${times(R.FIGHT_VERDICTS[verdict])}`,
     ];
     const mod = (on, label, factor) => {
@@ -801,7 +975,7 @@ export function previewOutcome(state) {
         const { enemy, all } = M.skillScope(state, p);
         if (!enemy && !all) return null;
         const targets = all ? foes : [enemy];
-        const base = p.roll + R.fightPower(state.level, actor.pc);
+        const base = p.roll + R.fightPower(state.level, actor.pc) + memberAtkBonus(actor);
         const killedAt = (strength) =>
             targets
                 .filter((e) => calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1)).amount >= e.hp)
@@ -856,6 +1030,9 @@ function doFight(state, data, rng, events) {
                     target.state = 'defeated';
                     say(events, 'good', `${target.name} was defeated.`);
                 }
+            } else {
+                const procMult = verdict === 'critical' ? 1.5 : verdict === 'glancing' ? 0.5 : 1;
+                tryWeaponInflict(state, actor, target, rng, events, procMult);
             }
         }
     }
@@ -884,9 +1061,10 @@ function reserve(state, text, index, events) {
         if (c.locked || !foes.some((e) => norm(e.name) === norm(p.target) && M.canDemand(e))) p.invalid = true;
     }
     if (p.action === 'ITEM') {
-        if (!p.description || !findItem(state, p.description) || (p.target && !findMember(state, p.target))) {
+        const foundItem = p.description ? findItem(state, p.description) : null;
+        if (!foundItem || foundItem.slot || (p.target && !findMember(state, p.target))) {
             p.invalid = true;
-            say(events, 'warn', 'Check the item name and recipient.');
+            say(events, 'warn', foundItem?.slot ? `${foundItem.name} is equipment (equip it from the Status panel or /momentum equip).` : 'Check the item name and recipient.');
             return;
         }
     }
@@ -915,7 +1093,7 @@ function reserve(state, text, index, events) {
     }
 }
 
-function strike(state, a, e, base, mult, events) {
+function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fromDefense = false } = {}) {
     if (!e || e.state !== 'active') return;
     const { amount, scale } = calcSkillStrike(a, e, base, mult);
     tally(state, 'dealt', amount);
@@ -928,6 +1106,7 @@ function strike(state, a, e, base, mult, events) {
         a.name + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
         base + ' ' + times(scale),
     );
+    if (rng && e.hp > 0) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
 }
 
 function skill(state, data, rng, events) {
@@ -950,8 +1129,12 @@ function skill(state, data, rng, events) {
     useTurn(state, a, events);
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
-            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(state.level, a.pc);
-            for (const e of all ? foes : [enemy]) strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events);
+            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(state.level, a.pc) + memberAtkBonus(a);
+            for (const e of all ? foes : [enemy])
+                strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
+                    rng,
+                    procMult: strength * (all ? 0.75 : 1),
+                });
             if (hasStatus(a, 'CONCEALED')) useUp(a, 'CONCEALED');
             return;
         }
@@ -1222,6 +1405,12 @@ function doDefend(state, data, rng, events) {
             const defMult = verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? 0.75 : R.DEFENSE_VERDICTS[verdict];
             let damage = hit.damage * defMult;
             const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? ' (SENSITIVE)' : ''}`];
+            const gearDef = memberDefBonus(member);
+            if (damage > 0 && gearDef > 0) {
+                const mit = 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
+                damage *= mit;
+                why.push(`Gear DEF +${gearDef} ${times(mit)}`);
+            }
             if (damage && member.guard) {
                 damage *= 0.5;
                 member.guard = false;
@@ -1276,9 +1465,10 @@ function doDefend(state, data, rng, events) {
                     state,
                     member,
                     findEnemy(combat, attack.attacker),
-                    rollInt(rng, 1, 6) + R.fightPower(state.level, member.pc),
+                    rollInt(rng, 1, 6) + R.fightPower(state.level, member.pc) + memberAtkBonus(member),
                     counterMult,
                     events,
+                    { rng, procMult: 1, fromDefense: true },
                 );
             }
             if (member.hp === 0) {
@@ -1514,7 +1704,14 @@ function doStatus(state, data, events) {
         return;
     }
     const actor = data.actor ? findMember(state, data.actor) : currentActor(state);
-    const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, turns, { actor, markFresh: true });
+    const { status, escalatedFrom, blockedBy } = applyStatusEffect(state, target, rawStatus, turns, {
+        actor,
+        markFresh: true,
+    });
+    if (blockedBy) {
+        say(events, 'good', `${target.name}'s ${blockedBy} protected against ${status}!`);
+        return;
+    }
     say(
         events,
         'info',
@@ -1529,44 +1726,532 @@ export function itemHealCap(state) {
     return Math.max(R.MIN_ITEM_HEAL_CAP, Math.round(state.party[0].maxHp * R.ITEM_HEAL_CAP));
 }
 
-function doGive(state, data, events, { uncapped = false } = {}) {
+// ---------- weapons, armor & accessories ----------
+
+const SLOT_ALIASES = {
+    weapon: 'weapon',
+    mainhand: 'weapon',
+    blade: 'weapon',
+    sword: 'weapon',
+    dagger: 'weapon',
+    knife: 'weapon',
+    axe: 'weapon',
+    spear: 'weapon',
+    lance: 'weapon',
+    halberd: 'weapon',
+    bow: 'weapon',
+    crossbow: 'weapon',
+    gun: 'weapon',
+    pistol: 'weapon',
+    rifle: 'weapon',
+    staff: 'weapon',
+    wand: 'weapon',
+    mace: 'weapon',
+    hammer: 'weapon',
+    club: 'weapon',
+    katana: 'weapon',
+    scythe: 'weapon',
+    whip: 'weapon',
+    gauntlet: 'weapon',
+    claws: 'weapon',
+    armor: 'armor',
+    armour: 'armor',
+    chest: 'armor',
+    body: 'armor',
+    plate: 'armor',
+    mail: 'armor',
+    chainmail: 'armor',
+    leather: 'armor',
+    robe: 'armor',
+    coat: 'armor',
+    jacket: 'armor',
+    vest: 'armor',
+    shield: 'armor',
+    buckler: 'armor',
+    helm: 'armor',
+    helmet: 'armor',
+    cuirass: 'armor',
+    brigandine: 'armor',
+    suit: 'armor',
+    accessory: 'accessory',
+    acc: 'accessory',
+    charm: 'accessory',
+    ring: 'accessory',
+    amulet: 'accessory',
+    necklace: 'accessory',
+    pendant: 'accessory',
+    talisman: 'accessory',
+    trinket: 'accessory',
+    relic: 'accessory',
+    bracelet: 'accessory',
+    cloak: 'accessory',
+    cape: 'accessory',
+    belt: 'accessory',
+    boots: 'accessory',
+    gloves: 'accessory',
+    ribbon: 'accessory',
+    earring: 'accessory',
+    badge: 'accessory',
+    brooch: 'accessory',
+    orb: 'accessory',
+    ward: 'accessory',
+};
+
+const TIER_ALIASES = {
+    common: 'common',
+    basic: 'common',
+    starter: 'common',
+    rusty: 'common',
+    worn: 'common',
+    poor: 'common',
+    crude: 'common',
+    simple: 'common',
+    '1': 'common',
+    uncommon: 'uncommon',
+    fine: 'uncommon',
+    good: 'uncommon',
+    sturdy: 'uncommon',
+    steel: 'uncommon',
+    reinforced: 'uncommon',
+    quality: 'uncommon',
+    '2': 'uncommon',
+    rare: 'rare',
+    masterwork: 'rare',
+    superior: 'rare',
+    enchanted: 'rare',
+    blessed: 'rare',
+    cursed: 'rare',
+    elite: 'rare',
+    '3': 'rare',
+    epic: 'epic',
+    legendary: 'epic',
+    mythic: 'epic',
+    artifact: 'epic',
+    relic: 'epic',
+    divine: 'epic',
+    supreme: 'epic',
+    '4': 'epic',
+};
+
+const WEAPON_NAME_RE =
+    /(sword|blade|brand|dagger|knife|axe|spear|lance|halberd|bow|gun|pistol|rifle|staff|wand|mace|hammer|club|katana|scythe|whip|rapier|saber|sabre|claymore|flail|trident|glaive|claws|knuckles|baton|fang)\b/i;
+const ARMOR_NAME_RE =
+    /(armor|armour|plate|mail|cuirass|brigandine|vest|coat|jacket|robe|tunic|shield|buckler|aegis|helm|helmet|greaves|hauberk)\b/i;
+const ACCESSORY_NAME_RE =
+    /(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
+
+function isTruthyEquipFlag(val) {
+    if (val === true) return true;
+    if (typeof val === 'string') {
+        const s = val.trim();
+        return Boolean(s && !/^(false|no|0|none|null)$/i.test(s));
+    }
+    return false;
+}
+
+function resolveGearSlot(data, name, { forceGear = false } = {}) {
+    const rawSlot = cleanText(data.slot ?? data.type ?? data.kind, 24)
+        .toLowerCase()
+        .replace(/[^a-z]/g, '');
+    if (rawSlot && Object.hasOwn(SLOT_ALIASES, rawSlot)) return SLOT_ALIASES[rawSlot];
+    if (data.weapon === true) return 'weapon';
+    if (data.armor === true) return 'armor';
+    if (data.accessory === true) return 'accessory';
+
+    const hasGearHints =
+        forceGear ||
+        isTruthyEquipFlag(data.equip) ||
+        data.atk !== undefined ||
+        data.attack !== undefined ||
+        data.def !== undefined ||
+        data.defense !== undefined ||
+        Boolean(data.inflict || data.onHit || data.on_hit) ||
+        Boolean(data.resist || data.resists || data.ward || data.immune || data.protects) ||
+        Boolean(data.tier || data.rarity);
+    if (!hasGearHints) return null;
+
+    if (WEAPON_NAME_RE.test(name)) return 'weapon';
+    if (ARMOR_NAME_RE.test(name)) return 'armor';
+    if (ACCESSORY_NAME_RE.test(name)) return 'accessory';
+    if ((toInt(data.atk ?? data.attack) ?? 0) > 0 || data.inflict || data.onHit || data.on_hit) return 'weapon';
+    if ((toInt(data.def ?? data.defense) ?? 0) > 0) return 'armor';
+    return 'accessory';
+}
+
+function resolveGearTier(data, name, dropTier = null) {
+    const raw = cleanText(data.tier ?? data.rarity ?? data.quality, 20)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+    if (raw && Object.hasOwn(TIER_ALIASES, raw)) return TIER_ALIASES[raw];
+    if (dropTier && R.EQUIP_TIERS.includes(dropTier)) return dropTier;
+    if (/\b(legendary|mythic|divine|supreme|artifact|dragon)/i.test(name)) return 'epic';
+    if (/\b(rare|masterwork|enchanted|blessed|cursed|arcane|runed)/i.test(name)) return 'rare';
+    if (/\b(fine|steel|sturdy|reinforced|silver|tempered)/i.test(name)) return 'uncommon';
+    return 'common';
+}
+
+function inferInflictFromName(name, tier, nsfw) {
+    if (/\b(flame|fire|fiery|ember|blaz|scorch|infern|magma|pyro|sun)/i.test(name)) return 'BURNING';
+    if (/\b(poison|venom|toxic|viper|blight|plague)/i.test(name)) return 'POISONED';
+    if (/\b(frost|ice|icy|chill|rime|glaci|cryo|winter|snow)/i.test(name)) return 'CHILLED';
+    if (/\b(bleed|blood|serrat|barb|razor|thorn|jagged|crimson)/i.test(name)) return 'BLEEDING';
+    if (/\b(corrod|acid|rust|caustic)/i.test(name)) return 'CORRODED';
+    if (/\b(flash|blind|shadow|smoke|dusk)/i.test(name)) return 'BLINDED';
+    if (/\b(stun|thunder|shock|lightning|storm)/i.test(name))
+        return tier === 'rare' || tier === 'epic' ? 'STUNNED' : 'OFF-BALANCE';
+    if (nsfw && /\b(lust|succub|aphrodis|pheromon|vibrat|tentacle|pleasur|siren)/i.test(name))
+        return tier === 'rare' || tier === 'epic' ? 'LUST-DRUNK' : 'TEASED';
+    return null;
+}
+
+function inferResistFromName(name, nsfw) {
+    const out = [];
+    if (/\b(fire|flame|dragon|salamander|ash|ember|magma)/i.test(name)) out.push('BURNING');
+    if (/\b(antivenom|antidote|poison|venom|serpent|plague|purity)/i.test(name)) out.push('POISONED');
+    if (/\b(frost|fur|warm|thermal|winter|ice|hearth)/i.test(name)) out.push('CHILLED');
+    if (/\b(coagul|staunch|iron|steel|plate|mail|kevlar)/i.test(name)) out.push('BLEEDING');
+    if (/\b(clarity|mind|silver|focus|will|steadfast|courage)/i.test(name)) out.push('RATTLED');
+    if (/\b(goggles|visor|clear|sight|lens)/i.test(name)) out.push('BLINDED');
+    if (/\b(vocal|song|bard|voice|bell)/i.test(name)) out.push('SILENCED');
+    if (nsfw && /\b(chast|modest|pure|ward|sanct)/i.test(name)) out.push('STRIPPED', 'AROUSED');
+    return [...new Set(out)].slice(0, 2);
+}
+
+function parseResistList(raw) {
+    if (!raw) return [];
+    const list = Array.isArray(raw) ? raw : String(raw).split(/[,/|;]+/);
+    const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
+    return [
+        ...new Set(
+            list
+                .map((s) => cleanText(s, 24).toUpperCase().replace(/\s+/g, '-'))
+                .filter((s) => allDebuffs.includes(s)),
+        ),
+    ].slice(0, 3);
+}
+
+/**
+ * Builds and clamps initial weapon/armor/accessory stats. Uses AI-supplied values when given
+ * (clamped to level/slot balance limits) and deterministically rolls missing values via rng.
+ */
+function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null } = {}) {
+    const name = cleanText(data.item ?? data.name, 40);
+    const slot = resolveGearSlot(data, name, { forceGear });
+    if (!slot) return null;
+    const tier = resolveGearTier(data, name, dropTier);
+    const ranges = R.GEAR_TIER_RANGES[tier];
+    const lvScale = Math.min(10, Math.floor((getLv(state) - 1) / 2));
+
+    const maxAtk = uncapped
+        ? 50
+        : slot === 'weapon'
+          ? 6 + lvScale
+          : slot === 'accessory'
+            ? 3 + Math.floor(lvScale / 2)
+            : 2 + Math.floor(lvScale / 2);
+    const maxDef = uncapped ? R.MAX_TOTAL_DEF : slot === 'armor' ? 5 : slot === 'accessory' ? 3 : 2;
+
+    const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
+    const rawInflict = cleanText(data.inflict ?? data.onHit ?? data.on_hit, 24)
+        .toUpperCase()
+        .replace(/\s+/g, '-');
+    let inflict = allEnemyStatuses.includes(rawInflict) ? rawInflict : null;
+    let resist = parseResistList(data.resist ?? data.resists ?? data.ward ?? data.immune ?? data.protects);
+
+    const rawAtk = toInt(data.atk ?? data.attack);
+    const rawDef = toInt(data.def ?? data.defense);
+
+    const statusRolls = ['BLEEDING', 'EXPOSED', 'OFF-BALANCE', 'BURNING', 'CHILLED', 'POISONED', 'CORRODED'];
+    const resistRolls = ['BLEEDING', 'BURNING', 'POISONED', 'CHILLED', 'RATTLED', 'BLINDED', 'SUNDERED', 'SILENCED'];
+
+    if (!inflict && slot === 'weapon') {
+        inflict = inferInflictFromName(name, tier, state.nsfw);
+        if (!inflict && (tier === 'rare' || tier === 'epic') && rng() < (tier === 'epic' ? 0.65 : 0.35)) {
+            inflict = statusRolls[Math.floor(rng() * statusRolls.length)];
+        }
+    }
+    if (!resist.length && (slot === 'armor' || slot === 'accessory')) {
+        resist = inferResistFromName(name, state.nsfw);
+        if (!resist.length) {
+            const rollWard =
+                slot === 'accessory'
+                    ? tier !== 'common' || rawAtk === null && rawDef === null && rng() < 0.5
+                    : (tier === 'rare' || tier === 'epic') && rng() < (tier === 'epic' ? 0.75 : 0.45);
+            if (rollWard) resist = [resistRolls[Math.floor(rng() * resistRolls.length)]];
+        }
+    }
+
+    let atk = rawAtk;
+    let def = rawDef;
+    if (slot === 'weapon') {
+        if (atk === null) atk = rollInt(rng, ranges.weaponAtk[0], ranges.weaponAtk[1]) + lvScale;
+        if (def === null) def = 0;
+        if (atk <= 0 && def <= 0 && !inflict) atk = 1;
+    } else if (slot === 'armor') {
+        if (def === null) def = rollInt(rng, ranges.armorDef[0], ranges.armorDef[1]);
+        if (atk === null) atk = 0;
+        if (def <= 0 && atk <= 0 && !resist.length) def = 1;
+    } else {
+        // accessory
+        if (atk === null && def === null) {
+            if (/\b(power|strength|fury|fang|berserk|war|strike|blade|blood|slayer)\b/i.test(name)) {
+                atk = rollInt(rng, ranges.accStat[0], ranges.accStat[1]);
+                def = 0;
+            } else {
+                def = rollInt(rng, ranges.accStat[0], ranges.accStat[1]);
+                atk = 0;
+            }
+        } else {
+            atk = atk ?? 0;
+            def = def ?? 0;
+        }
+        if (!inflict && atk > 0) inflict = inferInflictFromName(name, tier, state.nsfw);
+    }
+
+    atk = clamp(atk, 0, maxAtk);
+    def = clamp(def, 0, maxDef);
+    const chance = inflict ? clamp(toInt(data.chance ?? data.proc) ?? ranges.chance, 15, uncapped ? 100 : 75) : 0;
+
+    return {
+        name,
+        qty: 0,
+        slot,
+        tier,
+        atk,
+        def,
+        inflict,
+        chance,
+        resist,
+        heal: 0,
+        cure: false,
+        status: null,
+        consumable: false,
+    };
+}
+
+function findKnownGearTemplate(state, name) {
+    const key = norm(name);
+    if (!key) return null;
+    const inInv = state.inventory.find((entry) => entry.slot && norm(entry.name) === key);
+    if (inInv) return inInv;
+    for (const member of state.party) {
+        for (const eq of equippedItems(member)) {
+            if (norm(eq.name) === key) return eq;
+        }
+    }
+    return null;
+}
+
+function returnGearToInventory(state, gearItem) {
+    if (!gearItem || !gearItem.name) return;
+    const existing = state.inventory.find((entry) => norm(entry.name) === norm(gearItem.name));
+    if (existing) {
+        existing.qty = Math.min(MAX_ITEM_QTY, existing.qty + 1);
+    } else {
+        state.inventory.push({ ...cloneGearItem(gearItem), qty: 1 });
+    }
+}
+
+function resolveEquipTarget(state, data) {
+    if (typeof data.equip === 'string') {
+        const trimmed = data.equip.trim();
+        if (trimmed && !/^(true|yes|1)$/i.test(trimmed)) return findMember(state, trimmed);
+    }
+    if (data.target) return findMember(state, data.target);
+    return state.party[0];
+}
+
+function doGive(state, data, events, { uncapped = false, rng = null, dropTier = null } = {}) {
     const name = cleanText(data.item ?? data.name, 40);
     if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+    const dice = rng ?? makeRng(hashString(`give|${name}|${state.level}`));
     const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
     let item = state.inventory.find((entry) => norm(entry.name) === norm(name));
     if (!item) {
-        let heal = clamp(toInt(data.heal) ?? 0, 0, 999);
-        const cap = itemHealCap(state);
-        if (!uncapped && heal > cap) {
-            say(events, 'warn', `${name} would heal ${heal}; items heal at most ${cap} (half the PC's max HP).`);
-            heal = cap;
+        const knownGear = findKnownGearTemplate(state, name);
+        const wantsHeal =
+            data.heal === true || /^(true|yes)$/i.test(String(data.heal ?? '')) || (toInt(data.heal) ?? 0) > 0;
+        const gear =
+            knownGear
+                ? { ...cloneGearItem(knownGear), qty: 0 }
+                : !wantsHeal && !data.cure
+                  ? buildGearItem(state, { ...data, item: name }, dice, { uncapped, dropTier })
+                  : null;
+        if (gear) {
+            item = gear;
+        } else {
+            let heal = clamp(toInt(data.heal) ?? (wantsHeal ? itemHealCap(state) : 0), 0, 999);
+            const cap = itemHealCap(state);
+            if (!uncapped && heal > cap) {
+                say(events, 'warn', `${name} would heal ${heal}; items heal at most ${cap} (half the PC's max HP).`);
+                heal = cap;
+            }
+            const status = cleanText(data.status, 20).toUpperCase();
+            item = {
+                name,
+                qty: 0,
+                heal,
+                cure: data.cure === true,
+                status: R.PARTY_BUFFS.includes(status) ? status : null,
+                consumable: data.consumable === undefined ? Boolean(heal || data.cure || status) : data.consumable !== false,
+            };
         }
-        const status = cleanText(data.status, 20).toUpperCase();
-        item = {
-            name,
-            qty: 0,
-            heal,
-            cure: data.cure === true,
-            status: R.PARTY_BUFFS.includes(status) ? status : null,
-            consumable: data.consumable === undefined ? Boolean(heal || data.cure || status) : data.consumable !== false,
-        };
         state.inventory.push(item);
     }
     item.qty = Math.min(MAX_ITEM_QTY, item.qty + qty);
-    say(events, 'good', `Got ${item.name}${qty > 1 ? ` ×${qty}` : ''}.`);
+    const statLabel = item.slot ? ` (${item.slot}: ${R.formatGearStats(item, { showMitigation: true })})` : '';
+    say(events, 'good', `Got ${item.name}${qty > 1 ? ` ×${qty}` : ''}${statLabel}.`);
+
+    if (item.slot && isTruthyEquipFlag(data.equip)) {
+        const target = resolveEquipTarget(state, data);
+        if (target) doEquip(state, { item: item.name, target: target.name }, dice, events, { uncapped });
+    }
+}
+
+function doEquip(state, data, rng, events, { uncapped = false } = {}) {
+    const targetName = data.target ?? data.member ?? data.actor;
+    const target = targetName ? findMember(state, targetName) : state.party[0];
+    if (!target) {
+        say(events, 'warn', `EQUIP: unknown party member "${cleanText(targetName) || '?'}".`);
+        return;
+    }
+    const rawName = data.item ?? data.name ?? data.weapon ?? data.armor ?? data.accessory;
+    const inferredSlotFromKey =
+        !data.slot && !data.item && !data.name
+            ? data.weapon
+                ? 'weapon'
+                : data.armor
+                  ? 'armor'
+                  : data.accessory
+                    ? 'accessory'
+                    : undefined
+            : data.slot;
+    const name = cleanText(rawName, 40);
+    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+    const dice = rng ?? makeRng(hashString(`equip|${target.name}|${name}|${state.level}`));
+    const eq = ensureEquipment(target);
+
+    let gearToEquip = null;
+    const invItem = findItem(state, name);
+    if (invItem) {
+        if (!invItem.slot) {
+            if (invItem.consumable || invItem.heal > 0 || invItem.cure || invItem.status) {
+                say(events, 'warn', `${invItem.name} is a consumable item and cannot be equipped.`);
+                return;
+            }
+            gearToEquip = buildGearItem(
+                state,
+                { ...data, item: invItem.name, slot: inferredSlotFromKey },
+                dice,
+                { uncapped, forceGear: true },
+            );
+        } else {
+            gearToEquip = { ...cloneGearItem(invItem), qty: 1 };
+        }
+        invItem.qty -= 1;
+        state.inventory = state.inventory.filter((entry) => entry.qty > 0);
+    } else {
+        const alreadyOnTarget = equippedItems(target).find((item) => norm(item.name) === norm(name));
+        if (alreadyOnTarget) {
+            say(events, 'info', `${target.name} already has ${alreadyOnTarget.name} equipped.`);
+            return;
+        }
+        const known = findKnownGearTemplate(state, name);
+        gearToEquip = known
+            ? { ...cloneGearItem(known), qty: 1 }
+            : buildGearItem(
+                  state,
+                  { ...data, item: name, slot: inferredSlotFromKey },
+                  dice,
+                  { uncapped, forceGear: true },
+              );
+    }
+    if (!gearToEquip || !gearToEquip.slot) return;
+
+    const slot = gearToEquip.slot;
+    const prev = eq[slot];
+    if (prev) returnGearToInventory(state, prev);
+    eq[slot] = { ...gearToEquip, qty: 1 };
+
+    const purged = [];
+    for (const st of eq[slot].resist ?? []) {
+        if (hasStatus(target, st)) {
+            useUp(target, st);
+            purged.push(st);
+        }
+    }
+    const summary = R.formatGearStats(eq[slot], { showMitigation: true });
+    say(
+        events,
+        'good',
+        `${target.name} equipped ${eq[slot].name} (${slot}${summary ? `: ${summary}` : ''})${prev ? ` — unequipped ${prev.name}` : ''}${purged.length ? ` — cleared ${purged.join(', ')}` : ''}.`,
+    );
+}
+
+function doUnequip(state, data, events) {
+    const targetName = data.target ?? data.member ?? data.actor;
+    const target = targetName ? findMember(state, targetName) : state.party[0];
+    if (!target) {
+        say(events, 'warn', `UNEQUIP: unknown party member "${cleanText(targetName) || '?'}".`);
+        return;
+    }
+    const eq = ensureEquipment(target);
+    const rawSlot = cleanText(data.slot ?? data.item ?? data.name, 40);
+    if (!rawSlot) return;
+    if (/^all$/i.test(rawSlot.trim())) {
+        const removed = [];
+        for (const s of R.EQUIP_SLOTS) {
+            if (eq[s]) {
+                returnGearToInventory(state, eq[s]);
+                removed.push(eq[s].name);
+                eq[s] = null;
+            }
+        }
+        if (removed.length) say(events, 'info', `${target.name} unequipped ${removed.join(', ')}.`);
+        else say(events, 'warn', `${target.name} has nothing equipped.`);
+        return;
+    }
+    const slotAlias = SLOT_ALIASES[rawSlot.toLowerCase().replace(/[^a-z]/g, '')];
+    let slot = slotAlias && R.EQUIP_SLOTS.includes(slotAlias) ? slotAlias : null;
+    if (!slot) {
+        slot = R.EQUIP_SLOTS.find((s) => eq[s] && norm(eq[s].name) === norm(rawSlot)) ?? null;
+        if (!slot) {
+            const matched = findByName(equippedItems(target), rawSlot);
+            if (matched) slot = matched.slot;
+        }
+    }
+    if (!slot || !eq[slot]) {
+        say(events, 'warn', `${target.name} does not have "${rawSlot}" equipped.`);
+        return;
+    }
+    const prev = eq[slot];
+    eq[slot] = null;
+    returnGearToInventory(state, prev);
+    say(events, 'info', `${target.name} unequipped ${prev.name}.`);
 }
 
 function doTake(state, data, events) {
-    const item = findItem(state, data.item ?? data.name);
-    if (!item) {
-        say(events, 'warn', `Could not remove "${cleanText(data.item ?? data.name) || '?'}": not in the inventory.`);
+    const query = data.item ?? data.name;
+    const item = findItem(state, query);
+    if (item) {
+        const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, MAX_ITEM_QTY);
+        const removed = Math.min(qty, item.qty);
+        item.qty -= removed;
+        state.inventory = state.inventory.filter((entry) => entry.qty > 0);
+        say(events, 'info', `Lost ${item.name}${removed > 1 ? ` ×${removed}` : ''}.`);
         return;
     }
-    const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, MAX_ITEM_QTY);
-    const removed = Math.min(qty, item.qty);
-    item.qty -= removed;
-    state.inventory = state.inventory.filter((entry) => entry.qty > 0);
-    say(events, 'info', `Lost ${item.name}${removed > 1 ? ` ×${removed}` : ''}.`);
+    // Fallback: check if the item being removed is currently equipped on a party member.
+    for (const member of state.party) {
+        const eq = ensureEquipment(member);
+        const matched = findByName(equippedItems(member), query);
+        if (matched && eq[matched.slot] === matched) {
+            eq[matched.slot] = null;
+            say(events, 'info', `Lost ${matched.name} (unequipped from ${member.name}).`);
+            return;
+        }
+    }
+    say(events, 'warn', `Could not remove "${cleanText(query) || '?'}": not in the inventory.`);
 }
 
 function doGold(state, data, events) {
@@ -1608,6 +2293,7 @@ function doJoin(state, data, events) {
 function doLeave(state, data, events) {
     const member = findMember(state, data.name);
     if (!member || member.pc) return;
+    for (const item of equippedItems(member)) returnGearToInventory(state, item);
     state.party = state.party.filter((m) => m !== member);
     if (state.combat) state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
     say(events, 'info', `${member.name} left the party.`);
@@ -1644,7 +2330,120 @@ function doClothing(state, data, events) {
     say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
 }
 
-// ---------- manual fixes (from /momentum) ----------
+// ---------- manual fixes (from /momentum and HUD buttons) ----------
+
+function splitNameNumber(words) {
+    const value = Number(words[words.length - 1]);
+    return Number.isFinite(value)
+        ? { name: words.slice(0, -1).join(' '), value }
+        : { name: words.join(' '), value: null };
+}
+
+function parseGearTokens(words, fix) {
+    const nameWords = [];
+    for (let i = 0; i < words.length; i++) {
+        const word = words[i];
+        const low = word.toLowerCase();
+        const qty = word.match(/^[x×](\d+)$/i);
+        if (qty && fix.op !== 'equip') fix.qty = Number(qty[1]);
+        else if (low === 'heal' && Number.isFinite(Number(words[i + 1]))) fix.heal = Number(words[++i]);
+        else if (low === 'cure') fix.cure = true;
+        else if (low === 'equip') fix.equip = true;
+        else if (R.EQUIP_SLOTS.includes(low)) fix.slot = low;
+        else if (low === 'slot' && words[i + 1] && Object.hasOwn(SLOT_ALIASES, words[i + 1].toLowerCase()))
+            fix.slot = SLOT_ALIASES[words[++i].toLowerCase()];
+        else if (low === 'tier' && words[i + 1] && Object.hasOwn(TIER_ALIASES, words[i + 1].toLowerCase()))
+            fix.tier = TIER_ALIASES[words[++i].toLowerCase()];
+        else if (R.EQUIP_TIERS.includes(low)) fix.tier = low;
+        else if ((low === 'atk' || low === 'attack') && Number.isFinite(Number(words[i + 1])))
+            fix.atk = Number(words[++i]);
+        else if ((low === 'def' || low === 'defense') && Number.isFinite(Number(words[i + 1])))
+            fix.def = Number(words[++i]);
+        else if ((low === 'chance' || low === 'proc') && Number.isFinite(Number(words[i + 1])))
+            fix.chance = Number(words[++i]);
+        else if (low === 'inflict' && words[i + 1]) fix.inflict = words[++i].toUpperCase();
+        else if ((low === 'resist' || low === 'ward') && words[i + 1]) {
+            fix.resist ??= [];
+            fix.resist.push(...words[++i].toUpperCase().split(/[,/]+/));
+        } else nameWords.push(word);
+    }
+    return nameWords.join(' ').trim();
+}
+
+/** Parses "/momentum ..." into a fix object. Pure and exported for tests and combatEngine.js. */
+export function parseFixCommand(input) {
+    const words = String(input ?? '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+    const op = (words.shift() ?? '').toLowerCase();
+    switch (op) {
+        case 'hp':
+        case 'maxhp': {
+            const { name, value } = splitNameNumber(words);
+            if (value === null) return null;
+            return { op, target: name || 'PC', value };
+        }
+        case 'gold': {
+            const value = Number(words[0]);
+            return Number.isFinite(value) ? { op, value } : null;
+        }
+        case 'give':
+        case 'take': {
+            const fix = { op, qty: 1 };
+            fix.item = op === 'give' ? parseGearTokens(words, fix) : null;
+            if (op === 'take') {
+                const nameWords = [];
+                for (const word of words) {
+                    const qty = word.match(/^[x×](\d+)$/i);
+                    if (qty) fix.qty = Number(qty[1]);
+                    else nameWords.push(word);
+                }
+                fix.item = nameWords.join(' ');
+            }
+            return fix.item ? fix : null;
+        }
+        case 'equip': {
+            const rest = words.join(' ').trim();
+            if (!rest) return null;
+            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
+            const target = sep ? sep[1].trim() : 'PC';
+            const tokenWords = (sep ? sep[2] : rest).trim().split(/\s+/).filter(Boolean);
+            const fix = { op: 'equip', target };
+            fix.item = parseGearTokens(tokenWords, fix);
+            return fix.item ? fix : null;
+        }
+        case 'unequip': {
+            const rest = words.join(' ').trim();
+            if (!rest) return null;
+            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
+            const target = sep ? sep[1].trim() : 'PC';
+            const what = (sep ? sep[2] : rest).trim();
+            return what ? { op: 'unequip', target, slot: what } : null;
+        }
+        case 'join': {
+            const { name, value } = splitNameNumber(words);
+            return name ? { op, name, maxHp: value ?? undefined } : null;
+        }
+        case 'leave':
+            return words.length ? { op, name: words.join(' ') } : null;
+        case 'clothing':
+        case 'outfit': {
+            const rest = words.join(' ').trim();
+            if (!rest) return null;
+            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
+            const target = sep ? sep[1].trim() : 'PC';
+            const raw = (sep ? sep[2] : rest).trim();
+            const clear = /^clear$/i.test(raw);
+            return { op: 'clothing', target, outfit: clear ? '' : raw, clear };
+        }
+        case 'end':
+        case 'revive':
+            return { op };
+        default:
+            return null;
+    }
+}
 
 function applyFix(state, fix, rng, events) {
     const before = events.length;
@@ -1672,10 +2471,16 @@ function applyFix(state, fix, rng, events) {
             break;
         }
         case 'give':
-            doGive(state, fix, events, { uncapped: true });
+            doGive(state, fix, events, { uncapped: true, rng });
             break;
         case 'take':
             doTake(state, fix, events);
+            break;
+        case 'equip':
+            doEquip(state, fix, rng, events, { uncapped: true });
+            break;
+        case 'unequip':
+            doUnequip(state, fix, events);
             break;
         case 'join':
             doJoin(state, fix, events);
@@ -1723,7 +2528,9 @@ const HANDLERS = {
 
     STATUS: (s, d, rng, ev) => doStatus(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
-    GIVE: (s, d, rng, ev) => doGive(s, d, ev),
+    EQUIP: (s, d, rng, ev) => doEquip(s, d, rng, ev),
+    UNEQUIP: (s, d, rng, ev) => doUnequip(s, d, ev),
+    GIVE: (s, d, rng, ev) => doGive(s, d, ev, { rng }),
     TAKE: (s, d, rng, ev) => doTake(s, d, ev),
     GOLD: (s, d, rng, ev) => doGold(s, d, ev),
     JOIN: (s, d, rng, ev) => doJoin(s, d, ev),
@@ -1824,9 +2631,19 @@ export function applyMessage(state, message, index, tags = null) {
         const results = defenses.flatMap((t) => (Array.isArray(t.data.results) ? t.data.results : [t.data]));
         if (found.length) state.usesEngine = true;
         const owedDrop = state.aftermath?.drop === true;
+        const dropTier = owedDrop
+            ? state.aftermath?.cls === 'BOSS' || state.aftermath?.cls === 'CLIMAX BATTLE'
+                ? 'rare'
+                : state.aftermath?.cls === 'MINI-BOSS'
+                  ? 'uncommon'
+                  : 'common'
+            : null;
         state.aftermath = null;
         const hasValidGive = found.some((tag) => {
-            const itemName = tag.name === 'GIVE' && tag.data ? cleanText(tag.data.item ?? tag.data.name, 40) : '';
+            const itemName =
+                (tag.name === 'GIVE' || tag.name === 'EQUIP') && tag.data
+                    ? cleanText(tag.data.item ?? tag.data.name ?? tag.data.weapon ?? tag.data.armor ?? tag.data.accessory, 40)
+                    : '';
             return Boolean(itemName && !PLACEHOLDER_NAMES.has(itemName.toLowerCase()));
         });
         if (owedDrop && !hasValidGive) {
@@ -1904,7 +2721,7 @@ export function applyMessage(state, message, index, tags = null) {
                     doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) doDefend(state, { results }, rng, events);
-            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
+            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'EQUIP', 'UNEQUIP', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
@@ -1919,7 +2736,7 @@ export function applyMessage(state, message, index, tags = null) {
                         data.heal === true ||
                         /^(true|yes)$/i.test(String(data.heal ?? '')) ||
                         (toInt(data.heal) ?? 0) > 0;
-                    doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events);
+                    doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });

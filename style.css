@@ -1884,7 +1884,8 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     min-width: 0;
 }
 
-.momentum-status-items {
+.momentum-status-items,
+.momentum-status-equip {
     grid-column: 1 / -1;
 }
 
@@ -1901,6 +1902,71 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 
 .momentum-status-clothing .momentum-status-caption {
     color: var(--hud-pink, #ff7eb6);
+}
+
+.momentum-status-gear-sum,
+.momentum-equip-totals {
+    font-size: 0.82em;
+    font-weight: 700;
+    color: var(--hud-accent, var(--accent));
+}
+
+.momentum-equip-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.momentum-equip-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.momentum-equip-slots {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.momentum-equip-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    font-size: 0.88em;
+    padding: 3px 6px;
+    border: 1px solid var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 5px);
+    background: var(--hud-chip-bg, color-mix(in srgb, currentColor 4%, transparent));
+}
+
+.momentum-equip-slot {
+    flex: 0 0 6.5em;
+    font-weight: 700;
+    opacity: 0.9;
+}
+
+.momentum-equip-item {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.momentum-equip-stats {
+    opacity: 0.85;
+    font-size: 0.94em;
+}
+
+.momentum-gear-btn {
+    margin-left: auto;
+    padding: 1px 8px !important;
+    font-size: 0.84em !important;
+    line-height: 1.35;
+    cursor: pointer;
+    white-space: nowrap;
 }
 
 .momentum-clothing-text,
@@ -1921,6 +1987,9 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 }
 
 .momentum-inv-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 2px 7px;
     font-size: 0.86em;
     border: 1px solid var(--hud-card-border, var(--edge));

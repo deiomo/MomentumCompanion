@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, currentActor, getLv, recapLine } from './engine/core.js';
-import { money, statusInfo } from './engine/rules.js';
+import { activeEnemies, currentActor, ensureEquipment, getLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
+import { DEF_MITIGATION_PER_POINT, EQUIP_SLOTS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -21,6 +21,7 @@ const ui = {
     recapClosed: null,
     focusKey: null,
     viaKeyboard: false,
+    equipMember: null,
 };
 
 function el(tag, className, text) {
@@ -255,9 +256,10 @@ function gaugeRow(label, readout, value, max, barClass) {
     return wrap;
 }
 
-function renderDetails(state, { onContinue = null } = {}) {
+function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true } = {}) {
     const pc = state.party[0];
     const nextXp = 40 * state.level;
+    const equipTarget = state.party.find((m) => m.name === ui.equipMember) ?? pc;
     const box = el('div', 'momentum-hud-details momentum-status-card');
 
     // Protagonist header
@@ -266,6 +268,17 @@ function renderDetails(state, { onContinue = null } = {}) {
     who.append(el('span', 'momentum-hud-crest', '✦'), el('span', 'momentum-status-name', pc.name + (pc.downed ? ' (DOWNED)' : '')));
     const stats = el('div', 'momentum-status-meta');
     stats.append(el('span', 'momentum-status-lv', `LV ${getLv(state)}`));
+    const pcAtk = memberAtkBonus(pc);
+    const pcDef = memberDefBonus(pc);
+    if (pcAtk || pcDef) {
+        const totals = [
+            pcAtk ? `+${pcAtk} ATK` : '',
+            pcDef ? `-${Math.round(pcDef * DEF_MITIGATION_PER_POINT * 100)}% DMG` : '',
+        ]
+            .filter(Boolean)
+            .join(' · ');
+        stats.append(el('span', 'momentum-status-gear-sum', totals));
+    }
     if (state.gold || state.currency) stats.append(el('span', 'momentum-status-gold', money(state.gold, state.currency)));
     head.append(who, stats);
     box.append(head);
@@ -279,7 +292,7 @@ function renderDetails(state, { onContinue = null } = {}) {
     );
     box.append(gauges);
 
-    // Status & Active Party grid
+    // Status, Equipment, Clothing & Active Party grid
     const grid = el('div', 'momentum-status-grid');
 
     const statusCard = el('div', 'momentum-status-box');
@@ -320,6 +333,73 @@ function renderDetails(state, { onContinue = null } = {}) {
         }
     }
 
+    // Equipment card (full width: Weapon, Armor, Accessory)
+    const equipCard = el('div', 'momentum-status-box momentum-status-equip');
+    const equipHead = el('div', 'momentum-equip-head');
+    const targetAtk = memberAtkBonus(equipTarget);
+    const targetDef = memberDefBonus(equipTarget);
+    const targetSummary = [
+        targetAtk ? `+${targetAtk} ATK` : '',
+        targetDef ? `+${targetDef} DEF (-${Math.round(targetDef * DEF_MITIGATION_PER_POINT * 100)}%)` : '',
+    ]
+        .filter(Boolean)
+        .join(' · ');
+    equipHead.append(
+        el('div', 'momentum-status-caption', '▸ EQUIPMENT'),
+        ...(targetSummary ? [el('span', 'momentum-equip-totals', targetSummary)] : []),
+    );
+    equipCard.append(equipHead);
+    if (state.party.length > 1) {
+        const tabs = el('div', 'momentum-equip-tabs');
+        for (const member of state.party) {
+            const selected = member === equipTarget;
+            const tab = button(member.name, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
+                ui.equipMember = member.name;
+                ui.focusKey = `eqtab:${member.name}`;
+                refreshHud();
+            });
+            tab.setAttribute('aria-pressed', String(selected));
+            tab.dataset.momentumKey = `eqtab:${member.name}`;
+            tabs.append(tab);
+        }
+        equipCard.append(tabs);
+    }
+    const eq = ensureEquipment(equipTarget);
+    const slotList = el('div', 'momentum-equip-slots');
+    for (const slot of EQUIP_SLOTS) {
+        const row = el('div', 'momentum-equip-row');
+        row.append(el('span', 'momentum-equip-slot', `${SLOT_ICONS[slot]} ${SLOT_LABELS[slot]}`));
+        const gear = eq[slot];
+        if (gear?.name) {
+            const statText = formatGearStats(gear, { showMitigation: true });
+            const info = el('span', 'momentum-equip-item');
+            info.append(
+                el('span', 'momentum-name', gear.name),
+                ...(statText ? [el('span', 'momentum-equip-stats', ` (${statText})`)] : []),
+            );
+            row.append(info);
+            if (onFix) {
+                const unequipBtn = button(
+                    'Unequip',
+                    'momentum-gear-btn',
+                    () => onFix({ op: 'unequip', target: equipTarget.name, slot }),
+                    {
+                        disabled: !canChangeGear,
+                        title: canChangeGear
+                            ? `Unequip ${gear.name} back to inventory`
+                            : 'Cannot swap equipment during incoming defense or while a reply is generating',
+                    },
+                );
+                unequipBtn.dataset.momentumKey = `unequip:${equipTarget.name}:${slot}`;
+                row.append(unequipBtn);
+            }
+        } else {
+            row.append(el('span', 'momentum-muted', 'Empty'));
+        }
+        slotList.append(row);
+    }
+    equipCard.append(slotList);
+
     // Inventory card (full width)
     const invCard = el('div', 'momentum-status-box momentum-status-items');
     invCard.append(el('div', 'momentum-status-caption', '▸ INVENTORY'));
@@ -328,15 +408,44 @@ function renderDetails(state, { onContinue = null } = {}) {
     } else {
         const list = el('div', 'momentum-inv-list');
         for (const item of state.inventory) {
-            const effects = [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
-                .filter(Boolean)
-                .join(', ');
-            list.append(el('span', 'momentum-inv-chip', `${item.name} ×${item.qty}${effects ? ` (${effects})` : ''}`));
+            if (item.slot) {
+                const gearStats = formatGearStats(item, { showMitigation: true });
+                const chip = el('span', 'momentum-inv-chip is-gear');
+                chip.append(
+                    el(
+                        'span',
+                        '',
+                        `${SLOT_ICONS[item.slot] ?? ''} ${item.name} ×${item.qty}${gearStats ? ` (${gearStats})` : ''}`.trim(),
+                    ),
+                );
+                if (onFix) {
+                    const label = equipTarget === pc ? 'Equip' : `Equip → ${equipTarget.name}`;
+                    const equipBtn = button(
+                        label,
+                        'momentum-gear-btn',
+                        () => onFix({ op: 'equip', target: equipTarget.name, item: item.name }),
+                        {
+                            disabled: !canChangeGear,
+                            title: canChangeGear
+                                ? `Equip ${item.name} (${item.slot}) on ${equipTarget.name}`
+                                : 'Cannot swap equipment during incoming defense or while a reply is generating',
+                        },
+                    );
+                    equipBtn.dataset.momentumKey = `equip:${item.name}`;
+                    chip.append(equipBtn);
+                }
+                list.append(chip);
+            } else {
+                const effects = [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
+                    .filter(Boolean)
+                    .join(', ');
+                list.append(el('span', 'momentum-inv-chip', `${item.name} ×${item.qty}${effects ? ` (${effects})` : ''}`));
+            }
         }
         invCard.append(list);
     }
 
-    grid.append(statusCard, clothingCard, partyCard, invCard);
+    grid.append(statusCard, clothingCard, partyCard, equipCard, invCard);
     box.append(grid);
 
     if (state.carried) box.append(el('div', 'momentum-muted momentum-carried', 'Carried over from an earlier chat.'));
@@ -514,8 +623,17 @@ function playerMenu(state, actor, send) {
             ),
         );
     } else if (ui.menu === 'ITEM') {
-        const items = state.inventory.map((i) => i.name);
-        if (!items.length) sub.append(el('span', '', 'Inventory empty'));
+        const items = state.inventory.filter((i) => !i.slot).map((i) => i.name);
+        if (!items.length)
+            sub.append(
+                el(
+                    'span',
+                    '',
+                    state.inventory.some((i) => i.slot)
+                        ? 'No usable items (equip gear in Status ▾)'
+                        : 'Inventory empty',
+                ),
+            );
         else {
             const item = pick('Item', items),
                 target = pick('Recipient', allies);
@@ -706,6 +824,7 @@ export function renderHud(
         chat = null,
         choices = null,
         onContinue = null,
+        onFix = null,
     },
 ) {
     lastArgs = {
@@ -726,6 +845,7 @@ export function renderHud(
         chat,
         choices,
         onContinue,
+        onFix,
     };
     let hud = document.getElementById(HUD_ID);
     const restoreKey = ui.focusKey ?? focusedKey(hud);
@@ -818,7 +938,13 @@ export function renderHud(
     };
     if (collapsed) return finish();
     if (ui.detailsOpen)
-        hud.append(renderDetails(state, { onContinue: state.combat || state.gameOver || writing ? null : onContinue }));
+        hud.append(
+            renderDetails(state, {
+                onContinue: state.combat || state.gameOver || writing ? null : onContinue,
+                onFix,
+                canChangeGear: !writing && !state.gameOver && state.combat?.phase !== 'defense',
+            }),
+        );
     if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat));
 
     if (state.gameOver) {

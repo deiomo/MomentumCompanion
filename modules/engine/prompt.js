@@ -1,7 +1,7 @@
-import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome } from './core.js';
+import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome, equippedItems } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
-import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS } from './rules.js';
+import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS, EQUIP_SLOTS, formatGearStats } from './rules.js';
 
 function skippedAttackNotes(s, foes) {
     const notes = [];
@@ -130,10 +130,26 @@ function recentDefenses(c, targetNames = null) {
     return recent.length ? JSON.stringify(recent) : null;
 }
 
+function formatMemberGear(member) {
+    const eq = member?.equipment;
+    if (!eq || !equippedItems(member).length) return '';
+    const slots = EQUIP_SLOTS.filter((slot) => eq[slot]?.name).map((slot) => {
+        const item = eq[slot];
+        const stats = formatGearStats(item, { showMitigation: true });
+        return `${slot}: ${item.name}${stats ? ` (${stats})` : ''}`;
+    });
+    return slots.length ? `${member.name} [${slots.join(' | ')}]` : '';
+}
+
+function formatInvEntry(item) {
+    const stats = item.slot ? formatGearStats(item) : '';
+    return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
+}
+
 function storyLines(s, encounter) {
     const setupHint = s.currency ? '' : ' RPG_SETUP {"currency":"local unit"} once established.';
     const lines = [
-        'story: report actual changes once each (earned items and established currency only) — RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing), RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
+        'story: report actual changes once each (earned items and established currency only) — RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
             setupHint,
     ];
     if (s.aftermath) {
@@ -153,7 +169,7 @@ function storyLines(s, encounter) {
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
             'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).',
         );
-        if (drop) lines.push('one item is owed. name a plausible local item and issue RPG_GIVE for it now.');
+        if (drop) lines.push('one item is owed. name a plausible local consumable or piece of gear (weapon, armor, or accessory) and issue RPG_GIVE for it now.');
         if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
         return lines;
     }
@@ -179,12 +195,14 @@ function statePrompt(s, { encounter = null } = {}) {
     ].join('\n');
     if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
     const c = s.combat;
+    const equipment = s.party.map(formatMemberGear).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const lines = [
-        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum).',
+        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, and locked gear stats).',
         'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
-        'Inventory: ' + (s.inventory.map((i) => i.name + ' ×' + i.qty).join(', ') || 'empty') +
+        'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
+        ...(equipment.length ? ['Equipment: ' + equipment.join(' || ')] : []),
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
     ];
     const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);

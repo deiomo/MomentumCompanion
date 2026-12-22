@@ -4,7 +4,7 @@
 // start from it before reading any message.
 
 import { getContext } from '../../../../extensions.js';
-import { money } from './engine/rules.js';
+import { EQUIP_SLOTS, money } from './engine/rules.js';
 import { engineSnapshot, refreshEngine } from './combatEngine.js';
 import { currentWorldSnapshot, refreshWorld } from './worldTrackers.js';
 
@@ -21,6 +21,13 @@ export function describeCarry(engine, world) {
         const party = engine.party.map((m) => `${m.name} ${m.hp}/${m.maxHp} HP`).join(', ');
         lines.push(`Party: ${party}`);
         lines.push(`LV ${engine.level} · ${engine.xp} XP · ${money(engine.gold, engine.currency)}`);
+        const gearByMember = engine.party
+            .map((m) => {
+                const worn = EQUIP_SLOTS.map((s) => m.equipment?.[s]?.name).filter(Boolean);
+                return worn.length ? `${m.name} (${worn.join(', ')})` : '';
+            })
+            .filter(Boolean);
+        if (gearByMember.length) lines.push(`Equipment: ${gearByMember.join(', ')}`);
         const items = engine.inventory.filter((i) => i.qty > 0);
         lines.push(items.length ? `Items: ${items.map((i) => `${i.name} ×${i.qty}`).join(', ')}` : 'Items: none');
     }

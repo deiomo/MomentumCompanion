@@ -2,7 +2,8 @@
 
 import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
-import { replayChat, findCombatant, snapshotState } from './engine/core.js';
+import { replayChat, findCombatant, snapshotState, parseFixCommand } from './engine/core.js';
+export { parseFixCommand };
 import { buildStatePrompt, fxStateFromEngine } from './engine/prompt.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices } from './engine/choices.js';
@@ -351,6 +352,9 @@ function draw() {
         onLayout: (mode) => setHudLayout(mode),
         chat: hasChat() ? chatPanelInfo() : null,
         onContinue: onContinue ? () => onContinue() : null,
+        onFix: hasChat()
+            ? (fix) => addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'))
+            : null,
         choices: settings.storyChoices === false ? null : lastReplyChoices(),
         onWindowChange: (rect) => {
             engineSettings().hudWindow = { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
@@ -499,7 +503,10 @@ const USAGE = [
     '/momentum state: show what the AI is told',
     '/momentum hp <name> <n>, /momentum maxhp <name> <n>: set HP (party member or enemy)',
     '/momentum gold <n>',
-    '/momentum give <item> [x<qty>] [heal <n>] [cure], /momentum take <item> [x<qty>]',
+    '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
+    '/momentum take <item> [x<qty>]',
+    '/momentum equip [name:] <item> [weapon|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
+    '/momentum unequip [name:] <weapon|armor|accessory|all|item>',
     '/momentum join <name> [maxhp], /momentum leave <name>',
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',
@@ -507,61 +514,6 @@ const USAGE = [
     '/momentum continue: start a new chat with the party, items and trackers carried over',
     '/momentum debug: copy a report to paste into a bug report',
 ].join('\n');
-
-function splitNameNumber(words) {
-    const value = Number(words[words.length - 1]);
-    return Number.isFinite(value) ? { name: words.slice(0, -1).join(' '), value } : { name: words.join(' '), value: null };
-}
-
-/** Parses "/momentum ..." into a fix. Exported for tests. */
-export function parseFixCommand(input) {
-    const words = String(input ?? '').trim().split(/\s+/).filter(Boolean);
-    const op = (words.shift() ?? '').toLowerCase();
-    switch (op) {
-        case 'hp': case 'maxhp': {
-            const { name, value } = splitNameNumber(words);
-            if (value === null) return null;
-            return { op, target: name || 'PC', value };
-        }
-        case 'gold': {
-            const value = Number(words[0]);
-            return Number.isFinite(value) ? { op, value } : null;
-        }
-        case 'give': case 'take': {
-            const fix = { op, qty: 1 };
-            const nameWords = [];
-            for (let i = 0; i < words.length; i++) {
-                const word = words[i];
-                const qty = word.match(/^[x×](\d+)$/i);
-                if (qty) fix.qty = Number(qty[1]);
-                else if (word.toLowerCase() === 'heal' && Number.isFinite(Number(words[i + 1]))) fix.heal = Number(words[++i]);
-                else if (word.toLowerCase() === 'cure') fix.cure = true;
-                else nameWords.push(word);
-            }
-            fix.item = nameWords.join(' ');
-            return fix.item ? fix : null;
-        }
-        case 'join': {
-            const { name, value } = splitNameNumber(words);
-            return name ? { op, name, maxHp: value ?? undefined } : null;
-        }
-        case 'leave':
-            return words.length ? { op, name: words.join(' ') } : null;
-        case 'clothing': case 'outfit': {
-            const rest = words.join(' ').trim();
-            if (!rest) return null;
-            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
-            const target = sep ? sep[1].trim() : 'PC';
-            const raw = (sep ? sep[2] : rest).trim();
-            const clear = /^clear$/i.test(raw);
-            return { op: 'clothing', target, outfit: clear ? '' : raw, clear };
-        }
-        case 'end': case 'revive':
-            return { op };
-        default:
-            return null;
-    }
-}
 
 function registerCommand() {
     const { SlashCommandParser, SlashCommand, SlashCommandArgument, ARGUMENT_TYPE } = getContext();
