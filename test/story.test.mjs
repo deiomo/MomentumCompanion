@@ -624,11 +624,14 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     const scenePlan = simpleById.get('4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5');
     assert.match(scenePlan.content, /- theme: \[active campaign theme tag/i);
     assert.match(scenePlan.content, /- narrator: \[active narrator lens or premade tag\]/i);
+    assert.match(scenePlan.content, /- pacing: \[active prose pacing tag/i);
+    assert.doesNotMatch(scenePlan.content, /- sentence rhythm:/i);
     assert.match(scenePlan.content, /- beat plan:\n\s+- \[beat tag from theme\]/i);
     const sampleReply = [
         '[PLAN]',
         '- theme: grimdark + cozy trail',
         '- narrator: warm storyteller',
+        '- pacing: balanced rpg',
         '- beat plan:',
         '  - bleak | footsteps echo in the wet corridor',
         '  - warm | a hearth lantern glows beyond the archway',
@@ -641,7 +644,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     assert.deepEqual(findChoices(sampleReply), ['Light another match.', 'Step into the shadows.']);
     assert.equal(storyText(sampleReply), 'The lantern gutters out near the gate.');
 
-    // All 11 Campaign Themes, 9 GM/Narrator Lenses, 5 Classic Premades exist and default off
+    // All 11 Campaign Themes, 9 GM/Narrator Lenses, 5 Classic Premades, and 6 Prose Pacing presets exist and default off
     const themeIds = [
         'momentum-theme-jrpg', 'momentum-theme-grimdark', 'momentum-theme-scoundrel', 'momentum-theme-cozy',
         'momentum-theme-indie', 'momentum-theme-shonen', 'momentum-theme-eldritch', 'momentum-theme-comedy',
@@ -657,6 +660,10 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f',
         '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05',
     ];
+    const pacingIds = [
+        'momentum-pacing-micro', 'momentum-pacing-snappy', 'momentum-pacing-balanced',
+        'momentum-pacing-novel', 'momentum-pacing-epic', 'momentum-pacing-adaptive',
+    ];
     for (const id of themeIds) {
         assert.ok(simpleById.has(id), `missing campaign theme ${id}`);
         assert.match(simpleById.get(id).content, /\(beats: `[^`]+`/);
@@ -671,34 +678,62 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
             assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
     }
+    for (const id of pacingIds) {
+        assert.ok(simpleById.has(id), `missing prose pacing preset ${id}`);
+        assert.match(simpleById.get(id).content, /\*\*sentence rhythm\*\*:/i);
+        assert.match(simpleById.get(id).content, /<!-- Momentum rules: story -->/);
+        for (const group of simplePreset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
+        }
+    }
+    // Granular Response Length, Paragraph Density, Sentence Rhythm, and Temporal Cadence prompts are consolidated away in Simple
+    for (const removedPacing of [
+        'c8ed6bc6-3c44-4371-bba2-9b2d3264315a', // Adaptive Short
+        '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense
+        '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0', // Dynamic rhythm
+        'e1167c02-4839-42be-ad1c-c3c7eee282d4', // Montage
+    ]) {
+        assert.ok(!simpleById.has(removedPacing), `granular pacing prompt ${removedPacing} should be removed in Simple`);
+    }
     assert.match(simpleById.get('momentum-theme-lewd').content, /non-consensual acts when fitting/i);
     assert.match(simpleById.get('momentum-theme-ecchi').content, /ecchi-anime compromises/i);
 
-    // Themes, lenses, and premades persist into combat while Scene Plan pauses
+    // Themes, lenses, premades, and Prose Pacing's sentence rhythm persist into combat while Scene Plan & story length/density/time pause
     const { state, send } = play();
     const chosen = ['momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535'];
-    const merged = [...chosen, '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', 'momentum-battle']
+    const merged = [...chosen, 'momentum-pacing-balanced', '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', 'momentum-battle']
         .map((id) => simpleById.get(id).content)
         .join('\n');
+    const storyTextGated = gateText(merged, rulePhases(state));
+    assert.match(storyTextGated, /\*\*sentence rhythm\*\*:/);
+    assert.match(storyTextGated, /\*\*length & density\*\*:/);
+    assert.match(storyTextGated, /\*\*time \(elastic\)\*\*:/);
+
     send(tag('ENCOUNTER', { enemies: ['Drone'] }));
     const combatText = gateText(merged, rulePhases(state));
     for (const id of chosen) assert.ok(combatText.includes(simpleById.get(id).content.trim()), `${id} should stay active in combat`);
+    assert.match(combatText, /## rule: prose pacing — balanced rpg/);
+    assert.match(combatText, /\*\*sentence rhythm\*\*:/, 'sentence rhythm should carry into combat');
+    assert.doesNotMatch(combatText, /\*\*length & density\*\*:/, 'story paragraph caps should pause in combat');
+    assert.doesNotMatch(combatText, /\*\*time \(elastic\)\*\*:/, 'story temporal cadence should pause in combat');
     assert.ok(!combatText.includes('## rule: scene plan'));
 
-    // Setup check: 1-2 themes + 1 lens or premade = clean; 3 themes + lens + premade = 2 warnings
+    // Setup check: 1-2 themes + 1 lens/premade + 1 prose pacing = clean; 3 themes + lens+premade + 2 prose pacings = 3 warnings
     const warns = (...extras) => checkSetup({
         settings: { enabled: true, engine: { enabled: true } },
         prompts: simpleEnabled(simplePreset.prompt_order[1], extras),
     }).filter((x) => x.level === 'warn');
-    assert.deepEqual(warns('momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm'), []);
-    assert.deepEqual(warns('momentum-theme-scoundrel', '7168143b-595b-4ef1-a74b-61e757207535'), []);
+    assert.deepEqual(warns('momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', 'momentum-pacing-balanced'), []);
+    assert.deepEqual(warns('momentum-theme-scoundrel', '7168143b-595b-4ef1-a74b-61e757207535', 'momentum-pacing-snappy'), []);
     assert.equal(
         warns(
             'momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-theme-shonen',
             'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535',
+            'momentum-pacing-snappy', 'momentum-pacing-epic',
         ).length,
-        2,
+        3,
     );
 });
+
 
 
