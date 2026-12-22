@@ -53,7 +53,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     if (!prompts.some((p) => p.identifier === 'momentum-bridge' && p.enabled))
         warn('Select Momentum RPG in Chat Completion and enable ⚔️ Momentum Companion · Continuity & Engine Bridge.');
     else ok('Momentum RPG preset active.');
-    // These families are pick-one alternatives. Story tones and Build-Your-Own narrator traits can be layered freely.
+    // These families are pick-one alternatives. Campaign Themes allow picking 1 or mixing up to 2.
     const active = new Map(prompts.filter((p) => p.enabled).map((p) => [p.identifier, p.name]));
     const exclusiveGroups = [
         // WBU V5 / Momentum RPG pick-one groups
@@ -62,7 +62,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ['b970bb09-5eed-4055-8d96-5c83f62c2351', '44971f64-16a4-45d5-a787-8a35be1313cc', 'd454aeef-3639-40e8-80f1-4ab0a4cdb40f'], // Custom CoT
         ['c06767b4-9985-4351-9451-c257a82262a7', '4cd65b85-ce94-4e26-95b9-a2840423ca7e'], // Sexual Flavor
         ['8ac12724-a7c0-4b84-a711-8e0e04377d0a', '71de43c0-836c-4959-970a-d8ff1101be84', 'a76900ce-2322-499b-bef8-cf8b645ed617'], // Plot Momentum
-        ['7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e', 'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f', '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05'], // Premade Narrators
+        ['momentum-narrator-chronicler', 'momentum-narrator-sardonic', 'momentum-narrator-warm', 'momentum-narrator-hype', 'momentum-narrator-noir', 'momentum-narrator-bard', 'momentum-narrator-trickster', 'momentum-narrator-neutral', 'momentum-narrator-seductive', '7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e', 'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f', '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05'], // GM / Narrator Lenses & Premade Narrators
         ['8cd02e0f-229b-4e0f-8534-36a03bc88260', 'fba87d68-7d62-4ba6-8cc4-26358a97771d', 'e1369b49-124d-44dd-9f8c-66534e54c492', '6764878c-9bfd-40ec-aa2a-5bd4c5f68284'], // Profanity
         ['a32e89d0-000b-4654-816c-9f362cc8851c', '227a0c3f-cfa4-4088-9ee4-23c9919c23d1', '1e8f9714-b51c-444d-90b7-40d9cec4391d'], // Tone Volatility
         ['79df709f-5a7e-4e34-b8aa-b5a7db01db0e', '425ce9a6-31b6-4a35-8249-7be50f2bc06e', '59a1043e-84aa-46cd-9cf9-bc41d18f791f', '6f725dab-ba70-45b3-946d-b6c5cbde9a7a'], // Combat Choreography
@@ -103,6 +103,14 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         if (ids.length > 1)
             warn('Choose one writing option in Prompt Manager. Currently enabled — ' + ids.map((id) => active.get(id)).join(', '));
     }
+    const campaignThemes = [
+        'momentum-theme-jrpg', 'momentum-theme-grimdark', 'momentum-theme-scoundrel', 'momentum-theme-cozy',
+        'momentum-theme-indie', 'momentum-theme-shonen', 'momentum-theme-eldritch', 'momentum-theme-comedy',
+        'momentum-theme-sensual', 'momentum-theme-ecchi', 'momentum-theme-lewd',
+    ];
+    const activeThemes = campaignThemes.filter((id) => active.has(id));
+    if (activeThemes.length > 2)
+        warn('Pick one Campaign Theme or mix at most two in Prompt Manager. Currently enabled — ' + activeThemes.map((id) => active.get(id)).join(', '));
     if (!settings.engine?.enabled)
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
     else {

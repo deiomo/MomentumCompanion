@@ -7,9 +7,10 @@ import { checkSetup } from '../modules/setup/check.js';
 import { findChoices } from '../modules/engine/choices.js';
 import { parseSheets, storyText, replayWorld, trackerText } from '../modules/trackers/core.js';
 import { ENCOUNTER_DEFAULTS, encounterLines, resolveEncounterRules } from '../modules/engine/encounters.js';
-import { loadPreset } from './loadPreset.mjs';
+import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
 const preset = loadPreset();
+const simplePreset = loadSimplePreset();
 const tag = (name, body) => '<!-- RPG_' + name + ' ' + JSON.stringify(body) + ' -->';
 const byId = new Map((preset?.prompts ?? []).map((p) => [p.identifier, p]));
 function enabled(group, extras = []) {
@@ -588,4 +589,116 @@ test('prompt and ruleGate optimizations: omit empty fields, send Recent defenses
     state.combat.enemies[0].statuses.STUNNED = 1;
     assert.equal(rulePhases(state).has('attack'), false);
 });
+
+test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic premades, Scene Plan tags, combat gating, and setup check limits', (t) => {
+    if (!simplePreset) return t.skip('Momentum RPG (Simple).json not present alongside MomentumCompanion');
+    const simpleById = new Map(simplePreset.prompts.map((p) => [p.identifier, p]));
+    const simpleEnabled = (group, extras = []) => {
+        const ids = new Set(group.order.filter((p) => p.enabled).map((p) => p.identifier).concat(extras));
+        return simplePreset.prompts.filter((p) => ids.has(p.identifier)).map((p) => ({ ...p, enabled: true }));
+    };
+
+    // Prompt order alignment, uniqueness, no legacy leak, cache-friendly pre-chat placement, clean default setup check
+    const ids = simplePreset.prompts.map((p) => p.identifier);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const group of simplePreset.prompt_order) {
+        assert.deepEqual(group.order.map((x) => x.identifier), ids);
+    }
+    const defaultActive = simpleEnabled(simplePreset.prompt_order[1]);
+    assert.doesNotMatch(defaultActive.map((p) => p.content).join('\n'), /VOHD_|RPG_SKILL|MERCY|UNDERTALE/i);
+    assert.ok(
+        checkSetup({ settings: { enabled: true, engine: { enabled: true } }, mainApi: 'openai', prompts: defaultActive })
+            .every((x) => x.level === 'ok'),
+    );
+    const order = simplePreset.prompt_order[1].order;
+    const chatIdx = order.findIndex((o) => o.identifier === 'chatHistory');
+    assert.ok(chatIdx > 0);
+    const preChatGated = order.slice(0, chatIdx).filter((o) => {
+        if (!o.enabled) return false;
+        const p = simpleById.get(o.identifier);
+        return p && (p.injection_position ?? 0) === 0 && /<!--\s*Momentum rules:/i.test(p.content || '');
+    });
+    assert.deepEqual(preChatGated, []);
+
+    // Scene Plan tags and clean stripping
+    const scenePlan = simpleById.get('4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5');
+    assert.match(scenePlan.content, /- theme: \[active campaign theme tag/i);
+    assert.match(scenePlan.content, /- narrator: \[active narrator lens or premade tag\]/i);
+    assert.match(scenePlan.content, /- beat plan:\n\s+- \[beat tag from theme\]/i);
+    const sampleReply = [
+        '[PLAN]',
+        '- theme: grimdark + cozy trail',
+        '- narrator: warm storyteller',
+        '- beat plan:',
+        '  - bleak | footsteps echo in the wet corridor',
+        '  - warm | a hearth lantern glows beyond the archway',
+        '[/PLAN]',
+        'The lantern gutters out near the gate.',
+        'What will you do?',
+        '1. Light another match.',
+        '2. Step into the shadows.',
+    ].join('\n');
+    assert.deepEqual(findChoices(sampleReply), ['Light another match.', 'Step into the shadows.']);
+    assert.equal(storyText(sampleReply), 'The lantern gutters out near the gate.');
+
+    // All 11 Campaign Themes, 9 GM/Narrator Lenses, 5 Classic Premades exist and default off
+    const themeIds = [
+        'momentum-theme-jrpg', 'momentum-theme-grimdark', 'momentum-theme-scoundrel', 'momentum-theme-cozy',
+        'momentum-theme-indie', 'momentum-theme-shonen', 'momentum-theme-eldritch', 'momentum-theme-comedy',
+        'momentum-theme-sensual', 'momentum-theme-ecchi', 'momentum-theme-lewd',
+    ];
+    const lensIds = [
+        'momentum-narrator-chronicler', 'momentum-narrator-sardonic', 'momentum-narrator-warm',
+        'momentum-narrator-hype', 'momentum-narrator-noir', 'momentum-narrator-bard',
+        'momentum-narrator-trickster', 'momentum-narrator-neutral', 'momentum-narrator-seductive',
+    ];
+    const premadeIds = [
+        '7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e',
+        'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f',
+        '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05',
+    ];
+    for (const id of themeIds) {
+        assert.ok(simpleById.has(id), `missing campaign theme ${id}`);
+        assert.match(simpleById.get(id).content, /\(beats: `[^`]+`/);
+        assert.match(simpleById.get(id).content, /\*rpg feel\*:/i);
+        for (const group of simplePreset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
+        }
+    }
+    for (const id of [...lensIds, ...premadeIds]) {
+        assert.ok(simpleById.has(id), `missing narrator ${id}`);
+        for (const group of simplePreset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
+        }
+    }
+    assert.match(simpleById.get('momentum-theme-lewd').content, /non-consensual acts when fitting/i);
+    assert.match(simpleById.get('momentum-theme-ecchi').content, /ecchi-anime compromises/i);
+
+    // Themes, lenses, and premades persist into combat while Scene Plan pauses
+    const { state, send } = play();
+    const chosen = ['momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535'];
+    const merged = [...chosen, '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', 'momentum-battle']
+        .map((id) => simpleById.get(id).content)
+        .join('\n');
+    send(tag('ENCOUNTER', { enemies: ['Drone'] }));
+    const combatText = gateText(merged, rulePhases(state));
+    for (const id of chosen) assert.ok(combatText.includes(simpleById.get(id).content.trim()), `${id} should stay active in combat`);
+    assert.ok(!combatText.includes('## rule: scene plan'));
+
+    // Setup check: 1-2 themes + 1 lens or premade = clean; 3 themes + lens + premade = 2 warnings
+    const warns = (...extras) => checkSetup({
+        settings: { enabled: true, engine: { enabled: true } },
+        prompts: simpleEnabled(simplePreset.prompt_order[1], extras),
+    }).filter((x) => x.level === 'warn');
+    assert.deepEqual(warns('momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm'), []);
+    assert.deepEqual(warns('momentum-theme-scoundrel', '7168143b-595b-4ef1-a74b-61e757207535'), []);
+    assert.equal(
+        warns(
+            'momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-theme-shonen',
+            'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535',
+        ).length,
+        2,
+    );
+});
+
 
