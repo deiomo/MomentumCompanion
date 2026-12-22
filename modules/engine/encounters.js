@@ -42,6 +42,14 @@ export const FOE_COUNTS = [
     { text: 'a horde (5+ foes fought as one enemy, "size":"horde")', weight: 1 },
 ];
 
+/** Default SFW encounter angles rolled in code so small models vary fight openings automatically. */
+export const ENCOUNTER_FLAVORS = [
+    { text: 'hostile threat or ambush', weight: 5 },
+    { text: 'rival or duel challenge', weight: 3 },
+    { text: 'competitive or rowdy brawl', weight: 2 },
+    { text: 'petty or absurd provocation', weight: 2 },
+];
+
 /** How many replies the AI may hold a rolled encounter (for a scene it shouldn't break). */
 export const HOLD_REPLIES = 2;
 
@@ -118,6 +126,7 @@ export function rollEncounter(rules, rng) {
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
     result.ambush = rng() < 0.3;
+    if (!result.theme) result.flavor = pickWeighted(ENCOUNTER_FLAVORS, rng);
     return result;
 }
 
@@ -134,7 +143,7 @@ export function encounterLines(pending, zone = null) {
     if (!pending.anywhere && safe) return [];
     const details = [
         pending.gender ? `the foe is ${pending.gender}` : '',
-        pending.theme ? `theme is "${pending.theme}" throughout` : '',
+        pending.theme ? `theme is "${pending.theme}" throughout` : pending.flavor ? `angle is "${pending.flavor}"` : '',
         pending.ambush ? 'AMBUSH ("ambush":true — enemy strikes first!)' : '',
     ].filter(Boolean);
     const lines = [
@@ -143,6 +152,11 @@ export function encounterLines(pending, zone = null) {
             : `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
         'when the player starts a fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.',
     ];
+    if (pending.nemesis?.name) {
+        lines.push(
+            `NEMESIS RETURN: feature returning rival "${pending.nemesis.name}" (previously ${pending.nemesis.outcome || 'defeated'}) adapted with a grudge or new counter-tactic.`,
+        );
+    }
     if (!pending.anywhere && !dangerous) {
         lines.push('fire in dangerous places (public areas, travel, wilderness); hold in homes, private rooms, and sanctuaries.');
     }

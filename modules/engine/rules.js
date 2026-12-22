@@ -208,6 +208,232 @@ export function normalizeClass(value) {
     return 'NORMAL BATTLE';
 }
 
+const STATUS_SYNONYMS = {
+    BURN: 'BURNING',
+    BURNED: 'BURNING',
+    BURNT: 'BURNING',
+    ABLAZE: 'BURNING',
+    FIRE: 'BURNING',
+    'ON-FIRE': 'BURNING',
+    IGNITED: 'BURNING',
+    SCORCHED: 'BURNING',
+    POISON: 'POISONED',
+    VENOM: 'POISONED',
+    ENVENOMED: 'POISONED',
+    TOXIC: 'POISONED',
+    BLIGHTED: 'POISONED',
+    BLEED: 'BLEEDING',
+    LACERATED: 'BLEEDING',
+    HEMORRHAGE: 'BLEEDING',
+    GASHED: 'BLEEDING',
+    WOUNDED: 'BLEEDING',
+    CHILL: 'CHILLED',
+    COLD: 'CHILLED',
+    FROST: 'CHILLED',
+    FROSTED: 'CHILLED',
+    FROSTBITE: 'CHILLED',
+    BLIND: 'BLINDED',
+    DAZZLED: 'BLINDED',
+    FLASHED: 'BLINDED',
+    BIND: 'BOUND',
+    PINNED: 'BOUND',
+    TRAPPED: 'BOUND',
+    ENTANGLED: 'BOUND',
+    ENSNARED: 'BOUND',
+    ROOTED: 'BOUND',
+    WEBBED: 'BOUND',
+    GRAPPLED: 'BOUND',
+    RESTRAINED: 'BOUND',
+    IMMOBILIZED: 'BOUND',
+    DISTRACT: 'DISTRACTED',
+    FEINTED: 'DISTRACTED',
+    BAITED: 'DISTRACTED',
+    MARK: 'MARKED',
+    TARGETED: 'MARKED',
+    HUNTED: 'MARKED',
+    'LOCKED-ON': 'MARKED',
+    SILENCE: 'SILENCED',
+    MUTED: 'SILENCED',
+    GAGGED: 'SILENCED',
+    ENRAGE: 'ENRAGED',
+    FURIOUS: 'ENRAGED',
+    FURY: 'ENRAGED',
+    CHARM: 'CHARMED',
+    BEWITCHED: 'CHARMED',
+    SMITTEN: 'CHARMED',
+    SHIELD: 'SHIELDED',
+    WARD: 'SHIELDED',
+    WARDED: 'SHIELDED',
+    BARRIER: 'SHIELDED',
+    PROTECTED: 'SHIELDED',
+    EMPOWER: 'EMPOWERED',
+    STRENGTHENED: 'EMPOWERED',
+    BOOSTED: 'EMPOWERED',
+    'ATTACK-UP': 'EMPOWERED',
+    INSPIRE: 'INSPIRED',
+    RALLIED: 'INSPIRED',
+    FOCUS: 'FOCUSED',
+    AIMING: 'FOCUSED',
+    POISED: 'FOCUSED',
+    COUNTER: 'RIPOSTE',
+    'COUNTER-STANCE': 'RIPOSTE',
+    REGEN: 'REGENERATING',
+    REGENERATION: 'REGENERATING',
+    MENDING: 'REGENERATING',
+    SURGE: 'SURGING',
+    HASTE: 'SURGING',
+    CHARGED: 'SURGING',
+    STEALTH: 'CONCEALED',
+    HIDDEN: 'CONCEALED',
+    INVISIBLE: 'CONCEALED',
+    CLOAKED: 'CONCEALED',
+    VANISHED: 'CONCEALED',
+    LUSTDRUNK: 'LUST-DRUNK',
+    EDGE: 'ON-THE-EDGE',
+    ONTHEEDGE: 'ON-THE-EDGE',
+    BRINK: 'ON-THE-EDGE',
+    SENSITIZED: 'SENSITIVE',
+    OVERSTIMULATED: 'SENSITIVE',
+    HUMILIATED: 'SHAMED',
+    ASHAMED: 'SHAMED',
+    DRUGGED: 'APHRODISIAC',
+    PHEROMONES: 'APHRODISIAC',
+};
+
+/**
+ * Maps near-miss or synonym status names from smaller models onto canonical Momentum status names,
+ * adapting role-specific equivalents (e.g. enemy `CORRODED` vs party `SUNDERED`, enemy `STUNNED` vs party `BOUND`).
+ */
+export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw = false } = {}) {
+    const cleaned = String(raw ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[_/\s]+/g, '-')
+        .replace(/[^A-Z-]/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+    if (!cleaned) return '';
+
+    const enemyPool = nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
+    const partyDebuffPool = nsfw ? [...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS] : PARTY_DEBUFFS;
+
+    if (isBuff && PARTY_BUFFS.includes(cleaned)) return cleaned;
+    if (isEnemy && enemyPool.includes(cleaned)) return cleaned;
+    if (!isEnemy && !isBuff && (partyDebuffPool.includes(cleaned) || PARTY_BUFFS.includes(cleaned))) return cleaned;
+
+    // Context-aware synonyms
+    if (['FREEZE', 'FROZEN', 'PARALYZED', 'STUN', 'STUNNED', 'DAZED', 'KO'].includes(cleaned)) {
+        return isEnemy ? 'STUNNED' : 'BOUND';
+    }
+    if (['TRIPPED', 'STAGGERED', 'UNBALANCED', 'PRONE', 'TOPPLED', 'OFFBALANCE', 'OFF-BALANCE'].includes(cleaned)) {
+        return isEnemy ? 'OFF-BALANCE' : 'RATTLED';
+    }
+    if (['CONFUSE', 'CONFUSED', 'DISORIENTED', 'DIZZY', 'BEFUDDLED'].includes(cleaned)) {
+        return isEnemy ? 'CONFUSED' : 'RATTLED';
+    }
+    if (['SCARED', 'AFRAID', 'TERRIFIED', 'FRIGHTENED', 'PANICKED', 'INTIMIDATED', 'FEAR'].includes(cleaned)) {
+        return isEnemy ? 'FEAR' : 'RATTLED';
+    }
+    if (['RATTLE', 'SHAKEN', 'RATTLED'].includes(cleaned)) {
+        return isEnemy ? 'OFF-BALANCE' : 'RATTLED';
+    }
+    if (['ACID', 'MELTED', 'RUSTED', 'CORRODE', 'CORRODED', 'SUNDER', 'SUNDERED', 'ARMOR-BROKEN', 'SHATTERED', 'CRACKED'].includes(cleaned)) {
+        return isEnemy ? 'CORRODED' : 'SUNDERED';
+    }
+    if (['VULNERABLE', 'OPEN', 'EXPOSE', 'EXPOSED'].includes(cleaned)) {
+        return isEnemy ? 'EXPOSED' : 'SUNDERED';
+    }
+    if (['WEAK', 'WEAKEN', 'WEAKENED', 'CRIPPLED', 'DEBILITATED'].includes(cleaned)) {
+        return isEnemy ? 'WEAKENED' : 'EXHAUSTED';
+    }
+    if (['TIRED', 'FATIGUED', 'WINDED', 'DRAINED', 'EXHAUST', 'EXHAUSTED'].includes(cleaned)) {
+        return isEnemy ? 'TIRED' : 'EXHAUSTED';
+    }
+    if (['SLOW', 'SLOWED', 'HOBBLED', 'HAMSTRUNG'].includes(cleaned)) {
+        return isEnemy ? 'SLOWED' : 'CHILLED';
+    }
+    if (['TAUNT', 'TAUNTED', 'TAUNTING', 'PROVOKE', 'PROVOKED', 'AGGRAVATED', 'GOADED', 'MOCKED'].includes(cleaned)) {
+        if (isBuff) return 'TAUNTING';
+        return isEnemy ? 'PROVOKED' : nsfw ? 'SHAMED' : 'RATTLED';
+    }
+    if (['BRACE', 'BRACED', 'FORTIFIED', 'GUARD', 'GUARDING', 'GUARDED'].includes(cleaned)) {
+        return isBuff || !isEnemy ? 'BRACED' : 'GUARDED';
+    }
+    if (['FLUSTER', 'FLUSTERED', 'BLUSHING', 'EMBARRASSED'].includes(cleaned)) {
+        return isEnemy ? 'FLUSTERED' : nsfw ? 'SHAMED' : 'RATTLED';
+    }
+    if (nsfw) {
+        if (['HORNY', 'LUST', 'LUSTFUL', 'AROUSED', 'TURNED-ON'].includes(cleaned)) {
+            return isEnemy ? 'LUST-DRUNK' : 'AROUSED';
+        }
+        if (['STRIP', 'STRIPPED', 'UNDRESS', 'UNDRESSED', 'NAKED', 'BARE'].includes(cleaned)) {
+            return isEnemy ? 'UNDRESSED' : 'STRIPPED';
+        }
+        if (['TEASE', 'TEASED', 'SEDUCED', 'TEMPTED'].includes(cleaned)) {
+            return isEnemy ? 'TEASED' : 'EDGED';
+        }
+        if (['TRANCE', 'MESMERIZED', 'HYPNO', 'HYPNOTIZED', 'ENTHRALL', 'ENTHRALLED'].includes(cleaned)) {
+            return isEnemy ? 'ENTHRALLED' : 'HYPNOTIZED';
+        }
+        if (['SATED', 'SPENT', 'SATISFIED', 'CLIMAXED'].includes(cleaned)) {
+            return isEnemy ? 'SATISFIED' : 'EXHAUSTED';
+        }
+    }
+
+    const mapped = STATUS_SYNONYMS[cleaned] ?? cleaned;
+    if (!nsfw && (NSFW_PARTY_DEBUFFS.includes(mapped) || NSFW_ENEMY_STATUSES.includes(mapped))) {
+        return '';
+    }
+    return mapped;
+}
+
+/**
+ * Fallback status/buff picker when a smaller model emits `RPG_SKILL` with `"effect":"status"|"debuff"|"buff"`
+ * without naming a valid canonical `"status"` / `"buff"` field.
+ */
+export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary = true } = {}) {
+    const cue = String(text ?? '');
+    if (isBuff) {
+        if (/\b(stealth|hide|hidden|shadow|cloak|vanish|camouflag|ambush|conceal)/i.test(cue)) return 'CONCEALED';
+        if (/\b(taunt|draw|challenge|aggro|intercept|bodyguard)/i.test(cue)) return 'TAUNTING';
+        if (/\b(riposte|parry|counter)/i.test(cue)) return 'RIPOSTE';
+        if (/\b(regen|mend|pray|hymn|soothe|triage|salve)/i.test(cue)) return 'REGENERATING';
+        if (/\b(surge|charge|haste|tempo|momentum|overdrive)/i.test(cue)) return 'SURGING';
+        if (/\b(focus|aim|sight|breathe|steady|read|analyze)/i.test(cue)) return 'FOCUSED';
+        if (/\b(brace|bunker|hunker|crouch|cover)/i.test(cue)) return 'BRACED';
+        if (/\b(shield|ward|barrier|aegis|dome|guard|protect)/i.test(cue)) return 'SHIELDED';
+        if (/\b(inspire|cheer|rally|song|bolster)/i.test(cue)) return 'INSPIRED';
+        return 'EMPOWERED';
+    }
+    if (nsfw) {
+        if (/\b(strip|tear|rip|unbutton|undress|disrobe|tug)/i.test(cue)) return 'UNDRESSED';
+        if (/\b(mesmer|hypno|trance|gaze|siren|stare)/i.test(cue)) return 'ENTHRALLED';
+        if (/\b(satisf|climax|finish|release|milk)/i.test(cue)) return 'SATISFIED';
+        if (/\b(teas|flaunt|wink|sway|beckon|tempt)/i.test(cue)) return 'TEASED';
+        if (/\b(kiss|caress|fondl|grop|lick|seduc|lust|pleasur)/i.test(cue)) return 'LUST-DRUNK';
+    }
+    if (/\b(acid|corrod|rust|melt|sunder|crack|shatter|armor|breach)/i.test(cue)) return 'CORRODED';
+    if (/\b(fire|flam|burn|ember|scorch|ignite|torch|blaz)/i.test(cue)) return 'BURNING';
+    if (/\b(poison|venom|toxic|blight|miasma|dart)/i.test(cue)) return 'POISONED';
+    if (/\b(bleed|gash|rend|lacerat|artery|hemorrhag)/i.test(cue)) return 'BLEEDING';
+    if (/\b(frost|ice\b|icy|chill|cold|rime|snow|freez)/i.test(cue)) return 'CHILLED';
+    if (/\b(stun|concuss|daze|knockout|thunder|shock|bash|slam)/i.test(cue)) return 'STUNNED';
+    if (/\b(blind|sand|dust|smoke|flash|flare|ink|mud|eyes)/i.test(cue)) return 'BLINDED';
+    if (/\b(bind|bound|net\b|chain|rope|vine|snare|pin\b|web|grappl|root)/i.test(cue)) return 'BOUND';
+    if (/\b(slow|hamstring|hobbl|leg|ankle|tendon|mire)/i.test(cue)) return 'SLOWED';
+    if (/\b(confus|dizzy|disorient|spin|bell|hallucin)/i.test(cue)) return 'CONFUSED';
+    if (ordinary && /\b(fear|terrif|scare|roar|intimidat|dread|panic)/i.test(cue)) return 'FEAR';
+    if (/\b(provok|taunt|mock|insult|goad|jeer)/i.test(cue)) return 'PROVOKED';
+    if (/\b(mark|spot|paint|tag| flare|target|expose weakness)/i.test(cue)) return 'MARKED';
+    if (/\b(trip|sweep|stagger|shove|push|kick|off-balance|unbalanc)/i.test(cue)) return 'OFF-BALANCE';
+    if (/\b(feint|distract|decoy|divert|bluff)/i.test(cue)) return 'DISTRACTED';
+    if (/\b(charm|wink|flirt|smile|sweet)/i.test(cue)) return 'CHARMED';
+    if (/\b(fluster|blush|embarrass)/i.test(cue)) return 'FLUSTERED';
+    if (/\b(tire|exhaust|sap\b|drain|winded|wear)/i.test(cue)) return 'TIRED';
+    if (/\b(weaken|disarm|crippl|wrist|arm)/i.test(cue)) return 'WEAKENED';
+    return 'EXPOSED';
+}
+
 /**
  * What each status does, for the HUD (tap a status to read it). Numbers are the engine's; the
  * parts in plain words are judged by the AI.

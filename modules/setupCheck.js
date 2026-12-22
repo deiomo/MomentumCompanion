@@ -7,6 +7,7 @@ import { promptManager } from '../../../../openai.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
 import { checkSetup } from './setup/check.js';
 import { setChatChoice } from './combatEngine.js';
+import { extractPresetPrompts } from './engine/planPrefill.js';
 
 // Chat Completion presets keep the global prompt order under this dummy character id.
 const GLOBAL_ORDER_ID = '100001';
@@ -27,14 +28,6 @@ const SETTING_INPUTS = {
 function globalOrder(oai) {
     const orders = Array.isArray(oai?.prompt_order) ? oai.prompt_order : [];
     return orders.find((entry) => String(entry.character_id) === GLOBAL_ORDER_ID)?.order ?? orders[0]?.order ?? [];
-}
-
-/** Reads the live preset: the prompts in its global order, with their on/off state. */
-function currentPresetPrompts(oai) {
-    const byId = new Map((oai?.prompts ?? []).map((prompt) => [prompt.identifier, prompt]));
-    return globalOrder(oai)
-        .filter((entry) => byId.has(entry.identifier))
-        .map((entry) => ({ ...byId.get(entry.identifier), enabled: Boolean(entry.enabled) }));
 }
 
 function escapeHtml(text) {
@@ -94,7 +87,7 @@ export function runCheck(getSettings) {
         settings: getSettings(),
         mainApi: context.mainApi,
         presetName: oai?.preset_settings_openai ?? '',
-        prompts: currentPresetPrompts(oai),
+        prompts: extractPresetPrompts(oai),
         profiles: getConnectionProfiles(),
         chat: context.getCurrentChatId?.() ? context.chatMetadata?.momentum ?? null : null,
     });

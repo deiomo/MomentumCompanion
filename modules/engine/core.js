@@ -31,6 +31,7 @@ export const TAG_NAMES = [
     'EQUIP',
     'UNEQUIP',
     'ENV',
+    'SCENE',
     'REST',
 ];
 
@@ -632,6 +633,10 @@ export function snapshotState(state) {
             };
         }),
         inventory: state.inventory.map((item) => cloneGearItem(item)),
+        ...(state.scene ? { scene: { ...state.scene } } : {}),
+        ...(Array.isArray(state.nemeses) && state.nemeses.length
+            ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
+            : {}),
     };
 }
 
@@ -690,6 +695,24 @@ function applyCarry(state, carry) {
             continue;
         }
         state.inventory.push(cleaned);
+    }
+    if (carry.scene && typeof carry.scene === 'object' && !Array.isArray(carry.scene)) {
+        doScene(state, carry.scene, null);
+    }
+    if (Array.isArray(carry.nemeses)) {
+        const cleanedNemeses = [];
+        for (const raw of carry.nemeses.slice(0, 16)) {
+            if (!raw || typeof raw !== 'object') continue;
+            const name = cleanText(raw.name, 40);
+            if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase())) continue;
+            const outcome = raw.outcome === 'yielded' ? 'yielded' : 'defeated';
+            const cls = R.normalizeClass(raw.cls);
+            const count = int(raw.count, 1, 999, 1);
+            if (!cleanedNemeses.some((n) => norm(n.name) === norm(name))) {
+                cleanedNemeses.push({ name, outcome, cls, count });
+            }
+        }
+        if (cleanedNemeses.length) state.nemeses = cleanedNemeses;
     }
     state.usesEngine = true;
     state.carried = true;
@@ -1411,9 +1434,10 @@ function skill(state, data, rng, events) {
     const rawStatusField = cleanText(data.buff ?? data.debuff ?? data.status, 24);
     let effect = norm(data.effect);
     if (!effect || effect === 'effect') {
+        const buffProbe = R.normalizeStatusName(rawStatusField, { isEnemy: false, isBuff: true, nsfw: state.nsfw });
         if (data.buff && ally) effect = 'buff';
         else if ((data.debuff || data.status) && enemy) effect = 'status';
-        else if (rawStatusField && ally && R.PARTY_BUFFS.includes(rawStatusField.toUpperCase().replaceAll(' ', '-')))
+        else if (buffProbe && ally && R.PARTY_BUFFS.includes(buffProbe))
             effect = 'buff';
         else if (all) effect = 'damageall';
         else if (enemy) effect = 'damage';
@@ -1452,13 +1476,21 @@ function skill(state, data, rng, events) {
             }
             return;
         }
-        const rawStatus = cleanText(data.buff ?? data.debuff ?? data.status, 24)
-            .toUpperCase()
-            .replaceAll(' ', '-');
-        const target = effect === 'buff' ? ally : enemy;
+        const isBuff = effect === 'buff';
+        const target = isBuff ? ally : enemy;
+        let rawStatus = rawStatusField
+            ? R.normalizeStatusName(rawStatusField, { isEnemy: !isBuff, isBuff, nsfw: state.nsfw })
+            : '';
+        if (!rawStatus && !rawStatusField && (isBuff || effect === 'debuff' || effect === 'status')) {
+            rawStatus = R.inferSkillStatus(`${name} ${p.description ?? ''}`, {
+                isBuff,
+                nsfw: state.nsfw,
+                ordinary: c.cls === 'NORMAL BATTLE',
+            });
+        }
         const allowedEnemy = state.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
         const valid =
-            effect === 'buff'
+            isBuff
                 ? R.PARTY_BUFFS.includes(rawStatus)
                 : (effect === 'debuff' || effect === 'status') &&
                   allowedEnemy.includes(rawStatus) &&
@@ -2067,6 +2099,36 @@ export function recapLine(recap) {
     return parts.join(' · ');
 }
 
+const MAX_NEMESES = 16;
+
+function recordNemeses(state, combat) {
+    if (!combat?.enemies?.length) return;
+    let list = Array.isArray(state.nemeses) ? [...state.nemeses] : [];
+    for (const enemy of combat.enemies) {
+        const rawName = String(enemy?.name ?? '').trim();
+        const key = norm(rawName);
+        if (!key || RESERVED_COMBAT_NAMES.has(rawName.toLowerCase()) || /\s+#?\d+$/.test(rawName)) continue;
+        const idx = list.findIndex((entry) => norm(entry.name) === key);
+        if (enemy.state === 'killed') {
+            if (idx >= 0) list.splice(idx, 1);
+            continue;
+        }
+        if (enemy.state === 'yielded' || enemy.state === 'defeated') {
+            const prevCount = idx >= 0 ? (list[idx].count ?? 1) : 0;
+            if (idx >= 0) list.splice(idx, 1);
+            list.push({
+                name: enemy.name,
+                outcome: enemy.state,
+                cls: combat.cls,
+                count: prevCount + 1,
+            });
+        }
+    }
+    if (list.length > MAX_NEMESES) list = list.slice(-MAX_NEMESES);
+    if (list.length) state.nemeses = list;
+    else delete state.nemeses;
+}
+
 function endCombat(state, outcome, rng, events) {
     const combat = state.combat;
     if (!combat) return;
@@ -2091,6 +2153,7 @@ function endCombat(state, outcome, rng, events) {
     }
     if (outcome !== 'reset') {
         aftermath.recap = buildRecap(combat, outcome);
+        recordNemeses(state, combat);
         events.push({ kind: 'recap', text: `Recap: ${recapLine(aftermath.recap)}.`, playerOnly: true });
     }
     for (const member of state.party) {
@@ -2121,10 +2184,8 @@ function endCombat(state, outcome, rng, events) {
 }
 
 function doStatus(state, data, events) {
-    const rawStatus = cleanText(data.status ?? data.name, 20)
-        .toUpperCase()
-        .replace(/\s+/g, '-');
-    if (!rawStatus) return;
+    const rawInput = cleanText(data.status ?? data.name, 24);
+    if (!rawInput) return;
     const rawTurns = toInt(data.turns);
     const turns = clamp(rawTurns ?? 1, 1, R.MAX_STATUS_TURNS);
     const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
@@ -2132,19 +2193,19 @@ function doStatus(state, data, events) {
         say(events, 'warn', `STATUS: unknown target "${cleanText(data.target) || '?'}".`);
         return;
     }
+    const isEnemy = target.line !== undefined;
+    const literalStatus = rawInput.toUpperCase().replace(/\s+/g, '-');
+    const normalized = R.normalizeStatusName(rawInput, { isEnemy, isBuff: false, nsfw: state.nsfw });
     if (isBoolTrue(data.remove) || (rawTurns !== null && rawTurns <= 0)) {
-        useUp(target, rawStatus);
-        if (rawStatus === 'EXHAUSTED' && target.line === undefined) delete target.wounded;
-        say(events, 'info', `${target.name} is no longer ${rawStatus}.`);
+        const toClear = hasStatus(target, normalized) ? normalized : literalStatus;
+        useUp(target, toClear);
+        if (toClear === 'EXHAUSTED' && !isEnemy) delete target.wounded;
+        say(events, 'info', `${target.name} is no longer ${toClear}.`);
         return;
     }
-    if (
-        !state.nsfw &&
-        (R.NSFW_PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_ENEMY_STATUSES.includes(rawStatus))
-    ) {
-        return;
-    }
-    if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && target.line !== undefined) {
+    if (!normalized) return;
+    const rawStatus = normalized;
+    if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && isEnemy) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
     }
@@ -2822,6 +2883,50 @@ function doClothing(state, data, events) {
     say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
 }
 
+function doScene(state, data, events) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    if (isBoolTrue(data.clear)) {
+        delete state.scene;
+        if (events) say(events, 'info', 'Scene cleared.');
+        return;
+    }
+    const prev = state.scene ?? {};
+    const next = { ...prev };
+    let changed = false;
+    for (const [key, maxLen] of [
+        ['location', 80],
+        ['region', 60],
+        ['time', 40],
+        ['date', 40],
+        ['weather', 50],
+    ]) {
+        if (!(key in data)) continue;
+        const val = cleanText(data[key], maxLen);
+        if (val && !PLACEHOLDER_NAMES.has(val.toLowerCase())) {
+            if (next[key] !== val) {
+                next[key] = val;
+                changed = true;
+            }
+        }
+    }
+    if ('zone' in data) {
+        const rawZone = cleanText(data.zone, 20);
+        const zone = /safe/i.test(rawZone) ? 'Safe' : /danger/i.test(rawZone) ? 'Dangerous' : '';
+        if (zone && next.zone !== zone) {
+            next.zone = zone;
+            changed = true;
+        }
+    }
+    if (!Object.keys(next).length) return;
+    state.scene = next;
+    if (events && changed) {
+        const summary = [next.location, next.region, next.date, next.time, next.weather, next.zone && `${next.zone} zone`]
+            .filter(Boolean)
+            .join(' · ');
+        say(events, 'info', `Scene: ${summary}.`);
+    }
+}
+
 // ---------- manual fixes (from /momentum and HUD buttons) ----------
 
 function splitNameNumber(words) {
@@ -3072,6 +3177,7 @@ const HANDLERS = {
 
     STATUS: (s, d, rng, ev) => doStatus(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
+    SCENE: (s, d, rng, ev) => doScene(s, d, ev),
     EQUIP: (s, d, rng, ev) => doEquip(s, d, rng, ev),
     UNEQUIP: (s, d, rng, ev) => doUnequip(s, d, ev),
     GIVE: (s, d, rng, ev) => doGive(s, d, ev, { rng }),
@@ -3302,7 +3408,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 } else {
                     doUnequip(state, data, events);
                 }
-            } else if (['OPTIONS', 'ENV', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
+            } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
@@ -3440,12 +3546,16 @@ function storedRoll(saved) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || typeof saved.hit !== 'boolean') return null;
     const roll = toInt(saved.roll);
     if (!saved.hit) return { hit: false, roll: roll === null ? null : clamp(roll, 1, 100) };
+    const nemName = cleanText(saved.nemesis?.name, 40);
+    const nemOutcome = saved.nemesis?.outcome === 'yielded' ? 'yielded' : 'defeated';
     return {
         hit: saved.hit,
         roll: roll === null ? null : clamp(roll, 1, 100),
         foes: cleanText(saved.foes, 120) || '1 enemy',
         gender: ['male', 'female'].includes(saved.gender) ? saved.gender : null,
         theme: cleanText(saved.theme, 200) || null,
+        ...(saved.flavor ? { flavor: cleanText(saved.flavor, 80) } : {}),
+        ...(nemName ? { nemesis: { name: nemName, outcome: nemOutcome } } : {}),
         ...(typeof saved.ambush === 'boolean' ? { ambush: saved.ambush } : {}),
         ...(typeof saved.anywhere === 'boolean' ? { anywhere: saved.anywhere } : {}),
         ...(typeof saved.interrupt === 'boolean' ? { interrupt: saved.interrupt } : {}),
@@ -3466,6 +3576,13 @@ function encounterOnUser(state, message, index, rules) {
         stored && typeof stored === 'object'
             ? stored
             : rollEncounter(rules, makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)));
+    if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
+        const nemRng = makeRng(hashString(`nemesis|${index}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
+        if (nemRng() < 0.2) {
+            const picked = state.nemeses[Math.floor(nemRng() * state.nemeses.length)];
+            result.nemesis = { name: picked.name, outcome: picked.outcome };
+        }
+    }
     // What was rolled for this message, hit or miss, so it can be saved on it (see combatEngine.js).
     enc.lastRoll = {
         at: index,
@@ -3473,13 +3590,15 @@ function encounterOnUser(state, message, index, rules) {
         result: { ...result, anywhere: stored?.anywhere ?? rules.anywhere, interrupt: stored?.interrupt ?? rules.interrupt },
     };
     if (!result.hit) return;
-    const { roll, foes, gender, theme, ambush } = result;
+    const { roll, foes, gender, theme, flavor, nemesis, ambush } = result;
     enc.pending = {
         at: index,
         roll,
         foes,
         gender: gender ?? null,
         theme: theme ?? null,
+        ...(flavor ? { flavor } : {}),
+        ...(nemesis ? { nemesis } : {}),
         ambush: Boolean(ambush),
         tracked: stored?.tracked === true,
         anywhere: stored?.anywhere ?? rules.anywhere,

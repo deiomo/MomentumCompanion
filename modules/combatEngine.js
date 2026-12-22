@@ -5,6 +5,7 @@ import { getContext } from '../../../../extensions.js';
 import { replayChat, findCombatant, snapshotState, parseFixCommand } from './engine/core.js';
 export { parseFixCommand };
 import { buildStatePrompt, fxStateFromEngine } from './engine/prompt.js';
+import { extractPresetPrompts } from './engine/planPrefill.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices } from './engine/choices.js';
 import { isSystemMessage } from './engine/text.js';
@@ -32,6 +33,8 @@ export const ENGINE_DEFAULTS = {
     keyboard: true,
     // Send only the marked preset blocks that match the next phase.
     trimRules: true,
+    // Track location/time/weather/Safe-Dangerous zone via delta RPG_SCENE tags instead of full inline prose sheets.
+    deltaScene: true,
     // Auto-recover missing combat tags when a smaller/cheaper model writes prose without tags.
     forgiving: true,
     // Enable surprise enemy Ambush rounds (~30%) and Armored/Cleave enemy spawn traits (~30%).
@@ -70,6 +73,27 @@ function engineSettings() {
 function worldTrackersActive() {
     const settings = getSettingsRef();
     return Boolean(settings.enabled && settings.world?.enabled);
+}
+
+function skipInlineSheets() {
+    return worldTrackersActive() || engineSettings().deltaScene !== false;
+}
+
+function liveRuleOptions(playerMessage, messageIndex) {
+    return {
+        sheets: !skipInlineSheets(),
+        trimStatusRef: true,
+        trimDirector: true,
+        messageIndex,
+    };
+}
+
+function lastAiReplyBefore(chat, upTo) {
+    for (let i = Math.min(upTo, chat.length - 1); i >= 0; i--) {
+        const msg = chat[i];
+        if (msg && !msg.is_user && !isSystemMessage(msg) && typeof msg.mes === 'string') return msg.mes;
+    }
+    return '';
 }
 
 function isOn() {
@@ -192,15 +216,25 @@ export function computeEngine(upTo) {
 export function engineDebug() {
     if (!isOn()) return null;
     const { state, events } = computeEngine();
-    const chat = getContext().chat ?? [];
+    const context = getContext();
+    const chat = context.chat ?? [];
+    const upTo = chat.length - 1;
+    const playerMessage = chat[upTo]?.is_user ? chat[upTo].mes : '';
     const trimming = engineSettings().trimRules !== false;
     return {
         usesEngine: Boolean(state.usesEngine),
         combat: state.combat ? `${state.combat.cls ?? 'battle'}, ${state.combat.phase} phase, round ${state.combat.round ?? '?'}` : '',
         gameOver: Boolean(state.gameOver),
         carried: Boolean(state.carried),
-        phases: trimming ? [...rulePhases(state, '', { sheets: !worldTrackersActive() })] : [],
-        prompt: buildStatePrompt(state, { tagPrefix:engineSettings().tagPrefix, encounter: { zone: safeZone(chat.length - 1) } }),
+        phases: trimming ? [...rulePhases(state, playerMessage, liveRuleOptions(playerMessage, Math.max(0, upTo)))] : [],
+        prompt: buildStatePrompt(state, {
+            tagPrefix: engineSettings().tagPrefix,
+            playerMessage,
+            lastAiMessage: lastAiReplyBefore(chat, upTo - 1),
+            presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+            messageIndex: Math.max(0, upTo),
+            encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
+        }),
         events,
     };
 }
@@ -244,18 +278,32 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
         phasesNow = null;
         return;
     }
-    const chat = getContext().chat ?? [];
+    const context = getContext();
+    const chat = context.chat ?? [];
     const dropLast = (type === 'swipe' || type === 'continue') && chat.length && !chat[chat.length - 1].is_user;
     const upTo = dropLast ? chat.length - 2 : chat.length - 1;
     const { state } = computeEngine(dropLast ? upTo : undefined);
     const answering = chat[upTo];
     saveRoll(state, answering, upTo);
+    const zone = safeZone(upTo) ?? state.scene?.zone ?? null;
     // Writing as you (impersonate) or quietly is no time to spring an encounter.
-    const encounter = state.paused || type === 'impersonate' || type === 'quiet' || !state.encounter?.pending ? null : { zone: safeZone(upTo) };
+    const encounter = state.paused || type === 'impersonate' || type === 'quiet' || !state.encounter?.pending ? null : { zone };
     markEncounterTold(state, answering, encounter);
     const playerMessage = answering?.is_user ? answering.mes : '';
-    setPrompt(buildStatePrompt(state, { tagPrefix:engineSettings().tagPrefix, playerMessage, encounter }));
-    phasesNow = rulePhases(state, playerMessage, { sheets: !worldTrackersActive() });
+    const lastAiMessage = lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo);
+    const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
+    const msgIdx = Math.max(0, upTo);
+    setPrompt(
+        buildStatePrompt(state, {
+            tagPrefix: engineSettings().tagPrefix,
+            playerMessage,
+            lastAiMessage,
+            presetPrompts,
+            messageIndex: msgIdx,
+            encounter,
+        }),
+    );
+    phasesNow = rulePhases(state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
 }
 
 /**
@@ -400,9 +448,22 @@ export function refreshEngine() {
         }
         return null;
     }
+    const context = getContext();
+    const chat = context.chat ?? [];
+    const upTo = chat.length - 1;
+    const answering = chat[upTo];
+    const playerMessage = answering?.is_user ? answering.mes : '';
+    const msgIdx = Math.max(0, upTo);
     latest = computeEngine();
-    setPrompt(buildStatePrompt(latest.state,{tagPrefix:engineSettings().tagPrefix}));
-    phasesNow = rulePhases(latest.state, '', { sheets: !worldTrackersActive() });
+    setPrompt(buildStatePrompt(latest.state, {
+        tagPrefix: engineSettings().tagPrefix,
+        playerMessage,
+        lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
+        presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+        messageIndex: msgIdx,
+        encounter: { zone: safeZone(upTo) ?? latest.state.scene?.zone ?? null },
+    }));
+    phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
     clearTimeout(renderTimer);
     renderTimer = setTimeout(draw, 30);
     return latest.state.usesEngine ? fxStateFromEngine(latest.state) : null;
@@ -551,9 +612,21 @@ function registerCommand() {
                 return '';
             }
             if (!text || text.toLowerCase() === 'state') {
-                const chat = getContext().chat ?? [];
-                const prompt = buildStatePrompt(computeEngine().state, { tagPrefix:engineSettings().tagPrefix, encounter: { zone: safeZone(chat.length - 1) } });
-                await getContext().callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);
+                const context = getContext();
+                const chat = context.chat ?? [];
+                const upTo = chat.length - 1;
+                const answering = chat[upTo];
+                const playerMessage = answering?.is_user ? answering.mes : '';
+                const { state } = computeEngine();
+                const prompt = buildStatePrompt(state, {
+                    tagPrefix: engineSettings().tagPrefix,
+                    playerMessage,
+                    lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
+                    presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+                    messageIndex: Math.max(0, upTo),
+                    encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
+                });
+                await context.callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);
                 return prompt;
             }
             const fix = parseFixCommand(text);

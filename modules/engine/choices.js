@@ -41,6 +41,26 @@ export function findChoices(message) {
     return list ? list.items.map((choice) => choice.length > MAX_CHOICE ? `${choice.slice(0, MAX_CHOICE - 1)}…` : choice) : [];
 }
 
+/**
+ * If the player typed a bare choice number ("3", "3.", "#3", "[3]"), resolves it against the
+ * previous AI reply's choice menu (or an already-extracted choices array).
+ * @returns {{number: number, text: string, total: number, unchosen: number[]}|null}
+ */
+export function resolveSelectedChoice(playerMessage, lastAiMessageOrChoices) {
+    const match = /^\s*(?:#|choice\s+|option\s+)?\[?([1-9])\]?[.)]?\s*$/i.exec(String(playerMessage ?? ''));
+    if (!match) return null;
+    const number = Number(match[1]);
+    const list = Array.isArray(lastAiMessageOrChoices)
+        ? lastAiMessageOrChoices
+        : findChoices(String(lastAiMessageOrChoices ?? ''));
+    if (!list.length || number < 1 || number > list.length) return null;
+    const unchosen = [];
+    for (let i = 1; i <= list.length; i++) {
+        if (i !== number) unchosen.push(i);
+    }
+    return { number, text: list[number - 1], total: list.length, unchosen };
+}
+
 /** Split only a suggestion menu from visible GM text. A numbered list alone might be story facts. */
 export function splitStoryChoices(text) {
     if (!/what will you do\?/i.test(text)) return null;

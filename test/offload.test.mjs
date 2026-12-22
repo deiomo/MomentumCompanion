@@ -1,0 +1,441 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+    createState,
+    applyMessage,
+    replayChat,
+    snapshotState,
+} from '../modules/engine/core.js';
+import {
+    buildStatePrompt,
+    analyzeDefenseHabits,
+    activeStatusCues,
+    conditionCue,
+} from '../modules/engine/prompt.js';
+import {
+    extractPresetPrompts,
+    parsePlanSettings,
+    buildPlanPrefill,
+} from '../modules/engine/planPrefill.js';
+import { resolveSelectedChoice } from '../modules/engine/choices.js';
+import { hasParentheticalDirection } from '../modules/engine/text.js';
+import { gateText, rulePhases } from '../modules/engine/ruleGate.js';
+import { ENCOUNTER_FLAVORS, resolveEncounterRules } from '../modules/engine/encounters.js';
+
+const SIMPLE_PATH = new URL('../../MomentumRPG/Momentum RPG (Simple).json', import.meta.url);
+const UNLIM_PATH = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
+const simplePreset = fs.existsSync(SIMPLE_PATH) ? JSON.parse(fs.readFileSync(SIMPLE_PATH, 'utf8')) : null;
+const unlimPreset = fs.existsSync(UNLIM_PATH) ? JSON.parse(fs.readFileSync(UNLIM_PATH, 'utf8')) : null;
+
+const tag = (name, obj) => `<!-- RPG_${name} ${JSON.stringify(obj)} -->`;
+
+function play(opts = { pcName: 'Sol' }) {
+    const state = createState(opts);
+    return {
+        state,
+        send: (mes) => applyMessage(state, { is_user: false, mes }),
+        user: (mes) => applyMessage(state, { is_user: true, mes }),
+    };
+}
+
+function enableByMatchers(prompts, matchers) {
+    return prompts.map((p) => {
+        const trimmedName = String(p.name ?? '').trim();
+        const body = String(p.content ?? '');
+        return {
+            ...p,
+            enabled: p.enabled || matchers.some((fn) => (typeof fn === 'function' ? fn(p, trimmedName, body) : fn.test(trimmedName) || fn.test(body))),
+        };
+    });
+}
+
+test('1. [PLAN] LOCK pre-computes theme, narrator, pacing/rhythm, adherence, vocab, volatility, plot momentum, and beat palettes for Simple and Unlimited presets', (t) => {
+    if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
+
+    const simpleBase = extractPresetPrompts(simplePreset);
+    assert.equal(buildPlanPrefill(simpleBase), null, 'returns null when user has not toggled any tone/pacing options yet');
+
+    // Simple preset: mix two themes (Grimdark + Cozy Trail), Wry GM lens, Snappy Light Novel pacing, Pronounced adherence, Literary vocab, Shifting volatility, Driving momentum
+    const simpleConfigured = enableByMatchers(simpleBase, [
+        /Grimdark \/ Soulslike/i,
+        /Cozy Tavern & Trail/i,
+        /Wry \/ Sardonic GM/i,
+        /Snappy \/ Light Novel/i,
+        /^Pronounced$/i,
+        /Non-CEFR Literary/i,
+        /^Shifting \(/i,
+        /^Driving \(/i,
+    ]);
+    const parsedSimple = parsePlanSettings(simpleConfigured, { seed: 42 });
+    assert.equal(parsedSimple.mode, 'simple');
+    assert.equal(parsedSimple.theme, 'grimdark + cozy trail');
+    assert.equal(parsedSimple.narrator, 'wry gm');
+    assert.equal(parsedSimple.pacing, 'snappy light novel');
+    assert.equal(parsedSimple.adherence, 'pronounced');
+    assert.equal(parsedSimple.vocab, 'literary');
+    assert.equal(parsedSimple.volatility, 'shifting');
+    assert.equal(parsedSimple.plotMomentum, 'driving');
+    assert.deepEqual(parsedSimple.beats, ['bleak', 'dark', 'merciless', 'melancholic', 'cozy', 'warm', 'chill', 'tender']);
+    assert.equal(parsedSimple.suggestedBeats.length, 3);
+    for (const b of parsedSimple.suggestedBeats) assert.ok(parsedSimple.beats.includes(b));
+
+    const simpleLine = buildPlanPrefill(simpleConfigured, { seed: 42 });
+    assert.match(simpleLine, /^\[PLAN\] LOCK/);
+    assert.match(simpleLine, /theme: grimdark \+ cozy trail/);
+    assert.match(simpleLine, /narrator: wry gm/);
+    assert.match(simpleLine, /pacing: snappy light novel/);
+    assert.match(simpleLine, /final="[^"]+, driving"/);
+
+    // Stable volatility switches to steady blend guidance
+    const simpleStable = enableByMatchers(simpleBase, [/Classic JRPG/i, /Paige/i, /^Stable \(/i]);
+    const stableLine = buildPlanPrefill(simpleStable, { seed: 5 });
+    assert.match(stableLine, /narrator: Paige/);
+    assert.match(stableLine, /Allowed beat palette \(blend steadily\): \[grand, hopeful, wondrous, sincere\]/);
+
+    // Unlimited preset: Story & World Tones + Build-Your-Own Narrator Voice Tones + Sentence Rhythm
+    const unlimBase = extractPresetPrompts(unlimPreset);
+    const unlimConfigured = enableByMatchers(unlimBase, [
+        (_p, name) => /^Bleak \(World\)$/i.test(name),
+        (_p, name) => /^Warm \(World\)$/i.test(name),
+        (_p, name) => /^Sardonic$/i.test(name),
+        (_p) => _p.identifier === '66280dac-9b5a-4689-95ff-3accf2f252a7',
+        /^Percussive$/i,
+        (_p, _name, body) => /## rule: trait adherence — exaggerated/i.test(body),
+        /Plain\/CEFR A2/i,
+        /^Whiplash/i,
+        /^Active \(/i,
+    ]);
+    const unlimLine = buildPlanPrefill(unlimConfigured, { seed: 11 });
+    assert.match(unlimLine, /narrator voice: sardonic, warm/);
+    assert.match(unlimLine, /sentence rhythm: percussive/);
+    assert.match(unlimLine, /character trait adherence: exaggerated/);
+    assert.match(unlimLine, /narration vocabulary level: cefr a2/);
+    assert.match(unlimLine, /Allowed beat tags: \[bleak, warm\]/);
+
+    // Injected during story turns, omitted during combat or when Scene Plan is disabled
+    const { state, send } = play();
+    const storyPrompt = buildStatePrompt(state, { presetPrompts: simpleConfigured, messageIndex: 42 });
+    assert.match(storyPrompt, /\[PLAN\] LOCK.*theme: grimdark \+ cozy trail/);
+
+    const planOff = simpleConfigured.map((p) =>
+        p.identifier === '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5' ? { ...p, enabled: false } : p,
+    );
+    assert.equal(buildPlanPrefill(planOff, { seed: 42 }), null);
+
+    send(tag('ENCOUNTER', { enemies: ['Bandit'] }));
+    const combatPrompt = buildStatePrompt(state, { presetPrompts: simpleConfigured, messageIndex: 43 });
+    assert.doesNotMatch(combatPrompt, /\[PLAN\] LOCK/);
+});
+
+test('2. Active-only status cues, compact status cheat-sheet, synonym normalization, SKILL status auto-inference, and status_ref trimming work together', (t) => {
+    const { state: s, send, user } = play();
+    send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: [{ name: 'Warden', guarded: true }] }));
+    user('[DEFEND]');
+
+    // Only GUARDED is on the field -> only GUARDED cue is emitted
+    const prompt1 = buildStatePrompt(s);
+    assert.match(prompt1, /Active status cues: Warden: GUARDED/);
+    assert.doesNotMatch(prompt1, /POISONED|RIPOSTE|CONCEALED/);
+    assert.match(prompt1, /Class pattern \(MINI-BOSS\): multi-part or pressured attacks/);
+    assert.doesNotMatch(prompt1, /Class pattern \(NORMAL BATTLE\)/);
+
+    // Clear GUARDED -> zero Active status cues line
+    s.combat.enemies[0].statuses = {};
+    assert.equal(activeStatusCues(s), null);
+    assert.doesNotMatch(buildStatePrompt(s), /Active status cues:/);
+
+    // Apply FOCUSED to Sol and ENRAGED to Warden -> both appear concisely
+    s.party[0].statuses.FOCUSED = 2;
+    s.combat.enemies[0].statuses.ENRAGED = 2;
+    const cue = activeStatusCues(s);
+    assert.match(cue, /Sol: FOCUSED \(widened defense timing/);
+    assert.match(cue, /Warden: ENRAGED \(enraged/);
+
+    // Small-model synonym normalization on RPG_STATUS (e.g. during a creative defense counter)
+    const syn = play();
+    syn.send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: [{ name: 'Warden', guarded: true }] }));
+    syn.send(
+        tag('STATUS', { target: 'Warden', status: 'acid', turns: 2 }) +
+            tag('STATUS', { target: 'Warden', status: 'tripped', turns: 1 }) +
+            tag('STATUS', { target: 'Warden', status: 'on_fire', turns: 2 }) +
+            tag('STATUS', { target: 'Sol', status: 'cracked', turns: 1 }),
+    );
+    assert.equal(syn.state.combat.enemies[0].statuses.CORRODED, 2, '"acid" maps to enemy CORRODED');
+    assert.equal(syn.state.combat.enemies[0].statuses.GUARDED, undefined, 'CORRODED shatters GUARDED');
+    assert.equal(syn.state.combat.enemies[0].statuses['OFF-BALANCE'], 1, '"tripped" maps to enemy OFF-BALANCE');
+    assert.equal(syn.state.combat.enemies[0].statuses.BURNING, 2, '"on_fire" maps to BURNING');
+    assert.equal(syn.state.party[0].statuses.SUNDERED, 1, '"cracked" maps to party SUNDERED');
+
+    // Small-model SKILL status auto-inference when "status" / "buff" sub-field is omitted or uses a synonym
+    const sk = play();
+    sk.send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: ['Knight'] }));
+    sk.state.party[0].momentum = 75;
+    sk.user('[SKILL Quick → Knight] Throw pocket sand into his eyes');
+    sk.send(tag('SKILL', { actor: 'Sol', name: 'Pocket Sand', effect: 'status', targets: ['Knight'], verdict: 'clean' }) + ' ' + tag('ATTACK', { attacker: 'Knight', target: 'Sol', name: 'Swing' }));
+    assert.equal(sk.state.combat.enemies[0].statuses.BLINDED, 1, 'inferred BLINDED from skill description when "status" field was omitted');
+
+    sk.user('duck');
+    sk.send(tag('DEFEND', { results: [{ attacker: 'Knight', target: 'Sol', verdict: 'clean', move: 'duck' }] }));
+    sk.user('[SKILL Quick → Sol] Vanish into the shadows');
+    sk.send(tag('SKILL', { actor: 'Sol', name: 'Shadow Cloak', effect: 'buff', targets: ['Sol'], verdict: 'clean' }) + ' ' + tag('ATTACK', { attacker: 'Knight', target: 'Sol', name: 'Swing' }));
+    assert.equal(sk.state.party[0].statuses.CONCEALED, 1, 'inferred CONCEALED buff when "buff" field was omitted');
+
+    // Explicit FEAR on MINI-BOSS still properly fizzles
+    sk.user('duck');
+    sk.send(tag('DEFEND', { results: [{ attacker: 'Knight', target: 'Sol', verdict: 'clean', move: 'duck' }] }));
+    sk.state.party[0].momentum = 25;
+    sk.user('[SKILL Quick → Knight] Terrifying roar');
+    const fizzEv = sk.send(tag('SKILL', { actor: 'Sol', name: 'Roar', effect: 'status', status: 'FEAR', targets: ['Knight'], verdict: 'clean' }));
+    assert.equal(sk.state.combat.enemies[0].statuses.FEAR, undefined);
+    assert.ok(fizzEv.some((e) => /Skill fizzled/.test(e.text)));
+
+    if (!simplePreset) return t.skip('MomentumRPG preset not present');
+    const byId = new Map(simplePreset.prompts.map((p) => [p.identifier, p]));
+    const statusContent = byId.get('momentum-statuses').content;
+    const defenseContent = byId.get('momentum-defense').content;
+
+    const fullPhases = rulePhases(s, '[DEFEND]', { trimStatusRef: false });
+    const trimmedPhases = rulePhases(s, '[DEFEND]', { trimStatusRef: true });
+
+    const fullText = gateText(statusContent + '\n' + defenseContent, fullPhases);
+    const trimmedText = gateText(statusContent + '\n' + defenseContent, trimmedPhases);
+
+    assert.match(fullText, /\*\*enemy statuses\*\*:/);
+    assert.match(fullText, /## Rule: attack patterns & habits/);
+    assert.match(trimmedText, /## Rule: status effects/);
+    assert.match(trimmedText, /`OFF-BALANCE` \(tripped\)/);
+    assert.match(trimmedText, /`CORRODED` \(armor cracked/);
+    assert.match(trimmedText, /`RIPOSTE` \(clean→counter\)/);
+    assert.match(trimmedText, /## Rule: enemy attacks/);
+    assert.doesNotMatch(trimmedText, /\*\*enemy statuses\*\*:/);
+    assert.doesNotMatch(trimmedText, /## Rule: attack patterns & habits/);
+    assert.ok(fullText.length - trimmedText.length > 2400, `expected >2400 chars saved, got ${fullText.length - trimmedText.length}`);
+});
+
+test('3. JS defense habit detector replaces raw JSON arrays and emits explicit Habit check verdicts', () => {
+    const { state: s, send, user } = play();
+    send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: ['Duelist'] }));
+
+    // Round 1: Sol dodges left
+    user('[DEFEND]');
+    send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Thrust' }));
+    user('sidestep left');
+    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'clean', move: 'sidestep left', varied: true }] }));
+
+    // Attack-turn summary uses plain English with quoted moves (no raw JSON array)
+    user('[DEFEND]');
+    const attackPrompt = buildStatePrompt(s);
+    assert.match(attackPrompt, /Recent defenses: Sol \(dodge: "sidestep left"\)\./);
+    assert.doesNotMatch(attackPrompt, /\[\{"round":/);
+
+    // Round 2 defense: exact / near-identical move -> REPEATED tactic verdict
+    send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Lunge' }));
+    const repeatPrompt = buildStatePrompt(s, { playerMessage: 'I sidestep left again!' });
+    assert.match(repeatPrompt, /Habit check: REPEATED tactic matching "sidestep left" \(round 1\) — judge strictly and set "varied":false\./);
+
+    // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> recycled dodge habit
+    user('roll aside');
+    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'glancing', move: 'roll aside', varied: false }] }));
+    user('[DEFEND]');
+    send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Overhead Cleave' }));
+
+    const familyRepeat = analyzeDefenseHabits(s.combat, { targetNames: ['Sol'], playerMessage: 'I duck and evade under the blade', isDefense: true });
+    assert.match(familyRepeat, /Habit check: recycled dodge habit \(2 of last 2 defenses\)/);
+
+    // Switching to an environmental counter or shield block -> fresh approach eligible for varied:true
+    const freshPrompt = buildStatePrompt(s, { playerMessage: 'I kick the brazier into his shins to trip his lunge' });
+    assert.match(freshPrompt, /Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective\./);
+});
+
+test('4. Bare choice number expansion and parenthetical Director override detection & gating work in code', (t) => {
+    const lastAi = [
+        'The iron gate stands ajar above the flooded vault.',
+        '',
+        '1. Pry the rusted lever on the wall.',
+        '2. Slip quietly down the spiral stairs.',
+        '3. Call out into the dark chamber.',
+        '4. Inspect the fresh bootprints in the mud.',
+        '5. Retreat back to the courtyard.',
+    ].join('\n');
+
+    const picked = resolveSelectedChoice('3', lastAi);
+    assert.deepEqual(picked, {
+        number: 3,
+        text: 'Call out into the dark chamber.',
+        unchosen: [1, 2, 4, 5],
+        total: 5,
+    });
+    assert.equal(resolveSelectedChoice('#2.', lastAi)?.number, 2);
+    assert.equal(resolveSelectedChoice('[5]', lastAi)?.text, 'Retreat back to the courtyard.');
+    assert.equal(resolveSelectedChoice('9', lastAi), null);
+    assert.equal(resolveSelectedChoice('3 gold coins please', lastAi), null);
+
+    // Parenthetical stage direction detection ignores empty parens and (OOC: ...)
+    assert.equal(hasParentheticalDirection('I draw my cloak tighter.'), false);
+    assert.equal(hasParentheticalDirection('(OOC: what level am I?)'), false);
+    assert.equal(hasParentheticalDirection('(Skip ahead to nightfall at the inn)'), true);
+    assert.equal(hasParentheticalDirection('I nod slowly. (Have Mira interrupt with urgent news)'), true);
+
+    const s = createState({ pcName: 'Sol' });
+    const prompt = buildStatePrompt(s, {
+        playerMessage: '2',
+        lastAiMessage: lastAi,
+    });
+    assert.match(prompt, /Chosen action \(#2\): "Slip quietly down the spiral stairs\." — enact ONLY this choice \(options 1, 3, 4, 5 were NOT chosen\)\./);
+    assert.doesNotMatch(prompt, /Director override:/);
+
+    const dirPrompt = buildStatePrompt(s, {
+        playerMessage: '(Cut to the guildhall the next morning)',
+        lastAiMessage: lastAi,
+    });
+    assert.match(dirPrompt, /Director override: execute the parenthetical \(\.\.\.\) stage direction/);
+
+    // Rule gating with trimDirector: true skips 80f88f02 unless parentheses are present
+    const noDirPhases = rulePhases(s, 'I walk down the road.', { trimDirector: true });
+    const withDirPhases = rulePhases(s, '(Time-skip to dawn)', { trimDirector: true });
+    assert.equal(noDirPhases.has('director'), false);
+    assert.equal(withDirPhases.has('director'), true);
+
+    if (!simplePreset) return t.skip('MomentumRPG preset not present');
+    const dirRule = simplePreset.prompts.find((p) => p.identifier === '80f88f02-c8b7-484a-b5de-bd053e5fd389').content;
+    assert.equal(gateText(dirRule, noDirPhases).trim(), '');
+    assert.match(gateText(dirRule, withDirPhases), /## rule: parenthetical director override/);
+});
+
+test('5. Nemesis ledger persists surviving named foes across battles & chat carry-over, rolls deterministic encounter flavors, and gates 1-in-6 ecchi phase', (t) => {
+    const { state: s, send, user } = play();
+
+    // Fight 1: Named foe "Vane the Red" yields (recorded in state.nemeses); generic "Bandit 1" ignored
+    send(tag('ENCOUNTER', { enemies: ['Vane the Red', 'Bandit 1'] }));
+    s.combat.enemies[0].hp = 2;
+    s.combat.enemies[1].hp = 1;
+    user('[FIGHT → Bandit 1]');
+    send(tag('FIGHT', { actor: 'Sol', target: 'Bandit 1', verdict: 'hit', lethal: true }) + ' ' + tag('ATTACK', { attacker: 'Vane the Red', target: 'Sol', name: 'Cut' }));
+    user('parry');
+    send(tag('DEFEND', { results: [{ attacker: 'Vane the Red', target: 'Sol', verdict: 'clean', move: 'parry' }] }));
+    user('[DEMAND SURRENDER → Vane the Red]');
+    send(tag('SURRENDER', { enemy: 'Vane the Red', verdict: 'yields' }));
+
+    assert.equal(s.nemeses?.length, 1);
+    assert.equal(s.nemeses[0].name, 'Vane the Red');
+    assert.equal(s.nemeses[0].outcome, 'yielded');
+    assert.equal(s.nemeses[0].count, 1);
+
+    // Snapshot & carry into a new chat preserves nemeses
+    const snap = snapshotState(s);
+    assert.equal(snap.nemeses?.length, 1);
+
+    // Replay a chat with 100% encounter chance until deterministic nemesis return & flavor fire
+    const rules = resolveEncounterRules({ mode: 'custom', chance: 100, cooldown: 0, anywhere: true }, { enabled: false });
+    let sawNemesis = false;
+    let sawFlavor = false;
+    for (let i = 0; i < 30; i++) {
+        const chat = [
+            { is_user: false, mes: 'The road stretches ahead.' },
+            { is_user: true, mes: `Walk along milepost ${i}` },
+        ];
+        const { state: replayed } = replayChat(chat, { pcName: 'Sol', carry: snap, encounters: rules });
+        const pending = replayed.encounter?.pending;
+        if (pending?.flavor && ENCOUNTER_FLAVORS.some((f) => f.text === pending.flavor)) sawFlavor = true;
+        if (pending?.nemesis?.name === 'Vane the Red') {
+            sawNemesis = true;
+            const p = buildStatePrompt(replayed, { encounter: { zone: 'Dangerous' } });
+            assert.match(p, /NEMESIS RETURN: feature returning rival "Vane the Red" \(previously yielded/);
+        }
+    }
+    assert.equal(sawFlavor, true, 'expected deterministic SFW encounter flavor');
+    assert.equal(sawNemesis, true, 'expected ~20% Nemesis return across 30 deterministic seeds');
+
+    // Killing Vane in a rematch removes Vane from state.nemeses
+    user('Continue');
+    send(tag('ENCOUNTER', { enemies: ['Vane the Red'] }));
+    s.combat.enemies[0].hp = 1;
+    user('[FIGHT → Vane the Red]');
+    send(tag('FIGHT', { actor: 'Sol', target: 'Vane the Red', verdict: 'critical', lethal: true }));
+    assert.equal(s.nemeses, undefined);
+
+    // Deterministic 1-in-6 ecchi phase gating (never active in combat)
+    let ecchiHits = 0;
+    for (let idx = 0; idx < 120; idx++) {
+        if (rulePhases(s, 'Look around', { trimDirector: true, messageIndex: idx }).has('ecchi')) ecchiHits++;
+    }
+    assert.ok(ecchiHits >= 10 && ecchiHits <= 35, `expected ~1/6 ecchi rate over 120 turns, got ${ecchiHits}`);
+
+    send(tag('ENCOUNTER', { enemies: ['Slime'] }));
+    for (let idx = 0; idx < 30; idx++) {
+        assert.equal(rulePhases(s, '[FIGHT]', { trimDirector: true, messageIndex: idx }).has('ecchi'), false);
+    }
+
+    if (!simplePreset) return t.skip('MomentumRPG preset not present');
+    const ecchiPrompt = simplePreset.prompts.find((p) => p.identifier === 'fdceef22-a740-4a74-baac-22fd0c81ac2a').content;
+    assert.doesNotMatch(ecchiPrompt, /\{\{random::/);
+    assert.match(ecchiPrompt, /<!-- Momentum rules: ecchi -->/);
+});
+
+test('6. Automatic physical Condition cues and lightweight RPG_SCENE (MOM_SCENE) delta tracker + Safe zone encounter suppression', () => {
+    const { state: s, send } = play({ pcName: 'Sol', baseMaxHp: 20 });
+    assert.equal(conditionCue(s), null, 'healthy uninjured party emits no Condition clutter');
+
+    // Battered (<=65% HP), badly hurt (<=35% HP), lingering wound, and torn clothing
+    s.party[0].hp = 12; // 60%
+    assert.match(conditionCue(s), /Sol is battered/);
+
+    s.party[0].hp = 6; // 30%
+    s.party[0].wounded = true;
+    s.party[0].clothing = 'torn leather tunic';
+    const severe = conditionCue(s);
+    assert.match(severe, /Sol is badly hurt and carrying a lingering EXHAUSTED wound and compromised outfit \(torn leather tunic\)/);
+    assert.match(buildStatePrompt(s), /Condition: Sol is badly hurt/);
+
+    // Delta RPG_SCENE updates merge fields incrementally, normalize Safe/Dangerous zone, and persist across snapshot/carry
+    send('We reach the inn.\n' + tag('SCENE', { location: 'The Brass Lantern', time: 'Midnight', weather: 'Heavy rain', zone: 'safe' }));
+    assert.deepEqual(s.scene, {
+        location: 'The Brass Lantern',
+        time: 'Midnight',
+        weather: 'Heavy rain',
+        zone: 'Safe',
+    });
+
+    // Delta update changes only time + zone, keeping location & weather
+    send('At dawn we step outside the walls.\n<!-- MOM_SCENE {"time":"Dawn","zone":"Dangerous"} -->');
+    assert.deepEqual(s.scene, {
+        location: 'The Brass Lantern',
+        time: 'Dawn',
+        weather: 'Heavy rain',
+        zone: 'Dangerous',
+    });
+    assert.match(buildStatePrompt(s), /Scene: The Brass Lantern · Dawn · Heavy rain · Dangerous zone/);
+    assert.match(buildStatePrompt(s, { tagPrefix: 'MOM_' }), /MOM_SCENE/);
+
+    // Safe zone in state.scene suppresses normal random encounters even when World Trackers are off
+    const encRules = resolveEncounterRules({ mode: 'custom', chance: 100, cooldown: 0, anywhere: false }, { enabled: false });
+    const safeChat = [
+        { is_user: false, mes: 'Welcome home. ' + tag('SCENE', { location: 'Sanctuary', zone: 'Safe' }) },
+        { is_user: true, mes: 'Rest by the hearth' },
+    ];
+    const { state: safeReplayed } = replayChat(safeChat, { pcName: 'Sol', encounters: encRules });
+    assert.ok(safeReplayed.encounter?.pending, 'roll occurred');
+    const safePrompt = buildStatePrompt(safeReplayed, { encounter: {} });
+    assert.doesNotMatch(safePrompt, /RANDOM ENCOUNTER:/, 'Safe zone from RPG_SCENE suppresses random encounter prompt');
+
+    // Dangerous zone allows the encounter prompt through
+    const dangerChat = [
+        { is_user: false, mes: 'Into the mire. ' + tag('SCENE', { location: 'Black Fen', zone: 'Dangerous' }) },
+        { is_user: true, mes: 'Wade deeper' },
+    ];
+    const { state: dangerReplayed } = replayChat(dangerChat, { pcName: 'Sol', encounters: encRules });
+    const dangerPrompt = buildStatePrompt(dangerReplayed, { encounter: {} });
+    assert.match(dangerPrompt, /RANDOM ENCOUNTER:/);
+
+    // Snapshot & carry preserves state.scene
+    const carried = replayChat([{ is_user: false, mes: 'New chapter.' }], {
+        pcName: 'Sol',
+        carry: snapshotState(s),
+    }).state;
+    assert.deepEqual(carried.scene, s.scene);
+
+    // Sheets phase suppression (sheets: false) hides the 3 bulky inline tracker sheet prompts
+    const noSheetPhases = rulePhases(s, 'Look around', { sheets: false, trimDirector: true });
+    assert.equal(noSheetPhases.has('sheets'), false);
+});

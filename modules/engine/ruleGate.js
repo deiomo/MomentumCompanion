@@ -3,8 +3,23 @@
 // and the extension drops the blocks whose phases don't match this reply. The rules stay in the
 // preset, so editing them needs no extension update. Blocks without markers are always sent.
 
-import { activeEnemies, previewTurn } from './core.js';
-export const RULE_PHASES = ['story', 'sheets', 'aftermath', 'combat', 'turn', 'action', 'attack', 'defense', 'climax'];
+import { activeEnemies, hashString, makeRng, previewTurn } from './core.js';
+import { hasParentheticalDirection } from './text.js';
+
+export const RULE_PHASES = [
+    'story',
+    'sheets',
+    'director',
+    'ecchi',
+    'aftermath',
+    'combat',
+    'turn',
+    'action',
+    'attack',
+    'defense',
+    'status_ref',
+    'climax',
+];
 
 // The body can't contain another start marker, so a block whose end marker was deleted doesn't
 // swallow the next block: its start marker is dropped and its text is kept.
@@ -16,16 +31,22 @@ const LONE_MARKER = /<!--\s*\/?\s*Momentum rules\b[^>]*-->[ \t]*\n?/gi;
  * What the next reply has to do, as rule phases.
  * @param {object} state engine state
  * @param {string} [playerMessage] the message the reply answers
- * @param {{sheets?: boolean}} [options] sheets=false omits inline prose sheet rules when World Trackers handle them
+ * @param {{sheets?: boolean, trimStatusRef?: boolean, trimDirector?: boolean, messageIndex?: number}} [options]
  * @returns {Set<string>}
  */
-export function rulePhases(state, playerMessage = '', { sheets = true } = {}) {
+export function rulePhases(
+    state,
+    playerMessage = '',
+    { sheets = true, trimStatusRef = false, trimDirector = false, messageIndex = 0 } = {},
+) {
     const phases = new Set();
     if (state?.gameOver || state?.paused) return phases;
     const combat = state?.combat;
     if (!combat) {
         phases.add('story');
         if (sheets) phases.add('sheets');
+        if (!trimDirector || hasParentheticalDirection(playerMessage)) phases.add('director');
+        if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < 1 / 6) phases.add('ecchi');
         if (state?.aftermath) phases.add('aftermath');
         return phases;
     }
@@ -34,13 +55,16 @@ export function rulePhases(state, playerMessage = '', { sheets = true } = {}) {
     if (combat.phase === 'player') {
         phases.add('turn');
         phases.add('action');
+        if (!trimStatusRef) phases.add('status_ref');
         if (previewTurn(state, playerMessage).attacksDue) phases.add('attack');
     } else if (combat.phase === 'enemy') {
         phases.add('attack');
+        if (!trimStatusRef) phases.add('status_ref');
     } else {
         // Keep item and next-turn formats, including the combined turn block in older presets.
         phases.add('defense');
         phases.add('turn');
+        if (!trimStatusRef) phases.add('status_ref');
     }
     if (!activeEnemies(state).length) phases.add('aftermath');
     return phases;

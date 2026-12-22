@@ -2,6 +2,214 @@ import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, pre
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS, EQUIP_SLOTS, formatGearStats } from './rules.js';
+import { buildPlanPrefill } from './planPrefill.js';
+import { resolveSelectedChoice } from './choices.js';
+import { hasParentheticalDirection, nameKey } from './text.js';
+
+const PARTY_STATUS_CUES = {
+    BOUND: "can't move — only block, item, or ally cover works",
+    FOCUSED: 'widened defense timing — judge clean/counter generously',
+    RIPOSTE: 'poised to counter — clean defense triggers a counter-strike',
+    BRACED: 'braced behind cover/guard (absorbs half of next hit)',
+    SHIELDED: 'warded (takes half damage)',
+    TAUNTING: 'drawing single-target enemy focus',
+    CONCEALED: 'hidden while allies stand; next strike ambushes',
+    RATTLED: 'shaken — tighter defense timing',
+    EXHAUSTED: 'fatigued — strained strikes',
+    BLINDED: 'vision impaired — narrow precision',
+    SILENCED: 'cannot use SKILL commands',
+    SUNDERED: 'guard cracked — vulnerable to heavy hits',
+    CHILLED: 'numbed — re-applying CHILLED freezes into BOUND',
+    BURNING: 'on fire (round-start burn)',
+    POISONED: 'poisoned (round-start venom)',
+    BLEEDING: 'bleeding (round-start bleed; stopped by healing items)',
+    AROUSED: 'flushed — re-applying escalates to ON-THE-EDGE',
+    'ON-THE-EDGE': 'overwhelmed — judge defenses strictly',
+    STRIPPED: 'clothing compromised and exposed',
+    APHRODISIAC: 'drugged warmth draining focus each round',
+    HYPNOTIZED: 'entranced — cannot counter-attack on defense',
+    EDGED: 'denied release (Momentum capped at 75)',
+    SHAMED: 'humiliated — cannot demand surrender',
+    SENSITIVE: 'hypersensitive — glancing hits land harder',
+};
+
+const ENEMY_STATUS_CUES = {
+    EXPOSED: 'wide open to heavy hits',
+    WEAKENED: 'weakened swings',
+    'OFF-BALANCE': 'off-balance — clumsier next attack',
+    DISTRACTED: 'distracted — simpler attack (no follow-up, feint, or hazard)',
+    BLINDED: 'blinded — wild, readable swings that are easier to answer',
+    BOUND: "pinned — can't dodge, flee, or charge",
+    SLOWED: 'slowed — single-target attacks only (no ALL sweeps)',
+    GUARDED: 'braced behind armor/guard (shattered by SKILL strikes or counters)',
+    CORRODED: 'armor corroded and vulnerable',
+    MARKED: 'marked — grants bonus Momentum when struck',
+    PROVOKED: 'provoked into focusing its provoker',
+    CHILLED: 'chilled — re-applying freezes solid into STUNNED',
+    FLUSTERED: 'flustered — easier to sway',
+    CHARMED: 'charmed — hesitant attacks and easier persuasion',
+    TIRED: 'winded — slower, weaker swings',
+    ENRAGED: 'enraged — swings harder and leaves clearer openings to bait or counter',
+    'LUST-DRUNK': 'lust-drunk — reckless pleasure swings and easier surrender',
+    TEASED: 'teased — more susceptible to seductive persuasion',
+    SATISFIED: 'sated — sluggish single-target attacks only',
+    ENTHRALLED: 'enthralled by desire',
+    UNDRESSED: 'undressed and off-guard',
+};
+
+const CLASS_PATTERN_CUES = {
+    'NORMAL BATTLE': 'Class pattern (NORMAL BATTLE): single-vector attacks answered by a clear dodge, block, or cover.',
+    'MINI-BOSS':
+        'Class pattern (MINI-BOSS): multi-part or pressured attacks (sweep + follow-up, tracking, feint, or hazard); a one-step defense gets at most glancing.',
+    BOSS: 'Class pattern (BOSS): layered signature patterns, tight timing windows, area denial, and arena hazards.',
+    'CLIMAX BATTLE':
+        'Class pattern (CLIMAX BATTLE): relentless climax patterns, arena-wide pressure, and strict defense windows.',
+};
+
+const HABIT_FAMILIES = [
+    ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip)\b/i],
+    ['block', /\b(block|blocking|parry|parrying|guard|brace|shield|buckler|deflect|catch|absorb|ward)\b/i],
+    ['cover', /\b(cover|pillar|crate|table|wall|tree|rock|hide|behind|barrier|corner|ledge)\b/i],
+    ['counter', /\b(counter|trip|kick|throw|sand|bash|shove|yank|sweep|slam|riposte|disarm|hook)\b/i],
+    ['item', /\b(potion|drink|salve|herb|tonic|item|elixir|bandage)\b/i],
+];
+
+function classifyMoveFamily(text) {
+    const raw = String(text ?? '');
+    for (const [family, re] of HABIT_FAMILIES) {
+        if (re.test(raw)) return family;
+    }
+    return 'tactic';
+}
+
+function contentWords(text) {
+    const stop = new Set(['the', 'and', 'with', 'from', 'into', 'onto', 'over', 'under', 'away', 'back', 'left', 'right', 'his', 'her', 'their', 'my', 'your']);
+    return (
+        String(text ?? '')
+            .toLowerCase()
+            .match(/[a-z]{3,}/g)
+            ?.filter((w) => !stop.has(w)) ?? []
+    );
+}
+
+/**
+ * Summarizes recent defensive moves in plain English (instead of raw JSON) and, during defense,
+ * compares `playerMessage` against recent moves in JS so small models don't have to deduce repetition.
+ */
+export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage = '', isDefense = false } = {}) {
+    const all = combat?.defenses ?? [];
+    if (!all.length) return null;
+    const list = targetNames?.length
+        ? all.filter((d) => targetNames.some((n) => n.toLowerCase() === String(d.name ?? '').toLowerCase()))
+        : all;
+    const recent = list.slice(-9);
+    if (!recent.length) return null;
+
+    const byMember = new Map();
+    for (const entry of recent) {
+        const listFor = byMember.get(entry.name) ?? [];
+        listFor.push(entry);
+        byMember.set(entry.name, listFor);
+    }
+
+    const memberSummaries = [];
+    for (const [member, entries] of byMember.entries()) {
+        const lastThree = entries.slice(-3);
+        const families = lastThree.map((e) => classifyMoveFamily(e.move));
+        const counts = {};
+        for (const f of families) counts[f] = (counts[f] ?? 0) + 1;
+        const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+        const quoted = lastThree.map((e) => `"${e.move}"`).join(', ');
+        const tag = dominant && dominant[0] !== 'tactic' ? `${dominant[0]}: ` : '';
+        memberSummaries.push(`${member} (${tag}${quoted})`);
+    }
+
+    let line = `Recent defenses: ${memberSummaries.join(' | ')}.`;
+    if (!isDefense) {
+        if (!ordinary(combat.cls) || combat.cls === 'MINI-BOSS') {
+            line += ' Foes may bait repeated habits.';
+        }
+        return line;
+    }
+
+    const msg = String(playerMessage ?? '').trim();
+    if (!msg) return line;
+
+    const msgKey = nameKey(msg);
+    const msgFamily = classifyMoveFamily(msg);
+    const msgWords = contentWords(msg);
+    const lastThreeAll = recent.slice(-3);
+
+    const exactMatch = lastThreeAll.find((e) => {
+        const eKey = nameKey(e.move);
+        if (eKey && msgKey && (eKey === msgKey || msgKey.includes(eKey))) return true;
+        const eWords = contentWords(e.move);
+        if (!eWords.length || !msgWords.length) return false;
+        const overlap = eWords.filter((w) => msgWords.includes(w)).length;
+        return overlap >= Math.max(1, Math.ceil(eWords.length * 0.65)) && overlap >= Math.ceil(msgWords.length * 0.5);
+    });
+
+    if (exactMatch) {
+        return `${line} Habit check: REPEATED tactic matching "${exactMatch.move}" (round ${exactMatch.round}) — judge strictly and set "varied":false.`;
+    }
+    const sameFamilyCount =
+        msgFamily !== 'tactic' ? lastThreeAll.filter((e) => classifyMoveFamily(e.move) === msgFamily).length : 0;
+    if (sameFamilyCount >= 2) {
+        return `${line} Habit check: recycled ${msgFamily} habit (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — penalize predictable habits unless clearly adapted ("varied":false).`;
+    }
+    return `${line} Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective.`;
+}
+
+/** Concise 1-line narrative/judgment cues ONLY for statuses currently active on the battlefield. */
+export function activeStatusCues(s) {
+    if (!s?.combat) return null;
+    const cues = [];
+    for (const m of s.party) {
+        if (m.downed) continue;
+        const notes = Object.keys(m.statuses ?? {})
+            .filter((st) => m.statuses[st] > 0 && PARTY_STATUS_CUES[st])
+            .map((st) => `${st} (${PARTY_STATUS_CUES[st]})`);
+        if (notes.length) cues.push(`${m.name}: ${notes.join('; ')}`);
+    }
+    for (const e of activeEnemies(s)) {
+        const notes = Object.keys(e.statuses ?? {})
+            .filter((st) => e.statuses[st] > 0 && ENEMY_STATUS_CUES[st])
+            .map((st) => `${st} (${ENEMY_STATUS_CUES[st]})`);
+        if (notes.length) cues.push(`${e.name}: ${notes.join('; ')}`);
+    }
+    return cues.length ? `Active status cues: ${cues.join(' | ')}.` : null;
+}
+
+/** Automatic physical condition & consequence cue derived from HP %, lingering wounds, and torn outfits. */
+export function conditionCue(s) {
+    const notes = [];
+    for (const m of s?.party ?? []) {
+        if (m.downed) continue;
+        const parts = [];
+        const ratio = m.maxHp > 0 ? m.hp / m.maxHp : 1;
+        if (m.hp > 0 && ratio <= 0.35) parts.push('badly hurt');
+        else if (m.hp > 0 && ratio <= 0.65) parts.push('battered');
+        if (m.wounded) parts.push('carrying a lingering EXHAUSTED wound');
+        if (/\b(torn|ripped|shredded|disheveled|stripped|missing|exposed|undone|ruined)\b/i.test(m.clothing ?? '')) {
+            parts.push(`compromised outfit (${m.clothing})`);
+        }
+        if (parts.length) notes.push(`${m.name} is ${parts.join(' and ')}`);
+    }
+    return notes.length ? `Condition: ${notes.join('; ')} — reflect physical strain, injuries, and wear in prose.` : null;
+}
+
+function formatSceneLine(scene) {
+    if (!scene || typeof scene !== 'object') return '';
+    const parts = [
+        scene.location,
+        scene.region,
+        scene.date,
+        scene.time,
+        scene.weather,
+        scene.zone ? `${scene.zone} zone` : '',
+    ].filter(Boolean);
+    return parts.length ? `Scene: ${parts.join(' · ')}` : '';
+}
 
 function skippedAttackNotes(s, foes) {
     const notes = [];
@@ -139,16 +347,6 @@ function formatArena(env) {
     return entries.length ? JSON.stringify(Object.fromEntries(entries)) : 'open ground';
 }
 
-function recentDefenses(c, targetNames = null) {
-    const all = c?.defenses ?? [];
-    if (!all.length) return null;
-    const list = targetNames?.length
-        ? all.filter((d) => targetNames.some((n) => n.toLowerCase() === String(d.name ?? '').toLowerCase()))
-        : all;
-    const recent = list.slice(-9);
-    return recent.length ? JSON.stringify(recent) : null;
-}
-
 function formatMemberGear(member) {
     const eq = member?.equipment;
     if (!eq || !equippedItems(member).length) return '';
@@ -165,12 +363,32 @@ function formatInvEntry(item) {
     return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
 }
 
-function storyLines(s, encounter) {
+function storyLines(
+    s,
+    { encounter = null, playerMessage = '', lastAiMessage = '', presetPrompts = null, messageIndex = 0 } = {},
+) {
     const setupHint = s.currency ? '' : ' RPG_SETUP {"currency":"local unit"} once established.';
-    const lines = [
-        'story: report actual changes once each (earned items and established currency only) — RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
+    const lines = [];
+    const planLock = presetPrompts ? buildPlanPrefill(presetPrompts, { seed: messageIndex }) : null;
+    if (planLock) lines.push(planLock);
+
+    const selected = resolveSelectedChoice(playerMessage, lastAiMessage);
+    if (selected) {
+        lines.push(
+            `Chosen action (#${selected.number}): "${selected.text}" — enact ONLY this choice (options ${selected.unchosen.join(', ')} were NOT chosen).`,
+        );
+    }
+    if (hasParentheticalDirection(playerMessage)) {
+        lines.push(
+            'Director override: execute the parenthetical (...) stage direction in player input directly in prose, then stop once the POV character\'s next reaction is required.',
+        );
+    }
+
+    lines.push(
+        'story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
             setupHint,
-    ];
+    );
+    const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
         const { yielded, defeated, killed } = recap ?? {};
@@ -189,14 +407,14 @@ function storyLines(s, encounter) {
             'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).',
         );
         if (drop) lines.push('one item is owed. name a plausible local consumable or piece of gear (weapon, armor, or accessory) and issue RPG_GIVE for it now.');
-        if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
+        if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
         return lines;
     }
     lines.push(
         'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe"}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
             ideas(s.party[0]),
     );
-    if (encounter) lines.push(...encounterLines(s.encounter.pending, encounter.zone));
+    if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
     return lines;
 }
 
@@ -205,7 +423,10 @@ export function buildStatePrompt(s, options = {}) {
     return options.tagPrefix === 'MOM_' ? text.replaceAll('RPG_', 'MOM_') : text;
 }
 
-function statePrompt(s, { encounter = null } = {}) {
+function statePrompt(
+    s,
+    { encounter = null, playerMessage = '', lastAiMessage = '', presetPrompts = null, messageIndex = 0 } = {},
+) {
     if (s.paused) return [
         '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
         'Party: ' + s.party.map(brief).join(' | '),
@@ -216,17 +437,25 @@ function statePrompt(s, { encounter = null } = {}) {
     const c = s.combat;
     const equipment = s.party.map(formatMemberGear).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
+    const sceneLine = formatSceneLine(s.scene);
+    const condLine = conditionCue(s);
     const lines = [
         '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, and locked gear stats).',
         'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
         'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
+        ...(sceneLine ? [sceneLine] : []),
         ...(equipment.length ? ['Equipment: ' + equipment.join(' || ')] : []),
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
+        ...(condLine ? [condLine] : []),
     ];
     const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
-    if (!c) return lines.concat(storyLines(s, encounter)).join('\n');
+    if (!c) {
+        return lines
+            .concat(storyLines(s, { encounter, playerMessage, lastAiMessage, presetPrompts, messageIndex }))
+            .join('\n');
+    }
 
     const foes = activeEnemies(s), p = c.pending;
     const outcome = previewOutcome(s);
@@ -243,17 +472,21 @@ function statePrompt(s, { encounter = null } = {}) {
             outcomeRule +
             ' Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
     );
+    const statusCueLine = activeStatusCues(s);
+    if (statusCueLine) lines.push(statusCueLine);
     if (c.theme) lines.push(`Encounter theme: ${c.theme}${c.foeGender ? ` (${c.foeGender} foe)` : ''} (keep it until the fight ends)`);
     if (c.locked) lines.push('Story locked. No surrender or flight.');
+    const classCue = CLASS_PATTERN_CUES[c.cls] ?? CLASS_PATTERN_CUES['NORMAL BATTLE'];
     if (c.phase === 'defense') {
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
             attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false,
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
-        const habits = recentDefenses(c, defenseTargets);
+        const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true });
         lines.push(
+            classCue,
             'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
-            ...(habits ? ['Recent defenses: ' + habits] : []),
+            ...(habits ? [habits] : []),
             'Show the immediate response. Append only this event with every row\'s verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ' + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
@@ -297,8 +530,9 @@ function statePrompt(s, { encounter = null } = {}) {
     const statusNotes = skippedAttackNotes(s, foes);
     if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
     if (attackers.length) {
-        const habits = recentDefenses(c);
-        if (habits) lines.push('Recent defenses: ' + habits);
+        lines.push(classCue);
+        const habits = analyzeDefenseHabits(c, { isDefense: false });
+        if (habits) lines.push(habits);
         let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
         if (surrenderNote) {
             attackLead = `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `;

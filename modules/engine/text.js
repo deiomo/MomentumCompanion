@@ -28,6 +28,13 @@ export function isOutOfCharacter(message) {
     return Boolean(message?.is_user && /^\s*(?:\[ooc\]|[[(]?ooc\s*:)/i.test(message.mes));
 }
 
+/** True when player input includes a non-OOC parenthetical stage direction like "(skip to nightfall)". */
+export function hasParentheticalDirection(text) {
+    const raw = typeof text === 'string' ? text : textOf(text);
+    if (!raw || isOutOfCharacter({ is_user: true, mes: raw })) return false;
+    return /\([^()\r\n]{2,}\)/.test(raw);
+}
+
 /**
  * A story message you (or a memory / summary extension) hid with SillyTavern's /hide or the
  * eye button. Hiding only sets `is_system`, so the AI stops seeing it, but it is still part of
