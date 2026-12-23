@@ -499,9 +499,20 @@ function statePrompt(
         lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.');
         const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
         const others = foes.filter((e) => e.name.toLowerCase() !== String(target).toLowerCase());
+        const adapt = p.adaptation;
+        const fightRule =
+            adapt?.kind === 'dodge'
+                ? event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
+                  ` — ENEMY READ & DODGE (${adapt.streak} consecutive FIGHTs without SKILL): ${adapt.target} anticipates ${actor.name}'s repetitive basic attacks and dodges cleanly! Narrate ${adapt.target} reading and slipping the predictable strike, and keep "verdict":"miss" (using a SKILL breaks their read).`
+                : event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
+                  ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent. Interpret unmarked attempts as FIGHT flavour.' +
+                  (adapt?.kind === 'guard'
+                      ? ` ENEMY READ & GUARD (${adapt.streak} consecutive FIGHTs without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the blow lands (halving basic FIGHT damage until shattered by a SKILL strike or counter) — show ${adapt.target} bracing into guard against the telegraphed swing.`
+                      : p.adaptRoll?.hit
+                        ? ` ENEMY READ (${p.adaptRoll.streak} consecutive FIGHTs without SKILL): an able target reads ${actor.name}'s repetitive basic attacks (${p.adaptRoll.preferGuard ? 'bracing into GUARDED' : 'dodging cleanly — set "verdict":"miss"'}).`
+                        : '');
         const rules = {
-            FIGHT: event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
-                ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent. Interpret unmarked attempts as FIGHT flavour.',
+            FIGHT: fightRule,
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
             DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
             SKIP: 'Wait. Emit RPG_SKIP {}.',

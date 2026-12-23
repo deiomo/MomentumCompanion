@@ -1234,6 +1234,27 @@ function calcSkillStrike(actor, target, base, mult) {
  * Predicts exact lethal outcomes for a pending FIGHT or SKILL using its pre-rolled die,
  * so the AI knows before writing whether a verdict defeats the target and ends the battle.
  */
+function canEnemyAdaptFight(state, foe) {
+    if (!foe || foe.state !== 'active') return false;
+    if (hasStatus(foe, 'STUNNED') || hasStatus(foe, 'FEAR') || hasStatus(foe, 'CONFUSED')) return false;
+    if (M.ordinary(state.combat?.cls) && hasStatus(foe, 'ENTHRALLED')) return false;
+    return true;
+}
+
+function resolveFightAdaptation(state, foe, adaptRoll) {
+    if (!adaptRoll?.hit || !canEnemyAdaptFight(state, foe)) return null;
+    const canDodge = !hasStatus(foe, 'BOUND');
+    const alreadyGuarded = hasStatus(foe, 'GUARDED');
+    const kind = !canDodge ? 'guard' : adaptRoll.preferGuard ? 'guard' : 'dodge';
+    if (kind === 'guard' && alreadyGuarded) return null;
+    return {
+        kind,
+        target: foe.name,
+        streak: adaptRoll.streak,
+        chance: adaptRoll.chance,
+    };
+}
+
 export function previewOutcome(state) {
     const c = state?.combat;
     if (!c || c.phase !== 'player' || state.gameOver) return null;
@@ -1243,11 +1264,17 @@ export function previewOutcome(state) {
     const foes = activeEnemies(state);
     if (p.action === 'FIGHT') {
         const target =
-            (p.target ? foes.find((e) => norm(e.name) === norm(p.target)) : null) ??
+            (p.target ? findEnemy(c, p.target, { activeOnly: true }) : null) ??
             (foes.length === 1 ? foes[0] : null);
         if (!target) return null;
+        const adapt = p.adaptRoll ? resolveFightAdaptation(state, target, p.adaptRoll) : null;
+        if (adapt?.kind === 'dodge') return null;
+        const simTarget =
+            adapt?.kind === 'guard' && !hasStatus(target, 'GUARDED')
+                ? { ...target, statuses: { ...target.statuses, GUARDED: 1 } }
+                : target;
         const verdicts = ['glancing', 'hit', 'critical'];
-        const killsOn = verdicts.filter((v) => calcFightDamage(state, actor, target, p.roll, v).damage >= target.hp);
+        const killsOn = verdicts.filter((v) => calcFightDamage(state, actor, simTarget, p.roll, v).damage >= target.hp);
         if (!killsOn.length) return null;
         const remaining = foes.filter((e) => e !== target);
         return {
@@ -1298,11 +1325,54 @@ function doFight(state, data, rng, events) {
     if (!canTakeTurn(state, 'FIGHT', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
+    const c = state.combat;
     const target = pickTarget(state, data.target, events, 'FIGHT');
     if (target) {
+        c.fightStreaks ??= {};
+        const priorFights = c.fightStreaks[actor.name] ?? 0;
+        c.fightStreaks[actor.name] = priorFights + 1;
+
+        let adapt = null;
+        if (c.pending?.action === 'FIGHT' && c.pending.actor === actor.name) {
+            adapt = c.pending.adaptRoll ? resolveFightAdaptation(state, target, c.pending.adaptRoll) : null;
+        } else {
+            const chance = R.fightStreakAdaptChance(priorFights);
+            if (chance > 0 && rng() < chance) {
+                adapt = resolveFightAdaptation(state, target, {
+                    hit: true,
+                    preferGuard: rng() < 0.5,
+                    streak: priorFights + 1,
+                    chance: Math.round(chance * 100),
+                });
+            }
+        }
+
+        if (adapt?.kind === 'dodge') {
+            M.change(actor, M.gain.miss, events);
+            say(
+                events,
+                'warn',
+                `${target.name} read ${actor.name}'s repeated FIGHTs (×${adapt.streak}) and dodged!`,
+                `${adapt.chance}% read chance after ${adapt.streak} consecutive FIGHTs without a SKILL — use a SKILL to break their read.`,
+            );
+            useTurn(state, actor, events);
+            return;
+        }
+
+        if (adapt?.kind === 'guard' && !hasStatus(target, 'GUARDED')) {
+            const othersWaiting = waitingMembers(state).some((m) => m !== actor);
+            applyStatusEffect(state, target, 'GUARDED', 1, { actor, markFresh: !othersWaiting });
+            say(
+                events,
+                'warn',
+                `${target.name} read ${actor.name}'s repeated FIGHTs (×${adapt.streak}) and raised GUARDED!`,
+                `${adapt.chance}% read chance after ${adapt.streak} consecutive FIGHTs without a SKILL — shatter GUARDED with a SKILL strike or counter.`,
+            );
+        }
+
         const verdict = R.normalizeVerdict(data.verdict, R.FIGHT_VERDICTS, 'hit');
         M.change(actor, M.gain[verdict], events);
-        const roll = state.combat.pending?.action === 'FIGHT' && state.combat.pending.roll ? state.combat.pending.roll : rollInt(rng, 1, 6);
+        const roll = c.pending?.action === 'FIGHT' && c.pending.roll ? c.pending.roll : rollInt(rng, 1, 6);
         const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict);
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
         if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
@@ -1385,6 +1455,25 @@ function reserve(state, text, index, events) {
     if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SKILL')) {
         p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
     }
+    if (!p.invalid && p.action === 'FIGHT') {
+        const priorFights = c.fightStreaks?.[a.name] ?? 0;
+        const chance = R.fightStreakAdaptChance(priorFights);
+        if (chance > 0) {
+            const adaptRng = makeRng(hashString(index + '|adapt|' + c.seed));
+            if (adaptRng() < chance) {
+                p.adaptRoll = {
+                    hit: true,
+                    preferGuard: adaptRng() < 0.5,
+                    streak: priorFights + 1,
+                    chance: Math.round(chance * 100),
+                };
+                const intended =
+                    (p.target ? findEnemy(c, p.target, { activeOnly: true }) : null) ??
+                    (foes.length === 1 ? foes[0] : null);
+                if (intended) p.adaptation = resolveFightAdaptation(state, intended, p.adaptRoll);
+            }
+        }
+    }
     if (p.action === 'FLEE') {
         p.roll = rollInt(makeRng(hashString(index + '|flee|' + c.seed)), 1, 6);
         p.success = M.canFlee(c) && p.roll >= (c.cls === 'MINI-BOSS' ? 5 : 4);
@@ -1427,6 +1516,7 @@ function skill(state, data, rng, events) {
         a = currentActor(state),
         p = c.pending,
         t = M.tiers[p.tier];
+    if (c.fightStreaks) delete c.fightStreaks[a.name];
     const rawName = cleanText(data.name, 45);
     const name = (rawName && !/^skill name$/i.test(rawName) ? rawName : '') || cleanText(p.description, 32) || 'Skill';
     const foes = activeEnemies(state);

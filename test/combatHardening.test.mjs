@@ -640,3 +640,105 @@ test('2,500-message full combat-hardening stress simulation (ambushes + enemyTra
     }
     assert.equal(chat.length > 0, true);
 });
+
+test('8. consecutive FIGHT spam without SKILL escalates enemy dodge and GUARDED adaptation, and SKILL resets the streak', () => {
+    // 1. Exact escalation curve: 0% -> 10% -> 20% -> 30% -> 40% -> 50% cap
+    assert.equal(R.fightStreakAdaptChance(0), 0);
+    assert.equal(Math.round(R.fightStreakAdaptChance(1) * 100), 10);
+    assert.equal(Math.round(R.fightStreakAdaptChance(2) * 100), 20);
+    assert.equal(Math.round(R.fightStreakAdaptChance(3) * 100), 30);
+    assert.equal(Math.round(R.fightStreakAdaptChance(4) * 100), 40);
+    assert.equal(Math.round(R.fightStreakAdaptChance(5) * 100), 50);
+    assert.equal(Math.round(R.fightStreakAdaptChance(8) * 100), 50);
+
+    // 2. End-to-end battle: spam FIGHT repeatedly until both dodge and guard fire, then verify SKILL resets streak
+    const s = createState({ pcName: 'Kai', baseMaxHp: 80, enemyTraits: false });
+    let idx = 0;
+    const send = (mes, is_user = false) => applyMessage(s, { mes, is_user }, idx++);
+    send(tag('ENCOUNTER', { class: 'BOSS', enemies: [{ name: 'Blade Master' }] }));
+    const foe = s.combat.enemies[0];
+    foe.hp = 500;
+    foe.maxHp = 500;
+
+    // 1st FIGHT never triggers adaptation
+    send('[FIGHT → Blade Master]', true);
+    assert.equal(s.combat.pending.adaptation, undefined);
+    send(tag('FIGHT', { actor: 'Kai', target: 'Blade Master', verdict: 'hit' }) + ' ' + tag('ATTACK', { attacker: 'Blade Master', target: 'Kai', name: 'Cut' }));
+    assert.equal(s.combat.fightStreaks?.Kai, 1);
+
+    let sawDodge = false;
+    let sawGuard = false;
+    for (let round = 0; round < 30 && (!sawDodge || !sawGuard); round++) {
+        send('parry', true);
+        send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: `parry-${round}` }] }));
+        // Clear GUARDED when we already saw guard so we can observe both outcomes cleanly
+        if (sawGuard && foe.statuses.GUARDED) delete foe.statuses.GUARDED;
+
+        const hpBefore = foe.hp;
+        const momBefore = s.party[0].momentum;
+        send('[FIGHT → Blade Master]', true);
+        const pendingAdapt = s.combat.pending?.adaptation;
+        const prompt = buildStatePrompt(s);
+        if (pendingAdapt?.kind === 'dodge') {
+            sawDodge = true;
+            assert.match(prompt, /ENEMY READ & DODGE/);
+            assert.equal(previewOutcome(s), null, 'dodged FIGHT cannot have a lethal previewOutcome');
+            const ev = send(tag('FIGHT', { actor: 'Kai', target: 'Blade Master', verdict: 'critical' }) + ' ' + tag('ATTACK', { attacker: 'Blade Master', target: 'Kai', name: 'Cut' }));
+            assert.equal(foe.hp, hpBefore, 'dodged FIGHT deals 0 damage even if AI wrote critical');
+            assert.equal(s.party[0].momentum, Math.min(100, momBefore + M.gain.miss), 'dodged FIGHT still awards +5 miss Momentum');
+            assert.ok(ev.some((e) => /read Kai's repeated FIGHTs.*and dodged/i.test(e.text)));
+        } else if (pendingAdapt?.kind === 'guard') {
+            sawGuard = true;
+            assert.match(prompt, /ENEMY READ & GUARD/);
+            const ev = send(tag('FIGHT', { actor: 'Kai', target: 'Blade Master', verdict: 'hit' }) + ' ' + tag('ATTACK', { attacker: 'Blade Master', target: 'Kai', name: 'Cut' }));
+            assert.ok(foe.statuses.GUARDED > 0, 'enemy raised GUARDED against repeated FIGHT');
+            assert.ok(ev.some((e) => /read Kai's repeated FIGHTs.*and raised GUARDED/i.test(e.text)));
+        } else {
+            send(tag('FIGHT', { actor: 'Kai', target: 'Blade Master', verdict: 'hit' }) + ' ' + tag('ATTACK', { attacker: 'Blade Master', target: 'Kai', name: 'Cut' }));
+        }
+    }
+    assert.equal(sawDodge, true, 'expected enemy dodge adaptation during FIGHT spam');
+    assert.equal(sawGuard, true, 'expected enemy GUARDED adaptation during FIGHT spam');
+    assert.ok((s.combat.fightStreaks?.Kai ?? 0) >= 3);
+
+    // 3. Using a SKILL resets the FIGHT streak back to 0 (and shatters GUARDED)
+    send('parry', true);
+    send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: 'step-aside' }] }));
+    foe.statuses.GUARDED = 2;
+    s.party[0].momentum = 50;
+    send('[SKILL Quick → Blade Master] Lunging Piercer', true);
+    send(tag('SKILL', { actor: 'Kai', name: 'Lunging Piercer', effect: 'damage', targets: ['Blade Master'], verdict: 'clean' }) + ' ' + tag('ATTACK', { attacker: 'Blade Master', target: 'Kai', name: 'Cut' }));
+    assert.equal(s.combat.fightStreaks?.Kai ?? 0, 0, 'SKILL resets FIGHT streak to 0');
+    assert.equal(foe.statuses.GUARDED, undefined, 'SKILL damage shatters GUARDED');
+
+    // Immediately next FIGHT is back to streak 0 -> 0% adaptation chance
+    send('parry', true);
+    send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: 'duck-low' }] }));
+    send('[FIGHT → Blade Master]', true);
+    assert.equal(s.combat.pending?.adaptation, undefined);
+
+    // 4. BOUND foes cannot dodge (only guard), and STUNNED foes cannot adapt at all
+    let boundDodges = 0;
+    let boundGuards = 0;
+    let stunnedAdapts = 0;
+    for (let trial = 0; trial < 40; trial++) {
+        const b = createState({ pcName: 'Kai', enemyTraits: false });
+        applyMessage(b, { mes: tag('ENCOUNTER', { enemies: [`Duelist-${trial}`] }), is_user: false }, 0);
+        b.combat.fightStreaks = { Kai: 5 }; // 75% chance
+        b.combat.enemies[0].statuses = { BOUND: 2 };
+        applyMessage(b, { mes: `[FIGHT → Duelist-${trial}]`, is_user: true }, trial + 1);
+        if (b.combat.pending?.adaptation?.kind === 'dodge') boundDodges++;
+        if (b.combat.pending?.adaptation?.kind === 'guard') boundGuards++;
+
+        const st = createState({ pcName: 'Kai', enemyTraits: false });
+        applyMessage(st, { mes: tag('ENCOUNTER', { enemies: [`Dazed-${trial}`] }), is_user: false }, 0);
+        st.combat.fightStreaks = { Kai: 5 };
+        st.combat.enemies[0].statuses = { STUNNED: 2 };
+        applyMessage(st, { mes: `[FIGHT → Dazed-${trial}]`, is_user: true }, trial + 1);
+        if (st.combat.pending?.adaptation) stunnedAdapts++;
+    }
+    assert.equal(boundDodges, 0, 'BOUND foes never dodge');
+    assert.ok(boundGuards >= 15, 'BOUND foes brace into GUARDED instead');
+    assert.equal(stunnedAdapts, 0, 'STUNNED foes cannot adapt');
+});
+

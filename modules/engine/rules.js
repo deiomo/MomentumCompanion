@@ -70,6 +70,21 @@ export const SENSITIVE_GLANCING_MULT = 0.85;
 export const AMBUSH_CHANCE = 0.3;
 export const ENEMY_TRAIT_CHANCE = 0.3;
 
+/**
+ * Consecutive FIGHTs by the same party member without using any SKILL give enemies an
+ * escalating chance to read their rhythm and either dodge (miss) or raise GUARDED:
+ * 1st FIGHT = 0%, 2nd = 10%, 3rd = 20%, 4th = 30%, 5th = 40%, 6th+ = 50%.
+ */
+export const FIGHT_STREAK_BASE_CHANCE = 0.1;
+export const FIGHT_STREAK_STEP_CHANCE = 0.1;
+export const FIGHT_STREAK_MAX_CHANCE = 0.5;
+
+export function fightStreakAdaptChance(priorFights) {
+    const n = Math.floor(Number(priorFights) || 0);
+    if (n <= 0) return 0;
+    return Math.min(FIGHT_STREAK_MAX_CHANCE, FIGHT_STREAK_BASE_CHANCE + (n - 1) * FIGHT_STREAK_STEP_CHANCE);
+}
+
 export const PARTY_BUFFS = [
     'SHIELDED',
     'EMPOWERED',
