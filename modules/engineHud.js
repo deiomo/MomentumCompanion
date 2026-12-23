@@ -22,6 +22,11 @@ const ui = {
     focusKey: null,
     viaKeyboard: false,
     equipMember: null,
+    targetEnemy: null,
+    skillTarget: null,
+    skillTier: null,
+    talkTarget: null,
+    draftText: '',
 };
 
 function el(tag, className, text) {
@@ -461,11 +466,73 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     return box;
 }
 
-function enemyRow(enemy, state, send) {
-    const row = el('div', `momentum-enemy momentum-enemy-${enemy.state}`);
+function resolveSelectedEnemy(state) {
+    const active = activeEnemies(state);
+    if (!active.length) return null;
+    const match = ui.targetEnemy ? active.find((e) => e.name === ui.targetEnemy) : null;
+    const chosen = match ?? active[0];
+    ui.targetEnemy = chosen.name;
+    return chosen;
+}
+
+function selectEnemyTarget(enemyName) {
+    const openDraft = document.getElementById(HUD_ID)?.querySelector('.momentum-draft-input');
+    if (openDraft) ui.draftText = openDraft.value;
+    ui.targetEnemy = enemyName;
+    if (ui.menu === 'SKILL') ui.skillTarget = null;
+    if (ui.menu === 'TALK') ui.talkTarget = `enemy:${enemyName}`;
+    ui.focusKey = `target:${enemyName}`;
+    refreshHud();
+}
+
+function enemyRow(enemy, state, send, { selectable = false, selected = false, multiEnemy = false } = {}) {
+    const isActive = enemy.state === 'active';
+    const canPick = selectable && isActive;
+    const classes = [
+        'momentum-enemy',
+        `momentum-enemy-${enemy.state}`,
+        canPick ? 'is-selectable' : '',
+        canPick && selected ? 'is-targeted' : '',
+    ]
+        .filter(Boolean)
+        .join(' ');
+    const row = el('div', classes);
+    if (canPick) {
+        row.addEventListener('click', (event) => {
+            let cur = event?.target ?? null;
+            while (cur && cur !== row) {
+                if (cur.tagName === 'BUTTON') return;
+                cur = cur.parentElement;
+            }
+            selectEnemyTarget(enemy.name);
+        });
+    }
     const head = el('div', 'momentum-enemy-head');
-    head.append(el('span', 'momentum-name', enemy.name));
-    if (enemy.state !== 'active') head.append(el('span', '', enemy.state));
+    if (canPick) {
+        const targetBtn = button(
+            '',
+            `momentum-enemy-target${selected ? ' is-selected' : ''}`,
+            () => selectEnemyTarget(enemy.name),
+            {
+                title: selected
+                    ? `${enemy.name} (currently targeted)`
+                    : `Click to target ${enemy.name}`,
+            },
+        );
+        targetBtn.append(
+            el('span', 'momentum-target-reticle', selected ? '▸' : '◎'),
+            el('span', 'momentum-name', enemy.name),
+        );
+        if (multiEnemy) {
+            targetBtn.append(el('span', 'momentum-target-badge', selected ? 'TARGET' : 'SELECT'));
+        }
+        targetBtn.setAttribute('aria-pressed', String(selected));
+        targetBtn.dataset.momentumKey = `target:${enemy.name}`;
+        head.append(targetBtn);
+    } else {
+        head.append(el('span', 'momentum-name', enemy.name));
+    }
+    if (!isActive) head.append(el('span', '', enemy.state));
     else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
         head.append(
             button('DEMAND SURRENDER', 'momentum-demand', () => send('[DEMAND SURRENDER → ' + enemy.name + ']', true)),
@@ -520,7 +587,12 @@ function optionRow(title, buttons) {
 
 function menuToggle(name) {
     const node = commandButton(name, '', (event) => {
-        ui.menu = ui.menu === name ? null : name;
+        const next = ui.menu === name ? null : name;
+        if (next !== ui.menu) {
+            ui.draftText = '';
+            ui.skillTier = null;
+        }
+        ui.menu = next;
         // Opened from the keyboard (a click with no mouse): go straight to its first choice.
         ui.focusKey = ui.menu && (event?.detail === 0 || ui.viaKeyboard) ? 'opt:0' : `cmd:${name}`;
         refreshHud();
@@ -583,6 +655,7 @@ function envPanel(env, prefix, send, ideas = []) {
 function playerMenu(state, actor, send) {
     const combat = state.combat;
     const enemies = activeEnemies(state).map((e) => e.name);
+    const selectedFoe = resolveSelectedEnemy(state)?.name ?? enemies[0] ?? '';
     const allies = state.party.map((m) => m.name);
     const targets = [...enemies, 'All enemies', ...allies, 'Party'];
     const box = el('div', 'momentum-menu-box'),
@@ -593,6 +666,13 @@ function playerMenu(state, actor, send) {
         field.setAttribute('aria-label', label);
         for (const text of items) field.append(new Option(text, text));
         return field;
+    };
+    const sendAndClear = (cmdText, autoSend) => {
+        if (autoSend) {
+            ui.draftText = '';
+            ui.skillTier = null;
+        }
+        send(cmdText, autoSend);
     };
     for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK']) {
         const btn = menuToggle(name);
@@ -605,41 +685,106 @@ function playerMenu(state, actor, send) {
         row.append(btn);
     }
     row.append(
-        commandButton('FLEE', '', () => send('[FLEE]', true), {
+        commandButton('FLEE', '', () => sendAndClear('[FLEE]', true), {
             disabled: !M.canFlee(combat),
             title: M.canFlee(combat) ? 'Attempt escape' : 'Cannot flee this fight',
         }),
     );
     box.append(row);
-    const text = el('textarea', 'text_pole');
+    const text = el('textarea', 'text_pole momentum-draft-input');
     text.rows = 2;
     text.maxLength = 600;
     text.placeholder = 'Optional flavour';
-    if (ui.menu === 'FIGHT' || ui.menu === 'DEFEND') {
-        const enemy = pick('Enemy', enemies);
-        if (ui.menu === 'FIGHT') sub.append(enemy);
+    text.value = ui.draftText ?? '';
+    text.addEventListener('input', () => {
+        ui.draftText = text.value;
+    });
+    const syncDraft = () => {
+        ui.draftText = text.value;
+    };
+    if (ui.menu === 'FIGHT') {
+        const aimBar = el('div', 'momentum-aim-bar');
+        aimBar.append(
+            el('span', 'momentum-option-title', 'Target'),
+            el('span', 'momentum-aim-pill', `▸ ${selectedFoe}`),
+            ...(enemies.length > 1
+                ? [el('span', 'momentum-aim-note', 'Click an enemy above to switch')]
+                : []),
+        );
+        sub.append(
+            aimBar,
+            text,
+            optionButton(`FIGHT → ${selectedFoe}`, () =>
+                sendAndClear(('[FIGHT → ' + selectedFoe + '] ' + text.value).trim(), true),
+            ),
+        );
+    } else if (ui.menu === 'DEFEND') {
         sub.append(
             text,
-            optionButton(ui.menu, () =>
-                send((ui.menu === 'FIGHT' ? '[FIGHT → ' + enemy.value + ']' : '[DEFEND]') + ' ' + text.value, true),
-            ),
+            optionButton('DEFEND', () => sendAndClear(('[DEFEND] ' + text.value).trim(), true)),
         );
     } else if (ui.menu === 'TALK') {
         const bystanders = (combat.env?.bystanders ?? []).filter(
             (b) => typeof b === 'string' && b.trim() && !enemies.includes(b) && !allies.includes(b),
         );
-        const talkTargets = ['Anyone', ...bystanders, ...enemies, ...allies.filter((n) => n !== actor.name)];
-        const who = pick('Speak to', talkTargets);
+        const companionNames = allies.filter((n) => n !== actor.name);
+        const enemyKey = selectedFoe ? `enemy:${selectedFoe}` : '';
+        const validTalkKeys = new Set([
+            'Anyone',
+            ...bystanders.map((b) => `npc:${b}`),
+            ...(enemyKey ? [enemyKey] : []),
+            ...companionNames.map((a) => `ally:${a}`),
+        ]);
+        const currentTalkKey = validTalkKeys.has(ui.talkTarget) ? ui.talkTarget : 'Anyone';
+        ui.talkTarget = currentTalkKey;
+        const resolvedWho =
+            currentTalkKey === 'Anyone'
+                ? ''
+                : currentTalkKey === enemyKey
+                  ? selectedFoe
+                  : currentTalkKey.replace(/^(npc|ally):/, '');
+
+        const makeTalkChip = (key, label, title = '') => {
+            const active = currentTalkKey === key;
+            const chip = button(
+                label,
+                `momentum-chip${active ? ' is-selected' : ''}`,
+                () => {
+                    syncDraft();
+                    ui.talkTarget = key;
+                    ui.focusKey = `talk:${key}`;
+                    refreshHud();
+                },
+                { title },
+            );
+            chip.setAttribute('aria-pressed', String(active));
+            chip.dataset.momentumKey = `talk:${key}`;
+            return chip;
+        };
+        const talkChips = [
+            makeTalkChip('Anyone', 'Anyone'),
+            ...bystanders.map((b) => makeTalkChip(`npc:${b}`, b)),
+            ...(selectedFoe
+                ? [
+                      makeTalkChip(
+                          enemyKey,
+                          `▸ ${selectedFoe}`,
+                          enemies.length > 1 ? 'Click any enemy card above to switch enemy' : `Speak to ${selectedFoe}`,
+                      ),
+                  ]
+                : []),
+            ...companionNames.map((a) => makeTalkChip(`ally:${a}`, a)),
+        ];
         text.placeholder = 'What you say or ask (recruit an ally, negotiate, taunt…)';
-        const prefix = () => (who.value && who.value !== 'Anyone' ? '[TALK → ' + who.value + ']' : '[TALK]');
+        const prefix = () => (resolvedWho ? '[TALK → ' + resolvedWho + ']' : '[TALK]');
         sub.append(
-            who,
+            optionRow('Speak to', talkChips),
             text,
-            optionButton('Talk', () => {
-                if (text.value.trim()) send(prefix() + ' ' + text.value.trim(), true);
+            optionButton(resolvedWho ? `Talk → ${resolvedWho}` : 'Talk', () => {
+                if (text.value.trim()) sendAndClear(prefix() + ' ' + text.value.trim(), true);
                 else text.focus();
             }),
-            optionButton('Chat box…', () => send(prefix() + ' ' + text.value, false), {
+            optionButton('Chat box…', () => sendAndClear(prefix() + ' ' + text.value, false), {
                 title: 'Prefill [TALK] in the main chat box to type a longer message',
             }),
         );
@@ -662,16 +807,50 @@ function playerMenu(state, actor, send) {
             sub.append(
                 item,
                 target,
-                optionButton('Use', () => send('[ITEM → ' + target.value + '] ' + item.value, true)),
+                optionButton('Use', () => sendAndClear('[ITEM → ' + target.value + '] ' + item.value, true)),
             );
         }
     } else if (ui.menu === 'SKILL') {
-        const target = pick('Target', targets);
+        const nonSingleScopes = ['All enemies', ...allies, 'Party'];
+        const activeSkillTarget = nonSingleScopes.includes(ui.skillTarget) ? ui.skillTarget : selectedFoe;
+        const makeSkillTargetChip = (value, label, isEnemyTarget = false) => {
+            const selected = isEnemyTarget ? !nonSingleScopes.includes(ui.skillTarget) : ui.skillTarget === value;
+            const chip = button(
+                label,
+                `momentum-chip${selected ? ' is-selected' : ''}`,
+                () => {
+                    syncDraft();
+                    ui.skillTarget = isEnemyTarget ? null : value;
+                    ui.focusKey = `sktarget:${isEnemyTarget ? 'enemy' : value}`;
+                    refreshHud();
+                },
+                {
+                    title:
+                        isEnemyTarget && enemies.length > 1
+                            ? 'Click any enemy card above to switch target'
+                            : `Target ${value}`,
+                },
+            );
+            chip.setAttribute('aria-pressed', String(selected));
+            chip.dataset.momentumKey = `sktarget:${isEnemyTarget ? 'enemy' : value}`;
+            return chip;
+        };
+        const skillTargetChips = [
+            ...(selectedFoe ? [makeSkillTargetChip(selectedFoe, `▸ ${selectedFoe}`, true)] : []),
+            ...(enemies.length > 1 ? [makeSkillTargetChip('All enemies', 'All enemies')] : []),
+            ...allies.map((a) => makeSkillTargetChip(a, a)),
+            ...(allies.length > 1 ? [makeSkillTargetChip('Party', 'Party')] : []),
+        ];
         text.placeholder = 'Describe the skill and its intended effect';
-        const cast = (t, to, desc) => send('[SKILL ' + t.name + ' → ' + to + '] ' + desc.trim(), true);
+        const cast = (t, to, desc) => sendAndClear('[SKILL ' + t.name + ' → ' + to + '] ' + desc.trim(), true);
         let chosen;
+        const updateSubmitLabel = () => {
+            if (!chosen) return;
+            submit.querySelector('.momentum-opt-label').textContent =
+                `Use ${chosen.name} (−${chosen.cost}) → ${activeSkillTarget}`;
+        };
         const submit = optionButton('Use skill', () => {
-            if (chosen && text.value.trim()) cast(chosen, target.value, text.value);
+            if (chosen && text.value.trim()) cast(chosen, activeSkillTarget, text.value);
             else text.focus();
         });
         const buttons = M.tiers.map((t) =>
@@ -679,8 +858,9 @@ function playerMenu(state, actor, send) {
                 t.name + ' · ' + t.cost,
                 () => {
                     chosen = t;
+                    ui.skillTier = t.name;
                     buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(t === M.tiers[i])));
-                    submit.querySelector('.momentum-opt-label').textContent = 'Use ' + t.name + ' (−' + t.cost + ')';
+                    updateSubmitLabel();
                 },
                 {
                     disabled: !M.affordable(actor, state.level, t),
@@ -693,9 +873,11 @@ function playerMenu(state, actor, send) {
                 },
             ),
         );
-        buttons[0].click();
+        const savedTierIdx = ui.skillTier ? M.tiers.findIndex((t) => t.name === ui.skillTier) : -1;
+        const initialTierIdx = savedTierIdx >= 0 && !buttons[savedTierIdx].disabled ? savedTierIdx : 0;
+        if (!buttons[initialTierIdx].disabled) buttons[initialTierIdx].click();
         if (!chosen) submit.disabled = true;
-        sub.append(optionRow('Tier', buttons), target, text, submit);
+        sub.append(optionRow('Tier', buttons), optionRow('Target', skillTargetChips), text, submit);
         if (combat.options?.actor === actor.name)
             sub.append(
                 optionRow(
@@ -703,6 +885,7 @@ function playerMenu(state, actor, send) {
                     combat.options.ideas.map((idea) =>
                         optionButton(idea, () => {
                             text.value = idea;
+                            syncDraft();
                             text.focus();
                         }),
                     ),
@@ -716,13 +899,14 @@ function playerMenu(state, actor, send) {
                         const t = M.tiers[r.tier];
                         const same = targets.includes(r.target);
                         return optionButton(
-                            r.name + ' · ' + t.cost + ' → ' + (same ? r.target : 'retarget'),
+                            r.name + ' · ' + t.cost + ' → ' + (same ? r.target : activeSkillTarget),
                             () => {
                                 if (same) cast(t, r.target, r.description);
                                 else {
                                     buttons[r.tier].click();
                                     text.value = r.description;
-                                    target.focus();
+                                    syncDraft();
+                                    cast(t, activeSkillTarget, r.description);
                                 }
                             },
                             { disabled: !M.affordable(actor, state.level, t), title: r.description },
@@ -977,9 +1161,25 @@ export function renderHud(
     if (!combat) {
         ui.menu = null;
         ui.turnKey = null;
+        ui.targetEnemy = null;
+        ui.skillTarget = null;
+        ui.skillTier = null;
+        ui.talkTarget = null;
+        ui.draftText = '';
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
         if (storyChoices && ui.choicesClosed !== storyChoices.key) hud.append(renderChoices(storyChoices, send));
         return finish();
+    }
+
+    const actor = combat.phase === 'player' ? currentActor(state) : null;
+    const turnKey = `${combat.seed}|${combat.round}|${combat.phase}|${actor?.name ?? ''}`;
+    if (ui.turnKey !== turnKey) {
+        ui.turnKey = turnKey;
+        ui.menu = null;
+        ui.skillTarget = null;
+        ui.skillTier = null;
+        ui.talkTarget = null;
+        ui.draftText = '';
     }
 
     const battle = el('div', 'momentum-battle');
@@ -995,17 +1195,29 @@ export function renderHud(
     battle.inert = writing;
     battle.append(header);
 
+    const activeFoes = activeEnemies(state);
+    const canTargetEnemies = Boolean(actor && combat.phase === 'player' && activeFoes.length > 0);
+    const selectedEnemy = canTargetEnemies ? resolveSelectedEnemy(state) : null;
+    const multiEnemy = activeFoes.length > 1;
+    if (canTargetEnemies && multiEnemy && selectedEnemy) {
+        battle.append(
+            el('div', 'momentum-target-hint', `SELECT TARGET · click an enemy card (${selectedEnemy.name} targeted)`),
+        );
+    }
+
     const enemies = el('div', 'momentum-enemies');
-    combat.enemies.forEach((enemy) => enemies.append(enemyRow(enemy, state, send)));
+    combat.enemies.forEach((enemy) =>
+        enemies.append(
+            enemyRow(enemy, state, send, {
+                selectable: canTargetEnemies,
+                selected: enemy === selectedEnemy,
+                multiEnemy,
+            }),
+        ),
+    );
     battle.append(enemies);
     battle.append(partyStrip(state));
 
-    const actor = combat.phase === 'player' ? currentActor(state) : null;
-    const turnKey = `${combat.seed}|${combat.round}|${combat.phase}|${actor?.name ?? ''}`;
-    if (ui.turnKey !== turnKey) {
-        ui.turnKey = turnKey;
-        ui.menu = null;
-    }
     if (combat.phase === 'player') {
         if (actor) {
             battle.append(el('div', 'momentum-turn', `${actor.name.toUpperCase()}'S TURN`));

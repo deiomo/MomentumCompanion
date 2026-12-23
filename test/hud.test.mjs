@@ -80,7 +80,8 @@ function makeDom() {
             this.listeners.get(type).push(fn);
         }
         click() {
-            (this.listeners.get('click') ?? []).forEach((fn) => fn({ detail: 1 }));
+            if (this.disabled) return;
+            (this.listeners.get('click') ?? []).forEach((fn) => fn({ detail: 1, target: this }));
         }
         contains(target) {
             let cur = target;
@@ -259,18 +260,6 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
     globalThis.document = doc;
     globalThis.window = win;
     globalThis.CSS = { escape: (s) => s };
-    globalThis.Option = class FakeOption {
-        constructor(label, value) {
-            this.tagName = 'OPTION';
-            this.label = label;
-            this.value = value;
-            this.children = [];
-            this._text = label;
-            this.parentElement = null;
-        }
-        get textContent() { return this._text; }
-        findAll(pred, out = []) { if (pred(this)) out.push(this); return out; }
-    };
 
     try {
         const chat = [
@@ -292,24 +281,29 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
         assert.ok(talkBtn, 'TALK button renders in player turn menu');
         talkBtn.click();
 
-        const select = hud.findAll((n) => n.tagName === 'SELECT')[0];
-        const textarea = hud.findAll((n) => n.tagName === 'TEXTAREA')[0];
-        textarea.focus = () => {};
-        assert.ok(select && textarea, 'TALK submenu renders target picker and textarea');
+        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'TALK submenu uses clickable chips instead of dropdown');
+        const chipKeys = hud
+            .findAll((n) => typeof n.dataset?.momentumKey === 'string' && n.dataset.momentumKey.startsWith('talk:'))
+            .map((n) => n.dataset.momentumKey);
         assert.deepEqual(
-            select.children.map((o) => o.value),
-            ['Anyone', 'Mira', 'Bandit', 'Rin'],
-            'Speak to lists Anyone, bystanders, enemies, and companions',
+            chipKeys,
+            ['talk:Anyone', 'talk:npc:Mira', 'talk:enemy:Bandit', 'talk:ally:Rin'],
+            'Speak to lists Anyone, bystanders, targeted enemy, and companions',
         );
 
-        select.value = 'Mira';
+        hud.querySelector('[data-momentum-key="talk:npc:Mira"]').click();
+        let textarea = hud.querySelector('.momentum-draft-input');
+        assert.ok(textarea, 'TALK submenu renders draft textarea');
         textarea.value = 'Join our party!';
-        const opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        opts[0].click(); // Talk
+        let opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(opts[0].textContent, 'Talk → Mira');
+        opts[0].click(); // Talk -> Mira
         assert.deepEqual(sent[0], { txt: '[TALK → Mira] Join our party!', auto: true });
 
-        select.value = 'Anyone';
+        hud.querySelector('[data-momentum-key="talk:Anyone"]').click();
+        textarea = hud.querySelector('.momentum-draft-input');
         textarea.value = 'Hold your fire!';
+        opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         opts[1].click(); // Chat box...
         assert.deepEqual(sent[1], { txt: '[TALK] Hold your fire!', auto: false });
     } finally {
@@ -317,7 +311,96 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
         delete globalThis.document;
         delete globalThis.window;
         delete globalThis.CSS;
-        delete globalThis.Option;
+    }
+});
+
+test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target dropdowns across FIGHT, SKILL, and TALK', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const chat = [
+            {
+                is_user: false,
+                mes: '<!-- RPG_JOIN {"name":"Rin"} --><!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit"},{"name":"Shaman"}]} -->',
+            },
+        ];
+        const { state } = replayChat(chat, { pcName: 'Sol' });
+        state.party[0].momentum = 60;
+        const sent = [];
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (txt, auto) => sent.push({ txt, auto }),
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+
+        const hint = hud.querySelector('.momentum-target-hint');
+        assert.ok(hint, 'Multi-enemy battle renders SELECT TARGET hint banner');
+        assert.match(hint.textContent, /SELECT TARGET · click an enemy card \(Bandit targeted\)/);
+
+        let enemyCards = hud.findAll((n) => n.classList?.contains('momentum-enemy'));
+        assert.equal(enemyCards.length, 2);
+        assert.ok(enemyCards[0].classList.contains('is-selectable') && enemyCards[0].classList.contains('is-targeted'));
+        assert.ok(enemyCards[1].classList.contains('is-selectable') && !enemyCards[1].classList.contains('is-targeted'));
+        assert.match(enemyCards[0].textContent, /TARGET/);
+        assert.match(enemyCards[1].textContent, /SELECT/);
+
+        // FIGHT submenu: no <select>, preserves draft text when clicking enemy name button
+        hud.querySelector('[data-momentum-key="cmd:FIGHT"]').click();
+        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'FIGHT has no dropdown');
+        hud.querySelector('.momentum-draft-input').value = 'Overhead cleave!';
+        hud.querySelector('[data-momentum-key="target:Shaman"]').click();
+
+        enemyCards = hud.findAll((n) => n.classList?.contains('momentum-enemy'));
+        assert.ok(!enemyCards[0].classList.contains('is-targeted'));
+        assert.ok(enemyCards[1].classList.contains('is-targeted'));
+        assert.match(hud.querySelector('.momentum-target-hint').textContent, /\(Shaman targeted\)/);
+        assert.equal(hud.querySelector('.momentum-draft-input').value, 'Overhead cleave!', 'Draft preserved on target click');
+
+        const fightSubmit = hud.findAll((n) => n.classList?.contains('momentum-option'))[0];
+        assert.equal(fightSubmit.textContent, 'FIGHT → Shaman');
+        fightSubmit.click();
+        assert.deepEqual(sent[0], { txt: '[FIGHT → Shaman] Overhead cleave!', auto: true });
+
+        // SKILL submenu: no <select>, preserves chosen tier & draft when clicking enemy card directly or All enemies chip
+        hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'SKILL has no dropdown');
+        let skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        skillOpts[1].click(); // Strong · 50
+        hud.querySelector('.momentum-draft-input').value = 'Arcane Lance';
+
+        // Click Bandit's enemy card container directly (not the inner button)
+        enemyCards = hud.findAll((n) => n.classList?.contains('momentum-enemy'));
+        enemyCards[0].click();
+        assert.ok(hud.findAll((n) => n.classList?.contains('momentum-enemy'))[0].classList.contains('is-targeted'));
+        assert.equal(hud.querySelector('.momentum-draft-input').value, 'Arcane Lance');
+        skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(skillOpts[3].textContent, 'Use Strong (−50) → Bandit');
+
+        // Switch to All enemies scope chip, then fire
+        hud.querySelector('[data-momentum-key="sktarget:All enemies"]').click();
+        skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(skillOpts[3].textContent, 'Use Strong (−50) → All enemies');
+        skillOpts[3].click();
+        assert.deepEqual(sent[1], { txt: '[SKILL Strong → All enemies] Arcane Lance', auto: true });
+
+        // TALK submenu: clicking an enemy card snaps TALK onto that enemy
+        hud.querySelector('[data-momentum-key="cmd:TALK"]').click();
+        hud.querySelector('.momentum-draft-input').value = 'Drop your staff!';
+        hud.querySelector('[data-momentum-key="target:Shaman"]').click();
+        const talkOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(talkOpts[0].textContent, 'Talk → Shaman');
+        talkOpts[0].click();
+        assert.deepEqual(sent[2], { txt: '[TALK → Shaman] Drop your staff!', auto: true });
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
     }
 });
 

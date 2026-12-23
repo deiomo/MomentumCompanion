@@ -1610,6 +1610,85 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     border-radius: 8px;
     padding: 7px 10px;
 }
+.momentum-enemy.is-selectable {
+    cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.momentum-enemy.is-selectable:hover {
+    border-color: color-mix(in srgb, var(--accent) 68%, var(--edge));
+}
+.momentum-enemy.is-targeted {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent), 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+#momentum-hud .momentum-enemy-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    padding: 2px 6px;
+    margin: -2px -4px;
+    border-color: transparent;
+    background: transparent;
+    text-align: left;
+}
+#momentum-hud .momentum-enemy-target:is(:hover, :focus-visible):enabled {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.momentum-target-reticle {
+    color: var(--accent);
+    font-weight: 700;
+    opacity: 0.72;
+}
+.momentum-enemy.is-targeted .momentum-target-reticle {
+    opacity: 1;
+}
+.momentum-target-badge {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    border: 1px solid var(--edge);
+    opacity: 0.72;
+}
+.momentum-enemy.is-targeted .momentum-target-badge {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    opacity: 1;
+}
+.momentum-target-hint {
+    margin-top: 5px;
+    font-size: 0.78em;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--accent);
+    opacity: 0.9;
+}
+.momentum-aim-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+}
+.momentum-aim-pill {
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    font-weight: 600;
+    font-size: 0.9em;
+}
+.momentum-aim-note {
+    font-size: 0.82em;
+    opacity: 0.72;
+}
 .momentum-enemy:not(.momentum-enemy-active),
 .momentum-party-chip:is(.is-down, .is-done) {
     opacity: 0.55;
@@ -2119,6 +2198,46 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 
 #momentum-hud[data-skin="duskfall"] .momentum-power .momentum-bar-fill {
     background: linear-gradient(90deg, #f2c96b, #fb923c);
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy.is-selectable:hover {
+    border-color: #b79c3f;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted {
+    background: #1c192b;
+    border-color: #ffe14d;
+    box-shadow: inset 3px 0 0 #ffe14d;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted .momentum-target-reticle,
+#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted .momentum-target-badge,
+#momentum-hud[data-skin="classic"] .momentum-target-hint,
+#momentum-hud[data-skin="classic"] .momentum-aim-pill {
+    color: #ffe14d;
+    border-color: #ffe14d;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-target-badge,
+#momentum-hud[data-skin="classic"] .momentum-aim-pill {
+    border-radius: 0;
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-selectable:hover {
+    border-color: rgba(242, 201, 107, 0.65);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted {
+    background: rgba(112, 64, 220, 0.28);
+    border-color: #f2c96b;
+    box-shadow: inset 3px 0 0 #f2c96b, 0 0 12px rgba(242, 201, 107, 0.18);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted .momentum-target-reticle,
+#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted .momentum-target-badge,
+#momentum-hud[data-skin="duskfall"] .momentum-aim-pill {
+    color: #fff6d6;
+    border-color: #f2c96b;
 }
 
 /* ---- Floating HUD window overrides (placed AFTER base #momentum-hud rules so width/height/margin never clobber floating mode) ---- */
