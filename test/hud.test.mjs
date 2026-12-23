@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createState, replayChat, snapshotState } from '../modules/engine/core.js';
+import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
@@ -467,5 +467,97 @@ test('Battle & Status HUD display companion and enemy LV badges, danger warnings
         delete globalThis.CSS;
     }
 });
+
+test('Battle HUD displays clickable ADAPTED: <APPROACH> chip on adapted smart enemies and clears it when broken', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const chat = [
+            {
+                is_user: false,
+                mes: '<!-- RPG_ENCOUNTER {"class":"MINI-BOSS","enemies":[{"name":"Crimson Duelist"},{"name":"Cave Slime"}]} -->',
+            },
+        ];
+        const { state } = replayChat(chat, { pcName: 'Sol' });
+        const duelist = state.combat.enemies[0];
+        const slime = state.combat.enemies[1];
+        duelist.hp = 200;
+        duelist.maxHp = 200;
+        slime.hp = 200;
+        slime.maxHp = 200;
+
+        // 2 consecutive FIRE skills on Crimson Duelist activate ADAPTED: FIRE
+        for (let i = 0; i < 2; i++) {
+            state.party[0].momentum = 25;
+            applyMessage(state, { is_user: true, mes: `[SKILL Quick → Crimson Duelist] ${i === 0 ? 'Firebolt' : 'Flame Slash'}` }, i * 4 + 1);
+            applyMessage(
+                state,
+                {
+                    is_user: false,
+                    mes:
+                        `<!-- RPG_SKILL {"actor":"Sol","name":"Fire_${i}","effect":"damage","verdict":"clean"} -->` +
+                        '<!-- RPG_ATTACK {"attacker":"Crimson Duelist","target":"Sol","name":"Lunge"} -->',
+                },
+                i * 4 + 2,
+            );
+            applyMessage(state, { is_user: true, mes: `dodge ${i}` }, i * 4 + 3);
+            applyMessage(
+                state,
+                {
+                    is_user: false,
+                    mes: `<!-- RPG_DEFEND {"results":[{"attacker":"Crimson Duelist","target":"Sol","verdict":"clean","move":"dodge_${i}"}]} -->`,
+                },
+                i * 4 + 4,
+            );
+        }
+
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+        const adaptChip = hud.querySelector('.momentum-adapt-chip');
+        assert.ok(adaptChip, 'HUD renders .momentum-adapt-chip after 2 same-approach SKILL hits');
+        assert.equal(adaptChip.textContent, 'ADAPTED: FIRE');
+
+        // Clicking the adaptation chip opens its explanation drawer without switching target to Cave Slime
+        adaptChip.click();
+        const info = hud.querySelector('.momentum-status-info');
+        assert.ok(info, 'clicking ADAPTED: FIRE opens status explanation');
+        assert.match(info.textContent, /Takes ×0\.7 damage and max 1t status from FIRE skills/);
+
+        // Switching to an ICE skill breaks the adaptation and removes .momentum-adapt-chip from HUD
+        state.party[0].momentum = 25;
+        applyMessage(state, { is_user: true, mes: '[SKILL Quick → Crimson Duelist] Frost Nova' }, 9);
+        applyMessage(
+            state,
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_SKILL {"actor":"Sol","name":"Frost Nova","effect":"damage","verdict":"clean"} -->' +
+                    '<!-- RPG_ATTACK {"attacker":"Crimson Duelist","target":"Sol","name":"Lunge"} -->',
+            },
+            10,
+        );
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        assert.equal(hud.querySelector('.momentum-adapt-chip'), null, 'breaking adaptation removes .momentum-adapt-chip');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
 
 

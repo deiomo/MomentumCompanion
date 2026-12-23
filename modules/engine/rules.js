@@ -458,7 +458,7 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
     if (['VULNERABLE', 'OPEN', 'EXPOSE', 'EXPOSED'].includes(cleaned)) {
         return isEnemy ? 'EXPOSED' : 'SUNDERED';
     }
-    if (['WEAK', 'WEAKEN', 'WEAKENED', 'CRIPPLED', 'DEBILITATED'].includes(cleaned)) {
+    if (['WEAK', 'WEAKEN', 'WEAKENED', 'CRIPPLED', 'DEBILITATED', 'DISARM', 'DISARMED', 'MAGNETIZED', 'JAMMED'].includes(cleaned)) {
         return isEnemy ? 'WEAKENED' : 'EXHAUSTED';
     }
     if (['TIRED', 'FATIGUED', 'WINDED', 'DRAINED', 'EXHAUST', 'EXHAUSTED'].includes(cleaned)) {
@@ -504,7 +504,7 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
 
 /**
  * Fallback status/buff picker when a smaller model emits `RPG_SKILL` with `"effect":"status"|"debuff"|"buff"`
- * without naming a valid canonical `"status"` / `"buff"` field.
+ * or a creative `"effect":"damage"` rider without naming a valid canonical `"status"` / `"buff"` field.
  */
 export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary = true } = {}) {
     const cue = String(text ?? '');
@@ -527,7 +527,9 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
         if (/\b(teas|flaunt|wink|sway|beckon|tempt)/i.test(cue)) return 'TEASED';
         if (/\b(kiss|caress|fondl|grop|lick|seduc|lust|pleasur)/i.test(cue)) return 'LUST-DRUNK';
     }
-    if (/\b(acid|corrod|rust|melt|sunder|crack|shatter|armor|breach)/i.test(cue)) return 'CORRODED';
+    if (/\b(disarm|magnetiz|jam\b|jamm)/i.test(cue)) return 'WEAKENED';
+    if (/\b(acid|corrod|rust|melt|sunder|crack|shatter|breach|(break|strip|pierce|crush)\s+(his|her|their|its|the)?\s*armor)/i.test(cue))
+        return 'CORRODED';
     if (/\b(fire|flam|burn|ember|scorch|ignite|torch|blaz)/i.test(cue)) return 'BURNING';
     if (/\b(poison|venom|toxic|blight|miasma|dart)/i.test(cue)) return 'POISONED';
     if (/\b(bleed|gash|rend|lacerat|artery|hemorrhag)/i.test(cue)) return 'BLEEDING';
@@ -539,13 +541,14 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
     if (/\b(confus|dizzy|disorient|spin|bell|hallucin)/i.test(cue)) return 'CONFUSED';
     if (ordinary && /\b(fear|terrif|scare|roar|intimidat|dread|panic)/i.test(cue)) return 'FEAR';
     if (/\b(provok|taunt|mock|insult|goad|jeer)/i.test(cue)) return 'PROVOKED';
-    if (/\b(mark|spot|paint|tag| flare|target|expose weakness)/i.test(cue)) return 'MARKED';
-    if (/\b(trip|sweep|stagger|shove|push|kick|off-balance|unbalanc)/i.test(cue)) return 'OFF-BALANCE';
+    if (/\b(mark|spot|paint|tag|flare|target|expose weakness)/i.test(cue)) return 'MARKED';
+    if (/\b(trip|sweep|stagger|shove|push|kick|collapse|topple|chandelier|ceiling|rubble|off-balance|unbalanc)/i.test(cue))
+        return 'OFF-BALANCE';
     if (/\b(feint|distract|decoy|divert|bluff)/i.test(cue)) return 'DISTRACTED';
     if (/\b(charm|wink|flirt|smile|sweet)/i.test(cue)) return 'CHARMED';
     if (/\b(fluster|blush|embarrass)/i.test(cue)) return 'FLUSTERED';
     if (/\b(tire|exhaust|sap\b|drain|winded|wear)/i.test(cue)) return 'TIRED';
-    if (/\b(weaken|disarm|crippl|wrist|arm)/i.test(cue)) return 'WEAKENED';
+    if (/\b(weaken|crippl|wrist|arm|armor)/i.test(cue)) return 'WEAKENED';
     return 'EXPOSED';
 }
 
@@ -654,5 +657,321 @@ export function formatGearStats(item, { showMitigation = false } = {}) {
     if (item.inflict) parts.push(`${item.inflict} ${item.chance ?? 35}%`);
     if (Array.isArray(item.resist) && item.resist.length) parts.push(`resists ${item.resist.join('/')}`);
     return parts.join(', ');
+}
+
+// ---------- creative skills, synergies & smart-enemy adaptation ----------
+
+/** 20% Momentum refund on clean creative SKILL casts (Quick: 5, Strong: 10, Ultimate: 20). */
+export const CREATIVE_SKILL_REFUNDS = [5, 10, 20];
+
+/** Damage multiplier when a smart enemy is actively adapted against the repeated SKILL approach. */
+export const ADAPTED_SKILL_MULT = 0.7;
+
+export const SYNERGY_MULTS = {
+    SHATTER: 1.35,
+    CONDUCTIVE_SHOCK: 1.25,
+    VOLATILE_IGNITION: 1.25,
+    CROSSFIRE: 1.25,
+};
+
+const MINDLESS_FOE_RE =
+    /\b(slime|ooze|jelly|blob|pudding|amoeba|rat|rats|mouse|vermin|wolf|wolves|hound|dog|bear|boar|hog|spider|beetle|wasp|hornet|bee|bees|insect|bug|roach|ant|ants|worm|grub|leech|maggot|bat|bats|crab|scorpion|frog|toad|snake|viper|fish|shark|swarm|horde|zombie|zombies|skeleton|skeletons|ghoul|ghouls|corpse|shambler|drone|turret|automaton|construct|golem|mannequin|puppet|dummy|tentacle|tentacles|vine|vines|plant|fungus|mushroom|spore|mold|boulder|hazard)\b/i;
+
+/**
+ * True when an enemy has the tactical intelligence to adapt to repeated SKILL approaches.
+ * Mindless beasts, oozes, shambling undead, constructs, turrets, and `"mindless": true` foes never adapt.
+ */
+export function isSmartEnemy(enemy) {
+    if (!enemy) return false;
+    if (enemy.mindless === true) return false;
+    if (enemy.mindless === false) return true;
+    return !MINDLESS_FOE_RE.test(String(enemy.name ?? ''));
+}
+
+const APPROACH_STOP_WORDS = new Set([
+    'i',
+    'me',
+    'my',
+    'we',
+    'our',
+    'you',
+    'your',
+    'he',
+    'him',
+    'his',
+    'she',
+    'her',
+    'they',
+    'them',
+    'their',
+    'it',
+    'its',
+    'a',
+    'an',
+    'the',
+    'at',
+    'to',
+    'on',
+    'in',
+    'of',
+    'for',
+    'with',
+    'from',
+    'into',
+    'onto',
+    'upon',
+    'and',
+    'or',
+    'cast',
+    'use',
+    'do',
+    'make',
+    'try',
+    'perform',
+    'unleash',
+    'launch',
+    'channel',
+    'target',
+    'enemy',
+    'enemies',
+    'all',
+]);
+
+/**
+ * Classifies an offensive enemy-targeting SKILL description into a canonical approach family
+ * (`FIRE`, `ICE`, `SHOCK`, `TOXIN`, `MIND`, `CONTROL`, `BLUNT`, `BLADE`, or `SKILL:<words>`).
+ */
+export function classifySkillApproach(text) {
+    const cue = String(text ?? '').trim();
+    if (/\b(shock|shocking|lightning|thunder|thunderbolt|volt|voltage|electric|electrif|spark|sparks|zap|zapping|static|arc\s*flash|jolt|galvan|plasma)\b/i.test(cue))
+        return { key: 'SHOCK', label: 'SHOCK' };
+    if (/\b(ice|icy|frost|frostbite|freeze|freezing|frozen|chill|chilling|blizzard|glacier|glacial|cryo|rime|icicle|hail|snow|subzero)\b/i.test(cue))
+        return { key: 'ICE', label: 'ICE' };
+    if (/\b(fire|fireball|firebolt|flame|flames|flaming|burn|burning|ignite|igniting|scorch|scorching|ember|embers|blaze|blazing|inferno|pyro|magma|lava|torch|incinerat|combust|searing|hellfire|firestorm|conflagrat)\b/i.test(cue))
+        return { key: 'FIRE', label: 'FIRE' };
+    if (/\b(poison|poisoned|venom|venomous|toxic|toxin|acid|acidic|corrod|corros|caustic|blight|miasma|plague|spore|spores|fumes|bile)\b/i.test(cue))
+        return { key: 'TOXIN', label: 'TOXIN' };
+    if (/\b(psychic|mental|mind|hypno|trance|mesmer|illusion|fear|terrif|intimidat|taunt|mock|provok|goad|charm|seduc|teas|flirt|fluster|whisper|hex|curse|banshee|siren)\b/i.test(cue))
+        return { key: 'MIND', label: 'MIND' };
+    if (/\b(trip|net|chain|chains|rope|vine|vines|bind|binding|snare|grapple|pin|disarm|magnetiz|blind|sand|dust|smoke|mud|pull|yank|shove)\b/i.test(cue))
+        return { key: 'CONTROL', label: 'CONTROL' };
+    if (/\b(smash|slam|crush|crushing|hammer|maul|mace|club|stomp|ram|battering|boulder|dropkick|tackle|bash|concuss|haymaker|uppercut|pummel|bludgeon|collapse|topple|chandelier|ceiling|pillar)\b/i.test(cue))
+        return { key: 'BLUNT', label: 'BLUNT' };
+    if (/\b(slash|slashing|stab|stabbing|thrust|pierce|piercing|impale|cleave|slice|slicing|lunge|riposte|cut|cutting|rend|gash|arrow|shoot|shot|dagger|sword|spear|lance|axe|blade|flurry)\b/i.test(cue))
+        return { key: 'BLADE', label: 'BLADE' };
+
+    const words = (cue.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !APPROACH_STOP_WORDS.has(w));
+    const sig = (words.length ? words : (cue.toLowerCase().match(/[a-z0-9]+/g) ?? ['skill'])).slice(0, 2);
+    const label = sig.join(' ').toUpperCase().slice(0, 18) || 'SKILL';
+    return { key: `SKILL:${sig.join('-')}`, label };
+}
+
+const ARENA_STOP_WORDS = new Set([
+    ...APPROACH_STOP_WORDS,
+    'near',
+    'over',
+    'under',
+    'underneath',
+    'beneath',
+    'above',
+    'below',
+    'behind',
+    'around',
+    'across',
+    'through',
+    'between',
+    'against',
+    'toward',
+    'towards',
+    'some',
+    'that',
+    'this',
+    'these',
+    'those',
+    'area',
+    'room',
+    'hall',
+    'floor',
+    'ground',
+    'wall',
+    'walls',
+    'side',
+    'left',
+    'right',
+    'center',
+    'middle',
+    'old',
+    'big',
+    'small',
+    'large',
+    'heavy',
+    'broken',
+    'dark',
+    'dim',
+    'bright',
+]);
+
+function stemWord(word) {
+    const w = String(word ?? '').toLowerCase();
+    if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3);
+    if (w.length > 4 && w.endsWith('es')) return w.slice(0, -2);
+    if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2);
+    if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+    return w;
+}
+
+/**
+ * Checks if a SKILL description directly interacts with an active `RPG_ENV` prop or hazard factor.
+ * Returns the matched environment entry string (e.g. `"Oil barrel"`) or `null`.
+ */
+export function findArenaHook(text, env) {
+    if (!text || !env) return null;
+    const entries = [...(Array.isArray(env.objects) ? env.objects : []), ...(Array.isArray(env.factors) ? env.factors : [])];
+    if (!entries.length) return null;
+    const actionTokens = (String(text).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(
+        (w) => !ARENA_STOP_WORDS.has(w),
+    );
+    if (!actionTokens.length) return null;
+    const actionStems = new Set(actionTokens.map(stemWord));
+
+    for (const entry of entries) {
+        const envWords = (String(entry).toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(
+            (w) => !ARENA_STOP_WORDS.has(w),
+        );
+        if (envWords.some((w) => actionTokens.includes(w) || actionStems.has(stemWord(w)))) {
+            return entry;
+        }
+    }
+    return null;
+}
+
+const PLAIN_SKILL_SENTENCE_RE =
+    /^(?:i\s+)?(cast|use|shoot|throw|swing|slash|stab|hit|strike|attack|blast|punch|kick|fire|unleash|launch)s?\s+(?:a\s+|an\s+|my\s+|the\s+)?([a-z-]+)(?:\s+(?:at|on|against|into)\s+[a-z0-9\s'-]+)?[.!]*$/i;
+
+const PLAIN_ATTACK_NOUN_RE =
+    /^(fireball|firebolt|fire|flame|ice|frost|lightning|thunder|shock|bolt|blast|beam|magic|spell|attack|strike|slash|stab|shot|arrow|bullet|sword|blade|dagger|axe|spear|bow|hammer|mace|staff|wand|fist|punch|kick|skill|move|power|energy|wave|surge|lance)$/i;
+
+/**
+ * Vetoes generic 1-word commands ("Strike", "Firebolt") and plain spell/weapon attacks ("I cast a fireball")
+ * so sycophantic models cannot award creative refunds/riders to non-tactical attacks, while still allowing
+ * concise 3–5 word creative actions ("Kick the chair underneath him", "Shoot the chandelier").
+ */
+export function hasTacticalSkillIntent(text) {
+    const raw = String(text ?? '').trim();
+    if (!raw) return false;
+    const contentWords = (raw.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).filter((w) => !APPROACH_STOP_WORDS.has(w));
+    if (contentWords.length < 2) return false;
+    const plainMatch = raw.match(PLAIN_SKILL_SENTENCE_RE);
+    if (plainMatch && PLAIN_ATTACK_NOUN_RE.test(plainMatch[2])) return false;
+    return true;
+}
+
+const WET_ARENA_RE =
+    /\b(wet|water|rain|raining|rainy|downpour|drizzle|storm|stormy|puddle|puddles|flood|flooded|soaked|drenched|damp|slick|marsh|swamp|river|stream|lake|pond|fountain|canal|sewer|surf|tide|shallow)\b/i;
+
+const FLAMMABLE_ARENA_RE =
+    /\b(oil|oily|tar|pitch|grease|greasy|fuel|gas|gasoline|fumes|methane|miasma|powder|gunpowder|keg|barrel|cask|alcohol|rum|ale|whiskey|wine|liquor|spirits|web|webs|cobweb|hay|straw|brazier|lantern|lamp|torch|coal|tinder|parchment|crates)\b/i;
+
+const STEALTH_FLANK_RE =
+    /\b(stealth|ambush|backstab|flank|blind\s*side|blindspot|behind|shadow|sneak|unseen|feint|pincer|crossfire)\b/i;
+
+/**
+ * Deterministic Elemental & Party Skill Synergy detector.
+ * Depends ONLY on `state` + `pending` (`skillText`, `tierIndex`, `actor`, `target`, `party`, `env`, `scene`)
+ * so `previewOutcome` and `skill()` always calculate identical damage multipliers.
+ */
+export function detectSkillSynergy({
+    approach = null,
+    tierIndex = 0,
+    actor = null,
+    target = null,
+    party = null,
+    env = null,
+    scene = null,
+    skillText = '',
+} = {}) {
+    if (!target) return null;
+    const app = approach ?? classifySkillApproach(skillText);
+    const statuses = target.statuses ?? {};
+
+    // 1. Conductive Shock: Lightning/Shock + Wet arena/weather OR Chilled target → ×1.25 damage + 1t STUNNED
+    if (app.key === 'SHOCK') {
+        const envBlob = [
+            ...(Array.isArray(env?.objects) ? env.objects : []),
+            ...(Array.isArray(env?.factors) ? env.factors : []),
+            scene?.weather ?? '',
+            scene?.location ?? '',
+        ].join(' ');
+        if ((statuses.CHILLED ?? 0) > 0 || WET_ARENA_RE.test(envBlob)) {
+            return {
+                id: 'CONDUCTIVE_SHOCK',
+                label: 'Conductive Shock',
+                mult: SYNERGY_MULTS.CONDUCTIVE_SHOCK,
+                status: 'STUNNED',
+                turns: 1,
+                consumeStatus: null,
+                bonusMomentum: 0,
+            };
+        }
+    }
+
+    // 2. Volatile Ignition: Fire + Flammable arena prop/hazard OR Poisoned target → ×1.25 damage + 3t BURNING
+    if (app.key === 'FIRE') {
+        const envBlob = [
+            ...(Array.isArray(env?.objects) ? env.objects : []),
+            ...(Array.isArray(env?.factors) ? env.factors : []),
+        ].join(' ');
+        if ((statuses.POISONED ?? 0) > 0 || FLAMMABLE_ARENA_RE.test(envBlob)) {
+            return {
+                id: 'VOLATILE_IGNITION',
+                label: 'Volatile Ignition',
+                mult: SYNERGY_MULTS.VOLATILE_IGNITION,
+                status: 'BURNING',
+                turns: 3,
+                consumeStatus: null,
+                bonusMomentum: 0,
+            };
+        }
+    }
+
+    // 3. Shatter: Chilled/Frozen target + Blunt impact (any tier) or Strong/Ultimate physical strike → ×1.35 + consumes CHILLED
+    if (
+        (statuses.CHILLED ?? 0) > 0 &&
+        (app.key === 'BLUNT' || (tierIndex >= 1 && !['ICE', 'SHOCK', 'FIRE', 'MIND'].includes(app.key)))
+    ) {
+        return {
+            id: 'SHATTER',
+            label: 'Shatter',
+            mult: SYNERGY_MULTS.SHATTER,
+            status: null,
+            turns: 0,
+            consumeStatus: 'CHILLED',
+            bonusMomentum: 0,
+        };
+    }
+
+    // 4. Party Crossfire / Blindside Ambush
+    const allyProvoked =
+        (statuses.PROVOKED ?? 0) > 0 && Boolean(target.provokedBy && target.provokedBy !== actor?.name);
+    const allyTaunting =
+        Array.isArray(party) &&
+        party.some((m) => m && !m.downed && m.name !== actor?.name && (m.statuses?.TAUNTING ?? 0) > 0);
+    const blindsideAmbush =
+        ((statuses.BLINDED ?? 0) > 0 || (statuses.DISTRACTED ?? 0) > 0) &&
+        ((actor?.statuses?.CONCEALED ?? 0) > 0 || STEALTH_FLANK_RE.test(String(skillText ?? '')));
+
+    if (allyProvoked || allyTaunting || blindsideAmbush) {
+        return {
+            id: 'CROSSFIRE',
+            label: blindsideAmbush && !allyProvoked && !allyTaunting ? 'Blindside Ambush' : 'Party Crossfire',
+            mult: SYNERGY_MULTS.CROSSFIRE,
+            status: null,
+            turns: 0,
+            consumeStatus: null,
+            bonusMomentum: 5,
+        };
+    }
+
+    return null;
 }
 

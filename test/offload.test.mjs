@@ -11,6 +11,7 @@ import {
     isNonAttackFreeform,
     getMemberLv,
     parseFixCommand,
+    previewOutcome,
 } from '../modules/engine/core.js';
 import {
     buildStatePrompt,
@@ -27,6 +28,7 @@ import { resolveSelectedChoice } from '../modules/engine/choices.js';
 import { hasParentheticalDirection } from '../modules/engine/text.js';
 import { gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { ENCOUNTER_FLAVORS, resolveEncounterRules } from '../modules/engine/encounters.js';
+import { fightPower } from '../modules/engine/rules.js';
 import { checkSetup } from '../modules/setup/check.js';
 
 const SIMPLE_PATH = new URL('../../MomentumRPG/Momentum RPG (Simple).json', import.meta.url);
@@ -698,6 +700,249 @@ test('Companion & enemy levels: veteran recruits, PC LV + 10 cap, individual XP 
     applyMessage(carried, { is_user: false, mes: 'Fix.', extra: { momentum_fixes: [parseFixCommand('lv Garrick 7')] } }, 3);
     assert.equal(carried.party.find((m) => m.name === 'Garrick').level, 7);
 });
+
+test('11. Creative SKILL bonuses, dual-effect status riders, 5/10/20 Momentum refunds, and anti-verbosity / anti-repeat gates', () => {
+    const g = play({ pcName: 'Sol' });
+    g.state.level = 3;
+    g.state.party[0].level = 3;
+    g.send(
+        tag('ENCOUNTER', { class: 'BOSS', enemies: [{ name: 'Iron Duelist' }, { name: 'Bodyguard' }] }) +
+            tag('ENV', { objects: ['Wooden chair', 'Chandelier'], factors: ['Stone hall'] }),
+    );
+    const duelist = g.state.combat.enemies[0];
+    const guard = g.state.combat.enemies[1];
+    duelist.hp = 200;
+    duelist.maxHp = 200;
+    guard.hp = 200;
+    guard.maxHp = 200;
+
+    // 1. Anti-sycophancy gate: "I cast a fireball." gets NO rider and NO refund even if a model sets creative: true!
+    g.state.party[0].momentum = 50;
+    g.user('[SKILL Quick → Iron Duelist] I cast a fireball.');
+    assert.equal(g.state.party[0].momentum, 25);
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Fireball', effect: 'damage', verdict: 'clean', creative: true }) +
+            tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Slash' }),
+    );
+    assert.equal(g.state.party[0].momentum, 25, 'plain "I cast a fireball" receives 0 refund even with creative:true');
+    assert.equal(duelist.statuses.BURNING, undefined, 'plain "I cast a fireball" applies no creative rider');
+    g.user('dodge aside');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'sidestep' }] }));
+
+    // 2. Concise 6-word creative tactic: "I magnetize his sword toward his armor." -> damage + DISARMED->WEAKENED rider + +5M Quick refund (even under SURGING, refund stays raw +5)
+    g.state.party[0].statuses.SURGING = 2;
+    g.state.party[0].momentum = 25;
+    g.user('[SKILL Quick → Iron Duelist] I magnetize his sword toward his armor.');
+    const magPrompt = buildStatePrompt(g.state);
+    assert.match(magPrompt, /Creative tactic check:/);
+    g.send(
+        tag('SKILL', {
+            actor: 'Sol',
+            name: 'Magnetic Pull',
+            effect: 'damage',
+            status: 'DISARMED',
+            verdict: 'clean',
+            creative: true,
+        }) + tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Pommel Jab' }),
+    );
+    assert.equal(duelist.statuses.WEAKENED, 1, 'DISARMED normalized to WEAKENED secondary rider on damage skill');
+    assert.equal(g.state.party[0].momentum, 5, 'Quick creative skill refunded raw +5 Momentum (not doubled by SURGING)');
+    delete g.state.party[0].statuses.SURGING;
+    g.user('parry');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'parry' }] }));
+
+    // 3. Repeating the exact same creative skill next round is vetoed (0 refund, no rider refresh)
+    delete duelist.statuses.WEAKENED;
+    g.state.party[0].momentum = 25;
+    g.user('[SKILL Quick → Iron Duelist] I magnetize his sword toward his armor.');
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Magnetic Pull', effect: 'damage', verdict: 'clean', creative: true }) +
+            tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Thrust' }),
+    );
+    assert.equal(g.state.party[0].momentum, 0, 'repeated skill gets no creative refund');
+    assert.equal(duelist.statuses.WEAKENED, undefined, 'repeated skill gets no creative rider');
+    g.user('duck');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'duck' }] }));
+
+    // 4. Cheap-model arena safety net + Strong (+10M) & Ultimate (+20M) refunds:
+    // Strong skill referencing "Wooden chair" from RPG_ENV WITHOUT creative:true still grants 2t OFF-BALANCE + +10M!
+    g.state.party[0].momentum = 50;
+    g.user('[SKILL Strong → Iron Duelist] Kick the chair underneath him');
+    const chairPrompt = buildStatePrompt(g.state);
+    assert.match(chairPrompt, /"creative":true/, 'arena prop match pre-fills creative:true for small models');
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Chair Sweep', effect: 'damage', verdict: 'clean' }) +
+            tag('ENV', { objects: ['Shattered chair', 'Chandelier'] }) +
+            tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Lunge' }),
+    );
+    assert.equal(duelist.statuses['OFF-BALANCE'], 2, 'Strong arena-hook damage skill inferred 2t OFF-BALANCE rider');
+    assert.equal(g.state.party[0].momentum, 10, 'Strong creative skill refunded +10 Momentum');
+    assert.deepEqual(g.state.combat.env.objects, ['Shattered chair', 'Chandelier']);
+    g.user('roll left');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'roll' }] }));
+
+    // Ultimate AoE creative skill ("I collapse the ceiling above the group.") -> AoE damage + 2t OFF-BALANCE on both foes + +20M refund!
+    delete duelist.statuses['OFF-BALANCE'];
+    g.state.party[0].momentum = 100;
+    g.user('[SKILL Ultimate → All enemies] I collapse the ceiling above the group.');
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Ceiling Collapse', effect: 'damageall', verdict: 'clean', creative: true }) +
+            tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Slash' }),
+    );
+    assert.equal(duelist.statuses['OFF-BALANCE'], 2);
+    assert.equal(guard.statuses['OFF-BALANCE'], 2);
+    assert.equal(g.state.party[0].momentum, 20, 'Ultimate creative skill refunded +20 Momentum');
+});
+
+test('12. Smart-Enemy Adaptation vs Mindless foes and Elemental & Party Skill Synergies with exact previewOutcome parity', () => {
+    // Part A: Mindless Slime NEVER adapts, whereas smart Battlemage adapts after 2 FIRE skills (×0.7 on 3rd) and breaks on ICE!
+    const g = play({ pcName: 'Sol' });
+    g.send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: [{ name: 'Acid Slime' }, { name: 'Battlemage' }] }));
+    const slime = g.state.combat.enemies[0];
+    const mage = g.state.combat.enemies[1];
+    slime.hp = 300;
+    slime.maxHp = 300;
+    mage.hp = 300;
+    mage.maxHp = 300;
+
+    // Hit Slime with 3 consecutive FIRE skills -> never adapts
+    for (let i = 0; i < 3; i++) {
+        g.state.party[0].momentum = 25;
+        g.user('[SKILL Quick → Acid Slime] Firebolt');
+        g.send(
+            tag('SKILL', { actor: 'Sol', name: 'Firebolt', effect: 'damage', verdict: 'clean' }) +
+                tag('ATTACK', { attacker: 'Acid Slime', target: 'Sol', name: 'Splash' }),
+        );
+        assert.equal(slime.adapt, undefined, 'mindless Acid Slime never develops tactical adaptation');
+        g.user(`step ${i}`);
+        g.send(tag('DEFEND', { results: [{ attacker: 'Acid Slime', target: 'Sol', verdict: 'clean', move: `step-${i}` }] }));
+    }
+
+    // Hit Battlemage with 2 FIRE skills -> full damage on Hit 1 & Hit 2, then ADAPTED: FIRE activates!
+    for (let i = 0; i < 2; i++) {
+        g.state.party[0].momentum = 25;
+        g.user(`[SKILL Quick → Battlemage] ${i === 0 ? 'Firebolt' : 'Flame Whip'}`);
+        g.send(
+            tag('SKILL', { actor: 'Sol', name: i === 0 ? 'Firebolt' : 'Flame Whip', effect: 'damage', verdict: 'clean' }) +
+                tag('ATTACK', { attacker: 'Battlemage', target: 'Sol', name: 'Arcane Dart' }),
+        );
+        if (i === 0) assert.equal(mage.adapt?.active, false, 'Hit 1 records approach without activating adaptation');
+        else assert.equal(mage.adapt?.active, true, 'Hit 2 activates ADAPTED: FIRE for future fire skills');
+        g.user(`weave ${i}`);
+        g.send(tag('DEFEND', { results: [{ attacker: 'Battlemage', target: 'Sol', verdict: 'clean', move: `weave-${i}` }] }));
+    }
+    assert.equal(mage.adapt.label, 'FIRE');
+    assert.match(buildStatePrompt(g.state), /\[ADAPTED:FIRE\]/);
+
+    // Hit 3 with FIRE: prompt warns ENEMY ADAPTED, damage is ×0.7, and previewOutcome matches exact ×0.7 kill math!
+    g.state.party[0].momentum = 25;
+    g.user('[SKILL Quick → Battlemage] Scorching Ray');
+    const adaptPrompt = buildStatePrompt(g.state);
+    assert.match(adaptPrompt, /ENEMY ADAPTED: Battlemage is actively adapted against FIRE skills/);
+    const roll3 = g.state.combat.pending.roll;
+    const pcPwr = fightPower(1, true);
+    const allyPwr = fightPower(1, false);
+    const base3 = roll3 + pcPwr;
+    const expectedAdaptedDmg = Math.max(1, Math.round(base3 * 1.5 * 0.7));
+    const fullUnadaptedDmg = Math.max(1, Math.round(base3 * 1.5));
+    assert.ok(expectedAdaptedDmg < fullUnadaptedDmg);
+    // Set Battlemage HP between adapted damage and full damage: previewOutcome must NOT falsely predict a clean kill!
+    slime.state = 'defeated';
+    slime.hp = 0;
+    mage.hp = expectedAdaptedDmg + 1;
+    assert.equal(previewOutcome(g.state), null, 'previewOutcome accounts for ×0.7 adaptation and does not overpredict lethal');
+    const hpBefore3 = mage.hp;
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Scorching Ray', effect: 'damage', verdict: 'clean', creative: true }) +
+            tag('ATTACK', { attacker: 'Battlemage', target: 'Sol', name: 'Bolt' }),
+    );
+    assert.equal(hpBefore3 - mage.hp, expectedAdaptedDmg, 'adapted 3rd FIRE skill dealt ×0.7 damage');
+    assert.equal(g.state.party[0].momentum, 0, 'adapted target blocks creative refund');
+    g.user('sidestep bolt');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Battlemage', target: 'Sol', verdict: 'clean', move: 'sidestep-b' }] }));
+
+    // Hit 4 with ICE: breaks FIRE adaptation at full 100% power!
+    mage.hp = 100;
+    g.state.party[0].momentum = 25;
+    g.user('[SKILL Quick → Battlemage] Freeze the stones under his boots');
+    assert.match(buildStatePrompt(g.state), /ADAPTATION BROKEN:/);
+    g.send(
+        tag('SKILL', { actor: 'Sol', name: 'Frost Snap', effect: 'damage', verdict: 'clean', creative: true }) +
+            tag('ATTACK', { attacker: 'Battlemage', target: 'Sol', name: 'Staff' }),
+    );
+    assert.equal(mage.adapt?.key, 'ICE');
+    assert.equal(mage.adapt?.active, false, 'switching to ICE broke FIRE adaptation');
+    assert.equal(mage.statuses.CHILLED, 1, 'creative ICE skill applied CHILLED rider');
+    assert.equal(g.state.party[0].momentum, 5, 'unadapted creative skill granted +5M refund');
+
+    // Part B: All 4 Skill Synergies (Shatter, Volatile Ignition, Conductive Shock, Party Crossfire)
+    const syn = play({ pcName: 'Sol' });
+    syn.send(
+        tag('SCENE', { location: 'Docks', weather: 'Heavy rain' }) +
+            tag('JOIN', { name: 'Mira' }) +
+            tag('ENCOUNTER', { class: 'BOSS', enemies: [{ name: 'Harbor Warlord' }] }) +
+            tag('ENV', { objects: ['Spilled oil cask'], factors: ['Rain-soaked planks'] }),
+    );
+    const boss = syn.state.combat.enemies[0];
+    boss.hp = 400;
+    boss.maxHp = 400;
+
+    // 1) Conductive Shock: Lightning in Heavy rain / Rain-soaked planks -> ×1.25 damage + 1t STUNNED + +5M refund
+    syn.state.party[0].momentum = 25;
+    syn.user('[SKILL Quick → Harbor Warlord] Arc lightning across the wet planks');
+    assert.match(buildStatePrompt(syn.state), /SKILL SYNERGY: Conductive Shock/);
+    const shockRoll = syn.state.combat.pending.roll;
+    const expectedShock = Math.round((shockRoll + pcPwr) * 1.5 * 1.25);
+    const hp0 = boss.hp;
+    syn.send(tag('SKILL', { actor: 'Sol', name: 'Arc Lightning', effect: 'damage', verdict: 'clean' }));
+    assert.equal(hp0 - boss.hp, expectedShock, 'Conductive Shock dealt ×1.25 damage');
+    assert.equal(boss.statuses.STUNNED, 1, 'Conductive Shock inflicted 1t STUNNED');
+    assert.equal(syn.state.party[0].momentum, 5, 'Synergy granted +5M creative refund');
+
+    // 2) Volatile Ignition (Mira's turn): Fire + Spilled oil cask -> ×1.25 damage + 3t BURNING + +5M refund
+    syn.state.party[1].momentum = 25;
+    syn.user('[SKILL Quick → Harbor Warlord] Ignite the spilled oil beneath him');
+    assert.match(buildStatePrompt(syn.state), /SKILL SYNERGY: Volatile Ignition/);
+    const fireRoll = syn.state.combat.pending.roll;
+    const expectedFire = Math.round((fireRoll + allyPwr) * 1.5 * 1.25);
+    const hp1 = boss.hp;
+    // Warlord is STUNNED so skips attack -> round 2 starts immediately and ticks BURNING from 3t -> 2t!
+    syn.send(tag('SKILL', { actor: 'Mira', name: 'Oil Ignition', effect: 'damage', verdict: 'clean' }));
+    assert.equal(syn.state.combat.round, 2);
+    assert.ok(hp1 - boss.hp >= expectedFire + 2, 'Volatile Ignition dealt ×1.25 damage plus round-start BURNING tick');
+    assert.equal(boss.statuses.BURNING, 2, '3t BURNING lasted into round 2 with 2 turns remaining after tick');
+    assert.equal(syn.state.party[1].momentum, 5);
+
+    // 3) Shatter: CHILLED target + Blunt smash -> consumes CHILLED for ×1.35 damage!
+    syn.state.combat.env = { objects: [], bystanders: [], factors: [] };
+    syn.state.scene.weather = 'Clear';
+    boss.statuses.CHILLED = 2;
+    const hp2 = boss.hp;
+    syn.state.party[0].momentum = 25;
+    syn.user('[SKILL Quick → Harbor Warlord] Overhead warhammer smash');
+    assert.match(buildStatePrompt(syn.state), /SKILL SYNERGY: Shatter/);
+    const shatterRoll = syn.state.combat.pending.roll;
+    const expectedShatter = Math.round((shatterRoll + pcPwr) * 1.5 * 1.35);
+    syn.send(tag('SKILL', { actor: 'Sol', name: 'Hammer Smash', effect: 'damage', verdict: 'clean' }));
+    assert.equal(hp2 - boss.hp, expectedShatter, 'Shatter dealt ×1.35 damage');
+    assert.equal(boss.statuses.CHILLED, undefined, 'Shatter consumed CHILLED');
+
+    // 4) Party Crossfire: Sol has TAUNTING (or provoked boss), Mira strikes -> ×1.25 damage + +5 Crossfire M + +5 refund = +10M!
+    syn.state.party[0].statuses.TAUNTING = 2;
+    syn.state.party[1].momentum = 25;
+    const hp3 = boss.hp;
+    syn.user('[SKILL Quick → Harbor Warlord] Drive a spear into his exposed flank');
+    assert.match(buildStatePrompt(syn.state), /SKILL SYNERGY: Party Crossfire/);
+    const crossRoll = syn.state.combat.pending.roll;
+    const expectedCross = Math.round((crossRoll + allyPwr) * 1.5 * 1.25);
+    syn.send(
+        tag('SKILL', { actor: 'Mira', name: 'Flanking Thrust', effect: 'damage', verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Harbor Warlord', target: 'Sol', name: 'Cleave' }),
+    );
+    assert.equal(hp3 - boss.hp, expectedCross, 'Party Crossfire dealt ×1.25 damage');
+    assert.equal(syn.state.party[1].momentum, 10, 'Party Crossfire awarded +5 Crossfire Momentum + +5 creative refund');
+});
+
 
 
 

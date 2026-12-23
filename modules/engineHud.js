@@ -207,8 +207,31 @@ function bar(value, max, className) {
  */
 function statusChips(entity, isEnemy) {
     const entries = Object.entries(entity.statuses ?? {});
-    if (!entries.length) return null;
+    const adapt = isEnemy && entity.state === 'active' && entity.adapt?.active ? entity.adapt : null;
+    if (!entries.length && !adapt) return null;
     const box = el('div', 'momentum-status');
+    if (adapt) {
+        const key = `e|${entity.name}|ADAPTED`;
+        const open = ui.statusOpen === key;
+        const explain = `Takes ×0.7 damage and max 1t status from ${adapt.label} skills. Hit with any different SKILL approach to break this stance.`;
+        const chip = button(
+            `ADAPTED: ${adapt.label}`,
+            `momentum-status-chip momentum-adapt-chip${open ? ' is-open' : ''}`,
+            () => {
+                ui.statusOpen = open ? null : key;
+                ui.focusKey = `status:${key}`;
+                refreshHud();
+            },
+            { title: `ADAPTED (${adapt.label}): ${explain}` },
+        );
+        chip.dataset.momentumKey = `status:${key}`;
+        chip.setAttribute('aria-expanded', String(open));
+        chip.setAttribute('aria-label', `Adapted against ${adapt.label} skills. Explain`);
+        box.append(chip);
+        if (open) {
+            box.append(el('div', 'momentum-status-info', `ADAPTED: ${adapt.label} (${entity.name}): ${explain}`));
+        }
+    }
     for (const [name, turns] of entries) {
         const key = `${isEnemy ? 'e' : 'p'}|${entity.name}|${name}`;
         const open = ui.statusOpen === key;

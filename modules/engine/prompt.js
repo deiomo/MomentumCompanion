@@ -1,7 +1,19 @@
 import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome, equippedItems, getMemberLv } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
-import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS, EQUIP_SLOTS, formatGearStats } from './rules.js';
+import {
+    ENEMY_STATUSES,
+    NSFW_ENEMY_STATUSES,
+    PARTY_BUFFS,
+    EQUIP_SLOTS,
+    ADAPTED_SKILL_MULT,
+    CREATIVE_SKILL_REFUNDS,
+    formatGearStats,
+    classifySkillApproach,
+    detectSkillSynergy,
+    findArenaHook,
+    hasTacticalSkillIntent,
+} from './rules.js';
 import { buildPlanPrefill } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
 import { hasParentheticalDirection, nameKey } from './text.js';
@@ -291,6 +303,7 @@ const brief = (m, s = null) => {
         m.guard ? 'guarded' : '',
         m.armored && m.statuses?.GUARDED > 0 ? '[Armored]' : '',
         m.cleave ? '[Cleave]' : '',
+        m.adapt?.active ? `[ADAPTED:${m.adapt.label}]` : '',
         ...Object.keys(m.statuses).map((st) => (st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st)),
     ].filter(Boolean).join(' ');
 };
@@ -325,6 +338,67 @@ function skillRules(s, actor, p) {
                   ? 'escape'
                   : 'fizzle';
     const prefilledName = String(p.description ?? '').trim().slice(0, 32) || 'Skill';
+
+    const foes = activeEnemies(s);
+    const foeTargets = all ? foes : enemy ? [enemy] : [];
+    const approach = foeTargets.length ? classifySkillApproach(p.description) : null;
+    const adaptedTargets = approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key === approach.key) : [];
+    const brokenTargets = approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key !== approach.key) : [];
+    const synergies = approach
+        ? foeTargets
+              .filter((e) => !(e.adapt?.active && e.adapt.key === approach.key))
+              .map((e) => ({
+                  foe: e.name,
+                  syn: detectSkillSynergy({
+                      approach,
+                      tierIndex: p.tier,
+                      actor,
+                      target: e,
+                      party: s.party,
+                      env: s.combat?.env,
+                      scene: s.scene,
+                      skillText: p.description,
+                  }),
+              }))
+              .filter((x) => x.syn)
+        : [];
+    const arenaHook = findArenaHook(p.description, s.combat?.env);
+    const descKey = nameKey(p.description);
+    const isRepeated = actor.recent.slice(0, 2).some((prev) => descKey && nameKey(prev.description) === descKey);
+    const allAdapted = foeTargets.length > 0 && adaptedTargets.length === foeTargets.length;
+    const autoCreative = !isRepeated && !allAdapted && Boolean(arenaHook || synergies.length);
+    const showCreativeField = !isRepeated && !allAdapted && (autoCreative || hasTacticalSkillIntent(p.description));
+
+    const extraCues = [];
+    if (adaptedTargets.length && approach) {
+        extraCues.push(
+            `ENEMY ADAPTED: ${adaptedTargets.map((e) => e.name).join(', ')} is actively adapted against ${approach.label} skills (×${ADAPTED_SKILL_MULT} damage, 1t max status, no creative bonus) — show them anticipating and partially countering the repeated ${approach.label} approach.`,
+        );
+    }
+    if (brokenTargets.length && approach) {
+        extraCues.push(
+            `ADAPTATION BROKEN: ${brokenTargets.map((e) => `${e.name} (was adapted to ${e.adapt.label})`).join(', ')} is caught off-guard by ${approach.label} — switching approaches shatters their counter-stance at full power!`,
+        );
+    }
+    if (synergies.length) {
+        const synDesc = synergies
+            .map(({ foe, syn }) =>
+                syn.status
+                    ? `${syn.label} on ${foe} (×${syn.mult} damage + ${syn.turns}t ${syn.status})`
+                    : syn.consumeStatus
+                      ? `${syn.label} on ${foe} (consumes ${syn.consumeStatus} for ×${syn.mult} damage)`
+                      : `${syn.label} on ${foe} (×${syn.mult} damage + +${syn.bonusMomentum} Momentum)`,
+            )
+            .join('; ');
+        extraCues.push(`SKILL SYNERGY: ${synDesc} — narrate the combo detonation!`);
+    }
+    if (showCreativeField) {
+        const refund = CREATIVE_SKILL_REFUNDS[p.tier] ?? 5;
+        extraCues.push(
+            `Creative tactic check: set "creative":true (clean creative skills refund +${refund} Momentum, and creative "damage" skills can also include an optional secondary "status" rider; emit updated RPG_ENV if an arena prop/hazard is consumed or altered) ONLY when the move exploits arena surroundings, enemy weaknesses/gear/stance, or party setups — reward tactical intent, NEVER verbosity or word count.`,
+        );
+    }
+
     return [
         tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.',
@@ -335,8 +409,10 @@ function skillRules(s, actor, p) {
                 effect: defaultEffect,
                 targets: [p.target],
                 verdict: options.length ? 'clean' : 'fizzle',
+                ...(showCreativeField ? { creative: autoCreative } : {}),
             }),
         ...(options.length ? ['Choose ONE matching effect:', ...options] : ['No compatible effect. Report the attempted effect as a fizzle.']),
+        ...extraCues,
         'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
     ];
 }

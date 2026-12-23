@@ -2275,6 +2275,27 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     border-color: #f2c96b;
 }
 
+#momentum-hud .momentum-status-chip.momentum-adapt-chip {
+    border-color: rgba(245, 158, 11, 0.72);
+    background: rgba(180, 83, 9, 0.28);
+    color: #fde68a;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-status-chip.momentum-adapt-chip {
+    border-color: #ff9f43;
+    background: #2b1808;
+    color: #ffd180;
+    border-radius: 0;
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-status-chip.momentum-adapt-chip {
+    border-color: #f2c96b;
+    background: rgba(120, 53, 15, 0.45);
+    color: #fef3c7;
+}
+
 /* ---- Floating HUD window overrides (placed AFTER base #momentum-hud rules so width/height/margin never clobber floating mode) ---- */
 #momentum-hud.is-floating {
     position: fixed;

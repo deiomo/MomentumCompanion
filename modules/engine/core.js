@@ -1192,6 +1192,12 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                     (state.enemyTraits === true &&
                         makeRng(hashString(`trait-cleave|${state.combat.seed}|${index}|${name}`))() <
                             R.ENEMY_TRAIT_CHANCE)));
+        const explicitMindless =
+            isBoolTrue(entry?.mindless) || isBoolTrue(data.mindless)
+                ? true
+                : isBoolFalse(entry?.mindless) || isBoolFalse(data.mindless)
+                  ? false
+                  : null;
         const foeObj = {
             name,
             level: foeLv,
@@ -1202,6 +1208,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             state: 'active',
             ...(isArmored ? { armored: true } : {}),
             ...(isCleave ? { cleave: true } : {}),
+            ...(explicitMindless !== null ? { mindless: explicitMindless } : {}),
         };
         state.combat.enemies.push(foeObj);
         if (isArmored) {
@@ -1349,7 +1356,28 @@ function calcFightDamage(state, actor, target, roll, verdict) {
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
 }
 
-function calcSkillStrike(actor, target, base, mult) {
+function calcSkillStrike(
+    actor,
+    target,
+    base,
+    mult,
+    { state = null, skillText = '', tierIndex = 0, fromDefense = false } = {},
+) {
+    const approach = !fromDefense && skillText ? R.classifySkillApproach(skillText) : null;
+    const adapted = Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+    const synergy =
+        !fromDefense && !adapted && approach && state
+            ? R.detectSkillSynergy({
+                  approach,
+                  tierIndex,
+                  actor,
+                  target,
+                  party: state.party,
+                  env: state.combat?.env,
+                  scene: state.scene,
+                  skillText,
+              })
+            : null;
     const scale =
         mult *
         (actor.statuses.EMPOWERED ? 1.5 : 1) *
@@ -1359,8 +1387,42 @@ function calcSkillStrike(actor, target, base, mult) {
         (target.statuses.MARKED ? 1.25 : 1) *
         (target.statuses.CORRODED ? 1.35 : 1) *
         (target.statuses.UNDRESSED ? 1.25 : 1) *
-        (target.statuses.GUARDED ? 0.5 : 1);
-    return { amount: Math.max(1, Math.round(base * scale)), scale };
+        (target.statuses.GUARDED ? 0.5 : 1) *
+        (adapted ? R.ADAPTED_SKILL_MULT : 1) *
+        (synergy ? synergy.mult : 1);
+    return { amount: Math.max(1, Math.round(base * scale)), scale, adapted, synergy, approach };
+}
+
+/**
+ * Tracks 1-stance offensive SKILL adaptation on intelligent enemies.
+ * Hits 1 & 2 of an approach land at full power; after Hit 2 resolves on a surviving smart foe,
+ * `enemy.adapt.active` turns on (`×0.7` damage & 1t max status) until broken by any different approach.
+ */
+function advanceEnemySkillAdaptation(state, actor, enemy, approach, events) {
+    if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || !approach || !R.isSmartEnemy(enemy)) return;
+    const prev = enemy.adapt;
+    if (prev && prev.key === approach.key) {
+        prev.hits += 1;
+        if (!prev.active && prev.hits >= 2) {
+            prev.active = true;
+            say(
+                events,
+                'warn',
+                `${enemy.name} adapted to ${approach.label} skills (${times(R.ADAPTED_SKILL_MULT)} damage & 1t max status until broken by a different skill)!`,
+            );
+        } else if (prev.active) {
+            say(
+                events,
+                'warn',
+                `${enemy.name} countered repeated ${approach.label} (${times(R.ADAPTED_SKILL_MULT)}) — switch skill approaches to break their stance!`,
+            );
+        }
+    } else {
+        if (prev?.active) {
+            say(events, 'good', `${actor.name} broke ${enemy.name}'s ${prev.label} adaptation with ${approach.label}!`);
+        }
+        enemy.adapt = { key: approach.key, label: approach.label, hits: 1, active: false };
+    }
 }
 
 /**
@@ -1426,9 +1488,14 @@ export function previewOutcome(state) {
         if (!enemy && !all) return null;
         const targets = all ? foes : [enemy];
         const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor);
+        const strikeOpts = { state, skillText: p.description, tierIndex: p.tier };
         const killedAt = (strength) =>
             targets
-                .filter((e) => calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1)).amount >= e.hp)
+                .filter(
+                    (e) =>
+                        calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1), strikeOpts).amount >=
+                        e.hp,
+                )
                 .map((e) => e.name);
         const cleanKills = killedAt(1);
         const partialKills = killedAt(0.5);
@@ -1641,20 +1708,67 @@ function reserve(state, text, index, events) {
     }
 }
 
-function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fromDefense = false } = {}) {
-    if (!e || e.state !== 'active') return;
+function strike(
+    state,
+    a,
+    e,
+    base,
+    mult,
+    events,
+    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0 } = {},
+) {
+    if (!e || e.state !== 'active') return null;
     const wasGuarded = hasStatus(e, 'GUARDED');
-    const { amount, scale } = calcSkillStrike(a, e, base, mult);
+    const { amount, scale, adapted, synergy, approach } = calcSkillStrike(a, e, base, mult, {
+        state,
+        skillText,
+        tierIndex,
+        fromDefense,
+    });
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
     if (!e.hp) e.state = 'defeated';
     if (hasStatus(e, 'MARKED')) M.change(a, 10, events);
+    const detailNotes = [`${base} ${times(scale)}`];
+    if (synergy) detailNotes.push(`${synergy.label} ${times(synergy.mult)}`);
+    if (adapted) detailNotes.push(`ADAPTED:${e.adapt.label} ${times(R.ADAPTED_SKILL_MULT)}`);
     say(
         events,
         'good',
         a.name + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
-        base + ' ' + times(scale),
+        detailNotes.join(' · '),
     );
+    if (synergy) {
+        if (synergy.consumeStatus && hasStatus(e, synergy.consumeStatus)) {
+            useUp(e, synergy.consumeStatus);
+        }
+        if (e.hp > 0 && synergy.status) {
+            const markFresh =
+                waitingMembers(state).length === 0 &&
+                ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(synergy.status);
+            const { status: synStatus } = applyStatusEffect(state, e, synergy.status, synergy.turns, {
+                actor: a,
+                markFresh,
+            });
+            say(
+                events,
+                'good',
+                `SYNERGY · ${synergy.label}! ${e.name} took ${times(synergy.mult)} damage and is ${synStatus} (${synergy.turns} round${synergy.turns > 1 ? 's' : ''})!`,
+            );
+        } else if (synergy.consumeStatus) {
+            say(
+                events,
+                'good',
+                `SYNERGY · ${synergy.label}! ${e.name}'s ${synergy.consumeStatus} shattered for ${times(synergy.mult)} damage!`,
+            );
+        } else {
+            say(
+                events,
+                'good',
+                `SYNERGY · ${synergy.label}! ${a.name} exploited the opening on ${e.name} (${times(synergy.mult)} damage)!`,
+            );
+        }
+    }
     if (e.hp > 0) {
         if (wasGuarded) {
             useUp(e, 'GUARDED');
@@ -1663,6 +1777,7 @@ function strike(state, a, e, base, mult, events, { rng = null, procMult = 1, fro
         checkBloodiedFury(state, e, events);
         if (rng) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
     }
+    return { hit: true, adapted, synergy, approach };
 }
 
 function normalizeSkillVerdict(raw) {
@@ -1700,6 +1815,28 @@ function skill(state, data, rng, events) {
     const v = normalizeSkillVerdict(data.verdict);
     const strength = v === 'clean' ? 1 : v === 'partial' ? 0.5 : 0;
     const turns = Math.ceil((p.tier + 1) * strength);
+    const priorRecent = a.recent.slice(0, 2);
+    const descNorm = norm(p.description);
+    const nameNorm = norm(name);
+    const isRepeated = priorRecent.some(
+        (prev) => (descNorm && norm(prev.description) === descNorm) || (nameNorm && norm(prev.name) === nameNorm),
+    );
+    const arenaHook = R.findArenaHook(p.description, c.env);
+    const tacticalIntent = R.hasTacticalSkillIntent(p.description);
+    const aiCreative = isBoolTrue(data.creative) && tacticalIntent;
+    const allowedEnemy = state.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
+    const awardCreativeRefund = () => {
+        const refund = R.CREATIVE_SKILL_REFUNDS[p.tier] ?? 0;
+        if (refund > 0) {
+            M.change(a, refund, events, { raw: true });
+            say(
+                events,
+                'good',
+                `Creative Momentum refund: +${refund} Momentum${arenaHook ? ` (${arenaHook})` : ''}.`,
+            );
+        }
+    };
+
     a.recent = [
         { name, tier: p.tier, description: p.description, target: p.target },
         ...a.recent.filter((x) => x.name !== name),
@@ -1709,12 +1846,79 @@ function skill(state, data, rng, events) {
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
             const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(getMemberLv(a, state), a.pc) + memberAtkBonus(a);
-            for (const e of all ? foes : [enemy])
-                strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
+            const explicitRiderRaw = cleanText(data.debuff ?? data.status, 24);
+            const explicitRider = explicitRiderRaw
+                ? R.normalizeStatusName(explicitRiderRaw, { isEnemy: true, isBuff: false, nsfw: state.nsfw })
+                : '';
+            const validExplicitRider =
+                explicitRider &&
+                explicitRider !== 'GUARDED' &&
+                allowedEnemy.includes(explicitRider) &&
+                (explicitRider !== 'FEAR' || c.cls === 'NORMAL BATTLE') &&
+                (aiCreative || Boolean(arenaHook) || tacticalIntent)
+                    ? explicitRider
+                    : '';
+            const inferredRider =
+                !validExplicitRider && (aiCreative || Boolean(arenaHook))
+                    ? R.inferSkillStatus(`${p.description ?? ''} ${name}`, {
+                          isBuff: false,
+                          nsfw: state.nsfw,
+                          ordinary: c.cls === 'NORMAL BATTLE',
+                      })
+                    : '';
+            const riderStatus = validExplicitRider || inferredRider;
+
+            let anySynergy = false;
+            let crossfireBonus = 0;
+            let anyUnadapted = false;
+            for (const e of all ? foes : [enemy]) {
+                const hitInfo = strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
                     rng,
                     procMult: strength * (all ? 0.75 : 1),
+                    skillText: p.description,
+                    tierIndex: p.tier,
                 });
+                if (!hitInfo?.hit) continue;
+                if (!hitInfo.adapted) anyUnadapted = true;
+                if (hitInfo.synergy) {
+                    anySynergy = true;
+                    if (hitInfo.synergy.bonusMomentum > crossfireBonus) crossfireBonus = hitInfo.synergy.bonusMomentum;
+                }
+                if (
+                    e.hp > 0 &&
+                    !hitInfo.adapted &&
+                    !hitInfo.synergy?.status &&
+                    !isRepeated &&
+                    riderStatus &&
+                    allowedEnemy.includes(riderStatus) &&
+                    riderStatus !== 'GUARDED' &&
+                    (riderStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE')
+                ) {
+                    const riderTurns = ['STUNNED', 'FEAR'].includes(riderStatus) ? 1 : v === 'clean' && p.tier >= 1 ? 2 : 1;
+                    const markFresh =
+                        ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(riderStatus) &&
+                        waitingMembers(state).length === 0;
+                    const { status: appliedRider, escalatedFrom } = applyStatusEffect(state, e, riderStatus, riderTurns, {
+                        actor: a,
+                        markFresh,
+                    });
+                    say(
+                        events,
+                        'good',
+                        escalatedFrom
+                            ? `Creative tactic! ${e.name}: ${escalatedFrom} escalated to ${appliedRider} (${riderTurns} round${riderTurns > 1 ? 's' : ''}).`
+                            : `Creative tactic! ${e.name} is ${appliedRider} (${riderTurns} round${riderTurns > 1 ? 's' : ''}).`,
+                    );
+                }
+                if (e.hp > 0 && hitInfo.approach) {
+                    advanceEnemySkillAdaptation(state, a, e, hitInfo.approach, events);
+                }
+            }
             if (hasStatus(a, 'CONCEALED')) useUp(a, 'CONCEALED');
+            if (crossfireBonus > 0) M.change(a, crossfireBonus, events, { raw: true });
+            if (v === 'clean' && !isRepeated && anyUnadapted && (aiCreative || Boolean(arenaHook) || anySynergy)) {
+                awardCreativeRefund();
+            }
             return;
         }
         if (['heal', 'healparty'].includes(effect) && (ally || (party && t.party))) {
@@ -1725,6 +1929,7 @@ function skill(state, data, rng, events) {
                 tally(state, 'healed', amount);
                 say(events, 'good', m.name + ' recovered ' + amount + ' HP.');
             }
+            if (v === 'clean' && !isRepeated && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
             return;
         }
         const isBuff = effect === 'buff';
@@ -1739,7 +1944,6 @@ function skill(state, data, rng, events) {
                 ordinary: c.cls === 'NORMAL BATTLE',
             });
         }
-        const allowedEnemy = state.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
         const valid =
             isBuff
                 ? R.PARTY_BUFFS.includes(rawStatus)
@@ -1747,13 +1951,16 @@ function skill(state, data, rng, events) {
                   allowedEnemy.includes(rawStatus) &&
                   (rawStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE');
         if (target && valid) {
+            const approach = !isBuff ? R.classifySkillApproach(p.description) : null;
+            const adapted = Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+            const effTurns = adapted ? 1 : turns;
             // Offensive effects tick after the beneficiary's next opportunity to use them.
             const markFresh =
                 (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
                     (target === a || c.acted.includes(target.name))) ||
                 (['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(rawStatus) &&
                     waitingMembers(state).length === 0);
-            const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, turns, {
+            const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, effTurns, {
                 actor: a,
                 markFresh,
             });
@@ -1761,9 +1968,11 @@ function skill(state, data, rng, events) {
                 events,
                 'good',
                 escalatedFrom
-                    ? `${target.name} · ${escalatedFrom} escalated to ${status} for ${turns} round(s)`
-                    : `${target.name} · ${status} for ${turns} round(s)`,
+                    ? `${target.name} · ${escalatedFrom} escalated to ${status} for ${effTurns} round(s)`
+                    : `${target.name} · ${status} for ${effTurns} round(s)`,
             );
+            if (!isBuff && approach) advanceEnemySkillAdaptation(state, a, target, approach, events);
+            if (v === 'clean' && !isRepeated && !adapted && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
             return;
         }
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
@@ -1777,6 +1986,7 @@ function skill(state, data, rng, events) {
                 'good',
                 enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' · surrender line ' + enemy.line + '%'),
             );
+            if (v === 'clean' && !isRepeated && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
             return;
         }
         if (effect === 'escape' && escape && strength === 1) {
