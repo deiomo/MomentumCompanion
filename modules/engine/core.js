@@ -1034,6 +1034,7 @@ function earnXp(state, count, events, underdogMult = 1) {
 
     const leveled = [];
     for (const member of state.party) {
+        if (state.combat?.enemies?.some((e) => e.defected && norm(e.name) === norm(member.name))) continue;
         const before = getMemberLv(member, state);
         let lv = before;
         let xp = Math.max(0, (member.pc ? state.xp : (member.xp ?? 0)) + count);
@@ -1052,7 +1053,7 @@ function earnXp(state, count, events, underdogMult = 1) {
         if (lv !== before) {
             const change = R.HP_PER_LV * (lv - before);
             member.maxHp = Math.max(1, member.maxHp + change);
-            member.lvBonus = Math.max(0, (member.lvBonus ?? 0) + change);
+            member.lvBonus = clamp((member.lvBonus ?? 0) + change, 0, Math.max(0, member.maxHp - 1));
             member.hp = member.downed ? 0 : clamp(member.hp + change, 1, member.maxHp);
             leveled.push({ member, before, after: lv, change });
         }
@@ -1164,8 +1165,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         const entryLv = R.parseEntityLevel(entry?.level ?? entry?.lv ?? entry?.tier ?? entry?.rank, pcLv);
         const explicitLv = entryLv ?? encLv;
         const remembered = !isRandom ? findNpcLevel(state, name) : null;
-        const foeLv = explicitLv ?? remembered?.level ?? pcLv;
-        if (explicitLv !== null && !isRandom) rememberNpcLevel(state, name, foeLv);
+        const foeLv = remembered ? Math.max(remembered.level, explicitLv ?? 0) : (explicitLv ?? pcLv);
+        if ((explicitLv !== null || remembered) && !isRandom) rememberNpcLevel(state, name, foeLv);
 
         const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng, foeLv);
         const rawTrait = cleanText(entry?.trait, 24).toLowerCase();
@@ -2372,7 +2373,8 @@ function recordNemeses(state, combat) {
         const key = norm(rawName);
         if (!key || RESERVED_COMBAT_NAMES.has(rawName.toLowerCase()) || /\s+#?\d+$/.test(rawName)) continue;
         const idx = list.findIndex((entry) => norm(entry.name) === key);
-        if (enemy.state === 'killed') {
+        const inParty = state.party.some((m) => norm(m.name) === key);
+        if (enemy.state === 'killed' || enemy.defected || inParty) {
             if (idx >= 0) list.splice(idx, 1);
             continue;
         }
@@ -2386,7 +2388,7 @@ function recordNemeses(state, combat) {
                 count: prevCount + 1,
                 ...(enemy.level ? { level: enemy.level } : {}),
             });
-            if (!combat.random && enemy.level && !state.party.some((m) => norm(m.name) === key)) {
+            if (!combat.random && enemy.level) {
                 rememberNpcLevel(state, enemy.name, enemy.level);
             }
         }
@@ -2749,13 +2751,15 @@ function inferResistFromName(name, nsfw) {
  * Builds and clamps initial weapon/armor/accessory stats. Uses AI-supplied values when given
  * (clamped to level/slot balance limits) and deterministically rolls missing values via rng.
  */
-function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null } = {}) {
+function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null, ownerLv = null } = {}) {
     const name = cleanText(data.item ?? data.name, 40);
     const slot = resolveGearSlot(data, name, { forceGear });
     if (!slot) return null;
     const tier = resolveGearTier(data, name, dropTier);
     const ranges = R.GEAR_TIER_RANGES[tier];
-    const lvScale = Math.min(10, Math.floor((getLv(state) - 1) / 2));
+    const targetOwner = resolveEquipTarget(state, data);
+    const refLv = ownerLv ?? (targetOwner ? getMemberLv(targetOwner, state) : getLv(state));
+    const lvScale = Math.min(10, Math.floor((Math.max(1, refLv) - 1) / 2));
 
     const maxAtk = uncapped
         ? 50
@@ -2939,7 +2943,8 @@ function doEquip(state, data, rng, events, { uncapped = false, dropTier = null }
     }
     const { name, inferredSlot: inferredSlotFromKey } = extractGearTagName(data);
     if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
-    const dice = rng ?? makeRng(hashString(`equip|${target.name}|${name}|${state.level}`));
+    const targetLv = getMemberLv(target, state);
+    const dice = rng ?? makeRng(hashString(`equip|${target.name}|${name}|${targetLv}`));
     const eq = ensureEquipment(target);
 
     let gearToEquip = null;
@@ -2955,7 +2960,7 @@ function doEquip(state, data, rng, events, { uncapped = false, dropTier = null }
                 state,
                 { ...data, item: invItem.name, slot: inferredSlotFromKey },
                 dice,
-                { uncapped, forceGear: true, dropTier },
+                { uncapped, forceGear: true, dropTier, ownerLv: targetLv },
             );
             if (gearToEquip && invItem.qty > 1) {
                 Object.assign(invItem, { ...cloneGearItem(gearToEquip), qty: invItem.qty });
@@ -2990,7 +2995,7 @@ function doEquip(state, data, rng, events, { uncapped = false, dropTier = null }
                       state,
                       { ...data, item: name, slot: inferredSlotFromKey },
                       dice,
-                      { uncapped, forceGear: true, dropTier },
+                      { uncapped, forceGear: true, dropTier, ownerLv: targetLv },
                   );
         }
     }
@@ -3110,7 +3115,11 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const formerFoe = state.combat ? findEnemy(state.combat, name, { activeOnly: true }) : null;
     const remembered = findNpcLevel(state, name);
     const explicitLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, { uncapped });
-    const joinLv = explicitLv ?? formerFoe?.level ?? remembered?.level ?? pcLv;
+    const joinLv = uncapped
+        ? (explicitLv ?? formerFoe?.level ?? remembered?.level ?? pcLv)
+        : remembered
+          ? Math.max(remembered.level, formerFoe?.level ?? 0, explicitLv ?? 0)
+          : (explicitLv ?? formerFoe?.level ?? pcLv);
     const joinXp = remembered && remembered.level === joinLv ? clamp(remembered.xp ?? 0, 0, 40 * joinLv - 1) : 0;
 
     const pcBaseHp = Math.max(1, pc.maxHp - (pc.lvBonus ?? 0));
@@ -3125,9 +3134,16 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         momentum: 0,
     };
     state.party.push(member);
+    if (Array.isArray(state.nemeses)) {
+        const key = norm(name);
+        const filtered = state.nemeses.filter((n) => norm(n.name) !== key);
+        if (filtered.length) state.nemeses = filtered;
+        else delete state.nemeses;
+    }
     if (state.combat) {
         if (formerFoe) {
             formerFoe.state = 'yielded';
+            formerFoe.defected = true;
             state.combat.attacks = state.combat.attacks.filter((a) => norm(a.attacker) !== norm(formerFoe.name));
         }
         if (deferTurnThisRound && !state.combat.acted.includes(member.name)) {
@@ -3693,6 +3709,36 @@ export function applyMessage(state, message, index, tags = null, answered = null
         let joinedThisReply = false;
         const hasAttackTag = found.some((t) => t.name === 'ATTACK' && t.data);
         const deferJoinTurn = () => Boolean(state.combat && (state.combat.phase !== 'player' || hasAttackTag));
+        const pendingJoinKeys = new Set(
+            found
+                .filter((t) => t.name === 'JOIN' && t.data?.name)
+                .map((t) => norm(cleanText(t.data.name, 40)))
+                .filter(Boolean),
+        );
+        if (state.forgiving && !found.some((t) => t.name === 'JOIN')) {
+            const visibleForJoin = String(message.mes ?? '')
+                .replace(THINK_BLOCK, '\n')
+                .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+                .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+            for (const m of visibleForJoin.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
+                const k = norm(cleanText(m[1], 40));
+                if (k) pendingJoinKeys.add(k);
+            }
+        }
+        const awaitsJoin = (targetName) => {
+            const cleaned = cleanText(targetName, 40);
+            if (!cleaned || findMember(state, cleaned)) return false;
+            return pendingJoinKeys.has(norm(cleaned));
+        };
+        const postJoinActions = [];
+        const flushPostJoin = () => {
+            for (let i = postJoinActions.length - 1; i >= 0; i--) {
+                if (findMember(state, postJoinActions[i].who)) {
+                    const [{ run }] = postJoinActions.splice(i, 1);
+                    if (!state.gameOver) run();
+                }
+            }
+        };
         const deferredGear = [];
         const flushDeferredGear = () => {
             while (deferredGear.length) {
@@ -3771,7 +3817,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     flushDeferredGear();
                 }
             } else if (name === 'EQUIP' || name === 'UNEQUIP') {
-                if ((phase === 'player' && !acted) || (phase === 'defense' && !defended)) {
+                const who = data.target ?? data.member ?? data.actor;
+                if (name === 'EQUIP' && awaitsJoin(who)) {
+                    postJoinActions.unshift({
+                        who,
+                        run: () => doEquip(state, data, rng, events, { dropTier: !phase ? dropTier : null }),
+                    });
+                } else if ((phase === 'player' && !acted) || (phase === 'defense' && !defended)) {
                     deferredGear.push({ name, data, rng });
                 } else if (name === 'EQUIP') {
                     doEquip(state, data, rng, events, { dropTier: !phase ? dropTier : null });
@@ -3788,9 +3840,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     )
                 ) {
                     joinedThisReply = true;
+                    flushPostJoin();
                 }
             } else if (name === 'LEAVE') {
                 doLeave(state, data, events);
+            } else if (name === 'CLOTHING' && awaitsJoin(data.target)) {
+                postJoinActions.unshift({ who: data.target, run: () => doClothing(state, data, events) });
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
@@ -3802,7 +3857,25 @@ export function applyMessage(state, message, index, tags = null, answered = null
             } else if (!phase && name !== 'END') {
                 if (name === 'GIVE') {
                     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
-                    doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
+                    const namedEquipTarget =
+                        typeof data.equip === 'string' && !/^(true|yes|1|false|no|0|none|null)$/i.test(data.equip.trim())
+                            ? data.equip.trim()
+                            : isTruthyEquipFlag(data.equip) && data.target
+                              ? String(data.target).trim()
+                              : '';
+                    if (namedEquipTarget && awaitsJoin(namedEquipTarget)) {
+                        doGive(state, { ...data, equip: false, heal: wantsHeal ? itemHealCap(state) : 0 }, events, {
+                            rng,
+                            dropTier,
+                        });
+                        const itemName = cleanText(data.item ?? data.name, 40);
+                        postJoinActions.unshift({
+                            who: namedEquipTarget,
+                            run: () => doEquip(state, { item: itemName, target: namedEquipTarget }, rng, events),
+                        });
+                    } else {
+                        doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
+                    }
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
@@ -3817,6 +3890,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 if (doJoin(state, { name: m[1] }, events, { deferTurnThisRound: deferJoinTurn() })) {
                     state.usesEngine = true;
                     joinedThisReply = true;
+                    flushPostJoin();
                 }
             }
         }
@@ -3853,7 +3927,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     } else {
                         doFight(
                             state,
-                            { actor: a.name, target: pending.target, verdict: 'hit' },
+                            {
+                                actor: a.name,
+                                target: pending.target || activeEnemies(state)[0]?.name,
+                                verdict: 'hit',
+                            },
                             makeRng(hashString(`${index}|auto-fight`)),
                             events,
                         );
@@ -3977,10 +4055,15 @@ function encounterOnUser(state, message, index, rules) {
             ? stored
             : rollEncounter(rules, makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)));
     if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
-        const nemRng = makeRng(hashString(`nemesis|${index}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
-        if (nemRng() < 0.2) {
-            const picked = state.nemeses[Math.floor(nemRng() * state.nemeses.length)];
-            result.nemesis = { name: picked.name, outcome: picked.outcome };
+        const eligibleNemeses = state.nemeses.filter(
+            (n) => !state.party.some((m) => norm(m.name) === norm(n.name)),
+        );
+        if (eligibleNemeses.length) {
+            const nemRng = makeRng(hashString(`nemesis|${index}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
+            if (nemRng() < 0.2) {
+                const picked = eligibleNemeses[Math.floor(nemRng() * eligibleNemeses.length)];
+                result.nemesis = { name: picked.name, outcome: picked.outcome };
+            }
         }
     }
     // What was rolled for this message, hit or miss, so it can be saved on it (see combatEngine.js).
