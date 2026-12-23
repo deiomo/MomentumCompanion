@@ -687,6 +687,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         assert.ok(simpleById.has(id), `missing campaign theme ${id}`);
         assert.match(simpleById.get(id).content, /\(beats: `[^`]+`/);
         assert.match(simpleById.get(id).content, /\*rpg feel\*:/i);
+        assert.match(simpleById.get(id).content, /\*combat & violence\*:/i);
         for (const group of simplePreset.prompt_order) {
             assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
@@ -705,14 +706,24 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
             assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
     }
-    // Granular Response Length, Paragraph Density, Sentence Rhythm, and Temporal Cadence prompts are consolidated away in Simple
-    for (const removedPacing of [
+    // Granular Pacing, Combat Choreography, and Violence Intensity prompts are consolidated into Simple's Pacing & Campaign Themes
+    for (const removedId of [
         'c8ed6bc6-3c44-4371-bba2-9b2d3264315a', // Adaptive Short
         '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense
         '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0', // Dynamic rhythm
         'e1167c02-4839-42be-ad1c-c3c7eee282d4', // Montage
+        '016f53bd-466e-492f-bfe1-9c4d037c2b75', // ---Combat Choreography---
+        '79df709f-5a7e-4e34-b8aa-b5a7db01db0e', // Stylized
+        '425ce9a6-31b6-4a35-8249-7be50f2bc06e', // Cinematic
+        '59a1043e-84aa-46cd-9cf9-bc41d18f791f', // Brutal
+        '6f725dab-ba70-45b3-946d-b6c5cbde9a7a', // Realistic
+        'bc8400c3-e2f0-4f45-8b60-a4191c0b505f', // ---Violence Intensity---
+        '4e63bb2d-36ae-4d34-8d78-56ba54d067ca', // Restrained
+        '28da8495-760e-40d3-999e-ac3e107b9261', // Grounded
+        '2e2ccdd9-eeec-4fa2-8f74-9d86e84d2d32', // Visceral
+        '5233f185-6a29-429f-870f-3d9421ab44dc', // Adaptive Violence
     ]) {
-        assert.ok(!simpleById.has(removedPacing), `granular pacing prompt ${removedPacing} should be removed in Simple`);
+        assert.ok(!simpleById.has(removedId), `consolidated prompt ${removedId} should be removed in Simple`);
     }
     assert.match(simpleById.get('momentum-theme-lewd').content, /non-consensual acts when fitting/i);
     assert.match(simpleById.get('momentum-theme-ecchi').content, /ecchi-anime compromises/i);
