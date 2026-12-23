@@ -943,6 +943,164 @@ test('12. Smart-Enemy Adaptation vs Mindless foes and Elemental & Party Skill Sy
     assert.equal(syn.state.party[1].momentum, 10, 'Party Crossfire awarded +5 Crossfire Momentum + +5 creative refund');
 });
 
+test('13. Adjustable maxCompanions setting scales recruitment cap, encounter active enemy cap (maxCompanions + 1), horde threshold (maxCompanions + 2), prompts, and carry-over', () => {
+    // 1. Default maxCompanions = 3 -> max 3 companions, max 4 active enemies, 5+ = horde
+    const def = play({ pcName: 'Sol' });
+    assert.match(buildStatePrompt(def.state), /companions 0\/3 max/);
+    assert.match(buildStatePrompt(def.state), /up to 4 distinct enemies, or 5\+ foes fought as one enemy with "size":"horde"/);
+    for (const ally of ['Mira', 'Garrick', 'Lyra', 'Overflow4']) {
+        def.send(tag('JOIN', { name: ally }));
+    }
+    assert.deepEqual(
+        def.state.party.map((m) => m.name),
+        ['Sol', 'Mira', 'Garrick', 'Lyra'],
+        'default limit caps companions at 3',
+    );
+    const defEncEv = def.send(
+        tag('ENCOUNTER', { enemies: ['Goblin 1', 'Goblin 2', 'Goblin 3', 'Goblin 4', 'Goblin 5'] }),
+    );
+    assert.equal(def.state.combat.enemies.length, 4, 'default limit caps distinct active enemies at 4');
+    assert.ok(defEncEv.some((e) => /Enemy limit reached \(4 active enemies; 5\+ foes/.test(e.text)));
+
+    // 2. maxCompanions = 4 -> max 4 companions, max 5 active enemies, 6+ = horde!
+    const four = play({ pcName: 'Sol', maxCompanions: 4 });
+    assert.match(buildStatePrompt(four.state), /companions 0\/4 max/);
+    assert.match(buildStatePrompt(four.state), /up to 5 distinct enemies, or 6\+ foes fought as one enemy with "size":"horde"/);
+    for (const ally of ['Mira', 'Garrick', 'Lyra', 'Vex', 'Overflow5']) {
+        four.send(tag('JOIN', { name: ally }));
+    }
+    assert.deepEqual(
+        four.state.party.map((m) => m.name),
+        ['Sol', 'Mira', 'Garrick', 'Lyra', 'Vex'],
+        'maxCompanions=4 allows 4 recruited companions',
+    );
+
+    // Carry-over into a chat with maxCompanions=4 preserves all 4 companions; carrying into maxCompanions=2 trims to 2
+    const snap4 = snapshotState(four.state);
+    const carried4 = replayChat([], { pcName: 'Sol', maxCompanions: 4, carry: snap4 }).state;
+    assert.equal(carried4.party.length, 5, 'carry-over keeps all 4 companions when maxCompanions=4');
+    const carried2 = replayChat([], { pcName: 'Sol', maxCompanions: 2, carry: snap4 }).state;
+    assert.equal(carried2.party.length, 3, 'carry-over respects lowered maxCompanions=2');
+
+    // Encounter with 6 distinct enemies under maxCompanions=4 spawns 5 and warns about 6+ horde
+    const fourEncEv = four.send(
+        tag('ENCOUNTER', { enemies: ['Raider 1', 'Raider 2', 'Raider 3', 'Raider 4', 'Raider 5', 'Raider 6'] }),
+    );
+    assert.equal(four.state.combat.enemies.length, 5, 'maxCompanions=4 allows 5 distinct active enemies');
+    assert.ok(fourEncEv.some((e) => /Enemy limit reached \(5 active enemies; 6\+ foes/.test(e.text)));
+    assert.match(buildStatePrompt(four.state), /max 4 companions.*max 5 active enemies, 6\+ = "size":"horde"/);
+
+    // Once 1 of the 5 enemies is defeated, a mid-fight reinforcement can fill back up to 5 active enemies
+    four.state.combat.enemies[0].state = 'defeated';
+    four.state.combat.enemies[0].hp = 0;
+    four.send(tag('ENCOUNTER', { enemies: ['Captain', 'ExtraThug'] }));
+    assert.equal(activeEnemies(four.state).length, 5, 'reinforcement fills active enemies back to 5 without exceeding cap');
+    assert.ok(activeEnemies(four.state).some((e) => e.name === 'Captain'));
+    assert.ok(!activeEnemies(four.state).some((e) => e.name === 'ExtraThug'));
+
+    // 3. Solo mode: maxCompanions = 0 -> 0 companions allowed, max 1 distinct enemy, 2+ = horde
+    const solo = play({ pcName: 'Sol', maxCompanions: 0 });
+    assert.match(buildStatePrompt(solo.state), /solo limit: 0 companions allowed/);
+    assert.match(buildStatePrompt(solo.state), /up to 1 distinct enemy, or 2\+ foes fought as one enemy with "size":"horde"/);
+    const joinEv = solo.send(tag('JOIN', { name: 'Mira' }));
+    assert.equal(solo.state.party.length, 1, 'maxCompanions=0 blocks companion recruitment');
+    assert.ok(joinEv.some((e) => /Solo party limit \(0 companions\)/.test(e.text)));
+    const soloEncEv = solo.send(tag('ENCOUNTER', { enemies: ['Duelist', 'Second Foe'] }));
+    assert.equal(solo.state.combat.enemies.length, 1, 'maxCompanions=0 caps distinct active enemies at 1');
+    assert.ok(soloEncEv.some((e) => /1 active enemy; 2\+ foes/.test(e.text)));
+});
+
+test('14. Enemy elemental synergies affect PC and companions (Conductive Shock -> BOUND, Volatile Ignition -> 3t BURNING, Shatter -> consumes CHILLED), are avoided on clean dodge, and respect gear resist wards', () => {
+    const g = play({ pcName: 'Sol' });
+    g.send(
+        tag('SCENE', { location: 'Sewers', weather: 'Heavy rain' }) +
+            tag('JOIN', { name: 'Mira' }) +
+            tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Storm Witch' }] }) +
+            tag('ENV', { objects: ['Spilled oil'], factors: ['Flooded floor'] }),
+    );
+    const sol = g.state.party[0];
+    const mira = g.state.party[1];
+    sol.maxHp = 100;
+    sol.hp = 100;
+    mira.maxHp = 100;
+    mira.hp = 100;
+
+    // 1. Conductive Shock on PC (Sol) vs clean dodge on Companion (Mira):
+    // NORMAL BATTLE ALL sweep base = round(100 * (0.3 * 0.75)) = 22; Conductive Shock full hit = round(22 * 1.25) = 28 + 1t BOUND!
+    g.user('[SKIP]');
+    g.send(tag('SKIP', { actor: 'Sol' }));
+    g.user('[SKIP]');
+    g.send(
+        tag('SKIP', { actor: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Storm Witch', name: 'Chain Lightning', target: 'ALL' }),
+    );
+    const defPrompt1 = buildStatePrompt(g.state);
+    assert.match(defPrompt1, /INCOMING SYNERGY DANGER:.*Chain Lightning → Sol: Conductive Shock/);
+    g.user('Mira leaps onto dry crate while Sol is caught in the water!');
+    g.send(
+        tag('DEFEND', {
+            results: [
+                { attacker: 'Storm Witch', target: 'Sol', verdict: 'full', move: 'stumble' },
+                { attacker: 'Storm Witch', target: 'Mira', verdict: 'clean', move: 'leap onto crate' },
+            ],
+        }),
+    );
+    assert.equal(100 - sol.hp, 28, 'Sol took ×1.25 Conductive Shock damage (22 -> 28)');
+    assert.equal(sol.statuses.BOUND, 1, 'Conductive Shock bound Sol for 1 round');
+    assert.equal(mira.hp, 100, 'Mira clean dodge completely avoided Conductive Shock');
+    assert.equal(mira.statuses.BOUND, undefined);
+
+    // 2. Volatile Ignition on Mira (full hit -> ×1.25 + 3t BURNING, ticks 1x at round start -> 2t left)
+    // vs Dragon Cloak (resists BURNING) on Sol blocking BOTH the ×1.25 synergy multiplier AND BURNING!
+    delete sol.statuses.BOUND;
+    sol.hp = 100;
+    mira.hp = 100;
+    g.send(tag('EQUIP', { target: 'Sol', item: 'Dragon Cloak', slot: 'accessory', def: 0, resist: ['BURNING'] }));
+    // Ensure def is 0 so damage comparison is pure
+    sol.equipment.accessory.def = 0;
+    g.user('[SKIP]');
+    g.send(tag('SKIP', { actor: 'Sol' }));
+    g.user('[SKIP]');
+    g.send(
+        tag('SKIP', { actor: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Storm Witch', name: 'Fireball Volley', target: 'ALL' }),
+    );
+    g.user('Both brace');
+    const ignEv = g.send(
+        tag('DEFEND', {
+            results: [
+                { attacker: 'Storm Witch', target: 'Sol', verdict: 'full', move: 'stand' },
+                { attacker: 'Storm Witch', target: 'Mira', verdict: 'full', move: 'stand' },
+            ],
+        }),
+    );
+    assert.equal(100 - sol.hp, 22, 'Sol Dragon Cloak (resists BURNING) warded off ×1.25 Volatile Ignition bonus damage');
+    assert.equal(sol.statuses.BURNING, undefined, 'Sol Dragon Cloak blocked BURNING');
+    assert.ok(ignEv.some((e) => /Dragon Cloak warded off Volatile Ignition/.test(e.text)));
+    // Mira took 28 hit + 1 round-start BURNING tick (2..4) and keeps 3 fresh rounds of BURNING
+    assert.ok(100 - mira.hp >= 30 && 100 - mira.hp <= 32, `Mira took 28 + burn tick (actual HP ${mira.hp})`);
+    assert.equal(mira.statuses.BURNING, 3, '3t Volatile Ignition BURNING stays at 3t across immediate round transition (markFresh)');
+
+    // 3. Shatter on CHILLED companion (Mira): single-target NORMAL BATTLE base = round(100 * 0.3) = 30; Shatter ×1.35 = 41 and consumes CHILLED!
+    delete mira.statuses.BURNING;
+    mira.hp = 100;
+    mira.statuses.CHILLED = 2;
+    g.user('[SKIP]');
+    g.send(tag('SKIP', { actor: 'Sol' }));
+    g.user('[SKIP]');
+    g.send(
+        tag('SKIP', { actor: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Storm Witch', name: 'Warhammer Smash', target: 'Mira' }),
+    );
+    assert.match(buildStatePrompt(g.state), /INCOMING SYNERGY DANGER: Warhammer Smash → Mira: Shatter/);
+    g.user('fail to dodge');
+    g.send(tag('DEFEND', { results: [{ attacker: 'Storm Witch', target: 'Mira', verdict: 'full', move: 'freeze' }] }));
+    assert.equal(100 - mira.hp, 41, 'Enemy Shatter dealt ×1.35 damage (30 -> 41) to CHILLED companion');
+    assert.equal(mira.statuses.CHILLED, undefined, 'Enemy Shatter consumed CHILLED on companion');
+});
+
+
+
 
 
 

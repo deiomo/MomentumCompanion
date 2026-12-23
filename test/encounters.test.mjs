@@ -8,6 +8,7 @@ import {
     chatChoices,
     chatEncounterSettings,
     encounterLine,
+    foeCountsForCompanions,
     nsfwThemeList,
     parseWeightedList,
     pickWeighted,
@@ -61,7 +62,7 @@ test('a hit is waiting after your message and the AI is told; a miss tells it no
     assert.equal(pending.theme, 'Duel');
     assert.match(pending.gender, /^(male|female)$/);
     const prompt = buildStatePrompt(hit.state, { encounter: { zone: null } });
-    assert.match(prompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|a horde)/);
+    assert.match(prompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
     assert.match(prompt, /theme is "Duel"/);
     assert.match(prompt, /RPG_ENCOUNTER.*RPG_ENV.*RPG_OPTIONS/);
     assert.doesNotMatch(buildStatePrompt(hit.state), /RANDOM ENCOUNTER:/);
@@ -242,3 +243,48 @@ test('NSFW: catch-all theme migration keeps legacy unticked names off', () => {
     const themes = nsfwThemeList({ off: [old] }).map((t) => t.text);
     assert.ok(!themes.includes(VANILLA_THEME) && !themes.includes(old));
 });
+
+test('random encounter foe counts and horde threshold scale 1:1 with maxCompanions (3 -> up to 4 enemies & 5+ horde; 4 -> up to 5 enemies & 6+ horde)', () => {
+    assert.deepEqual(
+        foeCountsForCompanions(3).map((x) => x.text),
+        [
+            '1 enemy',
+            '2 enemies',
+            '3 enemies',
+            '4 enemies',
+            'a horde (5+ foes fought as one enemy, "size":"horde")',
+        ],
+    );
+    assert.deepEqual(
+        foeCountsForCompanions(4).map((x) => x.text),
+        [
+            '1 enemy',
+            '2 enemies',
+            '3 enemies',
+            '4 enemies',
+            '5 enemies',
+            'a horde (6+ foes fought as one enemy, "size":"horde")',
+        ],
+    );
+    assert.deepEqual(
+        foeCountsForCompanions(0).map((x) => x.text),
+        ['1 enemy', 'a horde (2+ foes fought as one enemy, "size":"horde")'],
+    );
+
+    // replayChat passes maxCompanions automatically to rollEncounter even if resolveEncounterRules was called without maxCompanions
+    const seen4 = new Set();
+    for (let i = 0; i < 120; i++) {
+        const { state } = replayChat([ai('Hello.'), user('Walk.', `seed4-${i}`)], {
+            pcName: 'Rowan',
+            maxCompanions: 4,
+            encounters: always(),
+        });
+        seen4.add(state.encounter.pending.foes);
+    }
+    assert.ok(seen4.has('5 enemies'), 'maxCompanions=4 rolls 5-enemy encounters');
+    assert.ok(
+        seen4.has('a horde (6+ foes fought as one enemy, "size":"horde")'),
+        'maxCompanions=4 shifts horde threshold to 6+',
+    );
+});
+

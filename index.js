@@ -5,6 +5,7 @@ import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './mo
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
 import { ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
@@ -395,6 +396,24 @@ function bindSettingsUI() {
         });
     }
     bindInput('#momentum_engine_maxhp', () => settings.engine.baseMaxHp, (v) => { settings.engine.baseMaxHp = Math.max(1, Math.min(999, parseInt(v, 10) || ENGINE_DEFAULTS.baseMaxHp)); }, evaluateState);
+    const companionsNote = document.getElementById('momentum_engine_companions_note');
+    const updateCompanionsNote = () => {
+        if (!companionsNote) return;
+        const cap = clampMaxCompanions(settings.engine.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
+        const maxFoes = maxEnemiesForCompanions(cap);
+        const hordeMin = hordeThresholdForCompanions(cap);
+        companionsNote.textContent = `${cap === 0 ? 'solo · ' : ''}up to ${maxFoes} ${maxFoes === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = horde`;
+    };
+    bindInput(
+        '#momentum_engine_companions',
+        () => clampMaxCompanions(settings.engine.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions),
+        (v) => {
+            settings.engine.maxCompanions = clampMaxCompanions(v === '' ? ENGINE_DEFAULTS.maxCompanions : Number(v));
+            updateCompanionsNote();
+        },
+        evaluateState,
+    );
+    updateCompanionsNote();
     bindInput('#momentum_engine_currency', () => settings.engine.currency, (v) => { settings.engine.currency = v.trim(); }, evaluateState);
     const prefix=document.getElementById('momentum_tag_prefix');
     prefix.value=settings.engine.tagPrefix;

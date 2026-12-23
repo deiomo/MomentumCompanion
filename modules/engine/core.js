@@ -58,7 +58,7 @@ const RESERVED_COMBAT_NAMES = new Set([
     'whole party',
 ]);
 const MAX_ITEM_QTY = 999;
-const MAX_BATTLE_ENEMIES = 24;
+const MAX_BATTLE_ENEMIES = 32;
 
 // ---------- parsing ----------
 
@@ -493,8 +493,10 @@ export function createState({
     forgiving = false,
     ambushes = false,
     enemyTraits = false,
+    maxCompanions = R.MAX_COMPANIONS,
 } = {}) {
     const maxHp = clamp(toInt(baseMaxHp) ?? R.DEFAULT_PC_MAX_HP, 1, 999);
+    const companionCap = R.clampMaxCompanions(maxCompanions);
     return {
         v: 1,
         currency: cleanText(currency, 20) || R.DEFAULT_CURRENCY,
@@ -513,6 +515,7 @@ export function createState({
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
         ...(enemyTraits ? { enemyTraits: true } : {}),
+        ...(companionCap !== R.MAX_COMPANIONS ? { maxCompanions: companionCap } : {}),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
         encounter: { calm: 99, pending: null },
         // Names for the World Trackers' NPC tiers: everyone who ever joined, and random-encounter foes.
@@ -756,8 +759,9 @@ function applyCarry(state, carry) {
         state.party[0].level = state.level;
         state.party[0].xp = state.xp;
     }
+    const maxComp = R.clampMaxCompanions(state.maxCompanions);
     for (const raw of people) {
-        if (raw === pc || state.party.length > R.MAX_COMPANIONS) continue;
+        if (raw === pc || state.party.length > maxComp) continue;
         const name = cleanText(raw.name, 40);
         if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((m) => norm(m.name) === norm(name)))
             continue;
@@ -801,6 +805,18 @@ function applyCarry(state, carry) {
     }
     state.usesEngine = true;
     state.carried = true;
+}
+
+export function getMaxCompanions(state) {
+    return R.clampMaxCompanions(state?.maxCompanions);
+}
+
+export function getMaxEnemies(state) {
+    return R.maxEnemiesForCompanions(getMaxCompanions(state));
+}
+
+export function getHordeThreshold(state) {
+    return R.hordeThresholdForCompanions(getMaxCompanions(state));
 }
 
 export function getLv(state) {
@@ -1157,11 +1173,18 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const pcLv = getLv(state);
     const encLv = R.parseEntityLevel(data.level ?? data.lv, pcLv);
     const isRandom = Boolean(hasToldPending || state.combat.random);
+    const maxEnemies = getMaxEnemies(state);
+    const hordeMin = getHordeThreshold(state);
+    let droppedForCap = 0;
 
-    for (const entry of entries.slice(0, 8)) {
+    for (const entry of entries) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
         const name = cleanText(entry.name, 40);
         if (state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
+        if (activeEnemies(state).length >= maxEnemies) {
+            droppedForCap += 1;
+            continue;
+        }
         const entryLv = R.parseEntityLevel(entry?.level ?? entry?.lv ?? entry?.tier ?? entry?.rank, pcLv);
         const explicitLv = entryLv ?? encLv;
         const remembered = !isRandom ? findNpcLevel(state, name) : null;
@@ -1219,6 +1242,13 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         if (state.combat.random) logNpc(state, 'foes', name);
         const lvNote = foeLv !== pcLv ? `LV ${foeLv} · ` : '';
         say(events, 'info', `${name} appears (${lvNote}HP ${maxHp}${traitTags.length ? ` · ${traitTags.join(', ')}` : ''}).`);
+    }
+    if (droppedForCap > 0) {
+        say(
+            events,
+            'warn',
+            `Enemy limit reached (${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}; ${hordeMin}+ foes count as one "size":"horde" enemy).`,
+        );
     }
     if (data.env && typeof data.env === 'object' && !Array.isArray(data.env)) setEnv(state, data.env);
 }
@@ -2347,6 +2377,22 @@ function doDefend(state, data, rng, events) {
                 damage *= 1.25;
                 why.push('STRIPPED ×1.25');
             }
+            const rawEnemySyn =
+                damage > 0
+                    ? R.detectEnemyAttackSynergy({
+                          attackName: attack.name ?? '',
+                          attackerName: attack.attacker ?? '',
+                          member,
+                          env: combat.env,
+                          scene: state.scene,
+                      })
+                    : null;
+            const synWard = rawEnemySyn?.status ? memberResistingGear(member, rawEnemySyn.status) : null;
+            const enemySyn = rawEnemySyn && !synWard ? rawEnemySyn : null;
+            if (enemySyn) {
+                damage *= enemySyn.mult;
+                why.push(`${enemySyn.label} ${times(enemySyn.mult)}`);
+            }
             damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
             tally(state, 'taken', damage);
             member.hp = Math.max(0, member.hp - damage);
@@ -2359,26 +2405,58 @@ function doDefend(state, data, rng, events) {
                 `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
-            if (damage > 0 && member.hp > 0) {
-                const hitStatus = inferEnemyHitStatus(state, attack);
-                const statusTurns = verdict === 'full' ? 2 : 1;
-                const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
-                    state,
-                    member,
-                    hitStatus,
-                    statusTurns,
-                    { markFresh: true },
+            if (enemySyn && damage > 0 && enemySyn.consumeStatus && hasStatus(member, enemySyn.consumeStatus)) {
+                useUp(member, enemySyn.consumeStatus);
+                say(
+                    events,
+                    'bad',
+                    `SYNERGY · ${enemySyn.label}! ${attack.name} shattered ${member.name}'s ${enemySyn.consumeStatus} (${times(enemySyn.mult)} damage)!`,
                 );
-                if (blockedBy) {
-                    say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
-                } else {
+            }
+            if (damage > 0 && member.hp > 0) {
+                if (synWard) {
+                    say(
+                        events,
+                        'good',
+                        `${member.name}'s ${synWard.name} warded off ${rawEnemySyn.label} (${rawEnemySyn.status})!`,
+                    );
+                } else if (enemySyn?.status) {
+                    const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
+                    const { status: appliedSyn, escalatedFrom } = applyStatusEffect(
+                        state,
+                        member,
+                        enemySyn.status,
+                        synTurns,
+                        { markFresh: true },
+                    );
                     say(
                         events,
                         'bad',
                         escalatedFrom
-                            ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`
-                            : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
+                            ? `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name}: ${escalatedFrom} escalated to ${appliedSyn} (${synTurns} turn${synTurns > 1 ? 's' : ''})!`
+                            : `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name} (${times(enemySyn.mult)} damage + ${appliedSyn} for ${synTurns} turn${synTurns > 1 ? 's' : ''})!`,
                     );
+                } else {
+                    const hitStatus = inferEnemyHitStatus(state, attack);
+                    const statusTurns = verdict === 'full' ? 2 : 1;
+                    const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
+                        state,
+                        member,
+                        hitStatus,
+                        statusTurns,
+                        { markFresh: true },
+                    );
+                    if (blockedBy) {
+                        say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
+                    } else {
+                        say(
+                            events,
+                            'bad',
+                            escalatedFrom
+                                ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`
+                                : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
+                        );
+                    }
                 }
             }
             const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
@@ -3316,8 +3394,15 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     // Already in the party under any case or spelling of the name (or a reserved target keyword).
     if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
         return false;
-    if (state.party.length > R.MAX_COMPANIONS) {
-        say(events, 'warn', `The party is full (${R.MAX_COMPANIONS} companions); ${name} could not join.`);
+    const maxComp = getMaxCompanions(state);
+    if (state.party.length > maxComp) {
+        say(
+            events,
+            'warn',
+            maxComp === 0
+                ? `Solo party limit (0 companions); ${name} could not join.`
+                : `The party is full (${maxComp} companion${maxComp === 1 ? '' : 's'}); ${name} could not join.`,
+        );
         return false;
     }
     const pc = state.party[0];
@@ -4260,10 +4345,14 @@ function encounterOnUser(state, message, index, rules) {
     // list or the settings later can't change a fight already under way.
     const stored = storedRoll(message.extra?.momentum_encounter);
     // Otherwise tied to the message (not the reply), so swipes don't reroll; resending does.
+    const liveRules =
+        rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
+            ? rules
+            : { ...rules, maxCompanions: getMaxCompanions(state) };
     const result =
         stored && typeof stored === 'object'
             ? stored
-            : rollEncounter(rules, makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)));
+            : rollEncounter(liveRules, makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)));
     if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
         const eligibleNemeses = state.nemeses.filter(
             (n) => !state.party.some((m) => norm(m.name) === norm(n.name)),
@@ -4346,13 +4435,24 @@ function encounterAfter(state, message, wasFighting, answered = null) {
  * `battle` maps each message that belongs to a fight to 'reply' (the AI reply that starts,
  * continues or ends it) or 'command' (a player message sent during it), for the battle look.
  * @param {object[]} chat
- * @param {{pcName?: string, baseMaxHp?: number, currency?: string, upTo?: number, tagCache?: WeakMap, cache?: object, encounters?: object|null}} options
+ * @param {{pcName?: string, baseMaxHp?: number, currency?: string, maxCompanions?: number, upTo?: number, tagCache?: WeakMap, cache?: object, encounters?: object|null}} options
  *   `encounters`: rules from resolveEncounterRules(), or null for no random encounters
  */
 export function replayChat(chat, options = {}) {
     const last = Math.min(options.upTo ?? Infinity, (chat?.length ?? 0) - 1);
-    const { pcName, baseMaxHp, currency, noGameOver, nsfw, forgiving, ambushes, enemyTraits, encounters, carry } =
-        options;
+    const {
+        pcName,
+        baseMaxHp,
+        currency,
+        noGameOver,
+        nsfw,
+        forgiving,
+        ambushes,
+        enemyTraits,
+        maxCompanions,
+        encounters,
+        carry,
+    } = options;
     return replayMessages(chat, last, {
         cache: options.cache,
         settings: {
@@ -4364,6 +4464,7 @@ export function replayChat(chat, options = {}) {
             forgiving: Boolean(forgiving),
             ambushes: Boolean(ambushes),
             enemyTraits: Boolean(enemyTraits),
+            maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
         },

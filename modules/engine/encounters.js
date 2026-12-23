@@ -3,6 +3,12 @@
 // told to start a fight when the roll hits. Pure (no SillyTavern imports), so it's tested.
 
 import { NSFW_THEMES, migrateNsfwOff } from './nsfwThemes.js';
+import {
+    MAX_COMPANIONS,
+    clampMaxCompanions,
+    hordeThresholdForCompanions,
+    maxEnemiesForCompanions,
+} from './rules.js';
 
 /** The presets' old frequency prompts, as modes. `cooldown` counts story replies after a fight. */
 export const ENCOUNTER_MODES = {
@@ -34,13 +40,30 @@ export function nsfwThemeList(nsfw) {
     return [...NSFW_THEMES.filter((theme) => !off.has(theme.text)), ...parseWeightedList(nsfw?.mine)];
 }
 
-/** Foe counts, weighted like the presets' old {{random}} lists (8 : 4 : 3 : 1). */
-export const FOE_COUNTS = [
-    { text: '1 enemy', weight: 8 },
-    { text: '2 enemies', weight: 4 },
-    { text: '3 enemies', weight: 3 },
-    { text: 'a horde (5+ foes fought as one enemy, "size":"horde")', weight: 1 },
-];
+/**
+ * Builds the weighted random-encounter foe count table for a given companion limit:
+ * 3 companions (default) → 1..4 enemies + 5+ horde; 4 companions → 1..5 enemies + 6+ horde, etc.
+ */
+export function foeCountsForCompanions(maxCompanions = MAX_COMPANIONS) {
+    const maxEnemies = maxEnemiesForCompanions(maxCompanions);
+    const hordeMin = hordeThresholdForCompanions(maxCompanions);
+    const baseWeights = [0, 8, 4, 3, 2];
+    const counts = [];
+    for (let n = 1; n <= maxEnemies; n++) {
+        counts.push({
+            text: n === 1 ? '1 enemy' : `${n} enemies`,
+            weight: baseWeights[n] ?? 1,
+        });
+    }
+    counts.push({
+        text: `a horde (${hordeMin}+ foes fought as one enemy, "size":"horde")`,
+        weight: 1,
+    });
+    return counts;
+}
+
+/** Default foe counts for the standard 3-companion limit (1..4 enemies + 5+ horde). */
+export const FOE_COUNTS = foeCountsForCompanions(MAX_COMPANIONS);
 
 /** Default SFW encounter angles rolled in code so small models vary fight openings automatically. */
 export const ENCOUNTER_FLAVORS = [
@@ -96,10 +119,13 @@ export function pickWeighted(list, rng) {
  * @param {object} [settings] the engine's `encounters` settings
  * @param {object} [nsfw] the engine's `nsfw` settings: when on, its themes and gender mix
  *   replace the general ones
+ * @param {{maxCompanions?: number}} [extra]
  */
-export function resolveEncounterRules(settings, nsfw = null) {
+export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = null } = {}) {
     const s = { ...ENCOUNTER_DEFAULTS, ...(settings ?? {}) };
     if (s.mode === 'off') return null;
+    const rawCap = maxCompanions ?? settings?.maxCompanions ?? null;
+    const capPart = rawCap !== null && rawCap !== undefined ? { maxCompanions: clampMaxCompanions(rawCap) } : {};
     const base =
         s.mode === 'custom'
             ? {
@@ -111,9 +137,9 @@ export function resolveEncounterRules(settings, nsfw = null) {
             : (Object.hasOwn(ENCOUNTER_MODES, s.mode) ? ENCOUNTER_MODES[s.mode] : ENCOUNTER_MODES[ENCOUNTER_DEFAULTS.mode]);
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
-        return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female };
+        return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart };
     }
-    return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50 };
+    return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50, ...capPart };
 }
 
 /** One d100 roll and, on a hit, what the encounter is. */
@@ -121,7 +147,11 @@ export function rollEncounter(rules, rng) {
     const roll = 1 + Math.floor(rng() * 100);
     const result = { roll, hit: roll <= rules.chance };
     if (!result.hit) return result;
-    result.foes = pickWeighted(FOE_COUNTS, rng);
+    const foeTable =
+        rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
+            ? foeCountsForCompanions(rules.maxCompanions)
+            : FOE_COUNTS;
+    result.foes = pickWeighted(foeTable, rng);
     const female = (rules.female ?? 50) / 100;
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;

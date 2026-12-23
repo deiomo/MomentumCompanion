@@ -551,6 +551,45 @@ test('Battle HUD displays clickable ADAPTED: <APPROACH> chip on adapted smart en
             onToggle: () => {},
         });
         assert.equal(hud.querySelector('.momentum-adapt-chip'), null, 'breaking adaptation removes .momentum-adapt-chip');
+
+        // Custom maxCompanions=5 shows ▸ ACTIVE PARTY (2/5) in Status drawer
+        const wide = replayChat(
+            [{ is_user: false, mes: '<!-- RPG_JOIN {"name":"Mira"} --><!-- RPG_JOIN {"name":"Garrick"} -->' }],
+            { pcName: 'Sol', maxCompanions: 5 },
+        ).state;
+        renderHud(wide, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        if (!hud.querySelector('.momentum-status-card')) {
+            hud.querySelector('[data-momentum-key="details"]').click();
+        }
+        const captions = hud.findAll((n) => n.classList?.contains('momentum-status-caption')).map((n) => n.textContent);
+        assert.ok(captions.includes('▸ ACTIVE PARTY (2/5)'), 'Status drawer shows (2/5) companion slot counter');
+
+        // Defense HUD incoming row warns when an incoming enemy attack threatens an elemental synergy on a party member
+        const defState = replayChat(
+            [
+                { is_user: false, mes: '<!-- RPG_ENCOUNTER {"enemies":["Frost Giant"]} -->' },
+                { is_user: true, mes: '[SKIP]' },
+                {
+                    is_user: false,
+                    mes: '<!-- RPG_SKIP {} --><!-- RPG_STATUS {"target":"Sol","status":"CHILLED","turns":2} --><!-- RPG_ATTACK {"attacker":"Frost Giant","name":"Club Smash","target":"Sol"} -->',
+                },
+            ],
+            { pcName: 'Sol' },
+        ).state;
+        renderHud(defState, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        const incomingRow = hud.querySelector('.momentum-incoming-row');
+        assert.ok(incomingRow, 'defense HUD renders incoming attack row');
+        assert.match(incomingRow.textContent, /Frost Giant: Club Smash → Sol · ⚠ Shatter/);
     } finally {
         removeHud();
         delete globalThis.document;
@@ -558,6 +597,7 @@ test('Battle HUD displays clickable ADAPTED: <APPROACH> chip on adapted smart en
         delete globalThis.CSS;
     }
 });
+
 
 
 

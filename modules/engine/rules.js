@@ -3,6 +3,27 @@
 export const BATTLE_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS', 'BOSS', 'CLIMAX BATTLE'];
 
 export const MAX_COMPANIONS = 3;
+export const MIN_COMPANION_LIMIT = 0;
+export const MAX_COMPANION_LIMIT = 12;
+
+/** Clamps the configurable max recruitable companions setting (default 3, range 0–12). */
+export function clampMaxCompanions(value) {
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return MAX_COMPANIONS;
+    const n = Number(value);
+    if (!Number.isFinite(n)) return MAX_COMPANIONS;
+    return Math.min(MAX_COMPANION_LIMIT, Math.max(MIN_COMPANION_LIMIT, Math.trunc(n)));
+}
+
+/** Max distinct active enemies in an encounter: 3 companions → 4 enemies, 4 → 5, etc. */
+export function maxEnemiesForCompanions(maxCompanions = MAX_COMPANIONS) {
+    return clampMaxCompanions(maxCompanions) + 1;
+}
+
+/** Minimum foe group size that counts as a single `"size":"horde"` enemy: 3 companions → 5+, 4 → 6+, etc. */
+export function hordeThresholdForCompanions(maxCompanions = MAX_COMPANIONS) {
+    return maxEnemiesForCompanions(maxCompanions) + 1;
+}
+
 export const HP_PER_LV = 4;
 export const DEFAULT_PC_MAX_HP = 20;
 // No default currency: the AI names it with RPG_SETUP in the first reply, or you set one.
@@ -974,4 +995,80 @@ export function detectSkillSynergy({
 
     return null;
 }
+
+/**
+ * Deterministic Elemental Synergy detector for incoming enemy attacks against PC or companions:
+ * - Conductive Shock: SHOCK enemy attack + Wet arena/weather OR CHILLED member → ×1.25 damage + 1t BOUND
+ * - Volatile Ignition: FIRE enemy attack + Flammable arena prop/hazard OR POISONED member → ×1.25 damage + 2–3t BURNING
+ * - Shatter: BLUNT enemy attack + CHILLED member → consumes CHILLED for ×1.35 damage
+ */
+export function detectEnemyAttackSynergy({
+    attackName = '',
+    attackerName = '',
+    attackText = '',
+    member = null,
+    env = null,
+    scene = null,
+} = {}) {
+    if (!member || member.downed) return null;
+    const primary = String(attackName || attackText || '').trim();
+    let app = classifySkillApproach(primary);
+    if (app.key.startsWith('SKILL:') && attackerName) {
+        app = classifySkillApproach(`${attackerName} ${primary}`);
+    }
+    const statuses = member.statuses ?? {};
+
+    if (app.key === 'SHOCK') {
+        const envBlob = [
+            ...(Array.isArray(env?.objects) ? env.objects : []),
+            ...(Array.isArray(env?.factors) ? env.factors : []),
+            scene?.weather ?? '',
+            scene?.location ?? '',
+        ].join(' ');
+        if ((statuses.CHILLED ?? 0) > 0 || WET_ARENA_RE.test(envBlob)) {
+            return {
+                id: 'CONDUCTIVE_SHOCK',
+                label: 'Conductive Shock',
+                mult: SYNERGY_MULTS.CONDUCTIVE_SHOCK,
+                status: 'BOUND',
+                fullTurns: 1,
+                glancingTurns: 1,
+                consumeStatus: null,
+            };
+        }
+    }
+
+    if (app.key === 'FIRE') {
+        const envBlob = [
+            ...(Array.isArray(env?.objects) ? env.objects : []),
+            ...(Array.isArray(env?.factors) ? env.factors : []),
+        ].join(' ');
+        if ((statuses.POISONED ?? 0) > 0 || FLAMMABLE_ARENA_RE.test(envBlob)) {
+            return {
+                id: 'VOLATILE_IGNITION',
+                label: 'Volatile Ignition',
+                mult: SYNERGY_MULTS.VOLATILE_IGNITION,
+                status: 'BURNING',
+                fullTurns: 3,
+                glancingTurns: 2,
+                consumeStatus: null,
+            };
+        }
+    }
+
+    if ((statuses.CHILLED ?? 0) > 0 && app.key === 'BLUNT') {
+        return {
+            id: 'SHATTER',
+            label: 'Shatter',
+            mult: SYNERGY_MULTS.SHATTER,
+            status: null,
+            fullTurns: 0,
+            glancingTurns: 0,
+            consumeStatus: 'CHILLED',
+        };
+    }
+
+    return null;
+}
+
 

@@ -11,6 +11,7 @@ import { findChoices } from './engine/choices.js';
 import { isSystemMessage } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
+import { clampMaxCompanions } from './engine/rules.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { canFloat, defaultRect } from './hudWindow.js';
 
@@ -21,6 +22,7 @@ const replayCache = {};
 export const ENGINE_DEFAULTS = {
     enabled: true,
     baseMaxHp: 20,
+    maxCompanions: 3,
     tagPrefix: 'RPG_',
     // Blank: the AI names the setting's currency (RPG_SETUP), or it reads as "money".
     currency: '',
@@ -195,16 +197,18 @@ export function computeEngine(upTo) {
     const context = getContext();
     const settings = engineSettings();
     const battles = chatBattleSettings();
+    const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
     return replayChat(context.chat ?? [], {
         pcName: context.name1,
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
+        maxCompanions,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
         noGameOver: Boolean(settings.noGameOver),
         nsfw: Boolean(battles.nsfw?.enabled),
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,
-        encounters: resolveEncounterRules(battles.encounters, battles.nsfw),
+        encounters: resolveEncounterRules(battles.encounters, battles.nsfw, { maxCompanions }),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         upTo,
         tagCache,

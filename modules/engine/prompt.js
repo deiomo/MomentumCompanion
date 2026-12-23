@@ -1,4 +1,16 @@
-import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome, equippedItems, getMemberLv } from './core.js';
+import {
+    activeEnemies,
+    currentActor,
+    waitingMembers,
+    canAttack,
+    wildAttack,
+    previewOutcome,
+    equippedItems,
+    getMemberLv,
+    getMaxCompanions,
+    getMaxEnemies,
+    getHordeThreshold,
+} from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import {
@@ -11,6 +23,7 @@ import {
     formatGearStats,
     classifySkillApproach,
     detectSkillSynergy,
+    detectEnemyAttackSynergy,
     findArenaHook,
     hasTacticalSkillIntent,
 } from './rules.js';
@@ -464,8 +477,16 @@ function storyLines(
         );
     }
 
+    const maxComp = getMaxCompanions(s);
+    const curComp = Math.max(0, s.party.length - 1);
+    const maxEnemies = getMaxEnemies(s);
+    const hordeMin = getHordeThreshold(s);
+    const joinNote =
+        maxComp === 0
+            ? 'solo limit: 0 companions allowed'
+            : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        'story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
     const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
@@ -491,7 +512,7 @@ function storyLines(
         return lines;
     }
     lines.push(
-        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
@@ -538,6 +559,9 @@ function statePrompt(
     }
 
     const foes = activeEnemies(s), p = c.pending;
+    const maxComp = getMaxCompanions(s);
+    const maxEnemies = getMaxEnemies(s);
+    const hordeMin = getHordeThreshold(s);
     const outcome = previewOutcome(s);
     const endsBattle = Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
     const outcomeRule = endsBattle
@@ -550,7 +574,7 @@ function statePrompt(
         'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ' Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
+            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
@@ -563,9 +587,31 @@ function statePrompt(
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
         const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true });
+        const synAlerts = [];
+        for (const attack of c.attacks) {
+            for (const hit of attack.hits) {
+                const member = s.party.find((m) => m.name === hit.name);
+                const syn = detectEnemyAttackSynergy({
+                    attackName: attack.name ?? '',
+                    attackerName: attack.attacker ?? '',
+                    member,
+                    env: c.env,
+                    scene: s.scene,
+                });
+                if (syn) {
+                    const effectBit = syn.status
+                        ? `×${syn.mult} damage + ${syn.status}`
+                        : `shatters ${syn.consumeStatus} for ×${syn.mult} damage`;
+                    synAlerts.push(`${attack.name} → ${hit.name}: ${syn.label} (${effectBit})`);
+                }
+            }
+        }
         lines.push(
             classCue,
             'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
+            ...(synAlerts.length
+                ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
+                : []),
             ...(habits ? [habits] : []),
             'Show the immediate response. Append only this event with every row\'s verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ' + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',

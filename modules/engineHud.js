@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, currentActor, ensureEquipment, getLv, getMemberLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
-import { DEF_MITIGATION_PER_POINT, EQUIP_SLOTS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
+import { activeEnemies, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
+import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -343,11 +343,12 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     }
 
     const partyCard = el('div', 'momentum-status-box');
-    partyCard.append(el('div', 'momentum-status-caption', '▸ ACTIVE PARTY'));
     const companions = state.party.slice(1);
+    const maxComp = getMaxCompanions(state);
+    partyCard.append(el('div', 'momentum-status-caption', `▸ ACTIVE PARTY (${companions.length}/${maxComp})`));
     const pcLv = getLv(state);
     if (!companions.length) {
-        partyCard.append(el('div', 'momentum-muted', 'Solo'));
+        partyCard.append(el('div', 'momentum-muted', maxComp === 0 ? 'Solo (0 companions max)' : 'Solo'));
     } else {
         for (const member of companions) {
             const mLv = getMemberLv(member, state);
@@ -1018,11 +1019,27 @@ function defenseMenu(state, send) {
     const box = el('div', 'momentum-menu-box');
     const list = el('div', 'momentum-incoming');
     for (const attack of state.combat.attacks) {
+        const synLabels = [
+            ...new Set(
+                attack.hits
+                    .map((hit) =>
+                        detectEnemyAttackSynergy({
+                            attackName: attack.name ?? '',
+                            attackerName: attack.attacker ?? '',
+                            member: findMember(state, hit.name),
+                            env: state.combat.env,
+                            scene: state.scene,
+                        })?.label,
+                    )
+                    .filter(Boolean),
+            ),
+        ];
+        const synSuffix = synLabels.length ? ` · ⚠ ${synLabels.join(', ')}` : '';
         list.append(
             el(
                 'div',
                 'momentum-incoming-row',
-                `${attack.attacker}: ${attack.name} → ${attack.hits.map((hit) => hit.name).join(', ')}`,
+                `${attack.attacker}: ${attack.name} → ${attack.hits.map((hit) => hit.name).join(', ')}${synSuffix}`,
             ),
         );
     }
