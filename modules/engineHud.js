@@ -594,11 +594,13 @@ function playerMenu(state, actor, send) {
         for (const text of items) field.append(new Option(text, text));
         return field;
     };
-    for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND']) {
+    for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK']) {
         const btn = menuToggle(name);
         if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
             btn.disabled = true;
             btn.title = 'Silenced — cannot use skills';
+        } else if (name === 'TALK') {
+            btn.title = 'Speak, negotiate, taunt, or ask someone to join the party (no attack)';
         }
         row.append(btn);
     }
@@ -621,6 +623,25 @@ function playerMenu(state, actor, send) {
             optionButton(ui.menu, () =>
                 send((ui.menu === 'FIGHT' ? '[FIGHT → ' + enemy.value + ']' : '[DEFEND]') + ' ' + text.value, true),
             ),
+        );
+    } else if (ui.menu === 'TALK') {
+        const bystanders = (combat.env?.bystanders ?? []).filter(
+            (b) => typeof b === 'string' && b.trim() && !enemies.includes(b) && !allies.includes(b),
+        );
+        const talkTargets = ['Anyone', ...bystanders, ...enemies, ...allies.filter((n) => n !== actor.name)];
+        const who = pick('Speak to', talkTargets);
+        text.placeholder = 'What you say or ask (recruit an ally, negotiate, taunt…)';
+        const prefix = () => (who.value && who.value !== 'Anyone' ? '[TALK → ' + who.value + ']' : '[TALK]');
+        sub.append(
+            who,
+            text,
+            optionButton('Talk', () => {
+                if (text.value.trim()) send(prefix() + ' ' + text.value.trim(), true);
+                else text.focus();
+            }),
+            optionButton('Chat box…', () => send(prefix() + ' ' + text.value, false), {
+                title: 'Prefill [TALK] in the main chat box to type a longer message',
+            }),
         );
     } else if (ui.menu === 'ITEM') {
         const items = state.inventory.filter((i) => !i.slot).map((i) => i.name);

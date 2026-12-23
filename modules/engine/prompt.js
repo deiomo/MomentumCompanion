@@ -470,7 +470,7 @@ function statePrompt(
         'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ' Update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
+            ' Emit RPG_JOIN {"name":"..."} if an ally joins mid-fight (or RPG_LEAVE {"name":"..."} if one leaves), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
@@ -515,7 +515,12 @@ function statePrompt(
             FIGHT: fightRule,
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
             DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
-            SKIP: 'Wait. Emit RPG_SKIP {}.',
+            TALK:
+                `Non-attack / dialogue turn${p.target ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${actor.name} is speaking or interacting rather than attacking (do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). ` +
+                `Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS","turns":1}.`,
+            SKIP: p.talk
+                ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
+                : 'Wait. Emit RPG_SKIP {}.',
             FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. Battle over — stop after RPG_FLEE. No attacks.' : 'failed.'),
             SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
                 ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', ') +

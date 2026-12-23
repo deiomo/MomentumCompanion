@@ -95,14 +95,29 @@ function makeDom() {
             for (const c of this.children) c.findAll(pred, out);
             return out;
         }
+        focus() {}
+        querySelectorAll(sel) {
+            const parts = sel.trim().split(/\s+/);
+            const matchPart = (node, p) => (p.startsWith('.') ? Boolean(node.classList?.contains(p.slice(1))) : node.tagName === p.toUpperCase());
+            return this.findAll((node) => {
+                if (!matchPart(node, parts[parts.length - 1])) return false;
+                if (parts.length === 1) return true;
+                let cur = node.parentElement;
+                while (cur) {
+                    if (matchPart(cur, parts[0])) return true;
+                    cur = cur.parentElement;
+                }
+                return false;
+            });
+        }
         querySelector(sel) {
             if (sel.startsWith('.')) {
                 const cls = sel.slice(1);
-                return this.findAll((n) => n.classList.contains(cls))[0] ?? null;
+                return this.findAll((n) => n.classList?.contains(cls))[0] ?? null;
             }
             if (sel.startsWith('[data-momentum-key=')) {
                 const key = sel.slice(20, -2);
-                return this.findAll((n) => n.dataset.momentumKey === key)[0] ?? null;
+                return this.findAll((n) => n.dataset?.momentumKey === key)[0] ?? null;
             }
             return null;
         }
@@ -238,3 +253,71 @@ test('style.css places #momentum-hud.is-floating overrides after base #momentum-
     assert.match(css, /#momentum-hud\[data-skin="slate"\]/);
     assert.match(css, /#momentum-hud\[data-skin="duskfall"\]/);
 });
+
+test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and companions, sending [TALK] or prefilling chat box', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    globalThis.Option = class FakeOption {
+        constructor(label, value) {
+            this.tagName = 'OPTION';
+            this.label = label;
+            this.value = value;
+            this.children = [];
+            this._text = label;
+            this.parentElement = null;
+        }
+        get textContent() { return this._text; }
+        findAll(pred, out = []) { if (pred(this)) out.push(this); return out; }
+    };
+
+    try {
+        const chat = [
+            {
+                is_user: false,
+                mes: '<!-- RPG_JOIN {"name":"Rin"} --><!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit"}]} --><!-- RPG_ENV {"bystanders":["Mira"]} -->',
+            },
+        ];
+        const { state } = replayChat(chat, { pcName: 'Sol' });
+        const sent = [];
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (txt, auto) => sent.push({ txt, auto }),
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+        const talkBtn = hud.querySelector('[data-momentum-key="cmd:TALK"]');
+        assert.ok(talkBtn, 'TALK button renders in player turn menu');
+        talkBtn.click();
+
+        const select = hud.findAll((n) => n.tagName === 'SELECT')[0];
+        const textarea = hud.findAll((n) => n.tagName === 'TEXTAREA')[0];
+        textarea.focus = () => {};
+        assert.ok(select && textarea, 'TALK submenu renders target picker and textarea');
+        assert.deepEqual(
+            select.children.map((o) => o.value),
+            ['Anyone', 'Mira', 'Bandit', 'Rin'],
+            'Speak to lists Anyone, bystanders, enemies, and companions',
+        );
+
+        select.value = 'Mira';
+        textarea.value = 'Join our party!';
+        const opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        opts[0].click(); // Talk
+        assert.deepEqual(sent[0], { txt: '[TALK → Mira] Join our party!', auto: true });
+
+        select.value = 'Anyone';
+        textarea.value = 'Hold your fire!';
+        opts[1].click(); // Chat box...
+        assert.deepEqual(sent[1], { txt: '[TALK] Hold your fire!', auto: false });
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+        delete globalThis.Option;
+    }
+});
+

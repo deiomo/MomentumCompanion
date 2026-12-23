@@ -6,6 +6,9 @@ import {
     applyMessage,
     replayChat,
     snapshotState,
+    currentActor,
+    activeEnemies,
+    isNonAttackFreeform,
 } from '../modules/engine/core.js';
 import {
     buildStatePrompt,
@@ -484,4 +487,90 @@ test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator an
     assert.equal(unlimMixWarns.length, 1);
     assert.match(unlimMixWarns[0].text, /Both a Premade Narrator.*and custom Narrator Personality tags/i);
 });
+
+test('8. [TALK] button command & freeform recruitment/dialogue turns do not trigger automatic PC attacks, and RPG_JOIN / join headings immediately add companions to the battle HUD', () => {
+    // 1. Freeform non-attack / recruitment detection vs real attack freeform
+    assert.equal(isNonAttackFreeform('I ask Mira to join the party!'), true);
+    assert.equal(isNonAttackFreeform('Hey Mira, join us and help me fight!'), true);
+    assert.equal(isNonAttackFreeform('"Come over to our side, you don\'t owe him anything!"'), true);
+    assert.equal(isNonAttackFreeform('Talk to the mercenary captain'), true);
+    assert.equal(isNonAttackFreeform('I slash the bandit across the chest'), false);
+    assert.equal(isNonAttackFreeform('I tell him "Too slow!" and stab his shoulder'), false);
+
+    // 2. Explicit [TALK -> Mira] command: PC does NOT attack, prompt shows addressed TALK cue, companion joins HUD immediately
+    const g0 = play({ pcName: 'Sol', forgiving: true });
+    g0.send(tag('ENCOUNTER', { enemies: ['Brute'] }) + tag('ENV', { bystanders: ['Mira'] }));
+    const g0BruteHp = g0.state.combat.enemies[0].hp;
+    g0.user('[TALK → Mira] Come fight alongside me, we can split the bounty!');
+    assert.equal(g0.state.combat.pending?.action, 'TALK');
+    assert.equal(g0.state.combat.pending?.target, 'Mira');
+    const explicitTalkPrompt = buildStatePrompt(g0.state);
+    assert.match(explicitTalkPrompt, /Non-attack \/ dialogue turn \(addressed to Mira\): "Come fight alongside me, we can split the bounty!"/);
+    assert.match(explicitTalkPrompt, /do NOT emit RPG_FIGHT/);
+    const g0Ev = g0.send(
+        'Mira grins, flips her blade, and Vaults down beside Sol!\n' +
+            tag('JOIN', { name: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Brute', target: 'Sol', name: 'Smash' }),
+    );
+    assert.equal(g0.state.combat.enemies[0].hp, g0BruteHp, '[TALK] never damages the enemy');
+    assert.ok(g0Ev.some((e) => e.text === 'Sol spoke to Mira.'));
+    assert.deepEqual(g0.state.party.map((m) => m.name), ['Sol', 'Mira']);
+
+    // 3. Freeform recruitment mid-battle + enemy attacks in same reply: also routes to TALK without attacking
+    const g1 = play({ pcName: 'Sol', forgiving: true });
+    g1.send(tag('ENCOUNTER', { enemies: ['Brute'] }));
+    const bruteHp = g1.state.combat.enemies[0].hp;
+
+    g1.user('I ask Mira to join my party and help me fight!');
+    assert.equal(g1.state.combat.pending?.action, 'TALK');
+    const talkPrompt = buildStatePrompt(g1.state);
+    assert.match(talkPrompt, /Non-attack \/ dialogue turn.*do NOT emit RPG_FIGHT/i);
+    assert.match(talkPrompt, /RPG_JOIN/);
+
+    g1.send(
+        'Mira Vaults over the railing and draws her twin daggers beside Sol! Brute roars and swings!\n' +
+            tag('JOIN', { name: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Brute', target: 'Sol', name: 'Club Smash' }),
+    );
+    assert.equal(g1.state.combat.enemies[0].hp, bruteHp, 'PC did not auto-attack on a recruitment turn');
+    assert.deepEqual(
+        g1.state.party.map((m) => m.name),
+        ['Sol', 'Mira'],
+        'Mira immediately joined state.party / battle HUD mid-fight',
+    );
+    assert.equal(g1.state.combat.phase, 'defense', 'enemy attack proceeded cleanly to defense phase');
+
+    // After defense, Round 2 begins with both Sol and Mira in turn order
+    g1.user('sidestep');
+    g1.send(tag('DEFEND', { results: [{ attacker: 'Brute', target: 'Sol', verdict: 'clean', move: 'sidestep' }] }));
+    assert.equal(g1.state.combat.round, 2);
+    assert.equal(currentActor(g1.state)?.name, 'Sol');
+    g1.user('[SKIP]');
+    g1.send(tag('SKIP', {}));
+    assert.equal(currentActor(g1.state)?.name, 'Mira', 'newly joined companion acts in party turn order');
+
+    // 4. Recruiting mid-battle when AI pauses WITHOUT RPG_ATTACK: newly joined companion gets a turn immediately!
+    const g2 = play({ pcName: 'Sol', forgiving: true });
+    g2.send(tag('ENCOUNTER', { enemies: ['Bandit'] }));
+    const banditHp = g2.state.combat.enemies[0].hp;
+    g2.user('"Join us, Lyra!"');
+    g2.send('Lyra nods and steps into formation!\n## Lyra joined the party.');
+    assert.equal(g2.state.combat.enemies[0].hp, banditHp, 'PC did not auto-attack');
+    assert.deepEqual(g2.state.party.map((m) => m.name), ['Sol', 'Lyra'], 'recovered ## Lyra joined the party. heading even without RPG_JOIN tag');
+    assert.equal(g2.state.combat.phase, 'player');
+    assert.equal(currentActor(g2.state)?.name, 'Lyra', 'Lyra can immediately take her turn');
+
+    // 5. Defecting enemy joining the party mid-fight leaves the enemy side and joins state.party
+    const g3 = play({ pcName: 'Sol', forgiving: true });
+    g3.send(tag('ENCOUNTER', { enemies: ['Boss', 'Sera'] }));
+    g3.user('[TALK → Sera] Switch sides and join our party!');
+    g3.send(
+        'Sera lowers her spear and turns on her former boss!\n' +
+            tag('JOIN', { name: 'Sera' }) +
+            tag('ATTACK', { attacker: 'Boss', target: 'Sol', name: 'Cleave' }),
+    );
+    assert.deepEqual(g3.state.party.map((m) => m.name), ['Sol', 'Sera']);
+    assert.deepEqual(activeEnemies(g3.state).map((e) => e.name), ['Boss'], 'defecting enemy left active enemies');
+});
+
 

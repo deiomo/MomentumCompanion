@@ -17,6 +17,7 @@ export const TAG_NAMES = [
     'FLEE',
     'GUARD',
     'SKIP',
+    'TALK',
     'ATTACK',
     'DEFEND',
     'END',
@@ -37,7 +38,7 @@ export const TAG_NAMES = [
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
 const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
-const ZERO_ARG_TAGS = new Set(['SKIP', 'FLEE', 'GUARD', 'REST', 'END']);
+const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'FLEE', 'GUARD', 'REST', 'END']);
 const LINE_TAG =
     /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
@@ -1407,6 +1408,28 @@ function doFight(state, data, rng, events) {
     useTurn(state, actor, events);
 }
 
+const DIRECT_STRIKE_VERB_RE =
+    /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
+
+const RECRUIT_INTENT_RE =
+    /\b(join\s+(me|us|my\s+party|our\s+party|the\s+party|my\s+side|our\s+side|my\s+team|our\s+team|in)|team\s+up|fight\s+(with|alongside|beside|for)\s+(me|us)|help\s+(me|us)(\s+fight)?|come\s+with\s+(me|us)|ally\s+with|recruit|switch\s+sides|be\s+my\s+companion|on\s+(my|our)\s+side)\b/i;
+
+const SPEECH_OR_WAIT_RE =
+    /\b(i\s+(ask|tell|say|shout|yell|call\s+out|talk|speak|plead|beg|convince|persuade|negotiate|offer|invite|motion|gesture|wave|wait|hesitate|step\s+back|lower\s+my\s+weapon|hold\s+my\s+fire)|^(ask|tell|say|talk|speak|call\s+out|shout|convince|persuade|invite|wait|hold\s+on|do\s+nothing|pass\s+turn)\b)/i;
+
+/**
+ * True when an unmarked player message during combat is pure dialogue, recruitment, or waiting
+ * rather than an unmarked FIGHT attack.
+ */
+export function isNonAttackFreeform(text) {
+    const raw = String(text ?? '').trim();
+    if (!raw || DIRECT_STRIKE_VERB_RE.test(raw)) return false;
+    if (RECRUIT_INTENT_RE.test(raw) || SPEECH_OR_WAIT_RE.test(raw)) return true;
+    // Pure quoted speech with no outside strike narration: e.g. "Come join us, Mira!"
+    if (/^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i.test(raw)) return true;
+    return false;
+}
+
 function reserve(state, text, index, events) {
     const c = state.combat,
         a = currentActor(state);
@@ -1414,7 +1437,13 @@ function reserve(state, text, index, events) {
         const prev = (c.pending.actor && findMember(state, c.pending.actor)) ?? a;
         M.change(prev, c.pending.cost, events, { raw: true });
     }
-    const p = (c.pending = M.command(text) ?? { action: 'FIGHT' });
+    const parsedCmd = M.command(text);
+    const p = (c.pending =
+        parsedCmd ??
+        (isNonAttackFreeform(text)
+            ? { action: 'TALK', description: cleanText(text, 240) }
+            : { action: 'FIGHT' }));
+    p.freeform = !parsedCmd;
     p.actor = a.name;
     const tier = M.tiers[p.tier];
     const foes = activeEnemies(state);
@@ -1734,7 +1763,16 @@ function doSkip(state, data, events) {
     if (!canTakeTurn(state, 'SKIP', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
-    say(events, 'info', `${actor.name} waited.`);
+    say(events, 'info', data?.talk ? `${actor.name} spoke.` : `${actor.name} waited.`);
+    useTurn(state, actor, events);
+}
+
+function doTalk(state, data, events) {
+    if (!canTakeTurn(state, 'TALK', events)) return;
+    const actor = resolveActor(state, data, events);
+    if (!actor) return;
+    const who = cleanText(data?.target, 40);
+    say(events, 'info', who ? `${actor.name} spoke to ${who}.` : `${actor.name} spoke.`);
     useTurn(state, actor, events);
 }
 
@@ -2912,14 +2950,14 @@ function doGold(state, data, events) {
     );
 }
 
-function doJoin(state, data, events) {
+function doJoin(state, data, events, { deferTurnThisRound = false } = {}) {
     const name = cleanText(data.name, 40);
     // Already in the party under any case or spelling of the name (or a reserved target keyword).
     if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
-        return;
+        return false;
     if (state.party.length > R.MAX_COMPANIONS) {
         say(events, 'warn', `The party is full (${R.MAX_COMPANIONS} companions); ${name} could not join.`);
-        return;
+        return false;
     }
     const pcMax = state.party[0].maxHp;
     const bonus = state.party[0].lvBonus;
@@ -2928,9 +2966,21 @@ function doJoin(state, data, events) {
         1,
         Math.round(pcMax * 1.5),
     );
-    state.party.push({ ...makeMember(name, maxHp), lvBonus: state.party[0].lvBonus, momentum: 0 });
+    const member = { ...makeMember(name, maxHp), lvBonus: state.party[0].lvBonus, momentum: 0 };
+    state.party.push(member);
+    if (state.combat) {
+        const formerFoe = findEnemy(state.combat, name, { activeOnly: true });
+        if (formerFoe) {
+            formerFoe.state = 'yielded';
+            state.combat.attacks = state.combat.attacks.filter((a) => norm(a.attacker) !== norm(formerFoe.name));
+        }
+        if (deferTurnThisRound && !state.combat.acted.includes(member.name)) {
+            state.combat.acted.push(member.name);
+        }
+    }
     logNpc(state, 'party', name);
     say(events, 'good', `${name} joined the party (HP ${maxHp}).`);
+    return true;
 }
 
 function doLeave(state, data, events) {
@@ -3262,6 +3312,7 @@ const HANDLERS = {
     SURRENDER: demand,
     ITEM: (s, d, rng, ev) => doItem(s, d, ev),
     SKIP: (s, d, rng, ev) => doSkip(s, d, ev),
+    TALK: (s, d, rng, ev) => doTalk(s, d, ev),
     ATTACK: (s, d, rng, ev) => doAttack(s, d, rng, ev),
     DEFEND: (s, d, rng, ev) => doDefend(s, d, rng, ev),
 
@@ -3407,17 +3458,25 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         // These commands require no judgment. Never let a missing or altered echo change them.
         const actorNow = currentActor(state);
-        if (phase === 'player' && actorNow && !pending?.invalid && ['DEFEND', 'FLEE', 'ITEM', 'SKIP'].includes(pending?.action)) {
+        if (
+            phase === 'player' &&
+            actorNow &&
+            !pending?.invalid &&
+            ['DEFEND', 'FLEE', 'ITEM', 'SKIP', 'TALK'].includes(pending?.action)
+        ) {
             const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
             HANDLERS[name](
                 state,
-                { actor: actorNow.name, item: pending.description, target: pending.target },
+                { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk) },
                 makeRng(index),
                 events,
             );
             acted = true;
         }
         let defended = false;
+        let joinedThisReply = false;
+        const hasAttackTag = found.some((t) => t.name === 'ATTACK' && t.data);
+        const deferJoinTurn = () => Boolean(state.combat && (state.combat.phase !== 'player' || hasAttackTag));
         const deferredGear = [];
         const flushDeferredGear = () => {
             while (deferredGear.length) {
@@ -3434,7 +3493,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
-            if (['SKILL', 'SURRENDER', 'FIGHT', 'ITEM', 'GUARD', 'FLEE', 'SKIP'].includes(name)) {
+            if (['SKILL', 'SURRENDER', 'FIGHT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK'].includes(name)) {
                 if (!phase && name === 'ITEM') {
                     const savedCombat = state.combat;
                     state.combat = null;
@@ -3455,13 +3514,17 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     return;
                 }
                 const a = currentActor(state);
+                const expectedName = pending?.action === 'DEFEND' ? 'GUARD' : pending?.action;
+                const freeformSkip = Boolean(
+                    pending?.freeform && expectedName === 'FIGHT' && (name === 'SKIP' || name === 'TALK'),
+                );
                 if (
                     acted ||
                     !a ||
                     !pending ||
                     pending.invalid ||
                     (name === 'SKILL' && !normalizeSkillVerdict(data.verdict)) ||
-                    name !== (pending.action === 'DEFEND' ? 'GUARD' : pending.action)
+                    (name !== expectedName && !freeformSkip)
                 )
                     return;
                 acted = true;
@@ -3472,6 +3535,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         actor: a.name,
                         target: pending.target || data.target,
                         item: pending.description || data.item,
+                        ...(freeformSkip ? { talk: true } : {}),
                     },
                     rng,
                     events,
@@ -3498,6 +3562,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 } else {
                     doUnequip(state, data, events);
                 }
+            } else if (name === 'JOIN') {
+                if (doJoin(state, { name: data.name }, events, { deferTurnThisRound: deferJoinTurn() })) {
+                    joinedThisReply = true;
+                }
+            } else if (name === 'LEAVE') {
+                doLeave(state, data, events);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
                 HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
@@ -3507,13 +3577,26 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     say(events, 'bad', 'GAME OVER.');
                 }
             } else if (!phase && name !== 'END') {
-                if (name === 'JOIN') doJoin(state, { name: data.name }, events);
-                else if (name === 'GIVE') {
+                if (name === 'GIVE') {
                     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
                     doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        // Forgiving party-banner recovery: if the AI announced `## <Name> joined the party.` (per preset rule)
+        // without emitting an RPG_JOIN comment tag, register the join so the companion appears in the HUD.
+        if (state.forgiving && !state.gameOver && !found.some((t) => t.name === 'JOIN')) {
+            const visibleProse = String(message.mes ?? '')
+                .replace(THINK_BLOCK, '\n')
+                .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+                .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+            for (const m of visibleProse.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
+                if (doJoin(state, { name: m[1] }, events, { deferTurnThisRound: deferJoinTurn() })) {
+                    state.usesEngine = true;
+                    joinedThisReply = true;
+                }
+            }
+        }
         // Opening Ambush Round: if combat just began as an ambush and the reply didn't supply RPG_ATTACK,
         // automatically trigger opening enemy attacks so Round 1 lands directly in defense phase.
         if (
@@ -3542,12 +3625,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 if (a && pending.action === 'FIGHT') {
                     acted = true;
                     state.usesEngine = true;
-                    doFight(
-                        state,
-                        { actor: a.name, target: pending.target, verdict: 'hit' },
-                        makeRng(hashString(`${index}|auto-fight`)),
-                        events,
-                    );
+                    if (pending.freeform && joinedThisReply) {
+                        doTalk(state, { actor: a.name }, events);
+                    } else {
+                        doFight(
+                            state,
+                            { actor: a.name, target: pending.target, verdict: 'hit' },
+                            makeRng(hashString(`${index}|auto-fight`)),
+                            events,
+                        );
+                    }
                     flushDeferredGear();
                 } else if (a && pending.action === 'SKILL') {
                     acted = true;
