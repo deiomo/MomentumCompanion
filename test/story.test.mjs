@@ -429,12 +429,27 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
     });
     assert.deepEqual(preChatGated, [], 'no default-ON pos=0 gated prompts should sit before chatHistory');
 
-    // Setup check validates World Trackers <-> preset sheets, A-Life exclusivity, and DoL / NSFW Battles
-    const withOverrides = (overrides = {}) =>
-        order.map((o) => ({
+    // Setup check validates unconfigured tone/narrator reminders, World Trackers <-> preset sheets, A-Life exclusivity, and DoL / NSFW Battles
+    const rawPresetPrompts = () => order.map((o) => ({ ...byId.get(o.identifier), enabled: o.enabled }));
+    const unconfiguredWarns = checkSetup({
+        settings: { enabled: true, engine: { enabled: true }, world: { enabled: false } },
+        prompts: rawPresetPrompts(),
+    }).filter((x) => x.level === 'warn');
+    assert.equal(unconfiguredWarns.length, 2);
+    assert.ok(unconfiguredWarns.some((w) => /No Story & World Tones are turned on/i.test(w.text)));
+    assert.ok(unconfiguredWarns.some((w) => /No Narrator Personality is turned on/i.test(w.text)));
+
+    const baseTones = {
+        '67334ee2-8728-4b7f-9829-07ae313c9a10': true, // Dark (World)
+        '66280dac-9b5a-4689-95ff-3accf2f252a7': true, // Warm (Narrator)
+    };
+    const withOverrides = (overrides = {}) => {
+        const merged = { ...baseTones, ...overrides };
+        return order.map((o) => ({
             ...byId.get(o.identifier),
-            enabled: Object.hasOwn(overrides, o.identifier) ? overrides[o.identifier] : o.enabled,
+            enabled: Object.hasOwn(merged, o.identifier) ? merged[o.identifier] : o.enabled,
         }));
+    };
     assert.deepEqual(
         checkSetup({ settings: { enabled: true, engine: { enabled: true }, world: { enabled: false } }, prompts: withOverrides() })
             .filter((x) => x.level === 'warn'),

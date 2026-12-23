@@ -22,6 +22,7 @@ import { resolveSelectedChoice } from '../modules/engine/choices.js';
 import { hasParentheticalDirection } from '../modules/engine/text.js';
 import { gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { ENCOUNTER_FLAVORS, resolveEncounterRules } from '../modules/engine/encounters.js';
+import { checkSetup } from '../modules/setup/check.js';
 
 const SIMPLE_PATH = new URL('../../MomentumRPG/Momentum RPG (Simple).json', import.meta.url);
 const UNLIM_PATH = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
@@ -439,3 +440,48 @@ test('6. Automatic physical Condition cues and lightweight RPG_SCENE (MOM_SCENE)
     const noSheetPhases = rulePhases(s, 'Look around', { sheets: false, trimDirector: true });
     assert.equal(noSheetPhases.has('sheets'), false);
 });
+
+test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator and Unlimited users to pick Story/World Tones & Narrator Personality', (t) => {
+    if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
+    const settings = { enabled: true, engine: { enabled: true } };
+
+    // Simple: nothing turned on -> warns for missing Campaign Theme and missing Narrator
+    const simpleBase = extractPresetPrompts(simplePreset);
+    const simpleEmpty = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts: simpleBase });
+    const simpleEmptyWarns = simpleEmpty.filter((r) => r.level === 'warn').map((r) => r.text);
+    assert.equal(simpleEmptyWarns.length, 2);
+    assert.ok(simpleEmptyWarns.some((w) => /No Campaign Theme is turned on/i.test(w)));
+    assert.ok(simpleEmptyWarns.some((w) => /No Narrator Lens or Premade Narrator is turned on/i.test(w)));
+
+    // Simple: 1 Campaign Theme + 1 Narrator Lens -> zero warnings and OK lines
+    const simpleReady = enableByMatchers(simpleBase, [/Classic JRPG/i, /Warm \/ Empathetic Storyteller/i]);
+    const simpleOk = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts: simpleReady });
+    assert.deepEqual(simpleOk.filter((r) => r.level === 'warn'), []);
+    assert.ok(simpleOk.some((r) => r.level === 'ok' && /Campaign Theme:.*Classic JRPG/i.test(r.text)));
+    assert.ok(simpleOk.some((r) => r.level === 'ok' && /Narrator:.*Warm/i.test(r.text)));
+
+    // Unlimited: nothing turned on -> warns for missing Story & World Tones and missing Narrator Personality
+    const unlimBase = extractPresetPrompts(unlimPreset);
+    const unlimEmpty = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Unlimited', prompts: unlimBase });
+    const unlimEmptyWarns = unlimEmpty.filter((r) => r.level === 'warn').map((r) => r.text);
+    assert.equal(unlimEmptyWarns.length, 2);
+    assert.ok(unlimEmptyWarns.some((w) => /No Story & World Tones are turned on/i.test(w)));
+    assert.ok(unlimEmptyWarns.some((w) => /No Narrator Personality is turned on/i.test(w)));
+
+    // Unlimited: Story & World Tone + Build-Your-Own Narrator tags -> zero warnings
+    const unlimReady = enableByMatchers(unlimBase, [
+        (_p, name) => /^Bleak \(World\)$/i.test(name),
+        (_p, name) => /^Sardonic$/i.test(name),
+    ]);
+    const unlimOk = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Unlimited', prompts: unlimReady });
+    assert.deepEqual(unlimOk.filter((r) => r.level === 'warn'), []);
+    assert.ok(unlimOk.some((r) => r.level === 'ok' && /Story & World Tones:.*Bleak/i.test(r.text)));
+    assert.ok(unlimOk.some((r) => r.level === 'ok' && /Narrator Personality:.*Sardonic/i.test(r.text)));
+
+    // Unlimited: mixing Premade Narrator + Build-Your-Own Narrator tags warns
+    const unlimMixedNarrator = enableByMatchers(unlimReady, [/Paige/i]);
+    const unlimMixWarns = checkSetup({ settings, mainApi: 'openai', prompts: unlimMixedNarrator }).filter((r) => r.level === 'warn');
+    assert.equal(unlimMixWarns.length, 1);
+    assert.match(unlimMixWarns[0].text, /Both a Premade Narrator.*and custom Narrator Personality tags/i);
+});
+

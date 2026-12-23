@@ -109,9 +109,134 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         'momentum-theme-indie', 'momentum-theme-shonen', 'momentum-theme-eldritch', 'momentum-theme-comedy',
         'momentum-theme-sensual', 'momentum-theme-ecchi', 'momentum-theme-lewd',
     ];
-    const activeThemes = campaignThemes.filter((id) => active.has(id));
-    if (activeThemes.length > 2)
-        warn('Pick one Campaign Theme or mix at most two in Prompt Manager. Currently enabled — ' + activeThemes.map((id) => active.get(id)).join(', '));
+    const narratorLenses = [
+        'momentum-narrator-chronicler', 'momentum-narrator-sardonic', 'momentum-narrator-warm',
+        'momentum-narrator-hype', 'momentum-narrator-noir', 'momentum-narrator-bard',
+        'momentum-narrator-trickster', 'momentum-narrator-neutral', 'momentum-narrator-seductive',
+    ];
+    const premadeNarrators = [
+        '7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e',
+        'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f',
+        '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05',
+    ];
+    const unlimWorldToneIds = new Set([
+        'dd29a67d-591c-4904-b9df-57ca18cf37a1', '44fea23d-4f64-40b6-98d8-31d295af391c', '9ef53796-6184-448c-805e-f6d4b37cf568',
+        'eb6a3a85-0b4c-48b6-93d5-846bd7a4a797', '0f4c9745-4892-4f9e-bc7a-1a0c95080bb5', 'c8971f39-9ae3-44e2-8953-e4e7f6f4c0a4',
+        '90958604-74b2-4564-b379-bbee7f37d750', '597bde63-7a88-4db4-9d65-2aa33e85f5ae', '943cb17f-e786-4847-8d8b-bba443c4ecf7',
+        '89f0a25f-4e7b-445d-b296-d6b74a98b776', '67334ee2-8728-4b7f-9829-07ae313c9a10', 'ff43ebd6-ec58-4da7-b127-8dbceac0420c',
+        '8ff26678-fc2f-47ba-b918-4420eb8b03c3', '3f0e44e6-76f1-43a4-922d-06611641c809', 'db585bef-a7b0-4434-bc65-f16f547caee1',
+        '6f68ad9b-024d-43cf-a979-6e456b46edf3', '1764b2c6-d119-477e-8ad2-008bfd1aaaa4', '821f52a0-82f0-4cfa-bc4c-aea998aa222e',
+        '5913e896-e2b3-4864-816d-7d556c871e1b', '1df99992-cb5f-4346-ae4b-60e53a065d60', 'fcdb7205-3a27-488b-ad7c-1bf0226de529',
+        '8c3ad805-a6bc-4f0b-b8d7-62cb45261f7b', '3d592669-0a1b-4bd0-8242-85e91af7adfe', 'fc8c1dee-021a-4d88-9f21-e5665c2d0246',
+        '07c65a4e-26cc-42f8-a759-10057e01b756', '4ff50333-3d2d-494e-9e76-31337915838c', 'f711067b-061c-45d7-b9f9-516269bf7931',
+        '0e9c47c4-02eb-48b5-bedc-ffc92daef2d0', 'c1e353ae-d6c3-46e6-91a5-2dd61bee9c22', 'bd7358fe-38c4-4138-b5c9-71fdee55d3f1',
+        '139b4bdf-f564-4608-8bfe-dc0d79df3907', '8d83972e-8951-4e57-a526-4225e045f17a', '85a522b0-91b9-44d7-9824-2aa781333069',
+        '07b0dd6f-98bb-4367-853b-25ad07e80492', '9ff60a7b-b786-49a8-aa32-0c7c8a03d5d1',
+    ]);
+    const unlimVoiceToneIds = new Set([
+        'c6b61271-7648-4409-8e91-3fa10467d1a9', '6dfa957d-0b70-4073-a0bb-455de163ac92', '4925bd2b-2e4d-41ff-a883-731d23f87c61',
+        '69def116-a1bc-4974-abbc-7194145b6625', '5cc08612-79aa-462d-b657-bb19144a6851', '2a07af6d-cf1b-4040-8f3f-37f8508502b6',
+        'dfdaec43-0268-424d-ad46-f0898a00c91e', 'd66d6685-e14a-42b4-bf08-a12bbdf84016', '98b5d2c1-3c2f-4c63-97dd-148504bb370e',
+        'fc805f85-04e8-4509-b01e-d70cf2134f41', 'fbc919ed-ac35-46b7-92ea-69ef7fb3bd8b', 'b4e42f43-8466-45ac-87a7-6125e8107037',
+        '60cf3a12-6921-4973-bf36-0aec330f689b', '15d543f5-1185-4493-8bff-df789d3e1f3a', '0e558b11-4f1e-4cf4-a678-9008c786a5ee',
+        '4f1d66fe-955c-44eb-9c36-f462283167e9', '70577eab-fbe1-43cf-9f9a-adb54d0512c8', '02af8f64-8fbb-40e6-b542-2c56cee20e1b',
+        'fd532c09-d7e0-4d90-b455-bd7857bfb28b', '35001bb0-6ef2-46c8-a585-67084705fae5', 'c6da5c19-7f8e-4684-bc6e-9d879bc19d2d',
+        '977ff909-5b25-4ff3-b44a-aa0929cd6262', '396227d5-6746-4e45-b55e-6b076e249799', '88c659b6-0606-4a9d-bab8-315ab0e546a1',
+        '079665e1-6f50-4389-b6bf-88e7a4ab0726', '70d9b7ae-ac2b-4e1c-b3b7-de909f03611c', '5470dd2b-0d43-4cd0-bed0-be8b9b6052d5',
+        '8cee3741-4107-4bda-91b0-f1486a654b3f', '4e416c50-21e8-43cb-b926-4f503a75265e', '41ec3918-b055-48a5-b4a8-759ace7a3ebd',
+        '66280dac-9b5a-4689-95ff-3accf2f252a7', 'c3c896ef-77d6-4478-87c1-ae0cc66644b4', '0c4ebff7-356a-42ee-a449-70b47a86a480',
+        'dd04e1b9-d37a-48b2-a2e5-fae022926832',
+    ]);
+
+    const scenePlanPrompt = prompts.find((p) => p.identifier === '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5');
+    const isSimplePreset =
+        prompts.some(
+            (p) =>
+                p.identifier === 'momentum-narrator-header' ||
+                campaignThemes.includes(p.identifier) ||
+                /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(p.content),
+        ) ||
+        /-\s*theme\s*:/i.test(scenePlanPrompt?.content ?? '') ||
+        /\bsimple\b/i.test(presetName);
+
+    if (isSimplePreset) {
+        const themeOptions = prompts.filter(
+            (p) => campaignThemes.includes(p.identifier) || /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(p.content),
+        );
+        const enabledThemes = themeOptions.filter((p) => p.enabled);
+        if (enabledThemes.length > 2) {
+            warn(
+                'Pick one Campaign Theme or mix at most two in Prompt Manager. Currently enabled — ' +
+                    enabledThemes.map((p) => p.name.trim()).join(', '),
+            );
+        } else if (themeOptions.length > 0 && enabledThemes.length === 0) {
+            warn(
+                'No Campaign Theme is turned on. Pick 1 Campaign Theme (or mix up to 2) under "---Campaign Themes---" in Prompt Manager.',
+            );
+        } else if (enabledThemes.length > 0) {
+            ok(`Campaign Theme: ${enabledThemes.map((p) => p.name.trim()).join(' + ')}.`);
+        }
+
+        const simpleNarratorIds = new Set([...narratorLenses, ...premadeNarrators]);
+        const simpleNarratorOptions = prompts.filter(
+            (p) => simpleNarratorIds.has(p.identifier) || /\*\*narrator\s*[—-]\s*[^*]+\*\*/i.test(p.content),
+        );
+        const enabledSimpleNarrators = simpleNarratorOptions.filter((p) => p.enabled);
+        if (simpleNarratorOptions.length > 0 && enabledSimpleNarrators.length === 0) {
+            warn(
+                'No Narrator Lens or Premade Narrator is turned on. Pick one under "---GM / Narrator Lenses---" or "---Premade Narrator Personalities---" in Prompt Manager.',
+            );
+        } else if (enabledSimpleNarrators.length === 1) {
+            ok(`Narrator: ${enabledSimpleNarrators[0].name.trim()}.`);
+        }
+    } else {
+        const idxWorldHdr = prompts.findIndex((p) => p.identifier === '50d600d4-17c8-44da-8eb3-cd620accd048');
+        const idxNarrPrimer = prompts.findIndex((p) => p.identifier === '7c2b6c2f-a6c9-45ce-99de-11e1eeaa2dca');
+        const idxCustomNarrHdr = prompts.findIndex((p) => p.identifier === '25bc372f-b0ae-4a7d-a172-14b593c1c65c');
+        const idxProfanityHdr = prompts.findIndex((p) => p.identifier === '9c21d703-fb8c-44fc-a9ab-47043b21afa8');
+        const idxVolHdr = prompts.findIndex((p) => p.identifier === '05c87fa1-7439-4f74-a436-6e77820de6aa');
+        const voiceEnd = idxProfanityHdr > idxCustomNarrHdr ? idxProfanityHdr : idxVolHdr;
+
+        const isToneEntry = (p) => /^\s*\*\s*\*\*[^*:]+?\*\*\s*:/m.test(p.content);
+        const worldToneOptions = prompts.filter(
+            (p, i) =>
+                unlimWorldToneIds.has(p.identifier) ||
+                (idxWorldHdr >= 0 && i > idxWorldHdr && (idxNarrPrimer < 0 || i < idxNarrPrimer) && isToneEntry(p)),
+        );
+        const enabledWorldTones = worldToneOptions.filter((p) => p.enabled);
+        if (worldToneOptions.length > 0 && enabledWorldTones.length === 0) {
+            warn(
+                'No Story & World Tones are turned on. Enable one or more tones under "---Story & World Tones---" in Prompt Manager.',
+            );
+        } else if (enabledWorldTones.length > 0) {
+            ok(`Story & World Tones: ${enabledWorldTones.map((p) => p.name.trim()).join(', ')}.`);
+        }
+
+        const premadeSet = new Set(premadeNarrators);
+        const premadeOptions = prompts.filter(
+            (p) => premadeSet.has(p.identifier) || /active tone:\s*\*\*/i.test(p.content),
+        );
+        const voiceOptions = prompts.filter(
+            (p, i) =>
+                unlimVoiceToneIds.has(p.identifier) ||
+                (idxCustomNarrHdr >= 0 && i > idxCustomNarrHdr && (voiceEnd < 0 || i < voiceEnd) && isToneEntry(p)),
+        );
+        const enabledPremades = premadeOptions.filter((p) => p.enabled);
+        const enabledVoices = voiceOptions.filter((p) => p.enabled);
+        if (premadeOptions.length + voiceOptions.length > 0 && !enabledPremades.length && !enabledVoices.length) {
+            warn(
+                'No Narrator Personality is turned on. Pick one Premade Narrator or enable 1–4 voice tags under "---Build Your Own Narrator Personality--" in Prompt Manager.',
+            );
+        } else if (enabledPremades.length > 0 && enabledVoices.length > 0) {
+            warn(
+                `Both a Premade Narrator (${enabledPremades.map((p) => p.name.trim()).join(', ')}) and custom Narrator Personality tags (${enabledVoices.map((p) => p.name.trim()).join(', ')}) are turned on. Use either one Premade Narrator or custom voice tags, not both.`,
+            );
+        } else if (enabledPremades.length === 1 || enabledVoices.length > 0) {
+            ok(
+                `Narrator Personality: ${[...enabledPremades, ...enabledVoices].map((p) => p.name.trim()).join(', ')}.`,
+            );
+        }
+    }
     if (!settings.engine?.enabled)
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
     else {
