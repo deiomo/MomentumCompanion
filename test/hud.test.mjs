@@ -404,3 +404,68 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
     }
 });
 
+test('Battle & Status HUD display companion and enemy LV badges, danger warnings, and unlock Ultimate on a LV 4 companion turn', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const chat = [
+            {
+                is_user: false,
+                mes: '<!-- RPG_JOIN {"name":"Garrick","level":4} --><!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Mercenary Captain","level":5},{"name":"Thug","level":1}]} -->',
+            },
+            { is_user: true, mes: '[SKIP]' },
+            { is_user: false, mes: '<!-- RPG_SKIP {} -->' },
+        ];
+        const { state } = replayChat(chat, { pcName: 'Sol' });
+        state.party[1].momentum = 100;
+        state.party[1].xp = 45;
+
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+
+        // Enemy danger badge on LV 5 Mercenary Captain (+4 LV above LV 1 PC)
+        const enemyCards = hud.findAll((n) => n.classList?.contains('momentum-enemy'));
+        const dangerBadge = enemyCards[0].querySelector('.momentum-lv-badge');
+        assert.ok(dangerBadge?.classList.contains('is-danger'), 'LV 5 enemy renders .is-danger LV badge');
+        assert.equal(dangerBadge.textContent, 'LV 5 ⚠');
+        assert.equal(enemyCards[1].querySelector('.momentum-lv-badge')?.textContent, 'LV 1');
+
+        // Party strip shows LV 1 on Sol and veteran LV 4 badge on Garrick
+        const partyChips = hud.findAll((n) => n.classList?.contains('momentum-party-chip'));
+        assert.equal(partyChips[0].querySelector('.momentum-lv-badge')?.textContent, 'LV 1');
+        const vetBadge = partyChips[1].querySelector('.momentum-lv-badge');
+        assert.ok(vetBadge?.classList.contains('is-veteran'), 'LV 4 companion renders .is-veteran LV badge');
+        assert.equal(vetBadge.textContent, 'LV 4');
+
+        // It is Garrick's turn (LV 4, 100M): Ultimate · 100 button in SKILL submenu is enabled even though PC is LV 1!
+        hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        const skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(skillOpts[2].textContent, 'Ultimate · 100');
+        assert.equal(skillOpts[2].disabled, false, 'LV 4 companion has Ultimate enabled in HUD while PC is LV 1');
+
+        // Ensure Status ▾ is open and verify Active Party shows Garrick's individual LV 4 and 45/160 XP progress
+        if (!hud.querySelector('.momentum-status-card')) {
+            hud.querySelector('[data-momentum-key="details"]').click();
+        }
+        const memberRow = hud.querySelector('.momentum-member-row');
+        assert.ok(memberRow, 'Active Party row renders in Status card');
+        assert.match(memberRow.textContent, /Garrick/);
+        assert.match(memberRow.textContent, /LV 4/);
+        assert.match(memberRow.textContent, /45\/160 XP/);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+

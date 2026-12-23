@@ -18,7 +18,12 @@ function escapeHtml(text) {
 export function describeCarry(engine, world) {
     const lines = [];
     if (engine) {
-        const party = engine.party.map((m) => `${m.name} ${m.hp}/${m.maxHp} HP`).join(', ');
+        const party = engine.party
+            .map((m) => {
+                const lvBit = m.level && m.level !== engine.level ? ` (LV ${m.level})` : '';
+                return `${m.name}${lvBit} ${m.hp}/${m.maxHp} HP`;
+            })
+            .join(', ');
         lines.push(`Party: ${party}`);
         lines.push(`LV ${engine.level} · ${engine.xp} XP · ${money(engine.gold, engine.currency)}`);
         const gearByMember = engine.party

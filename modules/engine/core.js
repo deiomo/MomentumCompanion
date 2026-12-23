@@ -465,13 +465,16 @@ export function memberInflicts(state, member) {
     return out;
 }
 
-function makeMember(name, maxHp, pc = false) {
+function makeMember(name, maxHp, pc = false, level = 1) {
+    const lv = Math.max(1, Math.floor(Number(level) || 1));
     return {
         momentum: 0,
         recent: [],
         name,
         hp: maxHp,
         maxHp,
+        level: lv,
+        xp: 0,
         lvBonus: 0,
         statuses: {},
         clothing: '',
@@ -498,7 +501,7 @@ export function createState({
         gold: 0,
         xp: 0,
         level: 1,
-        party: [makeMember(cleanText(pcName, 40) || 'You', maxHp, true)],
+        party: [makeMember(cleanText(pcName, 40) || 'You', maxHp, true, 1)],
         inventory: [],
         combat: null,
         gameOver: false,
@@ -514,6 +517,8 @@ export function createState({
         encounter: { calm: 99, pending: null },
         // Names for the World Trackers' NPC tiers: everyone who ever joined, and random-encounter foes.
         npcLog: { party: [], foes: [] },
+        // Persistent ledger of named companion and story-enemy levels (and companion XP on leave).
+        npcLevels: [],
     };
 }
 
@@ -527,6 +532,58 @@ function logNpc(state, list, name) {
     if (at >= 0) log.splice(at, 1);
     log.push(name);
     if (log.length > NPC_LOG_MAX) log.splice(0, log.length - NPC_LOG_MAX);
+}
+
+function isTrackableNpcName(rawName) {
+    const trimmed = cleanText(rawName, 40);
+    if (!trimmed || RESERVED_COMBAT_NAMES.has(trimmed.toLowerCase()) || /\s+#?\d+$/.test(trimmed)) return '';
+    return trimmed;
+}
+
+function findNpcLevel(state, rawName) {
+    const trimmed = isTrackableNpcName(rawName);
+    if (!trimmed || !Array.isArray(state?.npcLevels)) return null;
+    const key = norm(trimmed);
+    return state.npcLevels.find((entry) => norm(entry.name) === key) ?? null;
+}
+
+function rememberNpcLevel(state, rawName, level, xp = null) {
+    if (!state) return;
+    const trimmed = isTrackableNpcName(rawName);
+    if (!trimmed) return;
+    const lv = clamp(Math.floor(Number(level) || 1), 1, 2000);
+    state.npcLevels ??= [];
+    const key = norm(trimmed);
+    const at = state.npcLevels.findIndex((entry) => norm(entry.name) === key);
+    const prevXp = at >= 0 ? (state.npcLevels[at].xp ?? 0) : 0;
+    const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, 40 * lv - 1);
+    if (at >= 0) state.npcLevels.splice(at, 1);
+    state.npcLevels.push({ name: trimmed, level: lv, xp: nextXp });
+    if (state.npcLevels.length > NPC_LOG_MAX) {
+        state.npcLevels.splice(0, state.npcLevels.length - NPC_LOG_MAX);
+    }
+}
+
+/** Keeps state.level/state.xp and pc.level/pc.xp aligned (including if a test mutates state.level or state.xp directly). */
+function syncPcLevel(state) {
+    const pc = state?.party?.[0];
+    if (!pc) return;
+    if (Number.isInteger(state.level) && state.level >= 1 && pc.level !== state.level) {
+        pc.level = state.level;
+    } else if (!Number.isInteger(pc.level) || pc.level < 1) {
+        pc.level = Math.max(1, state.level || 1);
+    }
+    if (Number.isFinite(state.xp) && state.xp >= 0 && pc.xp !== state.xp) {
+        for (let i = 1; i < state.party.length; i++) {
+            const ally = state.party[i];
+            if ((ally.level ?? pc.level) === pc.level && (ally.xp ?? 0) === (pc.xp ?? 0)) {
+                ally.xp = state.xp;
+            }
+        }
+        pc.xp = state.xp;
+    } else if (!Number.isFinite(pc.xp) || pc.xp < 0) {
+        pc.xp = Math.max(0, state.xp || 0);
+    }
 }
 
 // ---------- carrying a campaign into a new chat ----------
@@ -605,11 +662,12 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
 }
 
 /**
- * What carries into a new chat: the party (HP, max HP, LV bonus, clothing and equipped gear),
- * items, gold, XP and currency. Only between fights; null during one or after a game over.
+ * What carries into a new chat: the party (HP, max HP, individual LV & XP, LV bonus, clothing and equipped gear),
+ * items, gold, XP, currency, and remembered NPC levels. Only between fights; null during one or after a game over.
  */
 export function snapshotState(state) {
     if (!state || state.combat || state.gameOver) return null;
+    syncPcLevel(state);
     return {
         v: 1,
         xp: state.xp,
@@ -618,10 +676,13 @@ export function snapshotState(state) {
         currency: state.currency,
         party: state.party.map((member) => {
             const eq = ensureEquipment(member);
+            const lv = getMemberLv(member, state);
             return {
                 name: member.name,
                 hp: member.hp,
                 maxHp: member.maxHp,
+                level: lv,
+                xp: member.pc ? state.xp : clamp(toInt(member.xp) ?? 0, 0, 40 * lv - 1),
                 lvBonus: member.lvBonus ?? 0,
                 clothing: member.clothing || '',
                 equipment: {
@@ -637,6 +698,9 @@ export function snapshotState(state) {
         ...(state.scene ? { scene: { ...state.scene } } : {}),
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
+            : {}),
+        ...(Array.isArray(state.npcLevels) && state.npcLevels.length
+            ? { npcLevels: state.npcLevels.map((n) => ({ ...n })) }
             : {}),
     };
 }
@@ -655,8 +719,20 @@ function applyCarry(state, carry) {
     state.xp = int(carry.xp, 0, 40 * state.level - 1, 0);
     state.gold = int(carry.gold, 0, 99999999, 0);
     state.currency = cleanText(carry.currency, 20) || state.currency;
+    if (Array.isArray(carry.npcLevels)) {
+        for (const raw of carry.npcLevels.slice(0, NPC_LOG_MAX)) {
+            if (!raw || typeof raw !== 'object') continue;
+            const lv = int(raw.level, 1, 2000, 0);
+            if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0));
+        }
+    }
     const people = Array.isArray(carry.party) ? carry.party.filter((m) => m && typeof m === 'object') : [];
     const sizeUp = (member, from) => {
+        const hasOwnLv = toInt(from.level) !== null;
+        member.level = member.pc ? state.level : int(from.level, 1, 2000, state.level);
+        member.xp = member.pc
+            ? state.xp
+            : int(from.xp, 0, 40 * member.level - 1, hasOwnLv ? 0 : Math.min(state.xp, 40 * member.level - 1));
         member.maxHp = int(from.maxHp, 1, 9999, member.maxHp);
         member.lvBonus = int(from.lvBonus, 0, member.maxHp - 1, 0);
         // Between fights nobody is down: a carried 0 HP comes back as 1.
@@ -676,6 +752,10 @@ function applyCarry(state, carry) {
     };
     const pc = people.find((m) => m.pc === true) ?? people[0];
     if (pc) sizeUp(state.party[0], pc);
+    else {
+        state.party[0].level = state.level;
+        state.party[0].xp = state.xp;
+    }
     for (const raw of people) {
         if (raw === pc || state.party.length > R.MAX_COMPANIONS) continue;
         const name = cleanText(raw.name, 40);
@@ -685,6 +765,7 @@ function applyCarry(state, carry) {
         sizeUp(member, raw);
         state.party.push(member);
         logNpc(state, 'party', name);
+        rememberNpcLevel(state, name, member.level, member.xp);
     }
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
     for (const raw of items.slice(0, 100)) {
@@ -709,8 +790,11 @@ function applyCarry(state, carry) {
             const outcome = raw.outcome === 'yielded' ? 'yielded' : 'defeated';
             const cls = R.normalizeClass(raw.cls);
             const count = int(raw.count, 1, 999, 1);
+            const lv = toInt(raw.level);
             if (!cleanedNemeses.some((n) => norm(n.name) === norm(name))) {
-                cleanedNemeses.push({ name, outcome, cls, count });
+                const entry = { name, outcome, cls, count, ...(lv && lv >= 1 ? { level: clamp(lv, 1, 2000) } : {}) };
+                cleanedNemeses.push(entry);
+                if (entry.level) rememberNpcLevel(state, name, entry.level);
             }
         }
         if (cleanedNemeses.length) state.nemeses = cleanedNemeses;
@@ -721,6 +805,12 @@ function applyCarry(state, carry) {
 
 export function getLv(state) {
     return state.level;
+}
+
+export function getMemberLv(member, state = null) {
+    if (!member) return state ? getLv(state) : 1;
+    if (member.pc && state && Number.isInteger(state.level) && state.level >= 1) return state.level;
+    return Number.isInteger(member.level) && member.level >= 1 ? member.level : state ? getLv(state) : 1;
 }
 
 function wordKeys(value) {
@@ -937,30 +1027,55 @@ function tally(state, key, amount = 1) {
     combat.stats[key] += amount;
 }
 
-function earnXp(state, count, events) {
-    const before = getLv(state);
-    state.xp += count;
-    say(events, 'good', 'Party gained ' + count + ' XP.');
-    while (state.xp >= 40 * state.level) {
-        state.xp -= 40 * state.level;
-        state.level++;
-    }
-    const after = getLv(state);
-    if (after === before) return;
-    const change = R.HP_PER_LV * (after - before);
+function earnXp(state, count, events, underdogMult = 1) {
+    syncPcLevel(state);
+    const bonusNote = underdogMult > 1 ? ` (Underdog ${times(underdogMult)})` : '';
+    say(events, 'good', `Party gained ${count} XP${bonusNote}.`);
+
+    const leveled = [];
     for (const member of state.party) {
-        member.maxHp = Math.max(1, member.maxHp + change);
-        member.lvBonus = Math.max(0, (member.lvBonus ?? 0) + change);
-        member.hp = member.downed ? 0 : clamp(member.hp + change, 1, member.maxHp);
+        const before = getMemberLv(member, state);
+        let lv = before;
+        let xp = Math.max(0, (member.pc ? state.xp : (member.xp ?? 0)) + count);
+        while (xp >= 40 * lv) {
+            xp -= 40 * lv;
+            lv++;
+        }
+        member.level = lv;
+        member.xp = xp;
+        if (member.pc) {
+            state.level = lv;
+            state.xp = xp;
+        } else {
+            rememberNpcLevel(state, member.name, lv, xp);
+        }
+        if (lv !== before) {
+            const change = R.HP_PER_LV * (lv - before);
+            member.maxHp = Math.max(1, member.maxHp + change);
+            member.lvBonus = Math.max(0, (member.lvBonus ?? 0) + change);
+            member.hp = member.downed ? 0 : clamp(member.hp + change, 1, member.maxHp);
+            leveled.push({ member, before, after: lv, change });
+        }
     }
-    say(events, 'good', `LV ${after > before ? 'increased' : 'set'} to ${after}. Max HP ${change > 0 ? '+' : ''}${change}.`);
+    if (!leveled.length) return;
+    const allSame =
+        leveled.length === state.party.length &&
+        leveled.every((entry) => entry.after === leveled[0].after && entry.change === leveled[0].change);
+    if (allSame) {
+        const { after, before, change } = leveled[0];
+        say(events, 'good', `LV ${after > before ? 'increased' : 'set'} to ${after}. Max HP ${change > 0 ? '+' : ''}${change}.`);
+    } else {
+        for (const { member, after, change } of leveled) {
+            say(events, 'good', `${member.name} reached LV ${after}! Max HP ${change > 0 ? '+' : ''}${change}.`);
+        }
+    }
 }
 
 // ---------- combat flow ----------
 
-function enemyMaxHp(state, cls, entry, rng) {
+function enemyMaxHp(state, cls, entry, rng, enemyLv = getLv(state)) {
     const [min, max] = R.ENEMY_HP[cls];
-    const scale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (getLv(state) - 1);
+    const scale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (Math.max(1, enemyLv) - 1);
     const sizeKey = String(entry?.size ?? '').toLowerCase();
     const size = Object.hasOwn(R.ENEMY_SIZE, sizeKey) ? R.ENEMY_SIZE[sizeKey] : 1;
     const lo = Math.round(min * scale * size);
@@ -976,6 +1091,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         say(events, 'warn', 'Ignored a new encounter after game over.');
         return;
     }
+    syncPcLevel(state);
     let cls = R.normalizeClass(data.class ?? data.cls);
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
@@ -985,6 +1101,16 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             return Boolean(name && !RESERVED_COMBAT_NAMES.has(name.toLowerCase()));
         });
 
+    const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
+    const pendingEnc = state.encounter?.pending;
+    const hasToldPending = Boolean(
+        !state.combat &&
+            pendingEnc &&
+            R.RANDOM_ENCOUNTER_CLASSES.includes(cls) &&
+            !notRandom &&
+            (!pendingEnc.tracked || !answered || encounterWasTold(pendingEnc, answered)),
+    );
+
     if (!state.combat) {
         if (!entries.length) {
             say(events, 'warn', 'Encounter had no enemies, so it was ignored.');
@@ -993,14 +1119,6 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         for (const m of state.party) m.momentum = 0;
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanText(entry.name, 40)).join('|')}`);
-        const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
-        const pendingEnc = state.encounter?.pending;
-        const hasToldPending = Boolean(
-            pendingEnc &&
-                R.RANDOM_ENCOUNTER_CLASSES.includes(cls) &&
-                !notRandom &&
-                (!pendingEnc.tracked || !answered || encounterWasTold(pendingEnc, answered)),
-        );
         let ambush = false;
         if (isBoolTrue(data.ambush)) ambush = true;
         else if (isBoolFalse(data.ambush)) ambush = false;
@@ -1035,11 +1153,21 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
     }
 
+    const pcLv = getLv(state);
+    const encLv = R.parseEntityLevel(data.level ?? data.lv, pcLv);
+    const isRandom = Boolean(hasToldPending || state.combat.random);
+
     for (const entry of entries.slice(0, 8)) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
         const name = cleanText(entry.name, 40);
         if (state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
-        const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng);
+        const entryLv = R.parseEntityLevel(entry?.level ?? entry?.lv ?? entry?.tier ?? entry?.rank, pcLv);
+        const explicitLv = entryLv ?? encLv;
+        const remembered = !isRandom ? findNpcLevel(state, name) : null;
+        const foeLv = explicitLv ?? remembered?.level ?? pcLv;
+        if (explicitLv !== null && !isRandom) rememberNpcLevel(state, name, foeLv);
+
+        const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng, foeLv);
         const rawTrait = cleanText(entry?.trait, 24).toLowerCase();
         const sizeKey = String(entry?.size ?? '').toLowerCase();
         const isArmored =
@@ -1065,6 +1193,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                             R.ENEMY_TRAIT_CHANCE)));
         const foeObj = {
             name,
+            level: foeLv,
             hp: maxHp,
             maxHp,
             line: M.surrenderLine(state.combat.cls, state.combat.surrender),
@@ -1080,7 +1209,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
         const traitTags = [isArmored ? 'Armored: GUARDED' : '', isCleave ? 'Cleave' : ''].filter(Boolean);
         if (state.combat.random) logNpc(state, 'foes', name);
-        say(events, 'info', `${name} appears (HP ${maxHp}${traitTags.length ? ` · ${traitTags.join(', ')}` : ''}).`);
+        const lvNote = foeLv !== pcLv ? `LV ${foeLv} · ` : '';
+        say(events, 'info', `${name} appears (${lvNote}HP ${maxHp}${traitTags.length ? ` · ${traitTags.join(', ')}` : ''}).`);
     }
     if (data.env && typeof data.env === 'object' && !Array.isArray(data.env)) setEnv(state, data.env);
 }
@@ -1185,11 +1315,12 @@ function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDef
 }
 
 function calcFightDamage(state, actor, target, roll, verdict) {
-    const power = R.fightPower(getLv(state), actor.pc);
+    const actorLv = getMemberLv(actor, state);
+    const power = R.fightPower(actorLv, actor.pc);
     const gearAtk = memberAtkBonus(actor);
     let damage = (roll + power + gearAtk) * R.FIGHT_VERDICTS[verdict];
     const why = [
-        `1d6 rolled ${roll} + attack ${power} (LV ${getLv(state)}${actor.pc ? '' : ', companion'})${gearAtk ? ` + gear +${gearAtk}` : ''}`,
+        `1d6 rolled ${roll} + attack ${power} (LV ${actorLv}${actor.pc ? '' : ', companion'})${gearAtk ? ` + gear +${gearAtk}` : ''}`,
         `${verdict} ${times(R.FIGHT_VERDICTS[verdict])}`,
     ];
     const mod = (on, label, factor) => {
@@ -1293,7 +1424,7 @@ export function previewOutcome(state) {
         const { enemy, all } = M.skillScope(state, p);
         if (!enemy && !all) return null;
         const targets = all ? foes : [enemy];
-        const base = p.roll + R.fightPower(state.level, actor.pc) + memberAtkBonus(actor);
+        const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor);
         const killedAt = (strength) =>
             targets
                 .filter((e) => calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1)).amount >= e.hp)
@@ -1473,7 +1604,7 @@ function reserve(state, text, index, events) {
         }
         const scope = p.target ? M.skillScope(state, p) : null;
         const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
-        if (!tier || !p.description || !hasTarget || !M.affordable(a, state.level, tier)) {
+        if (!tier || !p.description || !hasTarget || !M.affordable(a, getMemberLv(a, state), tier)) {
             p.invalid = true;
             say(events, 'warn', 'Check the skill tier, target, description and available Momentum.');
             return;
@@ -1576,7 +1707,7 @@ function skill(state, data, rng, events) {
     useTurn(state, a, events);
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
-            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(state.level, a.pc) + memberAtkBonus(a);
+            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(getMemberLv(a, state), a.pc) + memberAtkBonus(a);
             for (const e of all ? foes : [enemy])
                 strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
                     rng,
@@ -1829,13 +1960,14 @@ function doAttack(state, data, rng, events) {
         }
     }
 
+    const enemyLv = attacker.level ?? getLv(state);
     const base = R.ATTACK_POWER[combat.cls];
     let power = base * (all && targets.length > 1 ? 0.75 : 1);
-    const growth = 1 + R.ENEMY_GROWTH_PER_LV[combat.cls].attack * (getLv(state) - 1);
+    const growth = 1 + R.ENEMY_GROWTH_PER_LV[combat.cls].attack * (enemyLv - 1);
     power *= growth;
     const why = [`${combat.cls} hits for ${Math.round(base * 100)}% of base max HP`];
     if (all && targets.length > 1) why.push(`everyone at once ${times(0.75)}`);
-    if (growth !== 1) why.push(`LV ${getLv(state)} ${times(growth)}`);
+    if (growth !== 1) why.push(`LV ${enemyLv} ${times(growth)}`);
     const mod = (status, factor) => {
         if (hasStatus(attacker, status)) {
             power *= factor;
@@ -1860,9 +1992,12 @@ function doAttack(state, data, rng, events) {
     const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
     const hits = targets.map((member) => {
         // Based on max HP before LV bonuses, so the HP that LV adds is real protection.
+        const memberLv = getMemberLv(member, state);
+        const lvGapMult = R.enemyLevelDamageMult(enemyLv, memberLv);
         const baseHp = Math.max(1, member.maxHp - (member.lvBonus ?? 0));
-        const damage = Math.max(1, Math.round(baseHp * power));
-        return { name: member.name, damage, why: `${member.name}: base max HP ${baseHp} → up to ${damage}` };
+        const damage = Math.max(1, Math.round(baseHp * power * lvGapMult));
+        const gapNote = lvGapMult !== 1 ? ` · LV ${enemyLv} vs LV ${memberLv} ${times(lvGapMult)}` : '';
+        return { name: member.name, damage, why: `${member.name}: base max HP ${baseHp}${gapNote} → up to ${damage}` };
     });
     combat.attacks.push({ attacker: attacker.name, name, hits: hits.map(({ why: _why, ...hit }) => hit) });
     combat.phase = 'defense';
@@ -2043,7 +2178,7 @@ function doDefend(state, data, rng, events) {
                     state,
                     member,
                     findEnemy(combat, attack.attacker),
-                    rollInt(rng, 1, 6) + R.fightPower(state.level, member.pc) + memberAtkBonus(member),
+                    rollInt(rng, 1, 6) + R.fightPower(getMemberLv(member, state), member.pc) + memberAtkBonus(member),
                     counterMult,
                     events,
                     { rng, procMult: 1, fromDefense: true },
@@ -2249,7 +2384,11 @@ function recordNemeses(state, combat) {
                 outcome: enemy.state,
                 cls: combat.cls,
                 count: prevCount + 1,
+                ...(enemy.level ? { level: enemy.level } : {}),
             });
+            if (!combat.random && enemy.level && !state.party.some((m) => norm(m.name) === key)) {
+                rememberNpcLevel(state, enemy.name, enemy.level);
+            }
         }
     }
     if (list.length > MAX_NEMESES) list = list.slice(-MAX_NEMESES);
@@ -2262,8 +2401,14 @@ function endCombat(state, outcome, rng, events) {
     if (!combat) return;
     const aftermath = { outcome, cls: combat.cls, gold: 0, drop: false };
     if (outcome === 'victory') {
-        aftermath.xp = M.awards[combat.cls] * combat.enemies.length;
-        earnXp(state, aftermath.xp, events);
+        const pcLv = getLv(state);
+        const baseXp = M.awards[combat.cls] * combat.enemies.length;
+        const xpMult = R.underdogXpMultiplier(
+            pcLv,
+            combat.enemies.map((e) => e.level ?? pcLv),
+        );
+        aftermath.xp = Math.max(1, Math.round(baseXp * xpMult));
+        earnXp(state, aftermath.xp, events, xpMult);
         aftermath.gold = (rollInt(rng, 1, 10) + rollInt(rng, 1, 10) + 5) * R.REWARD_MULTIPLIER[combat.cls];
         aftermath.drop = rollInt(rng, 1, 100) <= R.ITEM_DROP_CHANCE[combat.cls];
         state.gold += aftermath.gold;
@@ -2950,7 +3095,8 @@ function doGold(state, data, events) {
     );
 }
 
-function doJoin(state, data, events, { deferTurnThisRound = false } = {}) {
+function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false } = {}) {
+    syncPcLevel(state);
     const name = cleanText(data.name, 40);
     // Already in the party under any case or spelling of the name (or a reserved target keyword).
     if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
@@ -2959,17 +3105,27 @@ function doJoin(state, data, events, { deferTurnThisRound = false } = {}) {
         say(events, 'warn', `The party is full (${R.MAX_COMPANIONS} companions); ${name} could not join.`);
         return false;
     }
-    const pcMax = state.party[0].maxHp;
-    const bonus = state.party[0].lvBonus;
-    const maxHp = clamp(
-        toInt(data.maxHp) ?? Math.max(1, Math.round((pcMax - bonus) * 0.9)) + bonus,
-        1,
-        Math.round(pcMax * 1.5),
-    );
-    const member = { ...makeMember(name, maxHp), lvBonus: state.party[0].lvBonus, momentum: 0 };
+    const pc = state.party[0];
+    const pcLv = getLv(state);
+    const formerFoe = state.combat ? findEnemy(state.combat, name, { activeOnly: true }) : null;
+    const remembered = findNpcLevel(state, name);
+    const explicitLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, { uncapped });
+    const joinLv = explicitLv ?? formerFoe?.level ?? remembered?.level ?? pcLv;
+    const joinXp = remembered && remembered.level === joinLv ? clamp(remembered.xp ?? 0, 0, 40 * joinLv - 1) : 0;
+
+    const pcBaseHp = Math.max(1, pc.maxHp - (pc.lvBonus ?? 0));
+    const lvBonus = R.HP_PER_LV * (joinLv - 1);
+    const defaultMaxHp = Math.max(1, Math.round(pcBaseHp * 0.9)) + lvBonus;
+    const hpCap = uncapped ? 9999 : Math.max(Math.round(pc.maxHp * 1.5), Math.round((pcBaseHp + lvBonus) * 1.5));
+    const maxHp = clamp(toInt(data.maxHp) ?? defaultMaxHp, 1, hpCap);
+    const member = {
+        ...makeMember(name, maxHp, false, joinLv),
+        xp: joinXp,
+        lvBonus: Math.min(lvBonus, maxHp - 1),
+        momentum: 0,
+    };
     state.party.push(member);
     if (state.combat) {
-        const formerFoe = findEnemy(state.combat, name, { activeOnly: true });
         if (formerFoe) {
             formerFoe.state = 'yielded';
             state.combat.attacks = state.combat.attacks.filter((a) => norm(a.attacker) !== norm(formerFoe.name));
@@ -2979,13 +3135,16 @@ function doJoin(state, data, events, { deferTurnThisRound = false } = {}) {
         }
     }
     logNpc(state, 'party', name);
-    say(events, 'good', `${name} joined the party (HP ${maxHp}).`);
+    rememberNpcLevel(state, name, joinLv, joinXp);
+    const lvNote = joinLv !== pcLv ? `LV ${joinLv} · ` : '';
+    say(events, 'good', `${name} joined the party (${lvNote}HP ${maxHp}).`);
     return true;
 }
 
 function doLeave(state, data, events) {
     const member = findMember(state, data.name);
     if (!member || member.pc) return;
+    rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0);
     for (const item of equippedItems(member)) returnGearToInventory(state, item);
     state.party = state.party.filter((m) => m !== member);
     if (state.combat) state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
@@ -3167,6 +3326,12 @@ export function parseFixCommand(input) {
             if (value === null) return null;
             return { op, target: name || 'PC', value };
         }
+        case 'lv':
+        case 'level': {
+            const { name, value } = splitNameNumber(words);
+            if (value === null) return null;
+            return { op: 'lv', target: name || 'PC', value };
+        }
         case 'gold': {
             const value = Number(words[0]);
             return Number.isFinite(value) ? { op, value } : null;
@@ -3205,8 +3370,21 @@ export function parseFixCommand(input) {
             return what ? { op: 'unequip', target, slot: what } : null;
         }
         case 'join': {
-            const { name, value } = splitNameNumber(words);
-            return name ? { op, name, maxHp: value ?? undefined } : null;
+            let level;
+            const rest = [];
+            for (let i = 0; i < words.length; i++) {
+                const w = words[i];
+                const inline = w.match(/^(?:lv|level)(\d+)$/i);
+                if (inline) {
+                    level = Number(inline[1]);
+                } else if (/^(?:lv|level)$/i.test(w) && Number.isFinite(Number(words[i + 1]))) {
+                    level = Number(words[++i]);
+                } else {
+                    rest.push(w);
+                }
+            }
+            const { name, value } = splitNameNumber(rest);
+            return name ? { op, name, ...(level !== undefined ? { level } : {}), maxHp: value ?? undefined } : null;
         }
         case 'leave':
             return words.length ? { op, name: words.join(' ') } : null;
@@ -3229,6 +3407,7 @@ export function parseFixCommand(input) {
 }
 
 function applyFix(state, fix, rng, events) {
+    syncPcLevel(state);
     const before = events.length;
     switch (fix?.op) {
         case 'hp':
@@ -3247,6 +3426,42 @@ function applyFix(state, fix, rng, events) {
                 if (target.downed && state.combat) target.wasDowned = true;
             }
             say(events, 'fix', `${target.name} HP set to ${target.hp}/${target.maxHp}.`);
+            break;
+        }
+        case 'lv': {
+            const rawVal = toInt(fix.value);
+            const target = findCombatant(state, fix.target ?? 'PC');
+            if (!target || rawVal === null) break;
+            const newLv = clamp(rawVal, 1, 2000);
+            if (target.line !== undefined) {
+                const cls = state.combat?.cls ?? 'NORMAL BATTLE';
+                const oldLv = Math.max(1, target.level ?? getLv(state));
+                const oldScale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (oldLv - 1);
+                const newScale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (newLv - 1);
+                const ratio = target.maxHp > 0 ? target.hp / target.maxHp : 1;
+                target.level = newLv;
+                target.maxHp = Math.max(1, Math.round((target.maxHp / oldScale) * newScale));
+                target.hp = target.state === 'active' ? clamp(Math.round(target.maxHp * ratio), 1, target.maxHp) : target.hp;
+                rememberNpcLevel(state, target.name, newLv);
+                say(events, 'fix', `${target.name} LV set to ${newLv} (HP ${target.hp}/${target.maxHp}).`);
+            } else {
+                const baseHp = Math.max(1, target.maxHp - (target.lvBonus ?? 0));
+                const newBonus = R.HP_PER_LV * (newLv - 1);
+                const prevMax = target.maxHp;
+                target.level = newLv;
+                target.xp = clamp(target.xp ?? 0, 0, 40 * newLv - 1);
+                target.maxHp = baseHp + newBonus;
+                target.lvBonus = Math.min(newBonus, target.maxHp - 1);
+                const deltaHp = target.maxHp - prevMax;
+                target.hp = target.downed ? 0 : clamp(target.hp + Math.max(0, deltaHp), 1, target.maxHp);
+                if (target.pc) {
+                    state.level = newLv;
+                    state.xp = target.xp;
+                } else {
+                    rememberNpcLevel(state, target.name, newLv, target.xp);
+                }
+                say(events, 'fix', `${target.name} LV set to ${newLv} (HP ${target.hp}/${target.maxHp}).`);
+            }
             break;
         }
         case 'gold': {
@@ -3269,7 +3484,7 @@ function applyFix(state, fix, rng, events) {
             doUnequip(state, fix, events);
             break;
         case 'join':
-            doJoin(state, fix, events);
+            doJoin(state, fix, events, { uncapped: true });
             break;
         case 'leave':
             doLeave(state, fix, events);
@@ -3417,6 +3632,7 @@ function hasVisibleCombatProse(mes) {
 export function applyMessage(state, message, index, tags = null, answered = null) {
     const events = [];
     if (!message) return events;
+    syncPcLevel(state);
     if (message.is_user) {
         if (isOutOfCharacter(message)) state.paused = true;
         else delete state.paused;
@@ -3563,7 +3779,14 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doUnequip(state, data, events);
                 }
             } else if (name === 'JOIN') {
-                if (doJoin(state, { name: data.name }, events, { deferTurnThisRound: deferJoinTurn() })) {
+                if (
+                    doJoin(
+                        state,
+                        { name: data.name, level: data.level, lv: data.lv, tier: data.tier, rank: data.rank },
+                        events,
+                        { deferTurnThisRound: deferJoinTurn() },
+                    )
+                ) {
                     joinedThisReply = true;
                 }
             } else if (name === 'LEAVE') {

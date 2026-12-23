@@ -9,6 +9,8 @@ import {
     currentActor,
     activeEnemies,
     isNonAttackFreeform,
+    getMemberLv,
+    parseFixCommand,
 } from '../modules/engine/core.js';
 import {
     buildStatePrompt,
@@ -572,5 +574,130 @@ test('8. [TALK] button command & freeform recruitment/dialogue turns do not trig
     assert.deepEqual(g3.state.party.map((m) => m.name), ['Sol', 'Sera']);
     assert.deepEqual(activeEnemies(g3.state).map((e) => e.name), ['Boss'], 'defecting enemy left active enemies');
 });
+
+test('Companion & enemy levels: veteran recruits, PC LV + 10 cap, individual XP curves, level-gap damage, underdog XP, and npcLevels persistence', () => {
+    const g = play({ pcName: 'Sol' });
+
+    // 1. Recruit a hardened mercenary (LV 4) alongside a LV 1 PC, plus cap extreme AI numbers at PC LV + 10 (LV 11)
+    g.send(
+        tag('JOIN', { name: 'Garrick', level: 4 }) +
+            tag('JOIN', { name: 'Archmage', level: 99 }) +
+            tag('JOIN', { name: 'Pip', tier: 'veteran' }),
+    );
+    assert.equal(g.state.level, 1);
+    assert.equal(getMemberLv(g.state.party[0], g.state), 1);
+    assert.equal(getMemberLv(g.state.party[1], g.state), 4, 'Garrick joins at LV 4');
+    assert.equal(g.state.party[1].maxHp, 30, 'LV 4 mercenary gets 18 base + 12 LV bonus = 30 HP');
+    assert.equal(getMemberLv(g.state.party[2], g.state), 11, 'Hallucinated level 99 clamped to PC LV + 10 = 11');
+    assert.equal(getMemberLv(g.state.party[3], g.state), 3, 'Word tier "veteran" resolves to PC LV + 2 = 3');
+
+    // Dismiss Archmage & Pip; keep LV 1 Sol + LV 4 Garrick
+    g.send(tag('LEAVE', { name: 'Archmage' }) + tag('LEAVE', { name: 'Pip' }));
+
+    // 2. Hardened story enemy (LV 6) hits LV 1 PC much harder than LV 4 Garrick, and LV 4 Garrick can cast Ultimate while LV 1 PC cannot
+    g.send(tag('ENCOUNTER', { class: 'MINI-BOSS', enemies: [{ name: 'Captain Vane', level: 6 }] }));
+    const vane = g.state.combat.enemies[0];
+    assert.equal(vane.level, 6);
+    assert.ok(vane.maxHp >= 52, `LV 6 MINI-BOSS scales HP by ×1.75 (got ${vane.maxHp})`);
+
+    // Prompt displays [LV 4] on Garrick and [LV 6] on Captain Vane
+    const battlePrompt = buildStatePrompt(g.state);
+    assert.match(battlePrompt, /Garrick \[LV 4\]/);
+    assert.match(battlePrompt, /Captain Vane \[LV 6\]/);
+
+    // LV 1 Sol tries Ultimate (100M) -> blocked because Sol is LV 1 (< 3)
+    g.state.party[0].momentum = 100;
+    g.user('[SKILL Ultimate → Captain Vane] Meteor');
+    assert.ok(g.state.combat.pending.invalid, 'LV 1 PC cannot cast Ultimate');
+
+    // Sol skips; now it is LV 4 Garrick's turn -> Ultimate (100M) succeeds!
+    g.user('[SKIP]');
+    g.send(tag('SKIP', {}));
+    assert.equal(currentActor(g.state)?.name, 'Garrick');
+    g.state.party[1].momentum = 100;
+    vane.hp = 999;
+    vane.maxHp = 999;
+    g.user('[SKILL Ultimate → Captain Vane] Mercenary Guillotine');
+    assert.ok(!g.state.combat.pending.invalid, 'LV 4 companion unlocks Ultimate immediately');
+    g.send(
+        tag('SKILL', { actor: 'Garrick', name: 'Mercenary Guillotine', effect: 'damage', verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Captain Vane', target: 'ALL', name: ' Whirling Halberd' }),
+    );
+    assert.equal(g.state.combat.phase, 'defense');
+
+    // Verify level-gap incoming damage: LV 6 Vane vs LV 1 Sol (+40% gap on 20 baseHp) > LV 6 Vane vs LV 4 Garrick (+16% gap on 18 baseHp)
+    const incomingHits = g.state.combat.attacks[0].hits;
+    const solHit = incomingHits.find((h) => h.name === 'Sol');
+    const garrickHit = incomingHits.find((h) => h.name === 'Garrick');
+    assert.ok(solHit.damage > garrickHit.damage, `LV 1 PC faces higher damage (${solHit.damage}) than LV 4 veteran (${garrickHit.damage})`);
+
+    // Finish Captain Vane and verify Underdog XP bonus (+5 LV above PC = ×2.0 -> 25 * 2 = 50 XP!) & individual XP catch-up
+    g.user('parry');
+    g.send(
+        tag('DEFEND', {
+            results: [
+                { attacker: 'Captain Vane', target: 'Sol', verdict: 'clean', move: 'dodge' },
+                { attacker: 'Captain Vane', target: 'Garrick', verdict: 'clean', move: 'parry' },
+            ],
+        }),
+    );
+    vane.hp = 1;
+    g.user('[FIGHT → Captain Vane] Finishing thrust');
+    g.send(tag('FIGHT', { actor: 'Sol', target: 'Captain Vane', verdict: 'critical' }));
+
+    assert.equal(g.state.combat, null, 'Battle won');
+    assert.equal(g.state.aftermath.xp, 50, 'MINI-BOSS (25 XP) at LV 6 vs LV 1 PC awards ×2.0 Underdog XP = 50 XP');
+    // Sol needed 40 XP for LV 1 -> LV 2, leaving 10/80 XP; Garrick (LV 4) needed 160 XP, so he is at 50/160 XP!
+    assert.equal(g.state.level, 2, 'LV 1 PC leveled up to LV 2');
+    assert.equal(g.state.xp, 10, 'PC carries 10/80 XP toward LV 3');
+    assert.equal(g.state.party[1].level, 4, 'LV 4 Garrick stays LV 4 (needs 160 XP)');
+    assert.equal(g.state.party[1].xp, 50, 'Garrick tracks his own 50/160 XP');
+
+    // 3. Persistent npcLevels ledger: Garrick leaves and rejoins later WITHOUT "level", keeping LV 4 and 50 XP!
+    g.send(tag('LEAVE', { name: 'Garrick' }));
+    assert.equal(g.state.party.length, 1);
+    g.send(tag('JOIN', { name: 'Garrick' }));
+    assert.equal(g.state.party[1].level, 4, 'Rejoining companion restores saved LV 4 without AI tag');
+    assert.equal(g.state.party[1].xp, 50, 'Rejoining companion restores saved 50 XP');
+
+    // 4. Recurring named enemy & mid-battle recruitment remember Captain Vane's LV 6 even after carry-over!
+    const snap = snapshotState(g.state);
+    const carried = replayChat(
+        [
+            {
+                is_user: false,
+                mes: tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Captain Vane' }, { name: 'Bodyguard' }] }),
+            },
+        ],
+        { pcName: 'Sol', carry: snap },
+    ).state;
+    assert.equal(carried.party[0].level, 2);
+    assert.equal(carried.party[1].level, 4);
+    assert.equal(carried.party[1].xp, 50);
+    assert.equal(carried.combat.enemies[0].level, 6, 'Recurring rival Captain Vane keeps LV 6 across carry-over');
+    assert.equal(carried.combat.enemies[1].level, 2, 'Untagged new Bodyguard defaults to PC LV 2');
+
+    // Recruit Captain Vane mid-fight without specifying "level" on RPG_JOIN -> joins at his enemy LV 6!
+    applyMessage(carried, { is_user: true, mes: '[TALK → Captain Vane] Fight with us!' }, 1);
+    applyMessage(
+        carried,
+        {
+            is_user: false,
+            mes: tag('JOIN', { name: 'Captain Vane' }) + tag('ATTACK', { attacker: 'Bodyguard', target: 'Sol', name: 'Jab' }),
+        },
+        2,
+    );
+    const recruitedVane = carried.party.find((m) => m.name === 'Captain Vane');
+    assert.ok(recruitedVane, 'Captain Vane joined mid-battle');
+    assert.equal(recruitedVane.level, 6, 'Defecting foe keeps LV 6 on mid-battle join');
+
+    // 5. /momentum lv and /momentum join <name> lv <n> slash command fixes
+    assert.deepEqual(parseFixCommand('lv Garrick 7'), { op: 'lv', target: 'Garrick', value: 7 });
+    assert.deepEqual(parseFixCommand('lv 5'), { op: 'lv', target: 'PC', value: 5 });
+    assert.deepEqual(parseFixCommand('join Sir Brom lv 15 60'), { op: 'join', name: 'Sir Brom', level: 15, maxHp: 60 });
+    applyMessage(carried, { is_user: false, mes: 'Fix.', extra: { momentum_fixes: [parseFixCommand('lv Garrick 7')] } }, 3);
+    assert.equal(carried.party.find((m) => m.name === 'Garrick').level, 7);
+});
+
 
 

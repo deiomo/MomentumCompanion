@@ -41,6 +41,8 @@ function assertInvariants(state, label = '') {
     for (const m of state.party) {
         assert.ok(Number.isFinite(m.hp) && m.hp >= 0 && m.hp <= m.maxHp, `${label}: bad member hp`);
         assert.ok(Number.isFinite(m.momentum) && m.momentum >= 0 && m.momentum <= 100, `${label}: bad momentum`);
+        assert.ok(Number.isInteger(m.level) && m.level >= 1, `${label}: bad member level`);
+        assert.ok(Number.isFinite(m.xp) && m.xp >= 0 && m.xp < 40 * m.level, `${label}: bad member xp`);
     }
     if (state.combat) {
         assert.ok(activeEnemies(state).length > 0, `${label}: combat has 0 active enemies`);
@@ -50,6 +52,7 @@ function assertInvariants(state, label = '') {
         }
         for (const e of state.combat.enemies) {
             assert.ok(Number.isFinite(e.hp) && e.hp >= 0 && e.hp <= e.maxHp, `${label}: bad enemy hp ${e.hp}/${e.maxHp}`);
+            assert.ok(Number.isInteger(e.level) && e.level >= 1, `${label}: bad enemy level ${e.level}`);
         }
     }
 }
@@ -332,12 +335,19 @@ test('3,000-message multi-scenario stress simulation preserves invariants, cache
             const tags = [];
             if (rng() < 0.15) tags.push(tag('GIVE', { item: pick(['Herb', 'Tonic', 'None']), heal: rng() < 0.7, cure: rng() < 0.3 }));
             if (rng() < 0.15) tags.push(tag('GOLD', { amount: rng() < 0.7 ? 12 : -4 }));
-            if (rng() < 0.08) tags.push(tag('JOIN', { name: pick(['Lyra [Scout]', 'Bram', 'ALL', 'Zoë']) }));
+            if (rng() < 0.08)
+                tags.push(
+                    tag('JOIN', {
+                        name: pick(['Lyra [Scout]', 'Bram', 'ALL', 'Zoë']),
+                        ...(rng() < 0.6 ? { level: pick([1, 3, 5, '+2', 'veteran', 'rookie', 999, null]) } : {}),
+                    }),
+                );
             if (rng() < 0.04 && s.party.length > 1) tags.push(tag('LEAVE', { name: pick(s.party.slice(1)).name }));
             if (rng() < 0.35) {
                 const foes = Array.from({ length: 1 + Math.floor(rng() * 3) }, (_, k) => ({
                     name: pick(['[Apex] Wolf', 'Soldier', 'Marine', 'Squirrel-Girl Peepers']) + (k ? ` ${k + 1}` : ''),
                     size: pick(['weak', 'normal', 'strong', 'constructor']),
+                    ...(rng() < 0.5 ? { level: pick([1, 4, '+3', 'elite', 'veteran', 'rookie', 9999, '__proto__']) } : {}),
                 }));
                 tags.push(tag('ENCOUNTER', { class: pick(R.BATTLE_CLASSES), enemies: foes }));
             }
@@ -349,7 +359,7 @@ test('3,000-message multi-scenario stress simulation preserves invariants, cache
                 const foes = activeEnemies(s);
                 const target = pick(foes);
                 const useSkill = actor.momentum >= 25 && rng() < 0.45;
-                const tier = useSkill ? pick(M.tiers.filter((t) => M.affordable(actor, s.level, t))) : null;
+                const tier = useSkill ? pick(M.tiers.filter((t) => M.affordable(actor, actor.level ?? s.level, t))) : null;
                 const cmd = useSkill
                     ? `[SKILL ${tier.name} → ${rng() < 0.3 && foes.length > 1 ? 'All enemies' : target.name}] Strike`
                     : `[FIGHT → ${target.name}] Slash`;

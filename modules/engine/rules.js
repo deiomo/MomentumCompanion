@@ -168,6 +168,106 @@ export const DEFENSE_LOG_SIZE = 12;
 export const RANDOM_ENCOUNTER_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS'];
 export const MAX_STATUS_TURNS = 3;
 
+/** Maximum levels above the PC that AI-tagged companions or enemies may be assigned. */
+export const MAX_RELATIVE_LV_OFFSET = 10;
+/** Per-level damage bonus (+8%/LV) when an enemy outlevels the defending party member. */
+export const ENEMY_LV_ADVANTAGE_PER_LV = 0.08;
+/** Per-level damage reduction (-5%/LV, down to ×0.6) when a party member outlevels the attacking enemy. */
+export const ENEMY_LV_DISADVANTAGE_PER_LV = 0.05;
+export const MIN_ENEMY_LV_MULT = 0.6;
+/** Bonus XP per average enemy LV above the PC (+20%/LV, up to ×2.5). */
+export const UNDERDOG_XP_PER_LV = 0.2;
+export const MAX_UNDERDOG_XP_MULT = 2.5;
+
+const LEVEL_TIER_OFFSETS = {
+    rookie: -1,
+    novice: -1,
+    green: -1,
+    apprentice: -1,
+    trainee: -1,
+    squire: -1,
+    weak: -1,
+    normal: 0,
+    standard: 0,
+    regular: 0,
+    peer: 0,
+    average: 0,
+    seasoned: 1,
+    experienced: 1,
+    skilled: 1,
+    trained: 1,
+    professional: 1,
+    veteran: 2,
+    hardened: 2,
+    grizzled: 2,
+    mercenary: 2,
+    knight: 2,
+    captain: 3,
+    elite: 4,
+    champion: 4,
+    commander: 4,
+    master: 4,
+    inquisitor: 4,
+    legendary: 6,
+    mythic: 6,
+    grandmaster: 6,
+    archmage: 6,
+    warlord: 6,
+    ancient: 6,
+};
+
+/**
+ * Parses an AI or command level specification (integer, "LV 5", "+2", "-1", or word tier like "veteran")
+ * and clamps it to [1, baseLv + MAX_RELATIVE_LV_OFFSET] (or [1, 2000] when uncapped).
+ * Returns null when no valid level specification was given.
+ */
+export function parseEntityLevel(raw, baseLv = 1, { uncapped = false } = {}) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean' || typeof raw === 'object') return null;
+    const base = Math.max(1, Math.floor(Number(baseLv) || 1));
+    const maxLv = uncapped ? 2000 : Math.min(2000, base + MAX_RELATIVE_LV_OFFSET);
+    if (typeof raw === 'number') {
+        if (!Number.isFinite(raw) || raw < 1) return null;
+        return Math.min(maxLv, Math.max(1, Math.round(raw)));
+    }
+    if (typeof raw === 'string') {
+        const s = raw.trim();
+        if (!s) return null;
+        const rel = s.match(/^([+-])\s*(\d{1,4})$/);
+        if (rel) {
+            const delta = (rel[1] === '-' ? -1 : 1) * Number(rel[2]);
+            return Math.min(maxLv, Math.max(1, base + delta));
+        }
+        const num = s.match(/^(?:lv\.?|level)?\s*(\d{1,6})$/i);
+        if (num) {
+            const n = Number(num[1]);
+            return n >= 1 ? Math.min(maxLv, Math.max(1, n)) : null;
+        }
+        const key = s.toLowerCase().replace(/[^a-z]/g, '');
+        if (key && Object.hasOwn(LEVEL_TIER_OFFSETS, key)) {
+            return Math.min(maxLv, Math.max(1, base + LEVEL_TIER_OFFSETS[key]));
+        }
+    }
+    return null;
+}
+
+/** Enemy incoming-damage multiplier from the level difference between attacker and defending party member. */
+export function enemyLevelDamageMult(enemyLv, memberLv) {
+    const delta = (Math.floor(Number(enemyLv)) || 1) - (Math.floor(Number(memberLv)) || 1);
+    if (delta > 0) return 1 + delta * ENEMY_LV_ADVANTAGE_PER_LV;
+    if (delta < 0) return Math.max(MIN_ENEMY_LV_MULT, 1 + delta * ENEMY_LV_DISADVANTAGE_PER_LV);
+    return 1;
+}
+
+/** Victory XP multiplier when defeated enemies' average level exceeds the PC's level. */
+export function underdogXpMultiplier(pcLv, enemyLevels) {
+    if (!Array.isArray(enemyLevels) || !enemyLevels.length) return 1;
+    const base = Math.max(1, Math.floor(Number(pcLv) || 1));
+    const avg = enemyLevels.reduce((sum, lv) => sum + (Math.floor(Number(lv)) || base), 0) / enemyLevels.length;
+    const delta = avg - base;
+    if (delta <= 0) return 1;
+    return Math.min(MAX_UNDERDOG_XP_MULT, 1 + delta * UNDERDOG_XP_PER_LV);
+}
+
 /** FIGHT attack: LV makes the PC much stronger; companions grow more slowly. */
 export function fightPower(lv, isPc = true) {
     return 1 + (isPc ? 2 : 1) * (lv - 1);

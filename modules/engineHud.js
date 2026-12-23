@@ -2,7 +2,7 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, currentActor, ensureEquipment, getLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
+import { activeEnemies, currentActor, ensureEquipment, getLv, getMemberLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
 import { DEF_MITIGATION_PER_POINT, EQUIP_SLOTS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
@@ -322,15 +322,19 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     const partyCard = el('div', 'momentum-status-box');
     partyCard.append(el('div', 'momentum-status-caption', '▸ ACTIVE PARTY'));
     const companions = state.party.slice(1);
+    const pcLv = getLv(state);
     if (!companions.length) {
         partyCard.append(el('div', 'momentum-muted', 'Solo'));
     } else {
         for (const member of companions) {
+            const mLv = getMemberLv(member, state);
+            const mXp = member.xp ?? 0;
             const row = el('div', 'momentum-member-row');
             row.append(
                 el('span', 'momentum-name', member.name + (member.downed ? ' (DOWNED)' : '')),
+                levelBadge(mLv, pcLv),
                 bar(member.hp, member.maxHp, 'momentum-bar-hp'),
-                el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${member.momentum}M`),
+                el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${mXp}/${40 * mLv} XP`),
             );
             const status = statusChips(member, false);
             if (status) row.append(status);
@@ -485,9 +489,40 @@ function selectEnemyTarget(enemyName) {
     refreshHud();
 }
 
+function levelBadge(lv, pcLv, { isEnemy = false } = {}) {
+    const delta = lv - pcLv;
+    let mod = '';
+    let text = `LV ${lv}`;
+    let tip = `Level ${lv}`;
+    if (isEnemy) {
+        if (delta >= 2) {
+            mod = ' is-danger';
+            text = `LV ${lv} ⚠`;
+            tip = `Hardened foe (+${delta} LV above PC — hits harder and grants bonus XP)`;
+        } else if (delta === 1) {
+            mod = ' is-high';
+            tip = `Seasoned foe (+1 LV above PC)`;
+        } else if (delta < 0) {
+            mod = ' is-low';
+            tip = `Lower-level foe (${delta} LV vs PC)`;
+        }
+    } else if (delta > 0) {
+        mod = ' is-veteran';
+        tip = `Veteran companion (+${delta} LV above PC)`;
+    } else if (delta < 0) {
+        mod = ' is-low';
+        tip = `Rookie companion (${delta} LV vs PC)`;
+    }
+    const badge = el('span', `momentum-lv-badge${mod}`, text);
+    badge.title = tip;
+    return badge;
+}
+
 function enemyRow(enemy, state, send, { selectable = false, selected = false, multiEnemy = false } = {}) {
     const isActive = enemy.state === 'active';
     const canPick = selectable && isActive;
+    const pcLv = getLv(state);
+    const foeLv = enemy.level ?? pcLv;
     const classes = [
         'momentum-enemy',
         `momentum-enemy-${enemy.state}`,
@@ -515,13 +550,14 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
             () => selectEnemyTarget(enemy.name),
             {
                 title: selected
-                    ? `${enemy.name} (currently targeted)`
-                    : `Click to target ${enemy.name}`,
+                    ? `${enemy.name} (LV ${foeLv}, currently targeted)`
+                    : `Click to target ${enemy.name} (LV ${foeLv})`,
             },
         );
         targetBtn.append(
             el('span', 'momentum-target-reticle', selected ? '▸' : '◎'),
             el('span', 'momentum-name', enemy.name),
+            levelBadge(foeLv, pcLv, { isEnemy: true }),
         );
         if (multiEnemy) {
             targetBtn.append(el('span', 'momentum-target-badge', selected ? 'TARGET' : 'SELECT'));
@@ -530,7 +566,10 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         targetBtn.dataset.momentumKey = `target:${enemy.name}`;
         head.append(targetBtn);
     } else {
-        head.append(el('span', 'momentum-name', enemy.name));
+        head.append(
+            el('span', 'momentum-name', enemy.name),
+            levelBadge(foeLv, pcLv, { isEnemy: true }),
+        );
     }
     if (!isActive) head.append(el('span', '', enemy.state));
     else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
@@ -560,12 +599,14 @@ function partyStrip(state) {
     const strip = el('div', 'momentum-party-strip');
     const actor = currentActor(state);
     const acted = state.combat?.acted ?? [];
+    const pcLv = getLv(state);
     for (const member of state.party) {
+        const mLv = getMemberLv(member, state);
         const chip = el('div', 'momentum-party-chip');
         if (member === actor) chip.classList.add('is-turn');
         if (member.downed) chip.classList.add('is-down');
         if (state.combat?.phase === 'player' && acted.includes(member.name)) chip.classList.add('is-done');
-        chip.append(el('span', 'momentum-name', member.name));
+        chip.append(el('span', 'momentum-name', member.name), levelBadge(mLv, pcLv));
         chip.append(bar(member.hp, member.maxHp, 'momentum-bar-hp'));
         chip.append(el('span', 'momentum-num', member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`));
         chip.append(bar(member.momentum, 100, 'momentum-power'), el('span', 'momentum-num', member.momentum + ' M'));
@@ -853,6 +894,7 @@ function playerMenu(state, actor, send) {
             if (chosen && text.value.trim()) cast(chosen, activeSkillTarget, text.value);
             else text.focus();
         });
+        const actorLv = getMemberLv(actor, state);
         const buttons = M.tiers.map((t) =>
             optionButton(
                 t.name + ' · ' + t.cost,
@@ -863,11 +905,11 @@ function playerMenu(state, actor, send) {
                     updateSubmitLabel();
                 },
                 {
-                    disabled: !M.affordable(actor, state.level, t),
+                    disabled: !M.affordable(actor, actorLv, t),
                     title:
                         t.cost === 100 && actor.statuses?.EDGED > 0
                             ? 'Blocked by EDGED (75 M cap)'
-                            : t.cost === 100 && state.level < 3
+                            : t.cost === 100 && actorLv < 3
                               ? 'Unlocks at LV 3'
                               : '',
                 },
@@ -909,7 +951,7 @@ function playerMenu(state, actor, send) {
                                     cast(t, activeSkillTarget, r.description);
                                 }
                             },
-                            { disabled: !M.affordable(actor, state.level, t), title: r.description },
+                            { disabled: !M.affordable(actor, actorLv, t), title: r.description },
                         );
                     }),
                 ),

@@ -1,4 +1,4 @@
-import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome, equippedItems } from './core.js';
+import { activeEnemies, currentActor, waitingMembers, canAttack, wildAttack, previewOutcome, equippedItems, getMemberLv } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import { ENEMY_STATUSES, NSFW_ENEMY_STATUSES, PARTY_BUFFS, EQUIP_SLOTS, formatGearStats } from './rules.js';
@@ -280,9 +280,12 @@ function outcomePreviewLine(outcome, actor) {
     return null;
 }
 
-const brief = (m) =>
-    [
+const brief = (m, s = null) => {
+    const baseLv = s?.level ?? 1;
+    const lv = m.line !== undefined ? (m.level ?? baseLv) : getMemberLv(m, s);
+    return [
         m.name,
+        lv && lv !== baseLv ? `[LV ${lv}]` : '',
         m.downed ? 'down' : m.hp + '/' + m.maxHp,
         m.momentum != null ? 'M ' + m.momentum : '',
         m.guard ? 'guarded' : '',
@@ -290,6 +293,7 @@ const brief = (m) =>
         m.cleave ? '[Cleave]' : '',
         ...Object.keys(m.statuses).map((st) => (st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st)),
     ].filter(Boolean).join(' ');
+};
 
 const event = (name, data) => '<!-- RPG_' + name + ' ' + JSON.stringify(data) + ' -->';
 
@@ -385,7 +389,7 @@ function storyLines(
     }
 
     lines.push(
-        'story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN/RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
+        'story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).' +
             setupHint,
     );
     const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
@@ -411,7 +415,7 @@ function storyLines(
         return lines;
     }
     lines.push(
-        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe"}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
+        'open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ' +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
@@ -429,8 +433,8 @@ function statePrompt(
 ) {
     if (s.paused) return [
         '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
-        'Party: ' + s.party.map(brief).join(' | '),
-        s.combat ? s.combat.phase + ' · ' + activeEnemies(s).map(brief).join(' | ') : 'Story',
+        'Party: ' + s.party.map((m) => brief(m, s)).join(' | '),
+        s.combat ? s.combat.phase + ' · ' + activeEnemies(s).map((e) => brief(e, s)).join(' | ') : 'Story',
         ...(s.combat?.attacks ?? []).map((a) => a.attacker + ' → ' + a.hits.map((h) => h.name).join(', ')),
     ].join('\n');
     if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
@@ -440,8 +444,8 @@ function statePrompt(
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
     const lines = [
-        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, and locked gear stats).',
-        'LV ' + s.level + ' · Party: ' + s.party.map(brief).join(' | '),
+        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, levels, and locked gear stats).',
+        'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s)).join(' | '),
         'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
         ...(sceneLine ? [sceneLine] : []),
@@ -466,11 +470,11 @@ function statePrompt(
           ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
           : 'Leave injuries, defeat and victory open until confirmed by the engine.';
     lines.push(
-        c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map(brief).join(' | '),
+        c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s)).join(' | '),
         'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ' Emit RPG_JOIN {"name":"..."} if an ally joins mid-fight (or RPG_LEAVE {"name":"..."} if one leaves), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
+            ' Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.',
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);

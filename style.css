@@ -1662,6 +1662,40 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     background: color-mix(in srgb, var(--accent) 16%, transparent);
     opacity: 1;
 }
+.momentum-lv-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 999px;
+    border: 1px solid var(--edge);
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.45;
+    white-space: nowrap;
+    opacity: 0.82;
+}
+.momentum-lv-badge.is-veteran {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    opacity: 1;
+}
+.momentum-lv-badge.is-high {
+    border-color: #f4b752;
+    color: #ffd384;
+    background: rgba(244, 183, 82, 0.14);
+    opacity: 1;
+}
+.momentum-lv-badge.is-danger {
+    border-color: #ff6b6b;
+    color: #ffb3b3;
+    background: rgba(255, 75, 75, 0.18);
+    opacity: 1;
+}
+.momentum-lv-badge.is-low {
+    opacity: 0.6;
+}
 .momentum-target-hint {
     margin-top: 5px;
     font-size: 0.78em;
@@ -2219,7 +2253,8 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 }
 
 #momentum-hud[data-skin="classic"] .momentum-target-badge,
-#momentum-hud[data-skin="classic"] .momentum-aim-pill {
+#momentum-hud[data-skin="classic"] .momentum-aim-pill,
+#momentum-hud[data-skin="classic"] .momentum-lv-badge {
     border-radius: 0;
 }
 
