@@ -595,6 +595,7 @@ const USAGE = [
     '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
     '/momentum unequip [name:] <weapon|ranged|armor|accessory|all|item>',
     '/momentum join <name> [lv <n>] [maxhp], /momentum leave <name>',
+    '/momentum pos [name:] <near|far|cover>: set formation outside battle or reposition in battle',
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',
     '/momentum check: check the preset and settings for setup problems',
@@ -647,7 +648,7 @@ function registerCommand() {
                 toastr.error(USAGE.replace(/\n/g, '<br>'), 'Momentum: unknown command', { escapeHtml: false });
                 return '';
             }
-            if (fix.op === 'hp' || fix.op === 'maxhp') {
+            if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos') {
                 const { state } = computeEngine();
                 if (!findCombatant(state, fix.target)) {
                     toastr.error(`No party member or enemy called "${fix.target}".`, 'Momentum');

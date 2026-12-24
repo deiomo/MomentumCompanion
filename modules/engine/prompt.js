@@ -20,12 +20,14 @@ import {
     EQUIP_SLOTS,
     ADAPTED_SKILL_MULT,
     CREATIVE_SKILL_REFUNDS,
+    POS_LABELS,
     formatGearStats,
     classifySkillApproach,
     detectSkillSynergy,
     detectEnemyAttackSynergy,
     findArenaHook,
     hasTacticalSkillIntent,
+    isBacklineEnemyName,
 } from './rules.js';
 import { buildPlanPrefill } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -309,9 +311,11 @@ function outcomePreviewLine(outcome, actor) {
 const brief = (m, s = null) => {
     const baseLv = s?.level ?? 1;
     const lv = m.line !== undefined ? (m.level ?? baseLv) : getMemberLv(m, s);
+    const pos = s?.combat && !m.downed && m.pos && m.pos !== 'near' ? POS_LABELS[m.pos] : '';
     return [
         m.name,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
+        pos ? `[${pos}]` : '',
         m.downed ? 'down' : m.hp + '/' + m.maxHp,
         m.momentum != null ? 'M ' + m.momentum : '',
         m.guard ? 'guarded' : '',
@@ -527,7 +531,7 @@ function storyLines(
         return lines;
     }
     lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
@@ -589,7 +593,7 @@ function statePrompt(
         'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
+            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Foe","pos":"near"|"far"|"cover"} if a foe repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
@@ -637,14 +641,29 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
-        lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.');
+        const movedTo = c.moved?.[actor.name];
+        const moveCue =
+            movedTo === 'cover'
+                ? ` ${actor.name} just ducked into COVER${c.env?.objects?.[0] ? ` behind ${c.env.objects[0]}` : ''} before acting — weave that reposition into the prose.`
+                : movedTo === 'far'
+                  ? ` ${actor.name} just stepped back to range (FAR) before acting — weave that reposition into the prose.`
+                  : movedTo === 'near'
+                    ? ` ${actor.name} just stepped up to close range (NEAR) before acting — weave that reposition into the prose.`
+                    : '';
+        lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue);
         const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
+        const targetObj = foes.find((e) => e.name.toLowerCase() === String(target).toLowerCase()) ?? (foes.length === 1 ? foes[0] : null);
+        const targetPos = targetObj?.pos ?? 'near';
         const others = foes.filter((e) => e.name.toLowerCase() !== String(target).toLowerCase());
         const adapt = p.adaptation;
         const makeStrikeRule = (isRanged) => {
             const rangedNote = isRanged
-                ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against distant, perched, flying, or guarded foes (pierces GUARDED at ×0.75 instead of ×0.5).`
-                : '';
+                ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against FAR or GUARDED foes (pierces GUARDED at ×0.75 instead of ×0.5${targetPos === 'cover' ? `; ${target} is behind COVER for ×0.65 ranged mitigation` : ''}${(actor.pos ?? 'near') === 'far' ? '; firing from FAR vantage ×1.1' : ''}).`
+                : targetPos === 'far'
+                  ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} rushes past the frontline to close with ${target} (×0.75 break-through rush, pulling ${target} to NEAR).`
+                  : targetPos === 'cover'
+                    ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} flanks ${target} out of COVER into close range.`
+                    : ' Interpret unmarked attempts as FIGHT flavour.';
             if (adapt?.kind === 'dodge') {
                 return (
                     event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
@@ -654,7 +673,7 @@ function statePrompt(
             return (
                 event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
                 ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent.' +
-                (isRanged ? rangedNote : ' Interpret unmarked attempts as FIGHT flavour.') +
+                rangedNote +
                 (adapt?.kind === 'guard'
                     ? ` ENEMY READ & GUARD (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the ${isRanged ? 'shot' : 'blow'} lands (${isRanged ? 'ranged shots pierce GUARDED at ×0.75; shatter GUARDED with a SKILL strike or counter' : 'halving basic FIGHT damage until shattered by a SKILL strike or counter'}) — show ${adapt.target} bracing into guard.`
                     : p.adaptRoll?.hit
@@ -715,6 +734,8 @@ function statePrompt(
         }
         const standingMembers = s.party.filter((m) => !m.downed);
         const standing = standingMembers.map((m) => m.name);
+        const frontStanding = standingMembers.filter((m) => (m.pos ?? 'near') !== 'far').map((m) => m.name);
+        const backStanding = standingMembers.filter((m) => m.pos === 'far').map((m) => m.name);
         const taunter = standingMembers.find((m) => m.statuses?.TAUNTING > 0)?.name ?? null;
         const attackExamples = attackerFoes
             .slice(0, 3)
@@ -730,18 +751,24 @@ function statePrompt(
                     !(foeObj.statuses?.SATISFIED > 0) &&
                     !provoker &&
                     !taunter;
+                const rangedFoe = isBacklineEnemyName(foeObj.name) || foeObj.pos === 'far';
+                const pool = !rangedFoe && frontStanding.length ? frontStanding : standing;
                 const prefilledTarget =
                     canSweep
                         ? 'ALL'
-                        : provoker || taunter || standing[idx % Math.max(1, standing.length)] || s.party[0].name;
+                        : provoker || taunter || pool[idx % Math.max(1, pool.length)] || s.party[0].name;
                 return event('ATTACK', {
                     attacker: foeObj.name,
-                    name: canSweep ? 'Sweep' : 'Strike',
+                    name: canSweep ? 'Sweep' : rangedFoe ? 'Shot' : 'Strike',
                     target: prefilledTarget,
                 });
             })
             .join(' ');
-        const targetHint = standing.length > 1 ? ` (target: ${standing.join(', ')}, or "ALL")` : '';
+        const screenBit =
+            frontStanding.length && backStanding.length
+                ? `; frontline ${frontStanding.join(', ')} screens FAR backline ${backStanding.join(', ')} from melee`
+                : '';
+        const targetHint = standing.length > 1 ? ` (target: ${standing.join(', ')}, or "ALL"${screenBit})` : '';
         lines.push(
             attackLead +
             attackers.join(', ') +

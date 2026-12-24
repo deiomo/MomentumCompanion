@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     activeEnemies,
     applyMessage,
+    canMoveToPosition,
     createState,
     currentActor,
     ensureEquipment,
@@ -1203,4 +1204,171 @@ test('starter loadout sync on Turn 1, Turn-0 initialFixes persistence, and Statu
     }
 });
 
+test('NEAR, FAR, and COVER positioning: 2v3 clash zone, free moves, FIGHT vs SHOOT multipliers, frontline collapse, BOUND lockouts, and carry-over (no FLYING)', () => {
+    // 0. Flying is intentionally omitted
+    assert.equal(R.normalizePosition('flying'), null);
+    assert.equal(R.normalizePosition('frontline'), 'near');
+    assert.equal(R.normalizePosition('backline'), 'far');
+    assert.equal(R.normalizePosition('behind cover'), 'cover');
 
+    // Solo Sniper without a frontline starts NEAR (frontline collapse on spawn)
+    const soloFoe = play();
+    soloFoe.send(tag('ENCOUNTER', { enemies: ['Sniper'] }));
+    assert.equal(soloFoe.state.combat.enemies[0].pos, 'near');
+    assert.equal(canMoveToPosition(soloFoe.state, soloFoe.state.party[0], 'far').ok, false, 'Solo PC cannot move to FAR');
+    assert.equal(canMoveToPosition(soloFoe.state, soloFoe.state.party[0], 'cover').ok, false, 'No cover on open ground');
+
+    // 1. 2v3 Clash Zone: Kai (NEAR) + Mira (FAR formation, Longbow) vs Bandit 1 (NEAR), Bandit 2 (NEAR), Sniper (FAR)
+    const g = play({ pcName: 'Kai' });
+    g.send(
+        tag('JOIN', { name: 'Mira', level: 1, formation: 'far' }) +
+            tag('EQUIP', { item: 'Longbow', slot: 'ranged', atk: 3, target: 'Mira' }) +
+            tag('EQUIP', { item: 'Iron Sword', slot: 'weapon', atk: 2, target: 'Kai' }),
+    );
+    assert.equal(g.state.party[0].formation, 'near');
+    assert.equal(g.state.party[1].formation, 'far');
+
+    // Carry-over preserves formation
+    const snap = snapshotState(g.state);
+    assert.equal(snap.party[1].formation, 'far');
+    const carried = replayChat([], { pcName: 'Kai', carry: snap }).state;
+    assert.equal(carried.party[1].formation, 'far');
+
+    // Start 2v3 encounter with arena cover props
+    g.send(
+        tag('ENCOUNTER', {
+            enemies: ['Bandit 1', { name: 'Bandit 2', pos: 'cover' }, 'Sniper'],
+        }) + tag('ENV', { objects: ['Overturned crate'] }),
+    );
+    const [kai, mira] = g.state.party;
+    const [b1, b2, sniper] = g.state.combat.enemies;
+    b1.hp = b1.maxHp = 40;
+    b2.hp = b2.maxHp = 40;
+    sniper.hp = sniper.maxHp = 40;
+    assert.equal(kai.pos, 'near');
+    assert.equal(mira.pos, 'far');
+    assert.equal(b1.pos, 'near');
+    assert.equal(b2.pos, 'cover');
+    assert.equal(sniper.pos, 'far');
+    assert.match(buildStatePrompt(g.state), /Mira \[FAR\]/);
+    assert.match(buildStatePrompt(g.state), /Bandit 2 \[COVER\].*Sniper \[FAR\]/);
+
+    // Turn 1 (Kai, NEAR): melee FIGHT on Bandit 2 (COVER) flanks at full ×1.0 and flushes Bandit 2 out of COVER -> NEAR!
+    // Bandit 1 stays NEAR and Sniper stays FAR.
+    g.send('[FIGHT → Bandit 2] Flank around the crate', true);
+    const kaiRoll1 = g.state.combat.pending.roll;
+    const expectedFlank = kaiRoll1 + R.fightPower(1, true) + 2;
+    g.send(tag('FIGHT', { actor: 'Kai', target: 'Bandit 2', verdict: 'hit' }));
+    assert.equal(40 - b2.hp, expectedFlank, 'Melee FIGHT hits COVER at full ×1.0');
+    assert.equal(b2.pos, 'near', 'Melee FIGHT flushes Bandit 2 out of COVER to NEAR');
+    assert.equal(b1.pos, 'near');
+    assert.equal(sniper.pos, 'far', 'Other enemies keep their own positions');
+
+    // Turn 1 (Mira, FAR): SHOOT on Sniper (FAR) gets ×1.1 FAR vantage bonus!
+    g.send('[SHOOT → Sniper] Snipe across the room', true);
+    const miraRoll1 = g.state.combat.pending.roll;
+    const expectedFarShot = Math.max(1, Math.round((miraRoll1 + R.fightPower(1, false) + 3) * R.SHOOT_FAR_MULT));
+    g.send(
+        tag('SHOOT', { actor: 'Mira', target: 'Sniper', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Bandit 1', name: 'Club Bash', target: 'Mira' }) +
+            tag('ATTACK', { attacker: 'Sniper', name: 'Rifle Shot', target: 'Kai' }),
+    );
+    assert.equal(40 - sniper.hp, expectedFarShot, 'SHOOT from FAR gets ×1.1 vantage bonus');
+    assert.equal(mira.pos, 'far', 'SHOOT keeps Mira in FAR');
+
+    // Defense: Mira in FAR takes ×0.75 screened melee damage from Bandit 1 while Kai holds NEAR!
+    const b1RawHit = g.state.combat.attacks[0].hits[0].damage;
+    const expectedScreenedDmg = Math.max(1, Math.round(b1RawHit * R.BACKLINE_SCREENED_MELEE_MULT));
+    const miraHpBefore = mira.hp;
+    g.send('Brace and dodge', true);
+    g.send(
+        tag('DEFEND', {
+            results: [
+                { attacker: 'Bandit 1', target: 'Mira', verdict: 'full', move: 'step back' },
+                { attacker: 'Sniper', target: 'Kai', verdict: 'clean', move: 'duck behind crate' },
+            ],
+        }),
+    );
+    assert.equal(miraHpBefore - mira.hp, expectedScreenedDmg, 'Standing frontliner screens FAR backline from melee (×0.75)');
+
+    // Round 2: Enemy Bandit 2 ducks back into COVER via RPG_POS; Kai rushes Sniper (FAR) with melee FIGHT (×0.75 + pulls Sniper to NEAR)!
+    g.send(tag('POS', { target: 'Bandit 2', pos: 'cover' }));
+    assert.equal(b2.pos, 'cover');
+    sniper.hp = 5;
+    g.send('[FIGHT → Sniper] Charge through!', true);
+    const rushPreview = previewOutcome(g.state);
+    const kaiRoll2 = g.state.combat.pending.roll;
+    const expectedRushDmg = Math.max(1, Math.round((kaiRoll2 + R.fightPower(1, true) + 2) * R.FIGHT_VS_FAR_MULT));
+    if (expectedRushDmg >= 5) assert.ok(rushPreview?.killsOn.includes('hit'));
+    sniper.hp = 40; // keep alive to test pull to NEAR
+    g.send(tag('FIGHT', { actor: 'Kai', target: 'Sniper', verdict: 'hit' }));
+    assert.equal(40 - sniper.hp, expectedRushDmg, 'Melee FIGHT vs FAR deals ×0.75 break-through damage');
+    assert.equal(sniper.pos, 'near', 'Melee rush pulls FAR enemy into NEAR');
+
+    // Mira Turn (Round 2): free move [POS COVER] + SHOOT against Bandit 2 (in COVER -> ×0.65)
+    b2.hp = 40;
+    g.send('[POS Cover] [SHOOT → Bandit 2] Fire from behind the crate', true);
+    assert.equal(mira.pos, 'cover', '[POS Cover] prefix moves Mira into COVER for 0 turns');
+    assert.match(buildStatePrompt(g.state), /Mira just ducked into COVER behind Overturned crate/);
+    const miraRoll2 = g.state.combat.pending.roll;
+    const expectedVsCover = Math.max(1, Math.round((miraRoll2 + R.fightPower(1, false) + 3) * R.SHOOT_VS_COVER_MULT));
+    g.send(
+        tag('SHOOT', { actor: 'Mira', target: 'Bandit 2', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Sniper', name: 'Rifle Shot', target: 'Mira' }),
+    );
+    assert.equal(40 - b2.hp, expectedVsCover, 'SHOOT vs COVER target deals ×0.65');
+
+    // Defense: Mira in COVER takes ×0.65 from ranged Rifle Shot!
+    const sniperRawHit = g.state.combat.attacks[0].hits[0].damage;
+    const expectedCoverRanged = Math.max(1, Math.round(sniperRawHit * R.COVER_RANGED_TAKE_MULT));
+    mira.statuses = {};
+    mira.hp = mira.maxHp;
+    g.send('Stay low behind the crate', true);
+    g.send(tag('DEFEND', { results: [{ attacker: 'Sniper', target: 'Mira', verdict: 'full', move: 'hunker' }] }));
+    assert.equal(mira.maxHp - mira.hp, expectedCoverRanged, 'COVER reduces incoming ranged attack to ×0.65');
+
+    // Clearing RPG_ENV objects flushes everyone out of COVER -> NEAR!
+    g.send(tag('ENV', { objects: [] }));
+    assert.equal(mira.pos, 'near');
+    assert.equal(b2.pos, 'near');
+
+    // 2. BOUND lockout + Frontline Collapse when frontliner goes down
+    const g2 = play({ pcName: 'Kai' });
+    g2.send(
+        tag('JOIN', { name: 'Mira', formation: 'far' }) +
+            tag('EQUIP', { item: 'Longbow', slot: 'ranged', atk: 2, target: 'Mira' }) +
+            tag('ENCOUNTER', { enemies: ['Brute', 'Archer'] }),
+    );
+    assert.equal(g2.state.party[1].pos, 'far');
+    assert.equal(g2.state.combat.enemies[1].pos, 'far');
+
+    // Defeating Brute (the sole enemy frontliner) automatically collapses Archer from FAR -> NEAR!
+    g2.state.combat.enemies[0].hp = 1;
+    g2.send('[FIGHT → Brute]', true);
+    g2.send(tag('FIGHT', { actor: 'Kai', target: 'Brute', verdict: 'hit' }));
+    assert.equal(g2.state.combat.enemies[0].state, 'defeated');
+    assert.equal(g2.state.combat.enemies[1].pos, 'near', 'Enemy FAR backline collapses to NEAR when frontline falls');
+
+    // BOUND pins Mira in FAR: cannot reposition AND cannot rush into melee FIGHT, but CAN still SHOOT!
+    g2.send(tag('STATUS', { target: 'Mira', status: 'BOUND', turns: 2 }));
+    assert.equal(canMoveToPosition(g2.state, g2.state.party[1], 'near').ok, false);
+    g2.send('[FIGHT → Archer]', true);
+    assert.equal(g2.state.combat.pending.invalid, true, 'BOUND character in FAR cannot rush into melee FIGHT');
+    g2.send('[SHOOT → Archer]', true);
+    assert.equal(g2.state.combat.pending.invalid, undefined, 'BOUND character in FAR can still SHOOT');
+    g2.send(
+        tag('SHOOT', { actor: 'Mira', target: 'Archer', verdict: 'glancing' }) +
+            tag('ATTACK', { attacker: 'Archer', name: 'Heavy Arrow', target: 'Kai' }),
+    );
+
+    // Downing Kai (the sole party frontliner) automatically collapses Mira from FAR -> NEAR!
+    g2.state.party[0].hp = 1;
+    g2.send('Fail to dodge', true);
+    g2.send(tag('DEFEND', { results: [{ attacker: 'Archer', target: 'Kai', verdict: 'full', move: 'stumble' }] }));
+    assert.equal(g2.state.party[0].downed, true);
+    assert.equal(g2.state.party[1].pos, 'near', 'Party FAR backline collapses to NEAR when frontline falls');
+
+    // /momentum pos parses target & position cleanly
+    assert.deepEqual(parseFixCommand('pos Mira: back'), { op: 'pos', target: 'Mira', pos: 'far' });
+    assert.deepEqual(parseFixCommand('pos cover'), { op: 'pos', target: 'PC', pos: 'cover' });
+});

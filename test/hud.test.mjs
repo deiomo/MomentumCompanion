@@ -687,3 +687,116 @@ test('<!-- game_over --> zeroes HP and renders GAME OVER / FALLEN instead of Hea
     }
 });
 
+test('HUD free Position Bar (Front, Back, Cover) and Status formation toggles switch positions in 0 turns without shifting 1-9 shortcuts', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        // 1. Pre-battle Status panel: Front/Back formation toggles for PC and companion
+        let chat = [
+            {
+                is_user: false,
+                mes: '<!-- RPG_JOIN {"name":"Mira","level":2} --><!-- RPG_EQUIP {"item":"Longbow","slot":"ranged","atk":3,"target":"Mira"} -->',
+            },
+        ];
+        let state = replayChat(chat, { pcName: 'Kai' }).state;
+        const fixes = [];
+        const applyHudFix = (fix) => {
+            fixes.push(fix);
+            chat[chat.length - 1].extra ??= {};
+            chat[chat.length - 1].extra.momentum_fixes ??= [];
+            chat[chat.length - 1].extra.momentum_fixes.push(fix);
+            state = replayChat(chat, { pcName: 'Kai' }).state;
+            renderHud(state, {
+                enabled: true,
+                collapsed: false,
+                keyboard: true,
+                send: () => {},
+                onToggle: () => {},
+                onFix: applyHudFix,
+            });
+        };
+
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            keyboard: true,
+            send: () => {},
+            onToggle: () => {},
+            onFix: applyHudFix,
+        });
+        let hud = doc.getElementById('momentum-hud');
+        const detailsBtn = hud.querySelector('[data-momentum-key="details"]');
+        if (detailsBtn.getAttribute('aria-expanded') !== 'true') detailsBtn.click();
+
+        const miraFormBtn = hud.querySelector('[data-momentum-key="formation:Mira"]');
+        assert.ok(miraFormBtn);
+        assert.match(miraFormBtn.textContent, /Front/);
+        miraFormBtn.click();
+        assert.equal(state.party[1].formation, 'far');
+        assert.match(doc.getElementById('momentum-hud').querySelector('[data-momentum-key="formation:Mira"]').textContent, /Back/);
+
+        // 2. Enter battle with arena objects: Mira starts FAR, Kai starts NEAR; free Position Bar does not shift [1] from FIGHT
+        chat.push({
+            is_user: false,
+            mes: '<!-- RPG_ENCOUNTER {"enemies":["Bandit","Sniper"]} --><!-- RPG_ENV {"objects":["Stone pillar"]} -->',
+        });
+        state = replayChat(chat, { pcName: 'Kai' }).state;
+        assert.equal(state.party[0].pos, 'near');
+        assert.equal(state.party[1].pos, 'far');
+        assert.equal(state.combat.enemies[1].pos, 'far', 'Sniper auto-spawns FAR behind Bandit');
+
+        const sent = [];
+        const redrawBattle = () =>
+            renderHud(state, {
+                enabled: true,
+                collapsed: false,
+                keyboard: true,
+                send: (txt, auto) => sent.push({ txt, auto }),
+                onToggle: () => {},
+                onFix: (fix) => {
+                    chat[chat.length - 1].extra ??= {};
+                    chat[chat.length - 1].extra.momentum_fixes ??= [];
+                    chat[chat.length - 1].extra.momentum_fixes.push(fix);
+                    state = replayChat(chat, { pcName: 'Kai' }).state;
+                    redrawBattle();
+                },
+            });
+        redrawBattle();
+        hud = doc.getElementById('momentum-hud');
+
+        // Keyboard shortcut 1 stays on FIGHT (position chips do not steal 1-9)
+        const fightBtn = hud.querySelector('[data-momentum-key="cmd:FIGHT"]');
+        assert.equal(fightBtn.getAttribute('aria-keyshortcuts'), '1');
+
+        // Kai is sole frontliner (Mira is FAR): Back is disabled on Kai's turn, Cover is enabled
+        const posNear = hud.querySelector('[data-momentum-key="pos:near"]');
+        const posFar = hud.querySelector('[data-momentum-key="pos:far"]');
+        const posCover = hud.querySelector('[data-momentum-key="pos:cover"]');
+        assert.equal(posNear.getAttribute('aria-pressed'), 'true');
+        assert.equal(posFar.disabled, true, 'Kai cannot fall back to FAR while Mira is already FAR');
+        assert.equal(posCover.disabled, false, 'Kai can take COVER behind Stone pillar');
+
+        // Clicking Cover changes Kai's position for free in 0 turns and preserves open draft text!
+        fightBtn.click();
+        doc.getElementById('momentum-hud').querySelector('.momentum-draft-input').value = 'Peek and strike';
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="pos:cover"]').click();
+        assert.equal(state.party[0].pos, 'cover');
+        assert.equal(state.party[1].pos, 'far', 'Kai taking COVER keeps Mira screened in FAR');
+        assert.equal(sent.length, 0, 'Free reposition sends zero chat messages');
+        assert.equal(doc.getElementById('momentum-hud').querySelector('.momentum-draft-input').value, 'Peek and strike');
+        assert.ok(
+            doc
+                .getElementById('momentum-hud')
+                .findAll((n) => n.classList?.contains('momentum-pos-badge'))
+                .some((b) => b.textContent === 'COVER'),
+        );
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});

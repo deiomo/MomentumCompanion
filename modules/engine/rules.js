@@ -1074,4 +1074,67 @@ export function detectEnemyAttackSynergy({
     return null;
 }
 
+// ---------- Combat Positioning (NEAR, FAR, COVER — no FLYING) ----------
 
+export const POSITIONS = ['near', 'far', 'cover'];
+export const DEFAULT_POSITION = 'near';
+
+export const POS_LABELS = {
+    near: 'NEAR',
+    far: 'FAR',
+    cover: 'COVER',
+};
+
+/** Melee rush break-through multiplier against an enemy screened in FAR (also pulls target to NEAR). */
+export const FIGHT_VS_FAR_MULT = 0.75;
+
+/** Ranged SHOOT point-blank crowding penalty when shooter is in NEAR during a multi-combatant brawl. */
+export const SHOOT_CROWDED_MULT = 0.85;
+
+/** Ranged SHOOT clear line-of-sight bonus from Backline (FAR). */
+export const SHOOT_FAR_MULT = 1.1;
+
+/** Ranged SHOOT multiplier against an enemy in COVER. */
+export const SHOOT_VS_COVER_MULT = 0.65;
+
+/** Ranged single-target SKILL multiplier against an enemy in COVER (AoE & melee skills bypass/flush cover). */
+export const SKILL_RANGED_VS_COVER_MULT = 0.75;
+
+/** Incoming damage multipliers for a party member in COVER or screened in Backline (FAR). */
+export const COVER_RANGED_TAKE_MULT = 0.65;
+export const COVER_MELEE_TAKE_MULT = 0.85;
+export const BACKLINE_SCREENED_MELEE_MULT = 0.75;
+
+const BACKLINE_FOE_RE =
+    /\b(archer|sniper|gunner|rifleman|marksman|crossbow(?:man)?|bowman|pistoleer|sharpshooter|turret|artillerist|slinger)\b/i;
+
+const RANGED_ENEMY_ATTACK_RE =
+    /\b(shot|shoot|arrow|bolt|bullet|volley|beam|blast|fireball|ray|throw|hurl|spit|jet|spray|grenade|bomb|missile|orb|dart|laser|plasma|acid\s+stream|flame\s+jet|breath)\b/i;
+
+/** Normalizes a raw position token to 'near', 'far', or 'cover' (or null if unrecognized; flying is omitted). */
+export function normalizePosition(raw) {
+    const s = String(raw ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[_\s]+/g, '-');
+    if (!s) return null;
+    if (['near', 'front', 'frontline', 'front-row', 'close', 'melee', 'engaged'].includes(s)) return 'near';
+    if (['far', 'back', 'backline', 'back-row', 'ranged', 'distant', 'distance', 'rear'].includes(s)) return 'far';
+    if (['cover', 'covered', 'behind-cover', 'in-cover', 'sheltered'].includes(s)) return 'cover';
+    return null;
+}
+
+/** True when the arena currently lists at least one physical object usable as cover. */
+export function hasCoverProps(env) {
+    return Boolean(Array.isArray(env?.objects) && env.objects.length > 0);
+}
+
+/** True when an enemy name matches a dedicated ranged/backline archetype. */
+export function isBacklineEnemyName(name) {
+    return BACKLINE_FOE_RE.test(String(name ?? ''));
+}
+
+/** True when an incoming enemy attack is ranged (either from a ranged attacker or a projectile/beam/spray move). */
+export function isRangedEnemyAttack(attackerName, attackName) {
+    return BACKLINE_FOE_RE.test(String(attackerName ?? '')) || RANGED_ENEMY_ATTACK_RE.test(String(attackName ?? ''));
+}

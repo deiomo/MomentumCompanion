@@ -46,8 +46,16 @@ export function change(member, delta, events, { raw = false } = {}) {
         text: `${member.name} · ${actual >= 0 ? '+' : ''}${actual} Momentum (${member.momentum}/100)`,
     });
 }
-export function command(text) {
+export function extractPosPrefix(text) {
     const trimmed = String(text ?? '').trim();
+    const m = trimmed.match(/^\[(?:POS|MOVE|POSITION)\s+(near|far|cover|front|back)\]\s*/i);
+    if (!m) return { pos: null, rest: trimmed };
+    const raw = m[1].toLowerCase();
+    const pos = raw === 'front' ? 'near' : raw === 'back' ? 'far' : raw;
+    return { pos, rest: trimmed.slice(m[0].length).trim() };
+}
+export function command(text) {
+    const { pos, rest: trimmed } = extractPosPrefix(text);
     const head = trimmed.match(
         /^\[(FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?=\s*(?:→|->|\])|$)/i,
     );
@@ -78,5 +86,7 @@ export function command(text) {
         tier: tiers.findIndex((t) => t.name.toLowerCase() === tier?.toLowerCase()),
         target,
         description,
+        ...(pos ? { pos } : {}),
     };
 }
+

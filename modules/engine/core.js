@@ -35,6 +35,7 @@ export const TAG_NAMES = [
     'ENV',
     'SCENE',
     'REST',
+    'POS',
 ];
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
@@ -521,9 +522,112 @@ function makeMember(name, maxHp, pc = false, level = 1) {
         statuses: {},
         clothing: '',
         equipment: emptyEquipment(),
+        formation: R.DEFAULT_POSITION,
+        pos: R.DEFAULT_POSITION,
         downed: false,
         pc,
     };
+}
+
+/**
+ * Checks whether a party member can freely switch to `rawPos` ('near'|'far'|'cover') right now.
+ * Returns `{ ok: true, reason: '' }` or `{ ok: false, reason: '...' }` for HUD tooltips and engine guards.
+ */
+export function canMoveToPosition(state, member, rawPos) {
+    const pos = R.normalizePosition(rawPos);
+    if (!member || !pos) return { ok: false, reason: 'Invalid position' };
+    if (member.downed) return { ok: false, reason: `${member.name} is downed` };
+    if (!state?.combat) {
+        if (pos === 'cover') return { ok: false, reason: 'Cover is only available around arena objects in battle' };
+        if (pos === 'far' && (state?.party?.length ?? 0) <= 1) {
+            return { ok: false, reason: 'Need at least 1 companion to set a Backline formation' };
+        }
+        return { ok: true, reason: '' };
+    }
+    const cur = member.pos ?? R.DEFAULT_POSITION;
+    if (cur === pos) return { ok: true, reason: 'Current position' };
+    if (hasStatus(member, 'BOUND')) {
+        return { ok: false, reason: `${member.name} is BOUND and pinned in place` };
+    }
+    if (pos === 'cover' && !R.hasCoverProps(state.combat.env)) {
+        return { ok: false, reason: 'No arena objects available for cover' };
+    }
+    if (pos === 'far') {
+        const standing = state.party.filter((m) => !m.downed);
+        const hasFront = standing.some((m) => m !== member && (m.pos ?? R.DEFAULT_POSITION) !== 'far');
+        if (!hasFront) {
+            return { ok: false, reason: 'Needs an ally holding Front (NEAR) or Cover' };
+        }
+    }
+    return { ok: true, reason: '' };
+}
+
+/** True when a ranged shooter is standing in a crowded frontline brawl (2+ NEAR enemies or an ally also in NEAR). */
+export function isShooterCrowded(state, actor) {
+    if ((actor?.pos ?? R.DEFAULT_POSITION) !== 'near') return false;
+    const nearAllies = (state?.party ?? []).filter(
+        (m) => !m.downed && m !== actor && (m.pos ?? R.DEFAULT_POSITION) === 'near',
+    );
+    const nearFoes = activeEnemies(state).filter((e) => (e.pos ?? R.DEFAULT_POSITION) === 'near');
+    return nearAllies.length >= 1 || nearFoes.length >= 2;
+}
+
+/** Keeps out-of-combat formations valid (at least one frontliner; solo party always NEAR). */
+function syncPartyFormation(state) {
+    if (!state?.party?.length) return;
+    if (state.party.length <= 1) {
+        state.party[0].formation = 'near';
+        if (!state.combat) state.party[0].pos = 'near';
+        return;
+    }
+    for (const m of state.party) {
+        m.formation = m.formation === 'far' ? 'far' : 'near';
+    }
+    if (!state.party.some((m) => m.formation === 'near')) {
+        state.party[0].formation = 'near';
+    }
+    if (!state.combat) {
+        for (const m of state.party) m.pos = m.formation;
+    }
+}
+
+/** Enforces live combat position invariants: cover requires arena objects, and FAR collapses when no frontline remains. */
+function collapsePositions(state, events = null, { quiet = false } = {}) {
+    const c = state?.combat;
+    if (!c) {
+        syncPartyFormation(state);
+        return;
+    }
+    if (c.env && !R.hasCoverProps(c.env)) {
+        for (const m of state.party) {
+            if (!m.downed && m.pos === 'cover') {
+                m.pos = 'near';
+                if (!quiet && events) say(events, 'info', `${m.name}'s cover is gone — exposed at close range (NEAR).`);
+            }
+        }
+        for (const e of activeEnemies(state)) {
+            if (e.pos === 'cover') {
+                e.pos = 'near';
+                if (!quiet && events) say(events, 'good', `${e.name}'s cover is gone — exposed at close range (NEAR)!`);
+            }
+        }
+    }
+    const standing = state.party.filter((m) => !m.downed);
+    if (standing.length > 0 && !standing.some((m) => (m.pos ?? 'near') !== 'far')) {
+        for (const m of standing) m.pos = 'near';
+        if (!quiet && events) {
+            const names = standing.map((m) => m.name).join(', ');
+            say(events, 'warn', `With no frontline standing, ${names} ${standing.length > 1 ? 'are' : 'is'} pulled into close range (NEAR)!`);
+        }
+    }
+    const foes = activeEnemies(state);
+    if (foes.length > 0 && !foes.some((e) => (e.pos ?? 'near') !== 'far')) {
+        for (const e of foes) e.pos = 'near';
+        if (!quiet && events) {
+            const names = foes.map((e) => e.name).join(', ');
+            say(events, 'good', `With no frontline left, ${names} ${foes.length > 1 ? 'are' : 'is'} exposed at close range (NEAR)!`);
+        }
+    }
 }
 
 export function createState({
@@ -736,6 +840,7 @@ export function snapshotState(state) {
                     armor: cloneGearItem(eq.armor),
                     accessory: cloneGearItem(eq.accessory),
                 },
+                ...(member.formation === 'far' ? { formation: 'far' } : {}),
                 ...(member.wounded ? { wounded: true } : {}),
                 pc: Boolean(member.pc),
             };
@@ -784,6 +889,8 @@ function applyCarry(state, carry) {
         // Between fights nobody is down: a carried 0 HP comes back as 1.
         member.hp = int(from.hp, 1, member.maxHp, member.maxHp);
         member.clothing = cleanText(from.clothing, 180);
+        member.formation = R.normalizePosition(from.formation) === 'far' ? 'far' : 'near';
+        member.pos = member.formation;
         member.equipment = emptyEquipment();
         if (from.equipment && typeof from.equipment === 'object' && !Array.isArray(from.equipment)) {
             for (const slot of R.EQUIP_SLOTS) {
@@ -814,6 +921,7 @@ function applyCarry(state, carry) {
         logNpc(state, 'party', name);
         rememberNpcLevel(state, name, member.level, member.xp);
     }
+    syncPartyFormation(state);
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
     for (const raw of items.slice(0, 100)) {
         const cleaned = sanitizeCarriedItem(raw);
@@ -1176,7 +1284,15 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             say(events, 'warn', 'Encounter had no enemies, so it was ignored.');
             return;
         }
-        for (const m of state.party) m.momentum = 0;
+        syncPartyFormation(state);
+        for (const m of state.party) {
+            m.momentum = 0;
+            m.pos = m.downed ? 'near' : (m.formation ?? 'near');
+        }
+        const standingStart = state.party.filter((m) => !m.downed);
+        if (standingStart.length && !standingStart.some((m) => m.pos !== 'far')) {
+            for (const m of standingStart) m.pos = 'near';
+        }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanText(entry.name, 40)).join('|')}`);
         let ambush = false;
@@ -1219,6 +1335,15 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const maxEnemies = getMaxEnemies(state);
     const hordeMin = getHordeThreshold(state);
     let droppedForCap = 0;
+    const resolveRawEnemyPos = (rawEntry) => {
+        const exp = R.normalizePosition(rawEntry?.pos ?? rawEntry?.position ?? data.pos ?? data.position);
+        if (exp) return exp;
+        const nm = cleanText(rawEntry?.name, 40);
+        return R.isBacklineEnemyName(nm) ? 'far' : 'near';
+    };
+    const batchHasEnemyFront =
+        activeEnemies(state).some((e) => (e.pos ?? 'near') !== 'far') ||
+        entries.some((rawEntry) => resolveRawEnemyPos(rawEntry) !== 'far');
 
     for (const entry of entries) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
@@ -1264,6 +1389,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                 : isBoolFalse(entry?.mindless) || isBoolFalse(data.mindless)
                   ? false
                   : null;
+        let foePos = resolveRawEnemyPos(entry);
+        if (foePos === 'far' && !batchHasEnemyFront) foePos = 'near';
         const foeObj = {
             name,
             level: foeLv,
@@ -1271,6 +1398,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             maxHp,
             line: M.surrenderLine(state.combat.cls, state.combat.surrender),
             statuses: {},
+            pos: foePos,
             state: 'active',
             ...(isArmored ? { armored: true } : {}),
             ...(isCleave ? { cleave: true } : {}),
@@ -1281,7 +1409,11 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             if (state.combat.phase !== 'player') giveStatus(state, foeObj, 'GUARDED', 2);
             else foeObj.statuses.GUARDED = 2;
         }
-        const traitTags = [isArmored ? 'Armored: GUARDED' : '', isCleave ? 'Cleave' : ''].filter(Boolean);
+        const traitTags = [
+            foePos !== 'near' ? R.POS_LABELS[foePos] : '',
+            isArmored ? 'Armored: GUARDED' : '',
+            isCleave ? 'Cleave' : '',
+        ].filter(Boolean);
         if (state.combat.random) logNpc(state, 'foes', name);
         const lvNote = foeLv !== pcLv ? `LV ${foeLv} · ` : '';
         say(events, 'info', `${name} appears (${lvNote}HP ${maxHp}${traitTags.length ? ` · ${traitTags.join(', ')}` : ''}).`);
@@ -1293,7 +1425,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             `Enemy limit reached (${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}; ${hordeMin}+ foes count as one "size":"horde" enemy).`,
         );
     }
-    if (data.env && typeof data.env === 'object' && !Array.isArray(data.env)) setEnv(state, data.env);
+    if (data.env && typeof data.env === 'object' && !Array.isArray(data.env)) setEnv(state, data.env, events);
 }
 
 function setOptions(state, data) {
@@ -1308,7 +1440,7 @@ function setOptions(state, data) {
 }
 
 /** The arena: usable props, bystanders and conditions. Each list replaces the old one when given. */
-function setEnv(state, data) {
+function setEnv(state, data, events = null) {
     if (!state.combat) return;
     const list = (value) =>
         (Array.isArray(value) ? value : value ? [value] : [])
@@ -1325,6 +1457,7 @@ function setEnv(state, data) {
         bystanders: pick('bystanders', 'npcs') ?? old.bystanders,
         factors: pick('factors', 'conditions', 'hazards') ?? old.factors,
     };
+    collapsePositions(state, events);
 }
 
 /** Who is acting: the named member if valid, else whoever is up next. */
@@ -1359,6 +1492,7 @@ function useTurn(state, member, events) {
         say(events, 'warn', `${member.name} already acted this round.`);
         return;
     }
+    if (combat.moved) delete combat.moved[member.name];
     combat.acted.push(member.name);
 }
 
@@ -1410,6 +1544,8 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
             why.push(`${label} ${times(factor)}`);
         }
     };
+    const actorPos = actor.pos ?? 'near';
+    const targetPos = target.pos ?? 'near';
     if (damage > 0 && hasStatus(actor, 'INSPIRED')) mod(true, 'INSPIRED', 1.5);
     if (damage > 0 && hasStatus(actor, 'CONCEALED')) mod(true, 'CONCEALED', 1.5);
     mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
@@ -1429,6 +1565,13 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
         ranged ? `${target.name} GUARDED (ranged pierce)` : `${target.name} GUARDED`,
         ranged ? R.RANGED_GUARDED_MULT : 0.5,
     );
+    if (!ranged) {
+        mod(targetPos === 'far', `${target.name} FAR (rush break-through)`, R.FIGHT_VS_FAR_MULT);
+    } else {
+        mod(isShooterCrowded(state, actor), 'crowded melee', R.SHOOT_CROWDED_MULT);
+        mod(actorPos === 'far', 'FAR vantage', R.SHOOT_FAR_MULT);
+        mod(targetPos === 'cover', `${target.name} COVER`, R.SHOOT_VS_COVER_MULT);
+    }
     damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
 }
@@ -1438,7 +1581,7 @@ function calcSkillStrike(
     target,
     base,
     mult,
-    { state = null, skillText = '', tierIndex = 0, fromDefense = false } = {},
+    { state = null, skillText = '', tierIndex = 0, fromDefense = false, mode = 'melee', isAoE = false } = {},
 ) {
     const approach = !fromDefense && skillText ? R.classifySkillApproach(skillText) : null;
     const adapted = Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
@@ -1455,6 +1598,7 @@ function calcSkillStrike(
                   skillText,
               })
             : null;
+    const coverMitigated = !fromDefense && !isAoE && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
     const scale =
         mult *
         (actor.statuses.EMPOWERED ? 1.5 : 1) *
@@ -1465,9 +1609,17 @@ function calcSkillStrike(
         (target.statuses.CORRODED ? 1.35 : 1) *
         (target.statuses.UNDRESSED ? 1.25 : 1) *
         (target.statuses.GUARDED ? 0.5 : 1) *
+        (coverMitigated ? R.SKILL_RANGED_VS_COVER_MULT : 1) *
         (adapted ? R.ADAPTED_SKILL_MULT : 1) *
         (synergy ? synergy.mult : 1);
-    return { amount: Math.max(1, Math.round(base * scale)), scale, adapted, synergy, approach };
+    return {
+        amount: Math.max(1, Math.round(base * scale)),
+        scale,
+        adapted,
+        synergy,
+        approach,
+        coverMitigated,
+    };
 }
 
 /**
@@ -1570,7 +1722,7 @@ export function previewOutcome(state) {
         const targets = all ? foes : [enemy];
         const atkMode = skillAttackMode(actor, p.description);
         const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor, { mode: atkMode });
-        const strikeOpts = { state, skillText: p.description, tierIndex: p.tier };
+        const strikeOpts = { state, skillText: p.description, tierIndex: p.tier, mode: atkMode, isAoE: Boolean(all) };
         const killedAt = (strength) =>
             targets
                 .filter(
@@ -1633,6 +1785,11 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
 
         const atkWord = ranged ? 'SHOOTs' : 'FIGHTs';
         if (adapt?.kind === 'dodge') {
+            if (!ranged && (actor.pos ?? 'near') !== 'near' && !hasStatus(actor, 'BOUND')) {
+                const prevPos = actor.pos;
+                actor.pos = 'near';
+                say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+            }
             M.change(actor, M.gain.miss, events);
             say(
                 events,
@@ -1662,6 +1819,11 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                 ? c.pending.roll
                 : rollInt(rng, 1, 6);
         const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict, { ranged });
+        if (!ranged && (actor.pos ?? 'near') !== 'near' && !hasStatus(actor, 'BOUND')) {
+            const prevPos = actor.pos;
+            actor.pos = 'near';
+            say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+        }
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
         if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
 
@@ -1695,6 +1857,16 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                     say(events, 'good', `${target.name} was defeated.`);
                 }
             } else {
+                if (!ranged) {
+                    const prevTargetPos = target.pos ?? 'near';
+                    if (prevTargetPos === 'far') {
+                        target.pos = 'near';
+                        say(events, 'good', `${actor.name} forced ${target.name} into close range (NEAR)!`);
+                    } else if (prevTargetPos === 'cover') {
+                        target.pos = 'near';
+                        say(events, 'good', `${actor.name} flanked ${target.name} out of COVER!`);
+                    }
+                }
                 checkBloodiedFury(state, target, events);
                 const procMult = verdict === 'critical' ? 1.5 : verdict === 'glancing' ? 0.5 : 1;
                 tryWeaponInflict(state, actor, target, rng, events, procMult, { mode: ranged ? 'ranged' : 'melee' });
@@ -1733,16 +1905,29 @@ function reserve(state, text, index, events) {
         const prev = (c.pending.actor && findMember(state, c.pending.actor)) ?? a;
         M.change(prev, c.pending.cost, events, { raw: true });
     }
+    const { pos: prefixPos, rest: strippedText } = M.extractPosPrefix(text);
+    if (prefixPos) {
+        doPosition(state, { target: a.name, pos: prefixPos }, events);
+    }
     const parsedCmd = M.command(text);
     const p = (c.pending =
         parsedCmd ??
-        (isNonAttackFreeform(text)
-            ? { action: 'TALK', description: cleanText(text, 240) }
+        (isNonAttackFreeform(strippedText)
+            ? { action: 'TALK', description: cleanText(strippedText, 240) }
             : { action: 'FIGHT' }));
     p.freeform = !parsedCmd;
     p.actor = a.name;
     const tier = M.tiers[p.tier];
     const foes = activeEnemies(state);
+    if (p.action === 'FIGHT' && hasStatus(a, 'BOUND') && (a.pos ?? 'near') === 'far') {
+        p.invalid = true;
+        say(
+            events,
+            'warn',
+            `${a.name} is BOUND in the backline (FAR) and cannot rush into melee — use SHOOT, SKILL, ITEM, or DEFEND.`,
+        );
+        return;
+    }
     if (p.action === 'SHOOT') {
         const rangedWeapon = ensureEquipment(a).ranged;
         if (!rangedWeapon?.name) {
@@ -1822,21 +2007,24 @@ function strike(
     base,
     mult,
     events,
-    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0, mode = 'melee' } = {},
+    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0, mode = 'melee', isAoE = false } = {},
 ) {
     if (!e || e.state !== 'active') return null;
     const wasGuarded = hasStatus(e, 'GUARDED');
-    const { amount, scale, adapted, synergy, approach } = calcSkillStrike(a, e, base, mult, {
+    const { amount, scale, adapted, synergy, approach, coverMitigated } = calcSkillStrike(a, e, base, mult, {
         state,
         skillText,
         tierIndex,
         fromDefense,
+        mode,
+        isAoE,
     });
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
     if (!e.hp) e.state = 'defeated';
     if (hasStatus(e, 'MARKED')) M.change(a, 10, events);
     const detailNotes = [`${base} ${times(scale)}`];
+    if (coverMitigated) detailNotes.push(`${e.name} COVER ${times(R.SKILL_RANGED_VS_COVER_MULT)}`);
     if (synergy) detailNotes.push(`${synergy.label} ${times(synergy.mult)}`);
     if (adapted) detailNotes.push(`ADAPTED:${e.adapt.label} ${times(R.ADAPTED_SKILL_MULT)}`);
     say(
@@ -1982,6 +2170,7 @@ function skill(state, data, rng, events) {
             let anySynergy = false;
             let crossfireBonus = 0;
             let anyUnadapted = false;
+            const hitTargets = [];
             for (const e of all ? foes : [enemy]) {
                 const hitInfo = strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
                     rng,
@@ -1989,8 +2178,10 @@ function skill(state, data, rng, events) {
                     skillText: p.description,
                     tierIndex: p.tier,
                     mode: atkMode,
+                    isAoE: Boolean(all),
                 });
                 if (!hitInfo?.hit) continue;
+                hitTargets.push(e);
                 if (!hitInfo.adapted) anyUnadapted = true;
                 if (hitInfo.synergy) {
                     anySynergy = true;
@@ -2024,6 +2215,20 @@ function skill(state, data, rng, events) {
                 }
                 if (e.hp > 0 && hitInfo.approach) {
                     advanceEnemySkillAdaptation(state, a, e, hitInfo.approach, events);
+                }
+            }
+            if (atkMode === 'melee' && !all && (a.pos ?? 'near') !== 'near' && !hasStatus(a, 'BOUND')) {
+                a.pos = 'near';
+            }
+            for (const e of hitTargets) {
+                if (e.hp <= 0) continue;
+                const ePos = e.pos ?? 'near';
+                if (ePos === 'cover' && (atkMode === 'melee' || all || arenaHook)) {
+                    e.pos = 'near';
+                    say(events, 'good', `${e.name} was flushed out of COVER!`);
+                } else if (ePos === 'far' && atkMode === 'melee' && !all) {
+                    e.pos = 'near';
+                    say(events, 'good', `${e.name} was pulled into close range (NEAR)!`);
                 }
             }
             if (hasStatus(a, 'CONCEALED')) useUp(a, 'CONCEALED');
@@ -2251,19 +2456,24 @@ function doAttack(state, data, rng, events) {
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
     const standing = state.party.filter((m) => !m.downed);
+    const rawAttackName = cleanText(data.name ?? data.attack, 50);
+    const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
+    const rangedAttack = R.isRangedEnemyAttack(attacker.name, name);
     const forcedSingle =
         (hasStatus(attacker, 'PROVOKED') &&
             attacker.provokedBy &&
             standing.some((m) => m.name === attacker.provokedBy)) ||
         standing.some((m) => hasStatus(m, 'TAUNTING'));
-    const defaultTarget = attacker.cleave && standing.length > 1 && !forcedSingle ? 'ALL' : 'PC';
+    const defaultFrontliner = !rangedAttack ? standing.find((m) => (m.pos ?? 'near') !== 'far') : null;
+    const defaultTarget =
+        attacker.cleave && standing.length > 1 && !forcedSingle ? 'ALL' : (defaultFrontliner?.name ?? 'PC');
     const rawTarget = data.target ?? data.targets ?? defaultTarget;
     const names = Array.isArray(rawTarget) ? rawTarget : [rawTarget];
     const requestedAll = names.some((n) => String(n).trim().toUpperCase() === 'ALL');
     const all = requestedAll && !hasStatus(attacker, 'SLOWED') && !hasStatus(attacker, 'SATISFIED');
     let targets = all ? standing : names.map((n) => findMember(state, n)).filter(Boolean);
     targets = [...new Set(targets)].filter((m) => !m.downed);
-    if (!targets.length) targets = standing.slice(0, 1);
+    if (!targets.length) targets = [defaultFrontliner ?? standing[0]].filter(Boolean);
     if (!targets.length) return;
     if (!all && targets.length > 1 && (hasStatus(attacker, 'SLOWED') || hasStatus(attacker, 'SATISFIED'))) {
         targets = targets.slice(0, 1);
@@ -2278,7 +2488,9 @@ function doAttack(state, data, rng, events) {
         if (provoker) targets = [provoker];
         else if (taunter) targets = [taunter];
         else if (hasStatus(targets[0], 'CONCEALED')) {
-            const visible = standing.find((m) => !hasStatus(m, 'CONCEALED'));
+            const visible =
+                (!rangedAttack ? standing.find((m) => !hasStatus(m, 'CONCEALED') && (m.pos ?? 'near') !== 'far') : null) ??
+                standing.find((m) => !hasStatus(m, 'CONCEALED'));
             if (visible) targets = [visible];
         }
     }
@@ -2311,8 +2523,6 @@ function doAttack(state, data, rng, events) {
     mod('UNDRESSED', 0.8);
     if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
 
-    const rawAttackName = cleanText(data.name ?? data.attack, 50);
-    const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
     const hits = targets.map((member) => {
         // Based on max HP before LV bonuses, so the HP that LV adds is real protection.
         const memberLv = getMemberLv(member, state);
@@ -2322,7 +2532,12 @@ function doAttack(state, data, rng, events) {
         const gapNote = lvGapMult !== 1 ? ` · LV ${enemyLv} vs LV ${memberLv} ${times(lvGapMult)}` : '';
         return { name: member.name, damage, why: `${member.name}: base max HP ${baseHp}${gapNote} → up to ${damage}` };
     });
-    combat.attacks.push({ attacker: attacker.name, name, hits: hits.map(({ why: _why, ...hit }) => hit) });
+    combat.attacks.push({
+        attacker: attacker.name,
+        name,
+        ...(rangedAttack ? { ranged: true } : {}),
+        hits: hits.map(({ why: _why, ...hit }) => hit),
+    });
     combat.phase = 'defense';
     say(
         events,
@@ -2386,6 +2601,8 @@ function doDefend(state, data, rng, events) {
     };
 
     for (const attack of combat.attacks) {
+        const isSweep = attack.hits.length > 1;
+        const isRangedAtk = Boolean(attack.ranged || R.isRangedEnemyAttack(attack.attacker, attack.name));
         for (const hit of attack.hits) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
@@ -2419,6 +2636,21 @@ function doDefend(state, data, rng, events) {
                     : R.DEFENSE_VERDICTS[verdict];
             let damage = hit.damage * defMult;
             const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? ' (SENSITIVE)' : ''}`];
+            const memberPos = member.pos ?? 'near';
+            if (damage > 0 && memberPos === 'cover') {
+                const coverMult = isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
+                damage *= coverMult;
+                why.push(`COVER ${times(coverMult)}`);
+            } else if (
+                damage > 0 &&
+                memberPos === 'far' &&
+                !isRangedAtk &&
+                !isSweep &&
+                state.party.some((m) => !m.downed && m !== member && (m.pos ?? 'near') !== 'far')
+            ) {
+                damage *= R.BACKLINE_SCREENED_MELEE_MULT;
+                why.push(`FAR backline ${times(R.BACKLINE_SCREENED_MELEE_MULT)}`);
+            }
             const gearDef = memberDefBonus(member);
             if (damage > 0 && gearDef > 0) {
                 const mit = 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
@@ -2487,6 +2719,10 @@ function doDefend(state, data, rng, events) {
                 `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
+            if (damage > 0 && member.hp > 0 && verdict === 'full' && !isRangedAtk && !isSweep && memberPos === 'cover') {
+                member.pos = 'near';
+                say(events, 'warn', `${attack.name} flushed ${member.name} out of COVER!`);
+            }
             if (enemySyn && damage > 0 && enemySyn.consumeStatus && hasStatus(member, enemySyn.consumeStatus)) {
                 useUp(member, enemySyn.consumeStatus);
                 say(
@@ -2828,6 +3064,7 @@ function endCombat(state, outcome, rng, events) {
     }
     state.combat = null;
     state.aftermath = outcome === 'reset' ? null : aftermath;
+    syncPartyFormation(state);
 }
 
 function doStatus(state, data, events) {
@@ -3543,13 +3780,23 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const defaultMaxHp = Math.max(1, Math.round(pcBaseHp * 0.9)) + lvBonus;
     const hpCap = uncapped ? 9999 : Math.max(Math.round(pc.maxHp * 1.5), Math.round((pcBaseHp + lvBonus) * 1.5));
     const maxHp = clamp(toInt(data.maxHp) ?? defaultMaxHp, 1, hpCap);
+    const requestedJoinPos = R.normalizePosition(data.pos ?? data.position ?? data.formation);
+    const joinFormation = requestedJoinPos === 'far' ? 'far' : 'near';
+    const joinBattlePos =
+        state.combat && requestedJoinPos === 'cover' && R.hasCoverProps(state.combat.env)
+            ? 'cover'
+            : joinFormation;
     const member = {
         ...makeMember(name, maxHp, false, joinLv),
         xp: joinXp,
         lvBonus: Math.min(lvBonus, maxHp - 1),
         momentum: 0,
+        formation: joinFormation,
+        pos: joinBattlePos,
     };
     state.party.push(member);
+    if (!state.combat) syncPartyFormation(state);
+    else collapsePositions(state, null, { quiet: true });
     if (Array.isArray(state.nemeses)) {
         const key = norm(name);
         const filtered = state.nemeses.filter((n) => norm(n.name) !== key);
@@ -3569,7 +3816,8 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     logNpc(state, 'party', name);
     rememberNpcLevel(state, name, joinLv, joinXp);
     const lvNote = joinLv !== pcLv ? `LV ${joinLv} · ` : '';
-    say(events, 'good', `${name} joined the party (${lvNote}HP ${maxHp}).`);
+    const posNote = member.pos !== 'near' ? ` · ${R.POS_LABELS[member.pos]}` : '';
+    say(events, 'good', `${name} joined the party (${lvNote}HP ${maxHp}${posNote}).`);
     return true;
 }
 
@@ -3579,8 +3827,97 @@ function doLeave(state, data, events) {
     rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0);
     for (const item of equippedItems(member)) returnGearToInventory(state, item);
     state.party = state.party.filter((m) => m !== member);
-    if (state.combat) state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
+    if (state.combat) {
+        state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
+        if (state.combat.moved) delete state.combat.moved[member.name];
+    }
     say(events, 'info', `${member.name} left the party.`);
+    collapsePositions(state, events);
+}
+
+function doPosition(state, data, events) {
+    const pos = R.normalizePosition(data?.pos ?? data?.position ?? data?.value);
+    if (!pos) {
+        say(
+            events,
+            'warn',
+            `POS: unknown position "${cleanText(data?.pos ?? data?.position ?? data?.value) || '?'}" (use near, far, or cover).`,
+        );
+        return false;
+    }
+    if (!state.combat) {
+        const target = data?.target ? findMember(state, data.target) : state.party[0];
+        if (!target) {
+            say(events, 'warn', `POS: unknown party member "${cleanText(data?.target) || '?'}".`);
+            return false;
+        }
+        if (pos === 'cover') {
+            say(events, 'warn', 'COVER is only available around arena objects during combat.');
+            return false;
+        }
+        if (pos === 'far') {
+            if (state.party.length <= 1) {
+                say(events, 'warn', 'Need at least 1 companion to set a Backline (FAR) formation.');
+                return false;
+            }
+            target.formation = 'far';
+            target.pos = 'far';
+            const hasOtherFront = state.party.some((m) => m !== target && (m.formation ?? 'near') === 'near');
+            if (!hasOtherFront) {
+                const ally = state.party.find((m) => m !== target);
+                if (ally) {
+                    ally.formation = 'near';
+                    ally.pos = 'near';
+                    say(events, 'info', `${target.name} set to Backline (FAR); ${ally.name} steps up to Frontline (NEAR).`);
+                    return true;
+                }
+            }
+            say(events, 'info', `${target.name} formation set to Backline (FAR).`);
+            return true;
+        }
+        target.formation = 'near';
+        target.pos = 'near';
+        say(events, 'info', `${target.name} formation set to Frontline (NEAR).`);
+        return true;
+    }
+
+    const fallbackWho = currentActor(state)?.name ?? state.party[0]?.name ?? 'PC';
+    const target = findCombatant(state, data?.target ?? fallbackWho, { activeEnemiesOnly: true });
+    if (!target) {
+        say(events, 'warn', `POS: unknown combatant "${cleanText(data?.target) || '?'}".`);
+        return false;
+    }
+    const isEnemy = target.line !== undefined;
+    if (!isEnemy && target.downed) {
+        say(events, 'warn', `${target.name} is DOWNED and cannot move.`);
+        return false;
+    }
+    const cur = target.pos ?? 'near';
+    if (cur === pos) return true;
+    if (hasStatus(target, 'BOUND')) {
+        say(events, 'warn', `${target.name} is BOUND and cannot reposition.`);
+        return false;
+    }
+    if (pos === 'cover' && !R.hasCoverProps(state.combat.env)) {
+        say(events, 'warn', `No arena objects available for ${target.name} to take COVER.`);
+        return false;
+    }
+    if (pos === 'far') {
+        const group = isEnemy ? activeEnemies(state) : state.party.filter((m) => !m.downed);
+        const hasFront = group.some((other) => other !== target && (other.pos ?? 'near') !== 'far');
+        if (!hasFront) {
+            say(events, 'warn', `${target.name} cannot fall back to FAR while nobody holds the frontline.`);
+            return false;
+        }
+    }
+    target.pos = pos;
+    if (!isEnemy) {
+        state.combat.moved ??= {};
+        state.combat.moved[target.name] = pos;
+    }
+    const coverProp = pos === 'cover' && state.combat.env?.objects?.[0] ? ` (behind ${state.combat.env.objects[0]})` : '';
+    say(events, 'info', `${target.name} moved to ${R.POS_LABELS[pos]}${coverProp}.`);
+    return true;
 }
 
 function doSetup(state, data, events) {
@@ -3830,6 +4167,23 @@ export function parseFixCommand(input) {
             const clear = /^clear$/i.test(raw);
             return { op: 'clothing', target, outfit: clear ? '' : raw, clear };
         }
+        case 'pos':
+        case 'position':
+        case 'move':
+        case 'formation': {
+            const rest = words.join(' ').trim();
+            if (!rest) return null;
+            const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
+            if (sep) {
+                const pos = R.normalizePosition(sep[2].trim());
+                return pos ? { op: 'pos', target: sep[1].trim() || 'PC', pos } : null;
+            }
+            const last = words[words.length - 1];
+            const pos = R.normalizePosition(last);
+            if (!pos) return null;
+            const target = words.slice(0, -1).join(' ').trim() || 'PC';
+            return { op: 'pos', target, pos };
+        }
         case 'end':
         case 'revive':
             return { op };
@@ -3924,6 +4278,10 @@ function applyFix(state, fix, rng, events) {
         case 'clothing':
             doClothing(state, fix, events);
             break;
+        case 'pos':
+            doPosition(state, fix, events);
+            collapsePositions(state, events);
+            break;
         case 'end':
             endCombat(state, 'reset', rng, events);
             break;
@@ -3951,7 +4309,7 @@ function applyFix(state, fix, rng, events) {
 const HANDLERS = {
     ENCOUNTER: (s, d, rng, ev, idx, ans) => startOrJoinEncounter(s, d, rng, ev, idx, ans),
     OPTIONS: (s, d) => setOptions(s, d),
-    ENV: (s, d) => setEnv(s, d),
+    ENV: (s, d, rng, ev) => setEnv(s, d, ev),
     FIGHT: (s, d, rng, ev) => doFight(s, d, rng, ev),
     SHOOT: (s, d, rng, ev) => doFight(s, d, rng, ev, { ranged: true }),
     SKILL: skill,
@@ -3965,6 +4323,7 @@ const HANDLERS = {
     DEFEND: (s, d, rng, ev) => doDefend(s, d, rng, ev),
 
     STATUS: (s, d, rng, ev) => doStatus(s, d, ev),
+    POS: (s, d, rng, ev) => doPosition(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
     SCENE: (s, d, rng, ev) => doScene(s, d, ev),
     EQUIP: (s, d, rng, ev) => doEquip(s, d, rng, ev),
@@ -4008,6 +4367,7 @@ function settle(state, rng, events) {
     };
     if (state.combat && !activeEnemies(state).length) endCombat(state, 'victory', rng, events);
     checkPartyWipe();
+    if (state.combat) collapsePositions(state, events);
     const pc = state.party[0];
     if (!state.combat && pc.hp === 0 && !state.gameOver) {
         if (state.noGameOver) {
@@ -4254,7 +4614,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 if (
                     doJoin(
                         state,
-                        { name: data.name, level: data.level, lv: data.lv, tier: data.tier, rank: data.rank },
+                        {
+                            name: data.name,
+                            level: data.level,
+                            lv: data.lv,
+                            tier: data.tier,
+                            rank: data.rank,
+                            pos: data.pos,
+                            position: data.position,
+                            formation: data.formation,
+                        },
                         events,
                         { deferTurnThisRound: deferJoinTurn() },
                     )
@@ -4264,9 +4633,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             } else if (name === 'LEAVE') {
                 doLeave(state, data, events);
-            } else if (name === 'CLOTHING' && awaitsJoin(data.target)) {
-                postJoinActions.unshift({ who: data.target, run: () => doClothing(state, data, events) });
-            } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER'].includes(name)) {
+            } else if ((name === 'CLOTHING' || name === 'POS') && awaitsJoin(data.target)) {
+                postJoinActions.unshift({
+                    who: data.target,
+                    run: () => (name === 'POS' ? doPosition(state, data, events) : doClothing(state, data, events)),
+                });
+            } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS'].includes(name)) {
                 HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {

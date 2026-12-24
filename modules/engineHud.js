@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
-import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
+import { activeEnemies, canMoveToPosition, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
+import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -26,6 +26,7 @@ const ui = {
     skillTarget: null,
     skillTier: null,
     talkTarget: null,
+    stagedPos: null,
     draftText: '',
     addGearOpen: false,
     addGearSlot: 'weapon',
@@ -300,6 +301,27 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     const nextXp = 40 * state.level;
     const equipTarget = state.party.find((m) => m.name === ui.equipMember) ?? pc;
     const box = el('div', 'momentum-hud-details momentum-status-card');
+    const formationControl = (member) => {
+        if (state.party.length <= 1) return null;
+        if (!state.combat && onFix) {
+            const isBack = (member.formation ?? 'near') === 'far';
+            const nextPos = isBack ? 'near' : 'far';
+            const btn = button(
+                isBack ? '🏹 Back' : '⚔ Front',
+                'momentum-gear-btn momentum-formation-btn',
+                () => onFix({ op: 'pos', target: member.name, pos: nextPos }),
+                {
+                    disabled: !canChangeGear,
+                    title: canChangeGear
+                        ? `${member.name} starts battles in ${isBack ? 'Backline (FAR)' : 'Frontline (NEAR)'} — click to switch to ${isBack ? 'Frontline (NEAR)' : 'Backline (FAR)'}`
+                        : 'Cannot change formation right now',
+                },
+            );
+            btn.dataset.momentumKey = `formation:${member.name}`;
+            return btn;
+        }
+        return posBadge(state.combat ? member.pos : member.formation);
+    };
 
     // Protagonist header
     const head = el('div', 'momentum-status-head');
@@ -307,6 +329,8 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     who.append(el('span', 'momentum-hud-crest', '✦'), el('span', 'momentum-status-name', pc.name + (pc.downed ? ' (DOWNED)' : '')));
     const stats = el('div', 'momentum-status-meta');
     stats.append(el('span', 'momentum-status-lv', `LV ${getLv(state)}`));
+    const pcFormNode = formationControl(pc);
+    if (pcFormNode) stats.append(pcFormNode);
     const pcAtk = memberAtkBonus(pc);
     const pcRng = memberRangedBonus(pc);
     const pcDef = memberDefBonus(pc);
@@ -430,10 +454,12 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         for (const member of companions) {
             const mLv = getMemberLv(member, state);
             const mXp = member.xp ?? 0;
+            const formNode = formationControl(member);
             const row = el('div', 'momentum-member-row');
             row.append(
                 el('span', 'momentum-name', member.name + (member.downed ? ' (DOWNED)' : '')),
                 levelBadge(mLv, pcLv),
+                ...(formNode ? [formNode] : []),
                 bar(member.hp, member.maxHp, 'momentum-bar-hp'),
                 el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${mXp}/${40 * mLv} XP`),
             );
@@ -835,6 +861,22 @@ function levelBadge(lv, pcLv, { isEnemy = false } = {}) {
     return badge;
 }
 
+function posBadge(pos, { isEnemy = false } = {}) {
+    if (!pos || pos === 'near') return null;
+    const label = POS_LABELS[pos];
+    if (!label) return null;
+    const badge = el('span', `momentum-pos-badge is-${pos}`, label);
+    badge.title =
+        pos === 'far'
+            ? isEnemy
+                ? 'Backline (FAR): melee FIGHT deals ×0.75 rush damage and pulls to NEAR; SHOOT hits at full power'
+                : 'Backline (FAR): ×1.1 SHOOT vantage & screened from enemy melee while an ally holds Front or Cover'
+            : isEnemy
+              ? 'In COVER: ranged SHOOT deals ×0.65; melee FIGHT flanks at ×1.0 and flushes out of cover'
+              : 'In COVER: −35% ranged/sweep & −15% melee damage taken; using melee FIGHT leaves cover';
+    return badge;
+}
+
 function enemyRow(enemy, state, send, { selectable = false, selected = false, multiEnemy = false } = {}) {
     const isActive = enemy.state === 'active';
     const canPick = selectable && isActive;
@@ -860,6 +902,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         });
     }
     const head = el('div', 'momentum-enemy-head');
+    const foePosNode = isActive ? posBadge(enemy.pos, { isEnemy: true }) : null;
     if (canPick) {
         const targetBtn = button(
             '',
@@ -875,6 +918,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
             el('span', 'momentum-target-reticle', selected ? '▸' : '◎'),
             el('span', 'momentum-name', enemy.name),
             levelBadge(foeLv, pcLv, { isEnemy: true }),
+            ...(foePosNode ? [foePosNode] : []),
         );
         if (multiEnemy) {
             targetBtn.append(el('span', 'momentum-target-badge', selected ? 'TARGET' : 'SELECT'));
@@ -886,6 +930,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         head.append(
             el('span', 'momentum-name', enemy.name),
             levelBadge(foeLv, pcLv, { isEnemy: true }),
+            ...(foePosNode ? [foePosNode] : []),
         );
     }
     if (!isActive) head.append(el('span', '', enemy.state));
@@ -923,7 +968,12 @@ function partyStrip(state) {
         if (member === actor) chip.classList.add('is-turn');
         if (member.downed) chip.classList.add('is-down');
         if (state.combat?.phase === 'player' && acted.includes(member.name)) chip.classList.add('is-done');
-        chip.append(el('span', 'momentum-name', member.name), levelBadge(mLv, pcLv));
+        const mPosNode = !member.downed ? posBadge(member.pos) : null;
+        chip.append(
+            el('span', 'momentum-name', member.name),
+            levelBadge(mLv, pcLv),
+            ...(mPosNode ? [mPosNode] : []),
+        );
         chip.append(bar(member.hp, member.maxHp, 'momentum-bar-hp'));
         chip.append(el('span', 'momentum-num', member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`));
         chip.append(bar(member.momentum, 100, 'momentum-power'), el('span', 'momentum-num', member.momentum + ' M'));
@@ -1010,15 +1060,49 @@ function envPanel(env, prefix, send, ideas = []) {
     return box;
 }
 
-function playerMenu(state, actor, send) {
+function playerMenu(state, actor, send, onFix = null) {
     const combat = state.combat;
     const enemies = activeEnemies(state).map((e) => e.name);
     const selectedFoe = resolveSelectedEnemy(state)?.name ?? enemies[0] ?? '';
     const allies = state.party.map((m) => m.name);
     const targets = [...enemies, 'All enemies', ...allies, 'Party'];
     const box = el('div', 'momentum-menu-box'),
+        posBar = el('div', 'momentum-pos-bar'),
         row = el('div', 'momentum-menu'),
         sub = el('div', 'momentum-submenu');
+    const actorPos = actor.pos ?? 'near';
+    const effectivePos = !onFix && ui.stagedPos ? ui.stagedPos : actorPos;
+    posBar.append(el('span', 'momentum-option-title', 'Position'));
+    for (const [posKey, posLabel, posTip] of [
+        ['near', '⚔ Front', 'Close range (NEAR) — full melee FIGHT power (free move, 0 turns)'],
+        ['far', '🏹 Back', 'Backline (FAR) — ×1.1 SHOOT vantage & screened from melee while an ally holds Front or Cover (free move, 0 turns)'],
+        ['cover', '🛡 Cover', 'Take COVER behind an arena object — −35% ranged/sweep & −15% melee damage taken (free move, 0 turns)'],
+    ]) {
+        const check = canMoveToPosition(state, actor, posKey);
+        const active = effectivePos === posKey;
+        const chip = button(
+            posLabel,
+            `momentum-chip${active ? ' is-selected' : ''}`,
+            () => {
+                const openDraft = document.getElementById(HUD_ID)?.querySelector('.momentum-draft-input');
+                if (openDraft) ui.draftText = openDraft.value;
+                ui.focusKey = `pos:${posKey}`;
+                if (onFix) {
+                    if (actorPos !== posKey) onFix({ op: 'pos', target: actor.name, pos: posKey });
+                } else {
+                    ui.stagedPos = posKey === actorPos ? null : posKey;
+                    refreshHud();
+                }
+            },
+            {
+                disabled: !check.ok,
+                title: check.ok ? posTip : check.reason,
+            },
+        );
+        chip.setAttribute('aria-pressed', String(active));
+        chip.dataset.momentumKey = `pos:${posKey}`;
+        posBar.append(chip);
+    }
     const pick = (label, items) => {
         const field = el('select', 'text_pole');
         field.setAttribute('aria-label', label);
@@ -1026,11 +1110,16 @@ function playerMenu(state, actor, send) {
         return field;
     };
     const sendAndClear = (cmdText, autoSend) => {
+        let out = cmdText;
+        if (!onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
+            out = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmdText}`;
+        }
         if (autoSend) {
             ui.draftText = '';
             ui.skillTier = null;
+            ui.stagedPos = null;
         }
-        send(cmdText, autoSend);
+        send(out, autoSend);
     };
     const rangedWeapon = ensureEquipment(actor).ranged;
     const hasRanged = Boolean(rangedWeapon?.name);
@@ -1055,7 +1144,7 @@ function playerMenu(state, actor, send) {
             title: M.canFlee(combat) ? 'Attempt escape' : 'Cannot flee this fight',
         }),
     );
-    box.append(row);
+    box.append(posBar, row);
     const text = el('textarea', 'text_pole momentum-draft-input');
     text.rows = 2;
     text.maxLength = 600;
@@ -1592,6 +1681,7 @@ export function renderHud(
         ui.skillTarget = null;
         ui.skillTier = null;
         ui.talkTarget = null;
+        ui.stagedPos = null;
         ui.draftText = '';
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
         if (storyChoices && ui.choicesClosed !== storyChoices.key) hud.append(renderChoices(storyChoices, send));
@@ -1606,6 +1696,7 @@ export function renderHud(
         ui.skillTarget = null;
         ui.skillTier = null;
         ui.talkTarget = null;
+        ui.stagedPos = null;
         ui.draftText = '';
     }
 
@@ -1648,7 +1739,7 @@ export function renderHud(
     if (combat.phase === 'player') {
         if (actor) {
             battle.append(el('div', 'momentum-turn', `${actor.name.toUpperCase()}'S TURN`));
-            battle.append(playerMenu(state, actor, send));
+            battle.append(playerMenu(state, actor, send, writing ? null : onFix));
         }
     } else if (combat.phase === 'enemy') {
         battle.append(el('div', 'momentum-turn', 'THE ENEMIES ARE ABOUT TO MOVE'));

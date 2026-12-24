@@ -1696,6 +1696,43 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 .momentum-lv-badge.is-low {
     opacity: 0.6;
 }
+.momentum-pos-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 1px solid var(--edge);
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+.momentum-pos-badge.is-far {
+    border-color: #6ab7ff;
+    color: #b7dcff;
+    background: rgba(106, 183, 255, 0.14);
+}
+.momentum-pos-badge.is-cover {
+    border-color: #6bd69c;
+    color: #b8f2d0;
+    background: rgba(107, 214, 156, 0.15);
+}
+.momentum-pos-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 6px;
+}
+.momentum-pos-bar .momentum-option-title {
+    margin-right: 2px;
+}
+.momentum-formation-btn {
+    padding: 1px 7px;
+    font-size: 0.75em;
+    border-radius: 999px;
+}
 .momentum-target-hint {
     margin-top: 5px;
     font-size: 0.78em;
