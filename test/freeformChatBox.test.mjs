@@ -532,3 +532,310 @@ test('Chat-box only: freeform 0-turn cover/backline moves, SHOOT, Team SKILL com
     assert.ok(freeformShoots >= 15, `Expected 15+ freeform SHOOTs, got ${freeformShoots}`);
     assert.ok(freeformMoves >= 5, `Expected 5+ freeform 0-turn cover moves, got ${freeformMoves}`);
 });
+
+test('Chat-box only targeting without HUD: short suffixes, multi-target subsets, ordinals, positions/roles, statuses/wounds/rank, ally cues, and AI prose context', () => {
+    // 1. Short-suffix matching ("Goblin B" -> "Goblin Scout B"), indefinite-article guard ("a goblin"), and multi-target subset sweeps
+    const g1 = chatSession();
+    g1.ai(
+        tag('EQUIP', { item: 'Iron Longsword', slot: 'weapon', atk: 3, target: 'Kai' }) +
+            tag('EQUIP', { item: 'Ash Shortbow', slot: 'ranged', atk: 3, target: 'Kai' }) +
+            tag('ENCOUNTER', {
+                enemies: [
+                    { name: 'Goblin Scout A', level: 4, size: 'strong' },
+                    { name: 'Goblin Scout B', level: 4, size: 'strong' },
+                    { name: 'Orc Warlord', level: 7, size: 'strong' },
+                ],
+            }) +
+            tag('ENV', { objects: ['Stone Crate'] }),
+    );
+    g1.chat.push({
+        is_user: false,
+        mes: 'Battle!',
+        extra: {
+            momentum_fixes: [
+                { op: 'momentum', target: 'Kai', value: 100 },
+                { op: 'maxhp', target: 'Goblin Scout A', value: 80 },
+                { op: 'hp', target: 'Goblin Scout A', value: 80 },
+                { op: 'maxhp', target: 'Goblin Scout B', value: 80 },
+                { op: 'hp', target: 'Goblin Scout B', value: 80 },
+                { op: 'maxhp', target: 'Orc Warlord', value: 150 },
+                { op: 'hp', target: 'Orc Warlord', value: 150 },
+            ],
+        },
+    });
+
+    // "Goblin B" deterministically locks onto "Goblin Scout B" (even if cheap AI omits target or writes Goblin Scout A!)
+    g1.user('I lunge in and slash Goblin B across the chest');
+    assert.equal(g1.state.combat.pending?.action, 'FIGHT');
+    assert.equal(g1.state.combat.pending?.target, 'Goblin Scout B');
+    const gobABefore = g1.state.combat.enemies[0].hp;
+    const gobBBefore = g1.state.combat.enemies[1].hp;
+    g1.ai(
+        tag('FIGHT', { actor: 'Kai', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Orc Warlord', target: 'Kai', name: 'Smash' }),
+    );
+    assert.equal(g1.state.combat.enemies[0].hp, gobABefore, 'Goblin Scout A untouched');
+    assert.ok(g1.state.combat.enemies[1].hp < gobBBefore, 'Goblin Scout B took the hit even when AI omitted target');
+    g1.user('I sidestep the warlord');
+    g1.ai(tag('DEFEND', { results: [{ attacker: 'Orc Warlord', target: 'Kai', verdict: 'clean', move: 'sidestep' }] }));
+
+    // Indefinite article "a goblin" must NOT falsely hard-lock onto "Goblin Scout A"
+    g1.user('I hurl a fireball at a goblin');
+    assert.equal(g1.state.combat.pending?.action, 'SKILL');
+    assert.equal(g1.state.combat.pending?.targetFlexible, true, '"a goblin" stays flexible instead of matching suffix A');
+    g1.ai(
+        tag('SKILL', { actor: 'Kai', name: 'Fireball', effect: 'damage', targets: ['Goblin Scout B'], verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Orc Warlord', target: 'Kai', name: 'Chop' }),
+    );
+    assert.equal(g1.state.combat.enemies[0].hp, gobABefore, 'Goblin Scout A still untouched');
+    g1.user('I duck under the chop');
+    g1.ai(tag('DEFEND', { results: [{ attacker: 'Orc Warlord', target: 'Kai', verdict: 'clean', move: 'duck' }] }));
+
+    // Multi-target subset: "I sweep my blade across Goblin A and Goblin B" hits ONLY the two goblins (leaving Orc Warlord untouched!)
+    const warlordHpBefore = g1.state.combat.enemies[2].hp;
+    const gobABeforeSweep = g1.state.combat.enemies[0].hp;
+    const gobBBeforeSweep = g1.state.combat.enemies[1].hp;
+    g1.user('I sweep my blade across Goblin A and Goblin B');
+    assert.equal(g1.state.combat.pending?.action, 'SKILL');
+    assert.deepEqual(g1.state.combat.pending?.multiTargets, ['Goblin Scout A', 'Goblin Scout B']);
+    assert.match(g1.prompt(), /Targets fixed to Goblin Scout A & Goblin Scout B/);
+    g1.ai(
+        tag('SKILL', {
+            actor: 'Kai',
+            name: 'Twin Goblin Sweep',
+            effect: 'damage',
+            targets: ['Goblin Scout A', 'Goblin Scout B'],
+            verdict: 'clean',
+        }) + tag('ATTACK', { attacker: 'Orc Warlord', target: 'Kai', name: 'Roar' }),
+    );
+    assert.ok(g1.state.combat.enemies[0].hp < gobABeforeSweep, 'Goblin Scout A hit by subset sweep');
+    assert.ok(g1.state.combat.enemies[1].hp < gobBBeforeSweep, 'Goblin Scout B hit by subset sweep');
+    assert.equal(g1.state.combat.enemies[2].hp, warlordHpBefore, 'Orc Warlord untouched by Goblin A & B subset sweep');
+    g1.user('I roll clear');
+    g1.ai(tag('DEFEND', { results: [{ attacker: 'Orc Warlord', target: 'Kai', verdict: 'clean', move: 'roll' }] }));
+
+    // Group-noun subset ("both of the goblins") & rank cue ("their leader")
+    const gobABeforeGroup = g1.state.combat.enemies[0].hp;
+    const gobBBeforeGroup = g1.state.combat.enemies[1].hp;
+    g1.user('I blast both of the goblins with a wave of flame');
+    assert.equal(g1.state.combat.pending?.action, 'SKILL');
+    assert.deepEqual(g1.state.combat.pending?.multiTargets, ['Goblin Scout A', 'Goblin Scout B']);
+    g1.ai(
+        tag('SKILL', { actor: 'Kai', name: 'Flame Wave', effect: 'damage', verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Orc Warlord', target: 'Kai', name: 'Cleave' }),
+    );
+    assert.ok(g1.state.combat.enemies[0].hp < gobABeforeGroup && g1.state.combat.enemies[1].hp < gobBBeforeGroup);
+    assert.equal(g1.state.combat.enemies[2].hp, warlordHpBefore, 'Orc Warlord still untouched by "both of the goblins"');
+    g1.user('I parry and pivot');
+    g1.ai(tag('DEFEND', { results: [{ attacker: 'Orc Warlord', target: 'Kai', verdict: 'clean', move: 'parry' }] }));
+
+    // "their leader" resolves to LV 4 Orc Warlord even though "leader" is not in its HUD name!
+    g1.user('I charge straight at their leader and slash him');
+    assert.equal(g1.state.combat.pending?.action, 'FIGHT');
+    assert.equal(g1.state.combat.pending?.target, 'Orc Warlord');
+
+    // 2. Ordinals ("the second bandit"), positional/role cues ("the archer in the back", self-cover + "one hiding behind cover"), and status/wound/armor cues
+    const g2 = chatSession();
+    g2.ai(
+        tag('EQUIP', { item: 'War Mace', slot: 'weapon', atk: 3, target: 'Kai' }) +
+            tag('EQUIP', { item: 'Hunting Bow', slot: 'ranged', atk: 3, target: 'Kai' }) +
+            tag('ENCOUNTER', {
+                enemies: [
+                    { name: 'Dire Wolf' },
+                    { name: 'Bandit Bruiser', guarded: true },
+                    { name: 'Bandit Cutthroat' },
+                    { name: 'Crossbow Marksman', pos: 'far' },
+                ],
+            }) +
+            tag('ENV', { objects: ['Overturned Cart'] }) +
+            tag('POS', { target: 'Bandit Cutthroat', pos: 'cover' }) +
+            tag('STATUS', { target: 'Dire Wolf', status: 'CHILLED', turns: 2 }),
+    );
+    g2.chat.push({
+        is_user: false,
+        mes: 'Setup!',
+        extra: {
+            momentum_fixes: [
+                { op: 'momentum', target: 'Kai', value: 100 },
+                { op: 'hp', target: 'Bandit Cutthroat', value: 4 },
+            ],
+        },
+    });
+
+    // Noun-filtered ordinal: "the second bandit" skips Dire Wolf and Bandit Bruiser (#1 bandit) -> hits Bandit Cutthroat (#2 bandit)!
+    g2.user('I shoot an arrow at the second bandit');
+    assert.equal(g2.state.combat.pending?.action, 'SHOOT');
+    assert.equal(g2.state.combat.pending?.target, 'Bandit Cutthroat');
+
+    // Self-cover + enemy-in-cover: "I duck behind the cart and shoot the one hiding behind cover"
+    g2.chat.pop();
+    g2.user('I duck behind the Overturned Cart and shoot the one hiding behind cover');
+    assert.equal(g2.state.party[0].pos, 'cover', 'Kai moved into COVER first');
+    assert.equal(g2.state.combat.pending?.action, 'SHOOT');
+    assert.equal(g2.state.combat.pending?.target, 'Bandit Cutthroat', 'Enemy in COVER targeted cleanly');
+
+    // Role + backline cue: "I hurl a fireball at the archer in the back" -> "Crossbow Marksman"
+    g2.chat.pop();
+    g2.user('I hurl a fireball at the archer in the back');
+    assert.equal(g2.state.combat.pending?.action, 'SKILL');
+    assert.equal(g2.state.combat.pending?.target, 'Crossbow Marksman');
+    assert.equal(g2.state.combat.pending?.targetFlexible, undefined);
+
+    // Active status cue: "I shatter the frozen one with my mace" -> CHILLED Dire Wolf
+    g2.chat.pop();
+    g2.user('I cast a heavy blow to shatter the frozen one with my mace');
+    assert.equal(g2.state.combat.pending?.target, 'Dire Wolf');
+
+    // Armored / guarded cue: "I slash the guarded one" -> GUARDED Bandit Bruiser
+    g2.chat.pop();
+    g2.user('I slash the guarded one');
+    assert.equal(g2.state.combat.pending?.target, 'Bandit Bruiser');
+
+    // Wounded cue: "I finish off the wounded one" -> 4 HP Bandit Cutthroat
+    g2.chat.pop();
+    g2.user('I shoot the wounded one');
+    assert.equal(g2.state.combat.pending?.target, 'Bandit Cutthroat');
+
+    // 3. Ally condition & partial-name targeting for freeform ITEM and support SKILL
+    const g3 = chatSession({ forgiving: true });
+    g3.ai(
+        tag('JOIN', { name: 'Sister Elara', level: 2 }) +
+            tag('JOIN', { name: 'Captain Garrick', level: 2 }) +
+            tag('GIVE', { item: 'Healing Potion', heal: 12, qty: 2 }) +
+            tag('GIVE', { item: 'Antidote Vial', cure: true, qty: 1 }) +
+            tag('ENCOUNTER', { enemies: ['Venom Wyrm'] }) +
+            tag('STATUS', { target: 'Captain Garrick', status: 'POISONED', turns: 2 }),
+    );
+    g3.chat.push({
+        is_user: false,
+        mes: 'Setup allies!',
+        extra: {
+            momentum_fixes: [
+                { op: 'hp', target: 'Sister Elara', value: 0 },
+                { op: 'hp', target: 'Captain Garrick', value: 10 },
+                { op: 'momentum', target: 'Kai', value: 50 },
+                { op: 'momentum', target: 'Captain Garrick', value: 50 },
+            ],
+        },
+    });
+    assert.equal(g3.state.party[1].downed, true);
+
+    // Kai: "I toss a healing potion to our downed companion" -> revives Sister Elara!
+    g3.user('I toss a healing potion to our downed companion');
+    assert.equal(g3.state.combat.pending?.action, 'ITEM');
+    assert.equal(g3.state.combat.pending?.target, 'Sister Elara');
+    g3.ai('Kai slides the uncorked vial to Sister Elara, pulling her back from the brink.');
+    assert.equal(g3.state.party[1].downed, false);
+    assert.ok(g3.state.party[1].hp > 0);
+
+    // Sister Elara's turn: "I use the antidote on whoever is poisoned" -> cures Captain Garrick!
+    assert.equal(currentActor(g3.state)?.name, 'Sister Elara');
+    g3.user('I use the antidote on whoever is poisoned');
+    assert.equal(g3.state.combat.pending?.action, 'ITEM');
+    assert.equal(g3.state.combat.pending?.target, 'Captain Garrick');
+    g3.ai('Elara presses the antidote into Garrick\'s palm.');
+    assert.equal(g3.state.party[2].statuses.POISONED, undefined, 'Garrick cured of POISONED');
+
+    // Captain Garrick's turn: "I heal Elara" matches multi-word "Sister Elara" by unique first/last name!
+    assert.equal(currentActor(g3.state)?.name, 'Captain Garrick');
+    const elaraHpBefore = g3.state.party[1].hp;
+    g3.user('I cast a healing prayer on Elara');
+    assert.equal(g3.state.combat.pending?.action, 'SKILL');
+    assert.equal(g3.state.combat.pending?.target, 'Sister Elara');
+    g3.ai(
+        tag('SKILL', { actor: 'Captain Garrick', name: 'Healing Prayer', effect: 'heal', targets: ['Sister Elara'], verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Venom Wyrm', target: 'Kai', name: 'Bite' }),
+    );
+    assert.ok(g3.state.party[1].hp > elaraHpBefore, 'Sister Elara healed via shorthand name "Elara"');
+
+    // 4. Pure story-prose AI target resolution (targetFlexible: true) across SKILL, multi-target prose SKILL, FIGHT, and forgiving tagless prose!
+    const g4 = chatSession({ forgiving: true });
+    g4.ai(
+        tag('EQUIP', { item: 'Ash Bow', slot: 'ranged', atk: 3, target: 'Kai' }) +
+            tag('ENCOUNTER', {
+                enemies: [
+                    { name: 'Bandit 1', level: 5, size: 'strong' },
+                    { name: 'Bandit 2', level: 5, size: 'strong' },
+                    { name: 'Bandit 3', level: 5, size: 'strong' },
+                ],
+            }),
+    );
+    g4.chat.push({
+        is_user: false,
+        mes: 'Bandit 1 hefts a rusted axe, Bandit 2 bears a jagged cheek scar and holds a torch, and Bandit 3 grins with twin daggers.',
+        extra: {
+            momentum_fixes: [
+                { op: 'momentum', target: 'Kai', value: 100 },
+                { op: 'maxhp', target: 'Bandit 1', value: 80 },
+                { op: 'hp', target: 'Bandit 1', value: 80 },
+                { op: 'maxhp', target: 'Bandit 2', value: 80 },
+                { op: 'hp', target: 'Bandit 2', value: 80 },
+                { op: 'maxhp', target: 'Bandit 3', value: 80 },
+                { op: 'hp', target: 'Bandit 3', value: 80 },
+            ],
+        },
+    });
+    const b1Max = g4.state.combat.enemies[0].maxHp;
+    const b2Max = g4.state.combat.enemies[1].maxHp;
+    const b3Max = g4.state.combat.enemies[2].maxHp;
+
+    // Pure prose SKILL: player describes "the scar-faced thug holding the torch" -> AI resolves "Bandit 2"!
+    g4.user('I hurl a frost lance straight at the scar-faced thug holding the torch!');
+    assert.equal(g4.state.combat.pending?.action, 'SKILL');
+    assert.equal(g4.state.combat.pending?.targetFlexible, true);
+    assert.equal(previewOutcome(g4.state), null, 'No premature kill preview on Bandit 1 while target is flexible');
+    assert.match(g4.prompt(), /Resolve target from player's prose.*\[Bandit 1, Bandit 2, Bandit 3\]/);
+    g4.ai(
+        tag('SKILL', { actor: 'Kai', name: 'Frost Lance', effect: 'damage', targets: ['Bandit 2'], verdict: 'clean' }) +
+            tag('ATTACK', { attacker: 'Bandit 1', target: 'Kai', name: 'Axe Swing' }),
+    );
+    assert.equal(g4.state.combat.enemies[0].hp, b1Max, 'Bandit 1 took 0 damage (was NOT falsely locked to foes[0])');
+    assert.ok(g4.state.combat.enemies[1].hp < b2Max, 'Bandit 2 (the torch bearer) took full frost lance damage');
+    assert.equal(g4.state.combat.enemies[2].hp, b3Max, 'Bandit 3 took 0 damage');
+    g4.user('I weave past the axe');
+    g4.ai(tag('DEFEND', { results: [{ attacker: 'Bandit 1', target: 'Kai', verdict: 'clean', move: 'weave' }] }));
+
+    // Pure prose multi-target subset SKILL: AI resolves ["Bandit 2", "Bandit 3"], leaving Bandit 1 untouched!
+    const b2BeforeChain = g4.state.combat.enemies[1].hp;
+    g4.user('I arc chain lightning between the torch bearer and the grinning kid with the daggers!');
+    assert.equal(g4.state.combat.pending?.action, 'SKILL');
+    assert.equal(g4.state.combat.pending?.targetFlexible, true);
+    g4.ai(
+        tag('SKILL', {
+            actor: 'Kai',
+            name: 'Chain Lightning',
+            effect: 'damage',
+            targets: ['Bandit 2', 'Bandit 3'],
+            verdict: 'clean',
+        }) + tag('ATTACK', { attacker: 'Bandit 1', target: 'Kai', name: 'Chop' }),
+    );
+    assert.equal(g4.state.combat.enemies[0].hp, b1Max, 'Bandit 1 untouched by 2-target prose Chain Lightning');
+    assert.ok(g4.state.combat.enemies[1].hp < b2BeforeChain, 'Bandit 2 damaged by Chain Lightning');
+    assert.ok(g4.state.combat.enemies[2].hp < b3Max, 'Bandit 3 damaged by Chain Lightning');
+    g4.user('I deflect the chop');
+    g4.ai(tag('DEFEND', { results: [{ attacker: 'Bandit 1', target: 'Kai', verdict: 'clean', move: 'deflect' }] }));
+
+    // Pure prose SHOOT: player describes "the grinning kid with the daggers" -> AI emits target: "Bandit 3"!
+    const b3BeforeShot = g4.state.combat.enemies[2].hp;
+    g4.user('I put an arrow into the grinning kid with the daggers');
+    assert.equal(g4.state.combat.pending?.action, 'SHOOT');
+    assert.match(g4.prompt(), /Set "target" to the matching foe from \[Bandit 1, Bandit 2, Bandit 3\]/);
+    g4.ai(
+        tag('SHOOT', { actor: 'Kai', target: 'Bandit 3', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Bandit 1', target: 'Kai', name: 'Lunge' }),
+    );
+    assert.equal(g4.state.combat.enemies[0].hp, b1Max, 'Bandit 1 still at max HP');
+    assert.ok(g4.state.combat.enemies[2].hp < b3BeforeShot, 'Bandit 3 took the arrow');
+    g4.user('I step aside');
+    g4.ai(tag('DEFEND', { results: [{ attacker: 'Bandit 1', target: 'Kai', verdict: 'clean', move: 'step aside' }] }));
+
+    // Forgiving tagless recovery on flexible prose target: 7B model forgets RPG_SKILL & RPG_ATTACK and only mentions Bandit 3 in prose!
+    const b3BeforeTagless = g4.state.combat.enemies[2].hp;
+    g4.user('I hurl an arcane bolt straight at the dagger kid!');
+    assert.equal(g4.state.combat.pending?.action, 'SKILL');
+    assert.equal(g4.state.combat.pending?.targetFlexible, true);
+    g4.ai('Your arcane bolt slams into Bandit 3\'s shoulder, spinning him backward as the bandits regroup!');
+    assert.equal(g4.state.combat.enemies[0].hp, b1Max, 'Bandit 1 still untouched');
+    assert.ok(g4.state.combat.enemies[2].hp < b3BeforeTagless, 'Forgiving tagless prose recovery resolved Bandit 3 from AI narration');
+});
+

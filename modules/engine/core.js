@@ -1566,13 +1566,26 @@ function useTurn(state, member, events) {
     combat.acted.push(member.name);
 }
 
+const PLACEHOLDER_TARGET_RE = /^(?:intended\s+foe|foe(?:\s+name)?|distinct\s+foe|enemy(?:\s+name)?|target)$/i;
+
 function pickTarget(state, name, events, label) {
-    const query = cleanQueryName(name, 40);
-    const enemy = query ? findEnemy(state.combat, query, { activeOnly: true }) : null;
+    const c = state.combat;
+    const p = c?.pending;
+    if (p && (p.action === 'FIGHT' || p.action === 'SHOOT') && p.target && !p.targetFlexible) {
+        const locked = findEnemy(c, p.target, { activeOnly: true });
+        if (locked) return locked;
+    }
+    const rawQuery = cleanQueryName(name, 40);
+    const query = PLACEHOLDER_TARGET_RE.test(rawQuery) ? '' : rawQuery;
+    const enemy = query ? findEnemy(c, query, { activeOnly: true }) : null;
     if (enemy) return enemy;
+    if (p?.target) {
+        const fallback = findEnemy(c, p.target, { activeOnly: true });
+        if (fallback) return fallback;
+    }
     const active = activeEnemies(state);
-    if (!query && active.length === 1) return active[0];
-    say(events, 'warn', `${label}: no active enemy named "${query || '?'}".`);
+    if (!query && (active.length === 1 || (p?.freeform && active.length > 0))) return active[0];
+    say(events, 'warn', `${label}: no active enemy named "${rawQuery || '?'}".`);
     return null;
 }
 
@@ -1818,11 +1831,13 @@ export function previewOutcome(state) {
         };
     }
     if (p.action === 'SKILL') {
+        if (p.targetFlexible && foes.length > 1) return null;
         const t = M.tiers[p.tier];
         if (!t) return null;
-        const { enemy, all } = M.skillScope(state, p);
-        if (!enemy && !all) return null;
-        const targets = all ? foes : [enemy];
+        const { enemy, enemies, multi, all } = M.skillScope(state, p);
+        if (!enemy && !all && !multi) return null;
+        const isSplit = Boolean(all || multi);
+        const targets = all ? foes : multi ? enemies : [enemy];
         const teamMembers = resolvePendingSkillTeam(state, p, actor);
         const isTeam = teamMembers.length >= 2;
         const atkMode = skillAttackMode(actor, p.description);
@@ -1833,14 +1848,14 @@ export function previewOutcome(state) {
             skillText: p.description,
             tierIndex: p.tier,
             mode: atkMode,
-            isAoE: Boolean(all),
+            isAoE: isSplit,
             teamMembers: isTeam ? teamMembers : null,
         };
         const killedAt = (strength) =>
             targets
                 .filter(
                     (e) =>
-                        calcSkillStrike(actor, e, base, (t.damage * strength) / (all ? 2 : 1), strikeOpts).amount >=
+                        calcSkillStrike(actor, e, base, (t.damage * strength) / (isSplit ? 2 : 1), strikeOpts).amount >=
                         e.hp,
                 )
                 .map((e) => e.name);
@@ -1996,7 +2011,7 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
 }
 
 const DIRECT_STRIKE_VERB_RE =
-    /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
+    /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|sweep|sweeps|sweeping|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
 
 const RECRUIT_INTENT_RE =
     /\b(join\s+(me|us|my\s+party|our\s+party|the\s+party|my\s+side|our\s+side|my\s+team|our\s+team|in)|team\s+up|fight\s+(with|alongside|beside|for)\s+(me|us)|help\s+(me|us)(\s+fight)?|come\s+with\s+(me|us)|ally\s+with|recruit|switch\s+sides|be\s+my\s+companion|on\s+(my|our)\s+side)\b/i;
@@ -2050,6 +2065,266 @@ const ITEM_STOP_WORDS = new Set([
     'their',
 ]);
 
+const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const SHORT_STOP_WORDS = new Set([
+    'in',
+    'on',
+    'at',
+    'to',
+    'of',
+    'by',
+    'up',
+    'or',
+    'as',
+    'is',
+    'it',
+    'he',
+    'we',
+    'me',
+    'my',
+    'no',
+    'so',
+    'do',
+    'go',
+    'an',
+    'am',
+    'be',
+    'if',
+    'us',
+]);
+
+const GENERIC_FOE_NOUNS = new Set([
+    'one',
+    'ones',
+    'enemy',
+    'enemies',
+    'enemie',
+    'foe',
+    'foes',
+    'target',
+    'targets',
+    'hostile',
+    'hostiles',
+    'opponent',
+    'opponents',
+    'monster',
+    'monsters',
+    'creature',
+    'creatures',
+    'guy',
+    'guys',
+    'man',
+    'men',
+    'woman',
+    'women',
+    'person',
+    'people',
+    'them',
+]);
+
+const NON_TARGET_ORDINAL_NOUNS = new Set([
+    'aid',
+    'wind',
+    'thought',
+    'thoughts',
+    'chance',
+    'time',
+    'moment',
+    'second',
+    'round',
+    'turn',
+    'step',
+    'floor',
+    'breath',
+    'stand',
+    'resort',
+    'words',
+    'potion',
+    'elixir',
+    'vial',
+    'arrow',
+    'bolt',
+    'bullet',
+    'shot',
+    'strike',
+    'blow',
+    'hit',
+]);
+
+const NON_TARGET_STATUS_NOUNS = new Set([
+    'fireball',
+    'pyroblast',
+    'flame',
+    'flames',
+    'fire',
+    'lance',
+    'bolt',
+    'arrow',
+    'arrows',
+    'shot',
+    'shots',
+    'blade',
+    'sword',
+    'axe',
+    'spear',
+    'mace',
+    'hammer',
+    'dagger',
+    'knife',
+    'strike',
+    'slash',
+    'blast',
+    'spell',
+    'magic',
+    'wave',
+    'beam',
+    'breath',
+    'cloud',
+    'mist',
+    'touch',
+    'fist',
+    'aura',
+]);
+
+const ENEMY_STATUS_CUE_MAP = [
+    ['burning', 'BURNING'],
+    ['blazing', 'BURNING'],
+    ['on fire', 'BURNING'],
+    ['poisoned', 'POISONED'],
+    ['bleeding', 'BLEEDING'],
+    ['stunned', 'STUNNED'],
+    ['dazed', 'STUNNED'],
+    ['frozen', 'CHILLED'],
+    ['chilled', 'CHILLED'],
+    ['bound', 'BOUND'],
+    ['pinned', 'BOUND'],
+    ['entangled', 'BOUND'],
+    ['trapped', 'BOUND'],
+    ['blinded', 'BLINDED'],
+    ['exposed', 'EXPOSED'],
+    ['staggered', 'OFF-BALANCE'],
+    ['off-balance', 'OFF-BALANCE'],
+    ['off balance', 'OFF-BALANCE'],
+    ['marked', 'MARKED'],
+    ['corroded', 'CORRODED'],
+    ['weakened', 'WEAKENED'],
+    ['enraged', 'ENRAGED'],
+    ['berserk', 'ENRAGED'],
+    ['confused', 'CONFUSED'],
+    ['terrified', 'FEAR'],
+    ['frightened', 'FEAR'],
+    ['charmed', 'CHARMED'],
+    ['undressed', 'UNDRESSED'],
+    ['restrained', 'RESTRAINED'],
+    ['enthralled', 'ENTHRALLED'],
+];
+
+const ALLY_STATUS_CUE_MAP = [
+    [/\bpoisoned\b/i, 'POISONED'],
+    [/\bbleeding\b/i, 'BLEEDING'],
+    [/\b(?:burning|on\s+fire)\b/i, 'BURNING'],
+    [/\bblinded\b/i, 'BLINDED'],
+    [/\b(?:stunned|dazed)\b/i, 'STUNNED'],
+    [/\b(?:chilled|frozen)\b/i, 'CHILLED'],
+    [/\b(?:bound|pinned|entangled)\b/i, 'BOUND'],
+    [/\bexhausted\b/i, 'EXHAUSTED'],
+    [/\bsilenced\b/i, 'SILENCED'],
+    [/\brattled\b/i, 'RATTLED'],
+    [/\bconfused\b/i, 'CONFUSED'],
+    [/\bcharmed\b/i, 'CHARMED'],
+    [/\bhypnotized\b/i, 'HYPNOTIZED'],
+];
+
+function allyMatchesText(state, ally, msgWords) {
+    const aWords = wordKeys(ally?.name);
+    if (!aWords.length) return false;
+    if (aWords.every((w) => msgWords.has(w))) return true;
+    const pool = [...(state?.party ?? []), ...activeEnemies(state)];
+    return aWords.some(
+        (w) =>
+            w.length >= 3 &&
+            !ITEM_STOP_WORDS.has(w) &&
+            msgWords.has(w) &&
+            pool.filter((entry) => wordKeys(entry.name).includes(w)).length === 1,
+    );
+}
+
+function matchFreeformAlly(state, actor, text) {
+    const party = (state?.party ?? []).filter(Boolean);
+    if (!party.length) return { ally: actor ?? null, explicit: true };
+    const others = party.filter((m) => m !== actor);
+    const stripped = String(text ?? '').trim();
+    const msgWords = new Set(wordKeys(stripped));
+
+    const prepMatch = stripped.match(/\b(?:on|to|for|into)\s+([^,.;!?]+)/i);
+    if (prepMatch) {
+        const rawPhrase = prepMatch[1].trim();
+        if (/^(?:myself|me|my\s+wounds|my\s+own\b)/i.test(rawPhrase)) {
+            return { ally: actor, explicit: true };
+        }
+        if (!/^(?:fire|cover|melee|range|impact|the\s+hit|it)\b/i.test(rawPhrase)) {
+            const candidate = cleanQueryName(rawPhrase, 40);
+            const allyHit = candidate ? findMember(state, candidate) : null;
+            const foeExact =
+                candidate && state?.combat
+                    ? activeEnemies(state).some((e) => norm(e.name) === norm(candidate))
+                    : false;
+            if (allyHit && !foeExact) return { ally: allyHit, explicit: true };
+        }
+    }
+
+    if (others.length > 0) {
+        const matchedOthers = others.filter((ally) => allyMatchesText(state, ally, msgWords));
+        if (matchedOthers.length === 1) return { ally: matchedOthers[0], explicit: true };
+    }
+
+    if (
+        /\b(?:myself|my\s+own|my\s+wounds|patch\s+myself|heal\s+me|mend\s+me|empower\s+myself|conceal\s+myself)\b/i.test(
+            stripped,
+        ) ||
+        (actor && allyMatchesText(state, actor, msgWords))
+    ) {
+        return { ally: actor, explicit: true };
+    }
+
+    if (others.length > 0) {
+        if (/\b(?:downed|fallen|unconscious|knocked[- ]out|collapsed|dying|bleeding\s+out|revive)\b/i.test(stripped)) {
+            const downedOthers = others.filter((m) => m.downed);
+            if (downedOthers.length === 1) return { ally: downedOthers[0], explicit: true };
+            const anyDowned = party.filter((m) => m.downed);
+            if (anyDowned.length === 1) return { ally: anyDowned[0], explicit: true };
+        }
+        for (const [re, st] of ALLY_STATUS_CUE_MAP) {
+            if (!re.test(stripped)) continue;
+            const afflictedOthers = others.filter((m) => hasStatus(m, st) || (st === 'EXHAUSTED' && m.wounded));
+            if (
+                afflictedOthers.length === 1 &&
+                (/\b(?:companion|ally|friend|teammate|partner|whoever|anyone|him|her)\b/i.test(stripped) ||
+                    !(actor && (hasStatus(actor, st) || (st === 'EXHAUSTED' && actor.wounded))))
+            ) {
+                return { ally: afflictedOthers[0], explicit: true };
+            }
+            const afflictedAll = party.filter((m) => hasStatus(m, st) || (st === 'EXHAUSTED' && m.wounded));
+            if (afflictedAll.length === 1) return { ally: afflictedAll[0], explicit: true };
+        }
+        if (
+            /\b(?:(?:most\s+)?(?:wounded|injured|hurt|bloodied|damaged|weakest)\s+(?:ally|companion|friend|teammate|partner|member|one)|(?:ally|companion|friend|teammate|partner)(?:'s)?\s+wounds|whoever\s+(?:is|needs)\s+(?:most\s+)?(?:hurt|wounded|injured|healing))\b/i.test(
+                stripped,
+            )
+        ) {
+            const injuredOthers = others.filter((m) => m.hp < m.maxHp);
+            if (injuredOthers.length >= 1) {
+                const pick = [...injuredOthers].sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))[0];
+                return { ally: pick, explicit: true };
+            }
+            return { ally: mostInjuredPartyMember(state, actor), explicit: true };
+        }
+    }
+
+    return { ally: null, explicit: false };
+}
+
 /**
  * Matches freeform chat-box item consumption ("I drink the potion", "use medkit on Mira", "take an antidote")
  * against usable non-equipment consumables in `state.inventory`.
@@ -2067,28 +2342,8 @@ export function matchFreeformItem(state, actor, text) {
     const effActor = actor ?? state?.party?.find((m) => !m.downed) ?? state?.party?.[0] ?? null;
     if (!effActor) return null;
 
-    let recipient = effActor;
-    const prepMatch = stripped.match(/\b(?:on|to|for|into)\s+([^,.;!?]+)/i);
-    if (prepMatch) {
-        const candidate = cleanQueryName(prepMatch[1], 40);
-        const allyHit = candidate ? findMember(state, candidate) : null;
-        const foeExact =
-            candidate && state?.combat
-                ? activeEnemies(state).some((e) => norm(e.name) === norm(candidate))
-                : false;
-        if (allyHit && !foeExact) recipient = allyHit;
-    }
-    if (recipient === effActor && Array.isArray(state?.party) && state.party.length > 1) {
-        const msgWords = new Set(wordKeys(stripped));
-        for (const ally of state.party) {
-            if (ally === effActor) continue;
-            const aWords = wordKeys(ally.name);
-            if (aWords.length && aWords.every((w) => msgWords.has(w))) {
-                recipient = ally;
-                break;
-            }
-        }
-    }
+    const { ally: matchedAlly } = matchFreeformAlly(state, effActor, stripped);
+    const recipient = matchedAlly ?? effActor;
 
     const consumables = (state?.inventory ?? []).filter(
         (it) => it && it.qty > 0 && !it.slot && (it.heal > 0 || it.cure || it.status || it.consumable),
@@ -2152,6 +2407,8 @@ const FREEFORM_FAR_MOVE_RE =
     /\b(?:fall\s+back|step\s+back|back\s+(?:up|off|away)|move\s+back|retreat\s+to\s+(?:far|range|the\s+back(?:line)?)|move\s+to\s+(?:far|range|the\s+back(?:line)?)|keep\s+(?:my\s+|some\s+)?distance|create\s+distance|drop\s+back(?:\s+behind\s+\w+)?)\b/i;
 const FREEFORM_NEAR_MOVE_RE =
     /\b(?:close\s+(?:in|the\s+distance|the\s+gap)|step\s+(?:up|forward)\s+to\s+(?:the\s+front|melee|close\s+range)|move\s+(?:up\s+front|into\s+(?:melee|close\s+range))|advance\s+to\s+(?:the\s+front|melee))\b/i;
+const SELF_MOVE_CLAUSE_RE =
+    /^(?:i|we)\s+(?:duck|dive|slip|hide|crouch|vault|scramble|take\s+cover|get\s+(?:into|behind)\s+cover|fall\s+back|step\s+(?:back|up|forward)|back\s+(?:up|off|away)|move\s+(?:back|to|up|into)|retreat|drop\s+back|close\s+(?:in|the\s+(?:distance|gap))|advance)\b[^,.;!?]*?\b(?:and|then|before|while|to)\b\s*/i;
 
 function detectFreeformMovePos(text) {
     if (FREEFORM_COVER_MOVE_RE.test(text)) return 'cover';
@@ -2160,24 +2417,286 @@ function detectFreeformMovePos(text) {
     return null;
 }
 
-function matchFreeformEnemy(combat, text) {
-    if (!combat) return null;
+const CASTER_ROLE_RE =
+    /\b(?:mage|wizard|sorcer\w*|warlock|witch|shaman|priest\w*|cleric|necromancer|cultist|caster|spellcaster|arcanist|pyromancer|cryomancer|healer)\b/i;
+const RANGED_ROLE_RE =
+    /\b(?:archer|bowman|crossbow\w*|sniper|marksman|sharpshooter|shooter|gunner|rifleman|musketeer|slinger|ranged\s+(?:enemy|foe|one|attacker|fighter|thug|bandit|goblin|guard))\b/i;
+const BACKLINE_POS_RE =
+    /\b(?:in\s+the\s+back(?:line)?|on\s+the\s+backline|backline|back[- ]row|rear\s+(?:enemy|foe|guard|rank)|far(?:thest|ther)?\s+(?:enemy|foe|one|target)|(?:one|enemy|foe|guy|man|woman)\s+(?:at\s+a\s+distance|far\s+away|in\s+the\s+rear|on\s+the\s+(?:ridge|roof|ledge|balcony)|perched))\b/i;
+const ENEMY_IN_COVER_RE =
+    /\b(?:(?:the|that)\s+(?:[\w-]+\s+){0,2}(?:in\s+cover|behind\s+cover|(?:hiding|crouching|ducking|ducked|tucked)\s+behind\b)|(?:at|toward|towards|flank|flush|rush|charge|shoot|blast|hit|strike|slash|burn|freeze)\s+(?:the\s+)?(?:[\w-]+\s+){0,2}(?:in\s+cover|behind\s+cover|(?:hiding|crouching|ducking|ducked|tucked)\s+behind\b))\b/i;
+const FRONTLINE_POS_RE =
+    /\b(?:(?:the|that)\s+(?:closest|nearest|frontline|front[- ]row)\b|(?:one|enemy|foe|guy)\s+(?:closest|nearest|right\s+in\s+front(?:\s+of\s+me)?))\b/i;
+
+/**
+ * Resolves one or more active enemies referenced in chat-box prose (exact/partial/short-suffix names like
+ * "Goblin B" or "Goblin A and Goblin B", group nouns like "both of the goblins", ordinals like "the second bandit"
+ * or "#2", positional/archetype cues like "the archer in the back" or "the one hiding behind cover", and
+ * status/condition/rank cues like "the wounded one", "the frozen bandit", "the armored one", "their leader").
+ */
+export function matchFreeformEnemies(combatOrState, text) {
+    const combat = combatOrState?.combat !== undefined ? combatOrState.combat : combatOrState;
+    if (!combat) return [];
     const active = combat.enemies.filter((e) => e.state === 'active');
-    if (!active.length) return null;
-    const tNorm = norm(text);
-    const tWords = new Set(wordKeys(text));
-    const sorted = [...active].sort((x, y) => norm(y.name).length - norm(x.name).length);
-    for (const foe of sorted) {
+    if (!active.length) return [];
+    const raw = String(text ?? '').trim();
+    if (!raw) return [];
+
+    // Layer A: Exact, partial, multi-name, and short-suffix ("Goblin B", "Goblin A and B", "Bandit 2") matching
+    const rawTokens = wordKeys(raw);
+    const tWords = new Set(rawTokens);
+    const tokenCounts = new Map();
+    for (const tok of rawTokens) tokenCounts.set(tok, (tokenCounts.get(tok) ?? 0) + 1);
+    const tNorm = norm(raw);
+
+    const enemyTokenMatched = (w, nounWords) => {
+        const nounPat = nounWords.length ? nounWords.map(escapeRegExp).join('|') : '';
+        if (w === 'a' || w === 'i') {
+            return nounPat
+                ? new RegExp(
+                      `\\b(?:${nounPat}|enemy|foe|target)\\s+${w}\\b|\\b(?:${nounPat})\\s+[a-z0-9]{1,3}\\s*(?:,|&|\\band\\b)\\s*${w}\\b`,
+                      'i',
+                  ).test(raw)
+                : new RegExp(`\\b(?:enemy|foe|target)\\s+${w}\\b`, 'i').test(raw);
+        }
+        if (w.length === 1) {
+            if (/^\d$/.test(w)) {
+                return nounPat
+                    ? new RegExp(
+                          `\\b(?:${nounPat}|enemy|foe|target)\\s*#?\\s*${w}\\b|\\b(?:${nounPat})\\s*#?\\s*[a-z0-9]{1,3}\\s*(?:,|&|\\band\\b)\\s*#?\\s*${w}\\b`,
+                          'i',
+                      ).test(raw)
+                    : tWords.has(w);
+            }
+            return (
+                (Boolean(nounPat) &&
+                    new RegExp(
+                        `\\b(?:${nounPat})\\s+${w}\\b|\\b(?:${nounPat})\\s+[a-z0-9]{1,3}\\s*(?:,|&|\\band\\b)\\s*${w}\\b`,
+                        'i',
+                    ).test(raw)) ||
+                new RegExp(`\\b(?:enemy|foe|target)\\s+${w}\\b`, 'i').test(raw)
+            );
+        }
+        if (w.length === 2) {
+            if (ITEM_STOP_WORDS.has(w) || SHORT_STOP_WORDS.has(w)) return false;
+            return tWords.has(w);
+        }
+        if (ITEM_STOP_WORDS.has(w)) return false;
+        return tWords.has(w);
+    };
+
+    const entries = active.map((foe) => {
         const fWords = wordKeys(foe.name);
-        if (fWords.length && fWords.every((w) => tWords.has(w))) return foe;
+        const sigWords = fWords.filter(
+            (w) => !ITEM_STOP_WORDS.has(w) && !(w.length === 2 && SHORT_STOP_WORDS.has(w)),
+        );
+        const nounWords = sigWords.filter((w) => w.length >= 3);
         const fNorm = norm(foe.name);
-        if (fNorm && NO_SPACES.test(foe.name) && tNorm.includes(fNorm)) return foe;
+        const cjkExact = Boolean(fNorm && NO_SPACES.test(foe.name) && tNorm.includes(fNorm));
+        const matched = sigWords.filter((w) => enemyTokenMatched(w, nounWords));
+        const isComplete = cjkExact || (sigWords.length > 0 && matched.length === sigWords.length);
+        const hasUniqueToken = matched.some(
+            (tok) => active.filter((other) => wordKeys(other.name).includes(tok)).length === 1,
+        );
+        return { foe, matched, isComplete, hasUniqueToken };
+    });
+
+    const strong = entries.filter((x) => x.isComplete || x.hasUniqueToken);
+    if (strong.length > 0) {
+        const unshadowed = strong.filter((entry) => {
+            if (!entry.matched.length) return true;
+            return !strong.some(
+                (other) =>
+                    other !== entry &&
+                    other.matched.length > entry.matched.length &&
+                    entry.matched.every(
+                        (tok) => other.matched.includes(tok) && (tokenCounts.get(tok) ?? 0) < 2,
+                    ),
+            );
+        });
+        if (unshadowed.length >= 1) return unshadowed.map((x) => x.foe);
     }
-    const wordCandidates = active.filter((foe) =>
-        wordKeys(foe.name).some((w) => w.length >= 3 && !ITEM_STOP_WORDS.has(w) && tWords.has(w)),
+
+    const groupMatch = raw.match(/\b(?:both|all)\s+(?:of\s+)?(?:the\s+)?([a-z]{3,20})s\b/i);
+    if (groupMatch && active.length >= 2) {
+        const stem = groupMatch[1].toLowerCase();
+        if (!GENERIC_FOE_NOUNS.has(stem) && !GENERIC_FOE_NOUNS.has(`${stem}s`)) {
+            const stems = new Set([stem]);
+            if (stem.endsWith('ve')) {
+                stems.add(`${stem.slice(0, -2)}f`);
+                stems.add(`${stem.slice(0, -2)}fe`);
+            }
+            if (stem.endsWith('ie')) stems.add(`${stem.slice(0, -2)}y`);
+            if (stem.endsWith('e')) stems.add(stem.slice(0, -1));
+            const subset = active.filter((e) => wordKeys(e.name).some((w) => stems.has(w)));
+            if (subset.length >= 2) return subset;
+        }
+    }
+
+    const partials = entries.filter((x) => x.matched.length > 0);
+    if (partials.length === 1) return [partials[0].foe];
+
+    // Layer B: Ordinal & numbered targeting ("the second bandit", "the last one", "enemy #2")
+    const numMatch = raw.match(/\b(?:enemy|foe|target|hostile|opponent)\s*#?\s*([1-6])\b|(?:^|[\s(])#([1-6])\b/i);
+    if (numMatch) {
+        const idx = Number(numMatch[1] ?? numMatch[2]) - 1;
+        if (idx >= 0 && idx < active.length) return [active[idx]];
+    }
+    const ordMatch = raw.match(
+        /\b(?:the|that|this)\s+(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|middle|last)(?:\s+([a-z]{2,20}))?\b/i,
     );
-    if (wordCandidates.length === 1) return wordCandidates[0];
-    return null;
+    if (ordMatch) {
+        const ordWord = ordMatch[1].toLowerCase();
+        const nounAfter = (ordMatch[2] ?? '').toLowerCase();
+        if (!NON_TARGET_ORDINAL_NOUNS.has(nounAfter)) {
+            let pool = active;
+            if (nounAfter.length >= 3 && !GENERIC_FOE_NOUNS.has(nounAfter)) {
+                const singular = nounAfter.endsWith('s') ? nounAfter.slice(0, -1) : nounAfter;
+                const filtered = active.filter((e) => {
+                    const fw = wordKeys(e.name);
+                    return fw.includes(nounAfter) || fw.includes(singular);
+                });
+                if (filtered.length > 0) pool = filtered;
+            }
+            const ordMap = {
+                first: 0,
+                '1st': 0,
+                second: 1,
+                '2nd': 1,
+                third: 2,
+                '3rd': 2,
+                fourth: 3,
+                '4th': 3,
+                fifth: 4,
+                '5th': 4,
+                sixth: 5,
+                '6th': 5,
+            };
+            const idx =
+                ordWord === 'last'
+                    ? pool.length - 1
+                    : ordWord === 'middle'
+                      ? pool.length === 3
+                          ? 1
+                          : -1
+                      : (ordMap[ordWord] ?? -1);
+            if (idx >= 0 && idx < pool.length) return [pool[idx]];
+        }
+    }
+
+    // Strip leading self-reposition clause ("I duck behind the pillar and...") before checking enemy position/status cues
+    const targetText = raw.replace(SELF_MOVE_CLAUSE_RE, '');
+
+    // Layer C: Positional & role/archetype cues ("the one hiding behind cover", "the archer in the back", "the mage", "closest")
+    if (ENEMY_IN_COVER_RE.test(targetText)) {
+        const inCover = active.filter((e) => e.pos === 'cover');
+        if (inCover.length === 1) return inCover;
+    }
+    if (CASTER_ROLE_RE.test(targetText)) {
+        const casters = active.filter((e) => CASTER_ROLE_RE.test(e.name));
+        if (casters.length === 1) return casters;
+    }
+    if (RANGED_ROLE_RE.test(targetText)) {
+        const backlineNamed = active.filter((e) => R.isBacklineEnemyName(e.name));
+        if (backlineNamed.length === 1) return backlineNamed;
+        const farFoes = active.filter((e) => e.pos === 'far');
+        if (farFoes.length === 1) return farFoes;
+    }
+    if (BACKLINE_POS_RE.test(targetText)) {
+        const farFoes = active.filter((e) => e.pos === 'far');
+        if (farFoes.length === 1) return farFoes;
+        const backlineOrFar = active.filter((e) => e.pos === 'far' || R.isBacklineEnemyName(e.name));
+        if (backlineOrFar.length === 1) return backlineOrFar;
+    }
+    if (FRONTLINE_POS_RE.test(targetText)) {
+        const nearFoes = active.filter((e) => (e.pos ?? 'near') === 'near');
+        if (nearFoes.length === 1) return nearFoes;
+    }
+
+    // Layer D: Active status, armor/guard, wound/health, and leader/rank cues across multiple enemies
+    if (active.length > 1) {
+        for (const [cueWord, statusKey] of ENEMY_STATUS_CUE_MAP) {
+            const esc = escapeRegExp(cueWord).replace(/\\\s+/g, '\\s+');
+            if (cueWord === 'on fire') {
+                if (!/\b(?:one|enemy|foe|guy|man|woman|target|bandit|goblin|\w+)\s+(?:who(?:'s|\s+is)\s+|that(?:'s|\s+is)\s+)?on\s+fire\b/i.test(targetText)) {
+                    continue;
+                }
+            } else {
+                const preMatch = targetText.match(new RegExp(`\\b(?:the|that)\\s+(?:already[- ]+)?${esc}\\s+([a-z][\\w-]*)`, 'i'));
+                const postMatch = new RegExp(
+                    `\\b(?:one|enemy|foe|guy|man|woman|target)\\s+(?:who(?:'s|\\s+is)|that(?:'s|\\s+is))?\\s*${esc}\\b`,
+                    'i',
+                ).test(targetText);
+                if (!postMatch && (!preMatch || NON_TARGET_STATUS_NOUNS.has(preMatch[1].toLowerCase()))) {
+                    continue;
+                }
+            }
+            const afflicted = active.filter((e) => hasStatus(e, statusKey));
+            if (afflicted.length === 1) return afflicted;
+        }
+
+        if (
+            /\b(?:the|that)\s+(?:heavily\s+)?(?:armored|armoured|shielded|plated|guarded|braced)\s+(?!fist|gauntlet|boot|blow|strike|hand)[a-z][\w-]*\b|\b(?:one|enemy|foe|guy|man|woman)\s+(?:with\s+the\s+(?:shield|armor|armour)|raising\s+(?:his|her|their|a)\s+shield|behind\s+(?:his|her|their|a)\s+shield|in\s+(?:heavy\s+)?armor)\b/i.test(
+                targetText,
+            )
+        ) {
+            const guardedOrArmored = active.filter((e) => e.armored || hasStatus(e, 'GUARDED'));
+            if (guardedOrArmored.length === 1) return guardedOrArmored;
+            const armoredOnly = active.filter((e) => e.armored);
+            if (armoredOnly.length === 1) return armoredOnly;
+        }
+
+        const woundMatch = targetText.match(
+            /\b(?:the|that)\s+(?:most\s+)?(weakest|lowest(?:[- ]hp|[- ]health)?|wounded|injured|hurt|bloodied|damaged|beaten|battered|dying|limping|bleeding\s+out|near[- ]death|half[- ]dead)\s+(?:one|enemy|foe|target|guy|man|woman|[a-z][\w-]*)\b/i,
+        );
+        if (woundMatch) {
+            const cue = woundMatch[1].toLowerCase();
+            const isWeakest = cue === 'weakest' || cue.startsWith('lowest');
+            const pool = isWeakest ? active : active.filter((e) => e.hp < e.maxHp);
+            if (pool.length === 1) return pool;
+            if (pool.length > 1) {
+                const sortedByHp = [...pool].sort((a, b) =>
+                    isWeakest
+                        ? a.hp - b.hp || a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp)
+                        : a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp) || a.hp - b.hp,
+                );
+                const first = sortedByHp[0];
+                const second = sortedByHp[1];
+                const m1 = isWeakest ? first.hp : first.hp / Math.max(1, first.maxHp);
+                const m2 = isWeakest ? second.hp : second.hp / Math.max(1, second.maxHp);
+                if (m1 < m2) return [first];
+            }
+        }
+
+        if (
+            /\b(?:the|that)\s+(?:unharmed|uninjured|unwounded|untouched|fresh|healthy|full[- ]health)\s+(?:one|enemy|foe|target|guy|man|woman|[a-z][\w-]*)\b/i.test(
+                targetText,
+            )
+        ) {
+            const fresh = active.filter((e) => e.hp >= e.maxHp);
+            if (fresh.length === 1) return fresh;
+        }
+
+        if (
+            /\b(?:their|the|that)\s+(?:leader|captain|boss|chief|chieftain|commander|alpha|master|ringleader|biggest|largest|strongest|toughest|heaviest|highest[- ]level)\b/i.test(
+                targetText,
+            )
+        ) {
+            const ranked = [...active].sort(
+                (a, b) => (b.level ?? 1) * 1000 + b.maxHp - ((a.level ?? 1) * 1000 + a.maxHp),
+            );
+            if ((ranked[0].level ?? 1) * 1000 + ranked[0].maxHp > (ranked[1].level ?? 1) * 1000 + ranked[1].maxHp) {
+                return [ranked[0]];
+            }
+        }
+    }
+
+    return [];
+}
+
+function matchFreeformEnemy(combatOrState, text) {
+    const hits = matchFreeformEnemies(combatOrState, text);
+    return hits.length === 1 ? hits[0] : null;
 }
 
 function maxAffordableSkillTier(state, members) {
@@ -2198,18 +2717,20 @@ function mostInjuredPartyMember(state, fallback = null) {
 const FREEFORM_FLEE_RE =
     /^(?:i\s+|we\s+)?(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|get\s+out\s+of\s+here|sprint\s+for\s+the\s+exit)\b|\b(?:try\s+to\s+(?:flee|run\s+away|escape)|turn\s+and\s+(?:flee|run|bolt)|flee\s+(?:from\s+)?(?:the\s+)?(?:fight|battle|combat))\b/i;
 const FREEFORM_SURRENDER_RE =
-    /\b(?:demand\s+surrender|(?:tell|order|command|ask)\s+(?:him|her|them|it|[\w\s]{1,25}?)\s+to\s+(?:surrender|yield)|drop\s+your\s+weapons?(?:\s+and\s+(?:surrender|yield))?|surrender\s+now|yield\s+now|give\s+up\s+now|lay\s+down\s+your\s+(?:arms|weapons?))\b|^["“']?(?:surrender|yield)[.!?\s"”']*$/i;
+    /\b(?:demand\s+surrender|(?:tell|order|command|ask)\s+(?:him|her|them|it|[\w\s]{1,25}?)\s+to\s+(?:surrender|yield)|drop\s+(?:your|that|the)\s+(?:weapons?|sword|blade|bow|gun|torch|axe|spear)(?:\s+and\s+(?:surrender|yield))?|surrender\s+(?:now|while\s+you\s+can)|yield\s+now|give\s+up\s+now|lay\s+down\s+your\s+(?:arms|weapons?))\b|^["“']?(?:surrender|yield)[.!?\s"”']*$/i;
 const FREEFORM_DEFEND_RE =
     /\b(?:defend(?:\s+myself)?|guard(?:\s+myself)?|brace(?:\s+myself|\s+for\s+(?:impact|the\s+hit))?|raise\s+(?:my\s+)?(?:shield|guard|buckler|arms)|hold\s+(?:my\s+)?(?:shield|guard)|take\s+a\s+defensive\s+stance|hunker\s+down|turtle\s+up)\b/i;
 
 const FREEFORM_AOE_SKILL_RE =
     /\b(?:all\s+(?:of\s+)?(?:the\s+)?(?:enemies|foes|them|targets|hostiles|monsters|bandits|goblins|guards|orcs|wolves|cultists|soldiers|thugs)|every\s+(?:enemy|foe|single\s+one|one\s+of\s+them)|(?:hit|strike|slash|attack|blast|burn|freeze|stun|knock|sweep|cleave)\s+(?:them\s+all|everyone|all\s+of\s+them)|both\s+(?:of\s+)?(?:them|the\s+\w+|enemies|foes)|cleave\s+(?:through\s+)?(?:all|both|them|the\s+group|the\s+room)|sweep\s+(?:across\s+)?(?:all|both|them|the\s+group|the\s+room)|whirlwind|shockwave|twirl[\s\S]{0,45}\b(?:all|every|both|them|around|enemies|foes)|spin(?:ning)?\s+(?:slash|strike|attack|kick|cleave|sweep)\b[\s\S]{0,30}\b(?:all|every|both|them|group|enemies|foes))\b/i;
+const FREEFORM_GENERIC_ALL_ENEMIES_RE =
+    /\b(?:all\s+(?:of\s+)?(?:the\s+)?(?:enemies|foes|them|targets|hostiles|opponents|monsters)|every\s+(?:enemy|foe|single\s+one|one\s+of\s+them)|(?:hit|strike|slash|attack|blast|burn|freeze|stun|knock|sweep|cleave)\s+(?:them\s+all|everyone|all\s+of\s+them))\b/i;
 const FREEFORM_SUPPORT_SKILL_RE =
-    /\b(?:cast\s+(?:a\s+)?(?:heal|healing|ward|barrier|shield|blessing|haste|regen)|heal\s+(?:myself|me|us|everyone|the\s+party|all\s+allies|[A-Z][\w'-]*)|healing\s+(?:prayer|spell|light|wave|touch|magic|aura|song)|mend\s+(?:my|our|his|her|[A-Z][\w'-]*)|empower\s+(?:myself|us|the\s+party|[A-Z][\w'-]*)|inspire\s+(?:the\s+party|everyone|us|[A-Z][\w'-]*)|rally\s+(?:the\s+party|everyone|us)|cloak\s+myself\s+in\s+shadow|turn\s+invisible|conceal\s+myself)\b/i;
+    /\b(?:cast\s+(?:a\s+)?(?:heal|healing|ward|barrier|shield|blessing|haste|regen)|heal\s+(?:myself|me|us|him|her|them|everyone|the\s+\w+|my\s+\w+|our\s+\w+|all\s+allies|whoever\b|[A-Z][\w'-]*)|healing\s+(?:prayer|spell|light|wave|touch|magic|aura|song)|mend\s+(?:my|our|his|her|the|[A-Z][\w'-]*)|empower\s+(?:myself|us|the\s+party|my\s+\w+|our\s+\w+|[A-Z][\w'-]*)|inspire\s+(?:the\s+party|everyone|us|[A-Z][\w'-]*)|rally\s+(?:the\s+party|everyone|us)|cloak\s+myself\s+in\s+shadow|turn\s+invisible|conceal\s+myself)\b/i;
 const FREEFORM_PARTY_SUPPORT_RE =
     /\b(?:everyone|whole\s+party|the\s+party|all\s+allies|us\s+all|all\s+of\s+us|our\s+wounds)\b/i;
 const FREEFORM_MAGIC_SKILL_RE =
-    /\b(?:cast|casts|casting|spell|magic|incantation|conjure|summon|channel|fireball|pyroblast|flamethrower|flame\s+(?:wave|burst|jet|lance)|lightning\s+(?:bolt|strike|arc|storm)|thunderbolt|chain\s+lightning|electrocut\w*|shockbolt|frost\s+(?:nova|bolt|lance|breath)|ice\s+(?:lance|shard|spike|blast|wall)|freeze\s+(?:the|him|her|them|it|his|their)|ignite\s+(?:the|him|her|them|it|his|their)|detonate|telekinesis|magnetize|gravity\s+(?:well|crush)|psionic|mind\s+blast|ki\s+blast|energy\s+(?:beam|blast|wave)|holy\s+(?:smite|light|nova)|hex|shadow\s+(?:bind|step|bolt)|arcane\s+(?:blast|missiles?|nova)|limit\s+break|ultimate\s+(?:skill|attack|move|technique))\b/i;
+    /\b(?:cast|casts|casting|spell|magic\s+(?:missiles?|bolts?|blasts?)|magic|incantation|conjure|summon|channel|fireball|firebolt|pyroblast|flamethrower|flame\s+(?:wave|burst|jet|lance)|lightning\s+(?:bolt|strike|arc|storm)|thunderbolt|chain\s+lightning|electrocut\w*|shockbolt|frost\s+(?:nova|bolt|lance|breath)|icebolt|ice\s+(?:lance|shard|spike|blast|wall)|freeze\s+(?:the|him|her|them|it|his|their)|ignite\s+(?:the|him|her|them|it|his|their)|detonate|telekinesis|magnetize|gravity\s+(?:well|crush)|psionic|mind\s+blast|ki\s+blast|eldritch\s+blast|energy\s+(?:beam|blast|wave)|holy\s+(?:smite|light|nova)|hex|shadow\s+(?:bind|step|bolt)|arcane\s+(?:blast|bolts?|lance|beam|missiles?|nova|surge)|limit\s+break|ultimate\s+(?:skill|attack|move|technique))\b/i;
 const FREEFORM_ENV_ACTION_RE =
     /\b(?:collapse\s+the\s+(?:ceiling|roof|pillars?|scaffolding|wall)|drop\s+the\s+(?:chandelier|beam|cage)|kick\s+(?:the|a)\s+(?:table|chair|crate|barrel|brazier|cart|rack|sand|dirt|ashes|coals|embers)|topple\s+the|overturn\s+the|shatter\s+the\s+(?:glass|window|lantern|pipe|valve|canister)|rupture\s+the|electrify\s+the|flood\s+the)\b/i;
 const FREEFORM_TRICK_SKILL_RE =
@@ -2242,7 +2763,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return { action: 'FIGHT' };
     }
 
-    // 1. Consumable item in inventory ("I drink the potion", "use medkit on Mira")
+    // 1. Consumable item in inventory ("I drink the potion", "use medkit on Mira", "toss potion to downed ally")
     const itemHit = matchFreeformItem(state, actor, raw);
     if (itemHit) {
         return {
@@ -2254,7 +2775,8 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 
     const hasStrike = DIRECT_STRIKE_VERB_RE.test(raw);
     const foes = activeEnemies(state);
-    const namedFoe = matchFreeformEnemy(c, raw);
+    const matchedFoes = matchFreeformEnemies(state, raw);
+    const namedFoe = matchedFoes.length === 1 ? matchedFoes[0] : null;
 
     // 2. Escape / Flee ("I turn and run away!", "flee the battle")
     if (!hasStrike && FREEFORM_FLEE_RE.test(raw)) {
@@ -2273,9 +2795,14 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 
     // 3. Demand surrender ("Drop your weapon and surrender!", "Yield!")
     if (!hasStrike && FREEFORM_SURRENDER_RE.test(raw)) {
-        const targetFoe = namedFoe ?? (foes.length === 1 ? foes[0] : foes.find((e) => M.canDemand(e)) ?? null);
+        const eligibleFoes = foes.filter((e) => M.canDemand(e));
+        const targetFoe = namedFoe ?? (foes.length === 1 ? foes[0] : eligibleFoes[0] ?? null);
         if (!c.locked && !hasStatus(actor, 'SHAMED') && targetFoe && M.canDemand(targetFoe)) {
-            return { action: 'SURRENDER', target: targetFoe.name };
+            return {
+                action: 'SURRENDER',
+                target: targetFoe.name,
+                ...(!namedFoe && eligibleFoes.length > 1 ? { targetFlexible: true } : {}),
+            };
         }
         return {
             action: 'TALK',
@@ -2295,13 +2822,10 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return { action: 'TALK', description: cleanText(raw, 240) };
     }
 
-    // 6. Skill / Team SKILL intent (AoE sweeps like "I do a twirl and hit all the enemies", spells, env props, heals/buffs, disables, team combos)
+    // 6. Skill / Team SKILL intent (AoE sweeps, multi-enemy subsets like "slash Goblin A and Goblin B", spells, env props, heals/buffs, disables, team combos)
     const partners = eligibleTeamPartners(state, actor);
     const msgWords = new Set(wordKeys(raw));
-    const namedPartners = partners.filter((ally) => {
-        const aWords = wordKeys(ally.name);
-        return aWords.length > 0 && aWords.every((w) => msgWords.has(w));
-    });
+    const namedPartners = partners.filter((ally) => allyMatchesText(state, ally, msgWords));
     const hasTeamPhrasing =
         !RECRUIT_INTENT_RE.test(raw) &&
         ((namedPartners.length > 0 &&
@@ -2317,6 +2841,11 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     }
 
     const isAoE = FREEFORM_AOE_SKILL_RE.test(raw);
+    const isGenericAll = FREEFORM_GENERIC_ALL_ENEMIES_RE.test(raw);
+    const multiSubset =
+        !isGenericAll && matchedFoes.length >= 2 && matchedFoes.length < foes.length ? matchedFoes : null;
+    const multiAll = matchedFoes.length >= 2 && matchedFoes.length === foes.length;
+    const isMultiTarget = matchedFoes.length >= 2 && !isNonAttackFreeform(raw);
     const isSupport = FREEFORM_SUPPORT_SKILL_RE.test(raw);
     const isPartySupport = isSupport && FREEFORM_PARTY_SUPPORT_RE.test(raw);
     const isMagic = FREEFORM_MAGIC_SKILL_RE.test(raw);
@@ -2324,7 +2853,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     const isEnvSkill = Boolean(arenaHook || FREEFORM_ENV_ACTION_RE.test(raw));
     const isTrick = FREEFORM_TRICK_SKILL_RE.test(raw);
 
-    if (teamMembers.length >= 2 || isAoE || isSupport || isMagic || isEnvSkill || isTrick) {
+    if (teamMembers.length >= 2 || isAoE || isMultiTarget || isSupport || isMagic || isEnvSkill || isTrick) {
         let participants = teamMembers.length >= 2 ? teamMembers : [actor];
         let maxTier = maxAffordableSkillTier(state, participants);
         if (participants.length >= 2 && maxTier < 0) {
@@ -2354,6 +2883,9 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         if (maxTier >= 0) {
             const tier = Math.min(wantedTier, maxTier);
             let target;
+            let multiTargets = null;
+            let targetFlexible = false;
+            let supportFlexible = false;
             if (isSupport) {
                 if (isPartySupport) {
                     target =
@@ -2361,22 +2893,35 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                             ? 'Party'
                             : mostInjuredPartyMember(state, actor).name;
                 } else {
-                    const namedAlly = state.party.find((m) => {
-                        if (m === actor) return false;
-                        const w = wordKeys(m.name);
-                        return w.length > 0 && w.every((tok) => msgWords.has(tok));
-                    });
-                    target = (namedAlly ?? actor).name;
+                    const { ally: matchedAlly, explicit: explicitAlly } = matchFreeformAlly(state, actor, raw);
+                    if (matchedAlly || explicitAlly) {
+                        target = (matchedAlly ?? actor).name;
+                    } else if (state.party.length > 1) {
+                        target = mostInjuredPartyMember(state, actor).name;
+                        targetFlexible = true;
+                        supportFlexible = true;
+                    } else {
+                        target = actor.name;
+                    }
                 }
-            } else if (isAoE) {
+            } else if (multiSubset) {
+                target = multiSubset[0].name;
+                multiTargets = multiSubset.map((e) => e.name);
+            } else if (isAoE || multiAll) {
                 target = 'All enemies';
+            } else if (namedFoe) {
+                target = namedFoe.name;
             } else {
-                target = namedFoe?.name ?? foes[0]?.name ?? 'All enemies';
+                target = foes[0]?.name ?? 'All enemies';
+                if (foes.length > 1) targetFlexible = true;
             }
             return {
                 action: 'SKILL',
                 tier,
                 target,
+                ...(multiTargets ? { multiTargets } : {}),
+                ...(targetFlexible ? { targetFlexible: true } : {}),
+                ...(supportFlexible ? { supportFlexible: true } : {}),
                 description: cleanText(raw, 600),
                 ...(participants.length >= 2 ? { team: participants.map((m) => m.name) } : {}),
                 ...(wantedTier > tier ? { clampedFromTier: wantedTier } : {}),
@@ -2408,9 +2953,10 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                     : `${actor.name} needs 25 Momentum for a SKILL (${actor.momentum}/100) — resolved as basic ${fallbackShoot ? 'SHOOT' : 'FIGHT'} to build Momentum.`,
             );
         }
+        const primaryFallbackFoe = namedFoe ?? matchedFoes[0] ?? (foes.length === 1 ? foes[0] : null);
         return {
             action: fallbackShoot ? 'SHOOT' : 'FIGHT',
-            ...(namedFoe ? { target: namedFoe.name } : foes.length === 1 ? { target: foes[0].name } : {}),
+            ...(primaryFallbackFoe ? { target: primaryFallbackFoe.name } : {}),
             description: cleanText(raw, 240),
             unaffordableSkill: true,
         };
@@ -2776,16 +3322,58 @@ function skill(state, data, rng, events) {
     const rawName = cleanText(data.name, 45);
     const name = (rawName && !/^skill name$/i.test(rawName) ? rawName : '') || cleanText(p.description, 32) || 'Skill';
     const foes = activeEnemies(state);
-    const { enemy, ally, all, party, persuade, escape } = M.skillScope(state, p);
+    if (p.freeform && p.targetFlexible) {
+        const rawList = Array.isArray(data.targets) ? data.targets : data.target ? [data.target] : [];
+        const cleanedTargets = rawList
+            .map((x) => cleanQueryName(x, 40))
+            .filter((x) => x && !PLACEHOLDER_TARGET_RE.test(x));
+        if (cleanedTargets.length) {
+            const effHint = norm(data.effect);
+            const wantsAlly = Boolean(p.supportFlexible || ['heal', 'healparty', 'buff'].includes(effHint));
+            if (!wantsAlly && cleanedTargets.some((x) => /^all( enemies| foes)?$/i.test(x))) {
+                p.target = 'All enemies';
+                delete p.multiTargets;
+            } else if (wantsAlly && cleanedTargets.some((x) => /^(party|all allies|whole party)$/i.test(x))) {
+                p.target = t.party || isTeam ? 'Party' : mostInjuredPartyMember(state, a).name;
+                delete p.multiTargets;
+            } else if (!wantsAlly) {
+                const resolvedFoes = [];
+                for (const qt of cleanedTargets) {
+                    const hit = findEnemy(c, qt, { activeOnly: true });
+                    if (hit && !resolvedFoes.includes(hit)) resolvedFoes.push(hit);
+                }
+                if (resolvedFoes.length >= 2) {
+                    if (resolvedFoes.length === foes.length) {
+                        p.target = 'All enemies';
+                        delete p.multiTargets;
+                    } else {
+                        p.target = resolvedFoes[0].name;
+                        p.multiTargets = resolvedFoes.map((e) => e.name);
+                    }
+                } else if (resolvedFoes.length === 1) {
+                    p.target = resolvedFoes[0].name;
+                    delete p.multiTargets;
+                }
+            } else {
+                const allyHit = cleanedTargets.map((qt) => findMember(state, qt)).find(Boolean);
+                if (allyHit) {
+                    p.target = allyHit.name;
+                    delete p.multiTargets;
+                }
+            }
+        }
+    }
+    const { enemy, enemies, multi, ally, all, party, persuade, escape } = M.skillScope(state, p);
+    const isSplit = Boolean(all || multi);
     const rawStatusField = cleanText(data.buff ?? data.debuff ?? data.status, 24);
     let effect = norm(data.effect);
     if (!effect || effect === 'effect') {
         const buffProbe = R.normalizeStatusName(rawStatusField, { isEnemy: false, isBuff: true, nsfw: state.nsfw });
         if (data.buff && (ally || (party && isTeam))) effect = 'buff';
-        else if ((data.debuff || data.status) && enemy) effect = 'status';
+        else if ((data.debuff || data.status) && enemy && !multi) effect = 'status';
         else if (buffProbe && (ally || (party && isTeam)) && R.PARTY_BUFFS.includes(buffProbe))
             effect = 'buff';
-        else if (all) effect = 'damageall';
+        else if (all || multi) effect = 'damageall';
         else if (enemy) effect = 'damage';
         else if (party && (t.party || isTeam)) effect = 'healparty';
         else if (ally) effect = 'heal';
@@ -2817,9 +3405,10 @@ function skill(state, data, rng, events) {
         }
     };
 
+    const recentTarget = multi ? 'All enemies' : p.target;
     for (const m of teamMembers) {
         m.recent = [
-            { name, tier: p.tier, description: p.description, target: p.target },
+            { name, tier: p.tier, description: p.description, target: recentTarget },
             ...m.recent.filter((x) => x.name !== name),
         ].slice(0, 4);
     }
@@ -2837,7 +3426,7 @@ function skill(state, data, rng, events) {
     );
     for (const m of teamMembers) useTurn(state, m, events);
     if (strength) {
-        if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
+        if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all || multi)) {
             const atkMode = skillAttackMode(a, p.description);
             const rolls = isTeam
                 ? teamMembers.map((_, idx) => p.teamRolls?.[idx] ?? rollInt(rng, 1, 6))
@@ -2869,15 +3458,16 @@ function skill(state, data, rng, events) {
             let crossfireBonus = 0;
             let anyUnadapted = false;
             const hitTargets = [];
-            for (const e of all ? foes : [enemy]) {
+            const damageTargets = all ? foes : multi ? enemies : [enemy];
+            for (const e of damageTargets) {
                 const hadAdapt = isTeam && e.adapt?.active ? e.adapt.label : null;
-                const hitInfo = strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
+                const hitInfo = strike(state, a, e, base, (t.damage * strength) / (isSplit ? 2 : 1), events, {
                     rng,
-                    procMult: strength * (all ? 0.75 : 1),
+                    procMult: strength * (isSplit ? 0.75 : 1),
                     skillText: p.description,
                     tierIndex: p.tier,
                     mode: atkMode,
-                    isAoE: Boolean(all),
+                    isAoE: isSplit,
                     teamMembers: isTeam ? teamMembers : null,
                 });
                 if (!hitInfo?.hit) continue;
@@ -2926,7 +3516,7 @@ function skill(state, data, rng, events) {
             }
             for (const m of teamMembers) {
                 const mMode = skillAttackMode(m, p.description);
-                if (mMode === 'melee' && !all && (m.pos ?? 'near') !== 'near' && !hasStatus(m, 'BOUND')) {
+                if (mMode === 'melee' && !isSplit && (m.pos ?? 'near') !== 'near' && !hasStatus(m, 'BOUND')) {
                     m.pos = 'near';
                 }
             }
@@ -2934,10 +3524,10 @@ function skill(state, data, rng, events) {
             for (const e of hitTargets) {
                 if (e.hp <= 0) continue;
                 const ePos = e.pos ?? 'near';
-                if (ePos === 'cover' && (anyMeleeParticipant || isTeam || all || arenaHook)) {
+                if (ePos === 'cover' && (anyMeleeParticipant || isTeam || isSplit || arenaHook)) {
                     e.pos = 'near';
                     say(events, 'good', `${e.name} was flushed out of COVER!`);
-                } else if (ePos === 'far' && anyMeleeParticipant && !all) {
+                } else if (ePos === 'far' && anyMeleeParticipant && !isSplit) {
                     e.pos = 'near';
                     say(events, 'good', `${e.name} was pulled into close range (NEAR)!`);
                 }
@@ -3079,10 +3669,18 @@ function flee(state, data, rng, events) {
 }
 function demand(state, data, rng, events) {
     const foes = activeEnemies(state);
-    const targetName = state.combat.pending?.target;
-    const enemy =
-        (targetName ? findEnemy(state.combat, targetName, { activeOnly: true }) : null) ??
-        (foes.length === 1 ? foes[0] : null);
+    const p = state.combat.pending;
+    let enemy = null;
+    if (p?.freeform && p?.targetFlexible && (data.enemy || data.target)) {
+        const aiPick = findEnemy(state.combat, data.enemy ?? data.target, { activeOnly: true });
+        if (aiPick && M.canDemand(aiPick)) enemy = aiPick;
+    }
+    if (!enemy) {
+        const targetName = p?.target;
+        enemy =
+            (targetName ? findEnemy(state.combat, targetName, { activeOnly: true }) : null) ??
+            (foes.length === 1 ? foes[0] : null);
+    }
     if (!enemy || !M.canDemand(enemy) || state.combat.locked) return;
     if (norm(data.verdict) === 'yields') enemy.state = 'yielded';
     say(events, 'info', enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' refused.'));
@@ -4991,6 +5589,14 @@ function applyFix(state, fix, rng, events) {
             say(events, 'fix', `${target.name} HP set to ${target.hp}/${target.maxHp}.`);
             break;
         }
+        case 'momentum': {
+            const value = toInt(fix.value);
+            const target = findMember(state, fix.target ?? 'PC');
+            if (!target || value === null) break;
+            target.momentum = clamp(value, 0, 100);
+            say(events, 'fix', `${target.name} Momentum set to ${target.momentum}/100.`);
+            break;
+        }
         case 'lv': {
             const rawVal = toInt(fix.value);
             const target = findCombatant(state, fix.target ?? 'PC');
@@ -5387,7 +5993,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         acted = true;
                         skill(
                             state,
-                            { actor: a.name, name: pending.description || 'Skill', verdict: mappedVerdict },
+                            {
+                                actor: a.name,
+                                name: pending.description || 'Skill',
+                                verdict: mappedVerdict,
+                                ...(data.target ? { targets: [data.target] } : {}),
+                            },
                             rng,
                             events,
                         );
@@ -5404,28 +6015,50 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                 const parsedTier =
                                     rawTier === 'ultimate' ? 2 : rawTier === 'strong' ? 1 : 0;
                                 const tierIdx = Math.min(parsedTier, maxTier);
-                                const rawTarget = cleanQueryName(
-                                    Array.isArray(data.targets) ? data.targets[0] : (data.target ?? ''),
-                                    40,
-                                );
+                                const rawTargets = (Array.isArray(data.targets) ? data.targets : data.target ? [data.target] : [])
+                                    .map((x) => cleanQueryName(x, 40))
+                                    .filter((x) => x && !PLACEHOLDER_TARGET_RE.test(x));
+                                const rawTarget = rawTargets[0] ?? '';
+                                const foesNow = activeEnemies(state);
                                 let resolvedTarget;
-                                if (/^all( enemies| foes)?$/i.test(rawTarget)) {
+                                let resolvedMulti = null;
+                                if (rawTargets.some((x) => /^all( enemies| foes)?$/i.test(x))) {
                                     resolvedTarget = 'All enemies';
-                                } else if (/^(party|all allies|whole party)$/i.test(rawTarget)) {
+                                } else if (rawTargets.some((x) => /^(party|all allies|whole party)$/i.test(x))) {
                                     resolvedTarget =
                                         tierIdx >= 1 ? 'Party' : mostInjuredPartyMember(state, a).name;
                                 } else {
-                                    resolvedTarget =
-                                        findCombatant(state, rawTarget, { activeEnemiesOnly: true })?.name ??
-                                        pending.target ??
-                                        activeEnemies(state)[0]?.name ??
-                                        a.name;
+                                    const foeHits = [];
+                                    for (const qt of rawTargets) {
+                                        const fh = findEnemy(state.combat, qt, { activeOnly: true });
+                                        if (fh && !foeHits.includes(fh)) foeHits.push(fh);
+                                    }
+                                    if (foeHits.length >= 2) {
+                                        if (foeHits.length === foesNow.length) {
+                                            resolvedTarget = 'All enemies';
+                                        } else {
+                                            resolvedTarget = foeHits[0].name;
+                                            resolvedMulti = foeHits.map((e) => e.name);
+                                        }
+                                    } else if (pending.target && !pending.targetFlexible && !['heal', 'healparty', 'buff'].includes(norm(data.effect))) {
+                                        resolvedTarget = pending.target;
+                                    } else {
+                                        resolvedTarget =
+                                            foeHits[0]?.name ??
+                                            findCombatant(state, rawTarget, { activeEnemiesOnly: true })?.name ??
+                                            pending.target ??
+                                            foesNow[0]?.name ??
+                                            a.name;
+                                    }
                                 }
                                 const cost = M.tiers[tierIdx].cost;
                                 M.change(a, -cost, events, { raw: true });
                                 pending.action = 'SKILL';
                                 pending.tier = tierIdx;
                                 pending.target = resolvedTarget;
+                                if (resolvedMulti) pending.multiTargets = resolvedMulti;
+                                else delete pending.multiTargets;
+                                delete pending.targetFlexible;
                                 pending.description = pending.description || cleanText(data.name, 120) || 'Skill';
                                 pending.cost = cost;
                                 pending.payments = [{ name: a.name, cost }];
@@ -5441,6 +6074,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                     {
                                         actor: a.name,
                                         target:
+                                            (pending.target && !pending.targetFlexible ? pending.target : null) ||
                                             (Array.isArray(data.targets) ? data.targets[0] : data.target) ||
                                             pending.target,
                                         verdict: mappedFight,
@@ -5472,7 +6106,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             acted = true;
                             doFight(
                                 state,
-                                { ...data, actor: a.name, target: pending.target || data.target },
+                                {
+                                    ...data,
+                                    actor: a.name,
+                                    target: pending.targetFlexible
+                                        ? data.target || pending.target
+                                        : pending.target || data.target,
+                                },
                                 rng,
                                 events,
                                 { ranged: Boolean(ensureEquipment(a).ranged?.name) },
@@ -5525,7 +6165,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     {
                         ...data,
                         actor: a.name,
-                        target: pending.target || data.target,
+                        target: pending.targetFlexible
+                            ? data.target || pending.target
+                            : pending.target || data.target,
                         item: pending.description || data.item,
                         ...(freeformSkip ? { talk: true } : {}),
                     },
@@ -5750,6 +6392,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
             if (phase === 'player' && state.combat.phase === 'player' && !acted && pending && !pending.invalid) {
                 const a = currentActor(state);
+                let proseTargets = null;
+                if ((!pending.target || pending.targetFlexible) && activeEnemies(state).length > 1) {
+                    const visibleProse = String(message.mes ?? '')
+                        .replace(THINK_BLOCK, '\n')
+                        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+                        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                    const proseHits = matchFreeformEnemies(state, visibleProse);
+                    if (proseHits.length >= 1) proseTargets = proseHits.map((e) => e.name);
+                }
                 if (a && (pending.action === 'FIGHT' || pending.action === 'SHOOT')) {
                     acted = true;
                     state.usesEngine = true;
@@ -5760,7 +6411,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             state,
                             {
                                 actor: a.name,
-                                target: pending.target || activeEnemies(state)[0]?.name,
+                                target:
+                                    (pending.target && !pending.targetFlexible ? pending.target : null) ||
+                                    proseTargets?.[0] ||
+                                    pending.target ||
+                                    activeEnemies(state)[0]?.name,
                                 verdict: 'hit',
                             },
                             makeRng(hashString(`${index}|auto-fight`)),
@@ -5774,7 +6429,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     state.usesEngine = true;
                     skill(
                         state,
-                        { actor: a.name, name: pending.description, verdict: 'partial' },
+                        {
+                            actor: a.name,
+                            name: pending.description,
+                            verdict: 'partial',
+                            ...(proseTargets ? { targets: proseTargets } : {}),
+                        },
                         makeRng(hashString(`${index}|auto-skill`)),
                         events,
                     );
@@ -5784,7 +6444,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     state.usesEngine = true;
                     demand(
                         state,
-                        { enemy: pending.target, verdict: 'refuses' },
+                        { enemy: proseTargets?.[0] || pending.target, verdict: 'refuses' },
                         makeRng(hashString(`${index}|auto-surrender`)),
                         events,
                     );

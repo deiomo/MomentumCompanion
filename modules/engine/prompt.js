@@ -338,9 +338,20 @@ function skillRules(s, actor, p) {
     const isTeam = Array.isArray(p.team) && p.team.length >= 2;
     const teamLabel = isTeam ? p.team.join(' + ') : actor.name;
     const teamMult = isTeam ? teamSkillMultiplier(p.team.length) : 1;
-    const { enemy, ally, all, party, persuade, escape } = skillScope(s, p);
+    const foes = activeEnemies(s);
+    const { enemy, enemies, multi, ally, all, party, persuade, escape } = skillScope(s, p);
     const options = [];
-    if (enemy || all) options.push(all ? 'damage — reduced per foe' : 'damage — one foe');
+    if (enemy || all || multi) {
+        options.push(
+            all
+                ? 'damage — reduced per foe'
+                : multi
+                  ? `damage — selected foes (${enemies.map((e) => e.name).join(' & ')}, reduced per foe)`
+                  : p.targetFlexible && !p.supportFlexible && foes.length > 1
+                    ? 'damage — one foe (or multiple/all foes if the move sweeps them, reduced per foe)'
+                    : 'damage — one foe',
+        );
+    }
     if (ally || (party && (tier.party || isTeam))) options.push(party ? 'heal — whole party' : 'heal — one member');
     if (ally || (party && isTeam)) {
         options.push(
@@ -348,7 +359,7 @@ function skillRules(s, actor, p) {
                 PARTY_BUFFS.map((x) => x.toLowerCase()).join(', '),
         );
     }
-    if (enemy) {
+    if (enemy && !multi) {
         const pool = s.nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
         const allowed = pool.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
         options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from ' + allowed.join(', '));
@@ -359,7 +370,7 @@ function skillRules(s, actor, p) {
             : 'raise the surrender line'));
     if (escape) options.push('escape — clean only, the party leaves (battle ends immediately — omit RPG_ATTACK)');
     const defaultEffect =
-        enemy || all
+        enemy || all || multi
             ? 'damage'
             : ally || (party && (tier.party || isTeam))
               ? 'heal'
@@ -370,8 +381,7 @@ function skillRules(s, actor, p) {
                   : 'fizzle';
     const prefilledName = String(p.description ?? '').trim().slice(0, 32) || 'Skill';
 
-    const foes = activeEnemies(s);
-    const foeTargets = all ? foes : enemy ? [enemy] : [];
+    const foeTargets = all || (p.targetFlexible && !p.supportFlexible) ? foes : multi ? enemies : enemy ? [enemy] : [];
     const approach = foeTargets.length ? classifySkillApproach(p.description) : null;
     const adaptedTargets = !isTeam && approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key === approach.key) : [];
     const brokenTargets = isTeam
@@ -442,10 +452,18 @@ function skillRules(s, actor, p) {
         p.clampedFromTier !== undefined && p.clampedFromTier > p.tier
             ? ` (clamped to highest affordable tier: ${tier.name})`
             : '';
+    const targetClause = p.targetFlexible
+        ? p.supportFlexible
+            ? `Resolve target from player's prose ("${p.description}") — set "targets" to the matching ally from [${s.party.map((m) => m.name).join(', ')}]${tier.party || isTeam ? ' (or ["Party"] if whole-party)' : ''}`
+            : `Resolve target from player's prose ("${p.description}") — set "targets" to the matching foe(s) from [${foes.map((e) => e.name).join(', ')}] (or ["All enemies"] if sweeping every foe)`
+        : multi
+          ? `Targets fixed to ${enemies.map((e) => e.name).join(' & ')}`
+          : `Target fixed to ${p.target}`;
     const headerLine = isTeam
-        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum${clampNote} and spend their turn) — Target fixed to ${p.target}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
-        : tier.name + ' already paid' + clampNote + '. Target fixed to ' + p.target + '. Scope: ' +
+        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum${clampNote} and spend their turn) — ${targetClause}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
+        : tier.name + ' already paid' + clampNote + '. ' + targetClause + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.';
+    const templateTargets = multi ? enemies.map((e) => e.name) : [p.target];
 
     return [
         headerLine,
@@ -455,13 +473,15 @@ function skillRules(s, actor, p) {
                 ...(isTeam ? { team: p.team } : {}),
                 name: prefilledName,
                 effect: defaultEffect,
-                targets: [p.target],
+                targets: templateTargets,
                 verdict: options.length ? 'clean' : 'fizzle',
                 ...(showCreativeField ? { creative: autoCreative } : {}),
             }),
         ...(options.length ? ['Choose ONE matching effect:', ...options] : ['No compatible effect. Report the attempted effect as a fizzle.']),
         ...extraCues,
-        'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
+        p.targetFlexible
+            ? 'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Match "targets" to the combatant(s) described in the player\'s prose using exact roster names; never substitute a different effect to force success.'
+            : 'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
     ];
 }
 
@@ -714,11 +734,15 @@ function statePrompt(
                 ? `Resolve ${p.team.join(' + ')}'s combined TEAM SKILL now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
                 : 'Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue,
         );
-        const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
-        const targetObj = foes.find((e) => e.name.toLowerCase() === String(target).toLowerCase()) ?? (foes.length === 1 ? foes[0] : null);
+        const hasLockedTarget = Boolean((p.target && !p.targetFlexible) || foes.length === 1);
+        const target = (p.target && !p.targetFlexible ? p.target : '') || foes[0]?.name || 'Foe';
+        const targetObj = hasLockedTarget
+            ? foes.find((e) => e.name.toLowerCase() === String(target).toLowerCase()) ?? (foes.length === 1 ? foes[0] : null)
+            : null;
         const targetPos = targetObj?.pos ?? 'near';
         const others = foes.filter((e) => e.name.toLowerCase() !== String(target).toLowerCase());
         const adapt = p.adaptation;
+        const foeListText = foes.map((e) => e.name).join(', ');
         const makeStrikeRule = (isRanged) => {
             const rangedNote = isRanged
                 ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against FAR or GUARDED foes (pierces GUARDED at ×0.75 instead of ×0.5${targetPos === 'cover' ? `; ${target} is behind COVER for ×0.65 ranged mitigation` : ''}${(actor.pos ?? 'near') === 'far' ? '; firing from FAR vantage ×1.1' : ''}).`
@@ -728,9 +752,9 @@ function statePrompt(
                     ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} flanks ${target} out of COVER into close range.`
                     : ' Interpret unmarked attempts as FIGHT flavour.';
             const freeformNote = p.unaffordableSkill
-                ? ` Insufficient Momentum for SKILL (${actor.momentum}/25): resolve "${p.description}" strictly as a basic single-target ${isRanged ? 'ranged shot' : 'strike'} against ${target} with no AoE, magic, or skill payoff (builds Momentum on hit).`
+                ? ` Insufficient Momentum for SKILL (${actor.momentum}/25): resolve "${p.description}" strictly as a basic single-target ${isRanged ? 'ranged shot' : 'strike'} against ${hasLockedTarget ? target : `the matching foe from [${foeListText}]`} with no AoE, magic, or skill payoff (builds Momentum on hit).`
                 : p.freeform && p.description && actor.momentum >= 25 && !(actor.statuses?.SILENCED > 0)
-                  ? ` Freeform chat input ("${p.description}"): keep RPG_FIGHT for an ordinary strike, or if this invokes a special/lore ability, AoE, or arena trick emit ${event('SKILL', { actor: actor.name, tier: 'quick', name: 'Skill', effect: 'damage', targets: [target], verdict: 'clean' })} ("tier":"quick" [25 M] default; "strong" [50 M] only for heavy/party-wide moves at M≥50; "ultimate" [100 M] only for explicit ultimates at LV≥3 & M=100; or RPG_ITEM / RPG_GUARD / RPG_TALK if matching).`
+                  ? ` Freeform chat input ("${p.description}"): keep RPG_FIGHT for an ordinary strike, or if this invokes a special/lore ability, AoE, or arena trick emit ${event('SKILL', { actor: actor.name, tier: 'quick', name: 'Skill', effect: 'damage', targets: [target], verdict: 'clean' })} ("tier":"quick" [25 M] default; "strong" [50 M] only for heavy/party-wide moves at M≥50; "ultimate" [100 M] only for explicit ultimates at LV≥3 & M=100${!hasLockedTarget ? `; set "targets" from [${foeListText}] or ["All enemies"]` : ''}; or RPG_ITEM / RPG_GUARD / RPG_TALK if matching).`
                   : '';
             if (adapt?.kind === 'dodge') {
                 return (
@@ -738,9 +762,12 @@ function statePrompt(
                     ` — ENEMY READ & DODGE (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} anticipates ${actor.name}'s repetitive basic attacks and dodges cleanly! Narrate ${adapt.target} reading and slipping the predictable ${isRanged ? 'shot' : 'strike'}, and keep "verdict":"miss" (using a SKILL breaks their read).`
                 );
             }
+            const targetHint = hasLockedTarget
+                ? 'Use the intended foe.'
+                : `Set "target" to the matching foe from [${foeListText}] based on the player's prose.`;
             return (
                 event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
-                ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent.' +
+                ` — choose miss, glancing, hit (ordinary default) or critical. ${targetHint} Add "lethal":true only for explicit deadly intent.` +
                 rangedNote +
                 freeformNote +
                 (adapt?.kind === 'guard'
@@ -764,9 +791,10 @@ function statePrompt(
             FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. Battle over — stop after RPG_FLEE. No attacks.' : 'failed.'),
             SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
                 ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', ') +
+                (p.targetFlexible ? ' (set "enemy" to the addressed eligible foe)' : '') +
                 (others.length === 0
                     ? `. if ${target} yields, they leave combat immediately and the battle is over — stop after RPG_SURRENDER (no attacks, defense, or next turn).`
-                    : `. if ${target} yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
+                    : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
         const previewLine = outcomePreviewLine(outcome, actor);

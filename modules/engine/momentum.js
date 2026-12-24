@@ -10,15 +10,27 @@ export function skillScope(state, pending) {
     const combat = state.combat;
     const rawKey = String(target ?? '').trim().toLowerCase();
     const matches = (m) => nameKey(m.name) === nameKey(target);
-    const enemy = combat.enemies.find((e) => e.state === 'active' && matches(e));
+    const active = combat.enemies.filter((e) => e.state === 'active');
+    const enemies = [];
+    if (Array.isArray(pending.multiTargets) && pending.multiTargets.length >= 2) {
+        for (const tName of pending.multiTargets) {
+            const tKey = nameKey(tName);
+            const hit = active.find((e) => nameKey(e.name) === tKey);
+            if (hit && !enemies.includes(hit)) enemies.push(hit);
+        }
+    }
+    const multi = enemies.length >= 2;
+    const enemy = active.find(matches) ?? (multi ? enemies[0] : undefined);
     const ally = PC_TARGET_ALIASES.has(rawKey) ? state.party[0] : state.party.find(matches);
     return {
         enemy,
+        enemies: multi ? enemies : enemy ? [enemy] : [],
+        multi,
         ally,
         all: /^all( enemies| foes)?$/i.test(target),
         party: /^(party|all allies|whole party)$/i.test(target),
         isTeam,
-        persuade: Boolean(enemy?.line && !combat.locked && (tier < 2 || ordinary(combat.cls))),
+        persuade: Boolean(!multi && enemy?.line && !combat.locked && (tier < 2 || ordinary(combat.cls))),
         escape: !combat.locked && (tier === 2 || (tier === 1 && ordinary(combat.cls))),
     };
 }
