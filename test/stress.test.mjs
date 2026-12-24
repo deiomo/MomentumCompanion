@@ -180,7 +180,7 @@ test('Object.prototype keys never corrupt enemy HP, encounter modes, or NPC majo
     for (const mode of ['constructor', 'toString', '__proto__', 'valueOf']) {
         const rules = resolveEncounterRules({ mode });
         assert.equal(rules.chance, 30);
-        assert.equal(rules.cooldown, 2);
+        assert.equal(rules.cooldown, 5);
     }
 
     const msg = { is_user: false, mes: 'Constructor arrives.', extra: {} };

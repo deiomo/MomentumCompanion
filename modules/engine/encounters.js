@@ -12,7 +12,7 @@ import {
 
 /** The presets' old frequency prompts, as modes. `cooldown` counts story replies after a fight. */
 export const ENCOUNTER_MODES = {
-    normal: { chance: 30, anywhere: false, cooldown: 2, interrupt: false },
+    normal: { chance: 30, anywhere: false, cooldown: 5, interrupt: false },
     anywhere: { chance: 30, anywhere: true, cooldown: 1, interrupt: true },
     chaos: { chance: 50, anywhere: false, cooldown: 0, interrupt: false },
 };
@@ -21,7 +21,7 @@ export const ENCOUNTER_DEFAULTS = {
     mode: 'normal', // off | normal | anywhere | chaos | custom
     chance: 30,
     anywhere: false,
-    cooldown: 2,
+    cooldown: 5,
     themes: '',
     pickGender: false,
 };

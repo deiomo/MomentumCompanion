@@ -41,7 +41,7 @@ test('weighted lists: weights, comments and blank lines', () => {
 test('modes match VOHAD encounter frequency defaults, and off is off', () => {
     assert.equal(resolveEncounterRules({ mode: 'off' }), null);
     const { chance, anywhere, cooldown, interrupt } = resolveEncounterRules({ mode: 'normal' });
-    assert.deepEqual({ chance, anywhere, cooldown, interrupt }, { chance: 30, anywhere: false, cooldown: 2, interrupt: false });
+    assert.deepEqual({ chance, anywhere, cooldown, interrupt }, { chance: 30, anywhere: false, cooldown: 5, interrupt: false });
     assert.equal(resolveEncounterRules({ mode: 'chaos' }).chance, 50);
     assert.equal(resolveEncounterRules({}).anywhere, false);
     assert.equal(resolveEncounterRules({ mode: 'custom', chance: 250 }).chance, 100);

@@ -546,23 +546,27 @@ function bindSettingsUI() {
  * Migrates older saved defaults once when upgrading from earlier versions.
  * v2: clear preset currency ("G") and switch "anywhere" to "normal".
  * v3: rename the legacy 0.2.0 "Bandits" encounter theme line to "Thugs".
+ * v4: raise default normal-mode post-fight encounter cooldown from 2 to 5 story replies.
  */
 function migrateDefaults(settings) {
     const version = Number(settings.defaultsVersion ?? 0);
-    if (version >= 3) return;
+    if (version >= 4) return;
     const engine = settings.engine ?? {};
     if (version < 2) {
         if (engine.currency === 'G') engine.currency = '';
         if (engine.encounters?.mode === 'anywhere') {
             engine.encounters.mode = 'normal';
             engine.encounters.anywhere = false;
-            engine.encounters.cooldown = 2;
+            engine.encounters.cooldown = 5;
         }
     }
     if (version < 3 && typeof engine.encounters?.themes === 'string') {
         engine.encounters.themes = engine.encounters.themes.replace(/^(\s*)Bandits(?=\s*(?:[x×]\s*\d+)?\s*$)/gim, '$1Thugs');
     }
-    settings.defaultsVersion = 3;
+    if (version < 4 && engine.encounters?.mode === 'normal' && Number(engine.encounters.cooldown) === 2) {
+        engine.encounters.cooldown = 5;
+    }
+    settings.defaultsVersion = 4;
     saveSettingsDebounced();
 }
 
