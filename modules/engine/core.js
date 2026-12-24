@@ -1898,6 +1898,8 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
     const rangedWeapon = ranged ? equippedRanged : null;
     const target = pickTarget(state, data.target, events, ranged ? 'SHOOT' : 'FIGHT');
     if (target) {
+        c.lastTargets ??= {};
+        c.lastTargets[actor.name] = target.name;
         c.fightStreaks ??= {};
         const priorFights = c.fightStreaks[actor.name] ?? 0;
         c.fightStreaks[actor.name] = priorFights + 1;
@@ -2746,6 +2748,140 @@ const FREEFORM_SHOOT_RE =
 const MELEE_ONLY_VERB_RE =
     /\b(?:slash|slashes|slashing|stab|stabs|stabbing|punch|punches|punching|kick|kicks|kicking|swing|swings|swinging|cleave|cleaves|tackle|bite|claw|bash|headbutt|grapple)\b/i;
 
+const CLAUSE_END_LOOKAHEAD = String.raw`(?=[,.;!?]|\s+(?:and|then|but|instead|so|while|before)\b|$)`;
+/** "I don't hit the archer", "careful not to hurt the hostage", "without hitting the mage", "avoid the archer" */
+const FREEFORM_NEGATED_CLAUSE_RE = new RegExp(
+    String.raw`\b(?:(?:don['’]?t|do\s+not|never|won['’]?t|will\s+not|careful\s+not\s+to|making\s+sure\s+not\s+to|try(?:ing)?\s+not\s+to)\s+(?:even\s+)?(?:hit|attack|strike|hurt|harm|touch|target|slash|shoot|kill|stab|aim\s+at|go\s+after|fire\s+at|injure|engage|cut|blast)|without\s+(?:hitting|hurting|harming|touching|targeting|attacking)|avoid(?:ing)?)\b[^,.;!?]*?` +
+        CLAUSE_END_LOOKAHEAD,
+    'gi',
+);
+/** "..., not the archer", "rather than the mage", "instead of the warlord", "spare the archer", "ignore the mage", "leave the boss alone" */
+const FREEFORM_EXCLUDED_CLAUSE_RE = new RegExp(
+    String.raw`(?:^|[\s,])(?:(?:but\s+)?not(?!\s+(?:only|just|sure|even|yet|resist|hesitate|stop|holding|before)\b)|rather\s+than|instead\s+of|ignor(?:e|es|ing)|spar(?:e|es|ing)|leav(?:e|es|ing)(?=\s+(?:the|that|this|him|her|it)\b[^,.;!?]*?\b(?:alone|be|out)\b))\s+(?:attacking\s+|hitting\s+|targeting\s+|shooting\s+)?(?:the|that|this|him|her|it|[\w'-]+)\b[^,.;!?]*?` +
+        CLAUSE_END_LOOKAHEAD,
+    'gi',
+);
+/** "everyone except the warlord", "all enemies but the archer", "all of the bandits besides their leader", "the rest except ..." */
+const FREEFORM_ALL_EXCEPT_RE = new RegExp(
+    String.raw`\b(everyone|everybody|every\s+(?:enemy|foe|one(?:\s+of\s+them)?|single\s+one)|all\s+(?:of\s+)?(?:the\s+)?(?:[a-z]{3,20}s|them)|all|them\s+all|the\s+rest(?:\s+of\s+them)?|the\s+others?)\s*,?\s+(?:except(?:\s+for)?|but(?:\s+not)?|besides|other\s+than|apart\s+from|save(?:\s+for)?|excluding|aside\s+from|minus)\s+([^,.;!?]+?)` +
+        String.raw`(?=[,.;!?]|\s+(?:then|with|using|while|before)\b|$)`,
+    'i',
+);
+const PRONOUN_TARGET_RE =
+    /\b(?:him|her|it|them|that\s+one|this\s+one|the\s+same\s+(?:one|enemy|foe|guy|target)|(?:him|her|it)\s+again)\b/i;
+const DEFEATED_FOE_CUE_RE =
+    /\b(?:the|that)\s+(?:dead|defeated|fallen|slain|downed|unconscious|fled|captured|surrendered|knocked[- ]out)\s+([a-z][\w-]*)/i;
+const ORDINAL_REF_RE =
+    /\b(?:the|that|this)\s+(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|middle)\s+([a-z]{2,20})\b|\b(?:enemy|foe|target)\s*#?\s*[1-9]\b/i;
+
+function singularStems(word) {
+    const w = String(word ?? '').toLowerCase();
+    const stems = new Set([w]);
+    if (w.endsWith('ves')) {
+        stems.add(`${w.slice(0, -3)}f`);
+        stems.add(`${w.slice(0, -3)}fe`);
+    }
+    if (w.endsWith('ies')) stems.add(`${w.slice(0, -3)}y`);
+    if (w.endsWith('es')) stems.add(w.slice(0, -2));
+    if (w.endsWith('s')) stems.add(w.slice(0, -1));
+    return stems;
+}
+
+/**
+ * Splits chat-box prose into the text used for targeting/intent (negated and excluded clauses removed) plus an
+ * optional "all except" exclusion. Returns `{ text, exclusion }` where `exclusion` is
+ * `{ remaining, excluded, phrase }` when the player said e.g. "attack everyone except the warlord".
+ */
+function parseFreeformTargetClauses(state, raw) {
+    const foes = activeEnemies(state);
+    let text = raw;
+    let exclusion = null;
+    const allExcept = text.match(FREEFORM_ALL_EXCEPT_RE);
+    if (allExcept && foes.length) {
+        const quant = allExcept[1].toLowerCase();
+        const phrase = allExcept[2].trim();
+        const excluded = matchFreeformEnemies(state, phrase);
+        let pool = foes;
+        const nounMatch = quant.match(/^all\s+(?:of\s+)?(?:the\s+)?([a-z]{3,20}s)$/);
+        if (nounMatch && !GENERIC_FOE_NOUNS.has(nounMatch[1]) && nounMatch[1] !== 'them') {
+            const stems = singularStems(nounMatch[1]);
+            const filtered = foes.filter((e) => wordKeys(e.name).some((w) => stems.has(w)));
+            if (filtered.length) pool = filtered;
+        }
+        exclusion = {
+            phrase,
+            excluded,
+            remaining: excluded.length ? pool.filter((e) => !excluded.includes(e)) : pool,
+        };
+        // Keep the quantifier ("I attack everyone") for intent; drop the excluded names from targeting text.
+        text = text.replace(allExcept[0], allExcept[1]);
+    }
+    text = text.replace(FREEFORM_NEGATED_CLAUSE_RE, ' ').replace(FREEFORM_EXCLUDED_CLAUSE_RE, ' ');
+    text = text.replace(/\s{2,}/g, ' ').replace(/^[\s,;]+/, '').trim();
+    return { text: text || raw, exclusion };
+}
+
+/** Another party member named as the subject at the start of the message ("Mira shoots the archer") on someone else's turn. */
+function detectOtherActorSubject(state, actor, raw) {
+    const head = String(raw ?? '').replace(/^[\s*_~"“'‘(]+/, '');
+    for (const m of state?.party ?? []) {
+        if (!m || m === actor) continue;
+        const words = String(m.name ?? '').split(/\s+/).filter(Boolean);
+        const candidates = new Set([m.name, words[0]].filter((x) => x && x.length >= 2));
+        for (const cand of candidates) {
+            const re = new RegExp(
+                `^(?:then\\s+)?${escapeRegExp(cand)}(?!['’]s)\\s+(?!and\\b|&|or\\b|with\\b)([a-z]+)\\b`,
+                '',
+            );
+            const mm = head.match(re);
+            if (mm && !['is', 'was', 'looks', 'seems', 'nods', 'smiles', 'says'].includes(mm[1])) return m;
+        }
+    }
+    return null;
+}
+
+/** A party member used as the direct object of a strike verb ("I punch Mira", "I attack my ally Mira"). */
+function detectFriendlyFireTarget(state, actor, raw) {
+    for (const m of state?.party ?? []) {
+        if (!m || m === actor) continue;
+        const words = String(m.name ?? '').split(/\s+/).filter((w) => w.length >= 2);
+        const alts = [...new Set([m.name, ...words])].map(escapeRegExp).join('|');
+        if (!alts) continue;
+        const re = new RegExp(
+            `${DIRECT_STRIKE_VERB_RE.source}\\s+(?:at\\s+|on\\s+)?(?:my\\s+|our\\s+|poor\\s+)?(?:friend\\s+|ally\\s+|companion\\s+|teammate\\s+)?(?:${alts})\\b(?!['’]s)`,
+            'i',
+        );
+        if (re.test(raw)) return m;
+    }
+    return null;
+}
+
+/**
+ * Explains (via an info event) why a chat-box target reference could not be resolved: a foe that is already
+ * defeated/fled, or an ordinal/number that doesn't exist ("the third goblin" with only two goblins).
+ */
+function noteUnresolvedTarget(state, raw, events) {
+    if (!events) return;
+    const c = state.combat;
+    const out = (c?.enemies ?? []).filter((e) => e.state !== 'active');
+    if (out.length) {
+        const ghost = { enemies: out.map((e) => ({ ...e, state: 'active' })) };
+        const hits = matchFreeformEnemies(ghost, raw);
+        if (hits.length === 1) {
+            say(events, 'info', `${hits[0].name} is already out of the fight — targeting an active foe instead.`);
+            return;
+        }
+    }
+    if (DEFEATED_FOE_CUE_RE.test(raw)) {
+        say(events, 'info', 'That foe is already out of the fight — targeting an active foe instead.');
+        return;
+    }
+    const ord = raw.match(ORDINAL_REF_RE);
+    if (ord && !NON_TARGET_ORDINAL_NOUNS.has(String(ord[1] ?? '').toLowerCase())) {
+        say(events, 'info', `No active foe matches "${cleanText(ord[0], 40)}" — targeting an active foe instead.`);
+    }
+}
+
 /**
  * Classifies an unmarked chat-box message during `player` phase into an engine command
  * (`ITEM`, `FLEE`, `SURRENDER`, `DEFEND`, `SKILL` / `TEAM SKILL`, `TALK`, `SHOOT`, or `FIGHT`).
@@ -2755,17 +2891,42 @@ const MELEE_ONLY_VERB_RE =
  */
 export function inferFreeformCommand(state, actor, strippedText, { movedPos = null, events = null } = {}) {
     const c = state?.combat;
-    const raw = String(strippedText ?? '').trim();
+    const fullRaw = String(strippedText ?? '').trim();
     if (!c || !actor) return { action: 'FIGHT' };
-    if (!raw) {
+    if (!fullRaw) {
         if (movedPos === 'cover') return { action: 'DEFEND' };
         if (movedPos) return { action: 'TALK', description: '' };
         return { action: 'FIGHT' };
     }
 
+    // 0. Another party member named as the acting subject on someone else's turn ("Mira shoots the archer" on Kai's turn)
+    const otherSubject = detectOtherActorSubject(state, actor, fullRaw);
+    if (otherSubject) {
+        const waitsLater = waitingMembers(state).includes(otherSubject);
+        return {
+            action: 'TALK',
+            invalid: true,
+            invalidReason:
+                `It's ${actor.name}'s turn — ${otherSubject.name} ${otherSubject.downed ? 'is DOWNED and cannot act' : waitsLater ? 'acts after' : 'already acted this round'}. ` +
+                `Describe what ${actor.name} does${waitsLater ? `, or combine both ("${actor.name} and ${otherSubject.name} ... together") for a Team SKILL` : ''}.`,
+            description: cleanText(fullRaw, 240),
+        };
+    }
+
+    // Strip negated / excluded clauses ("I don't hit the archer", "..., not the mage", "everyone except the warlord")
+    const { text: raw, exclusion } = parseFreeformTargetClauses(state, fullRaw);
+
     // 1. Consumable item in inventory ("I drink the potion", "use medkit on Mira", "toss potion to downed ally")
     const itemHit = matchFreeformItem(state, actor, raw);
     if (itemHit) {
+        const strikeHit = raw.match(DIRECT_STRIKE_VERB_RE);
+        if (events && itemHit.item && strikeHit && !/^(?:throw|hurl)/i.test(strikeHit[0])) {
+            say(
+                events,
+                'info',
+                `One action per turn — ${actor.name} uses ${itemHit.item.name}; the attack in the same message is not resolved this turn.`,
+            );
+        }
         return {
             action: 'ITEM',
             description: itemHit.item ? itemHit.item.name : itemHit.missing,
@@ -2775,7 +2936,40 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 
     const hasStrike = DIRECT_STRIKE_VERB_RE.test(raw);
     const foes = activeEnemies(state);
-    const matchedFoes = matchFreeformEnemies(state, raw);
+    let matchedFoes = exclusion ? exclusion.remaining : matchFreeformEnemies(state, raw);
+
+    if (exclusion && !exclusion.excluded.length && events) {
+        say(events, 'info', `Could not tell who "${cleanText(exclusion.phrase, 40)}" is — treating it as every foe.`);
+    }
+    if (exclusion && !matchedFoes.length) {
+        return {
+            action: 'TALK',
+            invalid: true,
+            invalidReason: `No foes are left to target after excluding ${exclusion.excluded.map((e) => e.name).join(', ')}.`,
+            description: cleanText(fullRaw, 240),
+        };
+    }
+
+    if (!matchedFoes.length) {
+        // Friendly fire: an ally used as the direct object of a strike ("I punch Mira")
+        const ffTarget = hasStrike ? detectFriendlyFireTarget(state, actor, raw) : null;
+        if (ffTarget && !FREEFORM_SUPPORT_SKILL_RE.test(raw)) {
+            return {
+                action: 'TALK',
+                invalid: true,
+                invalidReason: `${ffTarget.name} is ${actor.name}'s ally — attacks can only target enemies. Name a foe instead.`,
+                description: cleanText(fullRaw, 240),
+            };
+        }
+        // Pronouns ("hit him again", "finish her", "shoot it") resolve to this actor's last target if still standing
+        const lastName = c.lastTargets?.[actor.name];
+        const lastFoe = lastName ? foes.find((e) => e.name === lastName) : null;
+        if (lastFoe && foes.length > 1 && PRONOUN_TARGET_RE.test(raw) && !FREEFORM_SUPPORT_SKILL_RE.test(raw)) {
+            matchedFoes = [lastFoe];
+        } else if (foes.length > 1) {
+            noteUnresolvedTarget(state, raw, events);
+        }
+    }
     const namedFoe = matchedFoes.length === 1 ? matchedFoes[0] : null;
 
     // 2. Escape / Flee ("I turn and run away!", "flee the battle")
@@ -2787,7 +2981,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                 action: 'SKILL',
                 tier: escapeTierNeeded,
                 target: actor.name,
-                description: cleanText(raw, 600),
+                description: cleanText(fullRaw, 600),
             };
         }
         return { action: 'FLEE' };
@@ -2807,7 +3001,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return {
             action: 'TALK',
             ...(targetFoe ? { target: targetFoe.name } : {}),
-            description: cleanText(raw, 240),
+            description: cleanText(fullRaw, 240),
         };
     }
 
@@ -2819,7 +3013,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     // 5. Explicit recruitment or pure quoted dialogue without combat/magic keywords
     const isPureQuotedSpeech = /^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i.test(raw);
     if (!hasStrike && (RECRUIT_INTENT_RE.test(raw) || isPureQuotedSpeech)) {
-        return { action: 'TALK', description: cleanText(raw, 240) };
+        return { action: 'TALK', description: cleanText(fullRaw, 240) };
     }
 
     // 6. Skill / Team SKILL intent (AoE sweeps, multi-enemy subsets like "slash Goblin A and Goblin B", spells, env props, heals/buffs, disables, team combos)
@@ -2840,8 +3034,9 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         teamMembers = [];
     }
 
-    const isAoE = FREEFORM_AOE_SKILL_RE.test(raw);
-    const isGenericAll = FREEFORM_GENERIC_ALL_ENEMIES_RE.test(raw);
+    const exclusionNarrows = Boolean(exclusion && exclusion.remaining.length < foes.length);
+    const isAoE = !exclusionNarrows && FREEFORM_AOE_SKILL_RE.test(raw);
+    const isGenericAll = !exclusionNarrows && FREEFORM_GENERIC_ALL_ENEMIES_RE.test(raw);
     const multiSubset =
         !isGenericAll && matchedFoes.length >= 2 && matchedFoes.length < foes.length ? matchedFoes : null;
     const multiAll = matchedFoes.length >= 2 && matchedFoes.length === foes.length;
@@ -2852,6 +3047,19 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     const arenaHook = !FREEFORM_COVER_MOVE_RE.test(raw) ? R.findArenaHook(raw, c.env) : null;
     const isEnvSkill = Boolean(arenaHook || FREEFORM_ENV_ACTION_RE.test(raw));
     const isTrick = FREEFORM_TRICK_SKILL_RE.test(raw);
+
+    // Healing / buffing a named enemy ("I heal the warlord") is not a valid support target.
+    if (isSupport && !isPartySupport && !hasStrike && namedFoe && !exclusion) {
+        const { ally: supAlly, explicit: supExplicit } = matchFreeformAlly(state, actor, raw);
+        if (!supAlly && !supExplicit) {
+            return {
+                action: 'TALK',
+                invalid: true,
+                invalidReason: `${namedFoe.name} is an enemy — healing and buff skills can only target the party.`,
+                description: cleanText(fullRaw, 240),
+            };
+        }
+    }
 
     if (teamMembers.length >= 2 || isAoE || isMultiTarget || isSupport || isMagic || isEnvSkill || isTrick) {
         let participants = teamMembers.length >= 2 ? teamMembers : [actor];
@@ -2922,7 +3130,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                 ...(multiTargets ? { multiTargets } : {}),
                 ...(targetFlexible ? { targetFlexible: true } : {}),
                 ...(supportFlexible ? { supportFlexible: true } : {}),
-                description: cleanText(raw, 600),
+                description: cleanText(fullRaw, 600),
                 ...(participants.length >= 2 ? { team: participants.map((m) => m.name) } : {}),
                 ...(wantedTier > tier ? { clampedFromTier: wantedTier } : {}),
             };
@@ -2934,7 +3142,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                 action: 'SKILL',
                 tier: 0,
                 target: actor.name,
-                description: cleanText(raw, 600),
+                description: cleanText(fullRaw, 600),
             };
         }
         // Offensive skill attempt at <25 Momentum falls back to a basic single-target attack so the player still builds Momentum!
@@ -2957,7 +3165,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return {
             action: fallbackShoot ? 'SHOOT' : 'FIGHT',
             ...(primaryFallbackFoe ? { target: primaryFallbackFoe.name } : {}),
-            description: cleanText(raw, 240),
+            description: cleanText(fullRaw, 240),
             unaffordableSkill: true,
         };
     }
@@ -2967,14 +3175,14 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return {
             action: 'TALK',
             ...(namedFoe ? { target: namedFoe.name } : {}),
-            description: cleanText(raw, 240),
+            description: cleanText(fullRaw, 240),
         };
     }
 
     // 8. Pure movement message with no attack ("I duck behind the stone pillar", "I fall back behind Garrick")
     if (movedPos && !hasStrike && !FREEFORM_SHOOT_RE.test(raw)) {
         if (movedPos === 'cover') return { action: 'DEFEND' };
-        return { action: 'TALK', description: cleanText(raw, 240) };
+        return { action: 'TALK', description: cleanText(fullRaw, 240) };
     }
 
     // 9. Basic single-target SHOOT vs melee FIGHT
@@ -2989,7 +3197,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     return {
         action: wantsShoot ? 'SHOOT' : 'FIGHT',
         ...(namedFoe ? { target: namedFoe.name } : {}),
-        description: cleanText(raw, 240),
+        description: cleanText(fullRaw, 240),
     };
 }
 
@@ -3028,6 +3236,10 @@ function reserve(state, text, index, events) {
         parsedCmd ?? inferFreeformCommand(state, a, strippedText, { movedPos, events }));
     p.freeform = !parsedCmd;
     p.actor = a.name;
+    if (p.invalid && p.invalidReason) {
+        say(events, 'warn', p.invalidReason);
+        return;
+    }
     const hadExplicitTarget = Boolean(p.target && String(p.target).trim());
     if (p.target !== undefined) p.target = cleanQueryName(p.target, 40);
     const tier = M.tiers[p.tier];
@@ -3364,6 +3576,10 @@ function skill(state, data, rng, events) {
         }
     }
     const { enemy, enemies, multi, ally, all, party, persuade, escape } = M.skillScope(state, p);
+    if (enemy && !multi && !all) {
+        c.lastTargets ??= {};
+        for (const m of teamMembers) c.lastTargets[m.name] = enemy.name;
+    }
     const isSplit = Boolean(all || multi);
     const rawStatusField = cleanText(data.buff ?? data.debuff ?? data.status, 24);
     let effect = norm(data.effect);

@@ -11,6 +11,7 @@ import {
     previewOutcome,
     previewTurn,
     makeRng,
+    inferFreeformCommand,
 } from '../modules/engine/core.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { command } from '../modules/engine/momentum.js';
@@ -839,3 +840,95 @@ test('Chat-box only targeting without HUD: short suffixes, multi-target subsets,
     assert.ok(g4.state.combat.enemies[2].hp < b3BeforeTagless, 'Forgiving tagless prose recovery resolved Bandit 3 from AI narration');
 });
 
+
+test('Chat-box obscure targeting: exclusions, negations, wrong actor, friendly fire, enemy heals, pronouns, item+attack, missing targets', () => {
+    const setup = (momentum = 0) => {
+        const g = chatSession({ forgiving: true });
+        g.ai(
+            tag('JOIN', { name: 'Mira', level: 1 }) +
+                tag('GIVE', { item: 'Healing Potion', heal: 10, qty: 2 }) +
+                tag('ENCOUNTER', {
+                    ambush: false,
+                    enemies: [
+                        { name: 'Goblin Archer', maxhp: 80, hp: 80 },
+                        { name: 'Dire Wolf', maxhp: 80, hp: 80 },
+                        { name: 'Goblin Warlord', maxhp: 150, hp: 150 },
+                    ],
+                }),
+        );
+        if (momentum) {
+            g.chat.push({
+                is_user: false,
+                mes: 'Battle!',
+                extra: { momentum_fixes: [{ op: 'momentum', target: 'Kai', value: momentum }] },
+            });
+        }
+        return g;
+    };
+    const pending = (g) => g.state.combat.pending;
+    const texts = (ev) => ev.map((e) => e.text ?? '').join(' | ');
+
+    // Exclusion: "everyone except X" hits the others, never X
+    let g = setup(60);
+    g.user('I attack everyone except the warlord');
+    let p = pending(g);
+    assert.equal(p.action, 'SKILL');
+    assert.deepEqual([...p.multiTargets].sort(), ['Dire Wolf', 'Goblin Archer']);
+    g = setup(60);
+    g.user('I spin and hit all enemies but the archer');
+    p = pending(g);
+    assert.equal(p.action, 'SKILL');
+    assert.ok(!p.multiTargets.includes('Goblin Archer'));
+    assert.notEqual(p.target, 'All enemies');
+    g = setup(0);
+    g.user('I attack everyone except the warlord');
+    assert.notEqual(pending(g).target, 'Goblin Warlord');
+
+    // Negation: the negated foe is not the target, and two names do not become a multi-target skill
+    g = setup(60);
+    g.user("I don't hit the archer, I slash the wolf");
+    p = pending(g);
+    assert.equal(p.action, 'FIGHT');
+    assert.equal(p.target, 'Dire Wolf');
+    g = setup(0);
+    g.user('I slash the wolf, not the archer');
+    assert.equal(pending(g).target, 'Dire Wolf');
+
+    // Wrong actor named on someone else's turn
+    g = setup();
+    let ev = g.user('Mira shoots the archer');
+    assert.equal(pending(g).invalid, true);
+    assert.match(texts(ev), /It's Kai's turn/);
+
+    // Friendly fire and enemy heals are rejected with a clear reason
+    g = setup(60);
+    ev = g.user('I punch Mira');
+    assert.equal(pending(g).invalid, true);
+    assert.match(texts(ev), /ally/);
+    g = setup(60);
+    ev = g.user('I heal the warlord');
+    assert.equal(pending(g).invalid, true);
+    assert.match(texts(ev), /enemy/);
+
+    // Item + attack in the same message: item resolves, player is told the attack is dropped
+    g = setup();
+    ev = g.user('I drink the potion then slash the archer');
+    assert.equal(pending(g).action, 'ITEM');
+    assert.match(texts(ev), /One action per turn/);
+
+    // Missing / defeated targets explain the fallback
+    g = setup();
+    ev = g.user('I attack the third goblin');
+    assert.match(texts(ev), /No active foe matches/);
+
+    // Pronoun resolves to the actor's last target (recorded when Kai's FIGHT resolves)
+    g = setup();
+    g.user('I slash the Dire Wolf');
+    g.ai(tag('FIGHT', { target: 'Dire Wolf', verdict: 'hit' }));
+    const s = g.state;
+    assert.equal(s.combat.lastTargets.Kai, 'Dire Wolf');
+    const mira = s.party.find((m) => m.name === 'Mira');
+    s.combat.lastTargets.Mira = 'Goblin Warlord';
+    assert.equal(inferFreeformCommand(s, mira, 'I hit him again').target, 'Goblin Warlord');
+    assert.notEqual(inferFreeformCommand(s, mira, 'I heal him').target, 'Goblin Warlord');
+});
