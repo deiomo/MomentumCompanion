@@ -1084,7 +1084,8 @@ export function activeEnemies(state) {
 function countCommandTeamActors(state, playerMessage) {
     const actor = currentActor(state);
     if (!actor || !playerMessage) return 1;
-    const cmd = M.command(playerMessage);
+    const { rest: stripped } = M.extractPosPrefix(playerMessage);
+    const cmd = M.command(playerMessage) ?? inferFreeformCommand(state, actor, stripped);
     if (cmd?.action !== 'SKILL' || !Array.isArray(cmd.team) || !cmd.team.length) return 1;
     if (cmd.team.length === 1 && cmd.team[0] === '*') {
         const partners = eligibleTeamPartners(state, actor);
@@ -2030,22 +2031,455 @@ function refundPendingSkill(state, pending, events, { fraction = 1 } = {}) {
     }
 }
 
+const STRICT_CONSUME_VERB_RE =
+    /\b(drink|drinks|drinking|quaff|quaffs|quaffing|sip|sips|sipping|swallow|swallows|swallowing|gulp|gulps|gulping|chug|chugs|chugging|eat|eats|eating|chew|chews|chewing|consume|consumes|consuming|pop|pops|popping|uncork|uncorks|uncorking|inject|injects|injecting|bandage|bandages|bandaging|patch\s+up|administer|administers|administering|apply|applies|applying|feed|feeds|feeding)\b/i;
+const SOFT_ITEM_USE_VERB_RE =
+    /\b(use|uses|using|take|takes|taking|down|downs|downing|(?:toss|tossing|throw|throwing|give|giving|hand|handing|pass|passing)\b[\s\S]{1,45}?\b(?:to|for)\b)\b/i;
+const ITEM_STOP_WORDS = new Set([
+    'the',
+    'and',
+    'for',
+    'with',
+    'from',
+    'into',
+    'onto',
+    'your',
+    'our',
+    'his',
+    'her',
+    'their',
+]);
+
+/**
+ * Matches freeform chat-box item consumption ("I drink the potion", "use medkit on Mira", "take an antidote")
+ * against usable non-equipment consumables in `state.inventory`.
+ */
+export function matchFreeformItem(state, actor, text) {
+    const raw = String(text ?? '').trim();
+    if (!raw || M.command(raw)) return null;
+    const { rest: stripped } = M.extractPosPrefix(raw);
+    if (!stripped) return null;
+    const hasStrict = STRICT_CONSUME_VERB_RE.test(stripped);
+    const hasStrike = DIRECT_STRIKE_VERB_RE.test(stripped);
+    const hasSoft = !hasStrike && SOFT_ITEM_USE_VERB_RE.test(stripped);
+    if (!hasStrict && !hasSoft) return null;
+
+    const effActor = actor ?? state?.party?.find((m) => !m.downed) ?? state?.party?.[0] ?? null;
+    if (!effActor) return null;
+
+    let recipient = effActor;
+    const prepMatch = stripped.match(/\b(?:on|to|for|into)\s+([^,.;!?]+)/i);
+    if (prepMatch) {
+        const candidate = cleanQueryName(prepMatch[1], 40);
+        const allyHit = candidate ? findMember(state, candidate) : null;
+        const foeExact =
+            candidate && state?.combat
+                ? activeEnemies(state).some((e) => norm(e.name) === norm(candidate))
+                : false;
+        if (allyHit && !foeExact) recipient = allyHit;
+    }
+    if (recipient === effActor && Array.isArray(state?.party) && state.party.length > 1) {
+        const msgWords = new Set(wordKeys(stripped));
+        for (const ally of state.party) {
+            if (ally === effActor) continue;
+            const aWords = wordKeys(ally.name);
+            if (aWords.length && aWords.every((w) => msgWords.has(w))) {
+                recipient = ally;
+                break;
+            }
+        }
+    }
+
+    const consumables = (state?.inventory ?? []).filter(
+        (it) => it && it.qty > 0 && !it.slot && (it.heal > 0 || it.cure || it.status || it.consumable),
+    );
+    const textNorm = norm(stripped);
+    const textWords = new Set(wordKeys(stripped));
+    let bestItem = null;
+    let bestScore = 0;
+    for (const it of consumables) {
+        const iNorm = norm(it.name);
+        if (!iNorm) continue;
+        let score = 0;
+        if (textNorm.includes(iNorm)) {
+            score = 100 + iNorm.length;
+        } else {
+            const iWords = wordKeys(it.name).filter((w) => w.length >= 3 && !ITEM_STOP_WORDS.has(w));
+            const hits = iWords.filter(
+                (w) =>
+                    textWords.has(w) ||
+                    (w.endsWith('s') && textWords.has(w.slice(0, -1))) ||
+                    textWords.has(`${w}s`),
+            ).length;
+            if (hits > 0) score = hits * 10 + (it.heal > 0 ? 2 : 0);
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestItem = it;
+        }
+    }
+    if (bestItem) return { actor: effActor, item: bestItem, target: recipient };
+
+    if (consumables.length) {
+        if (/\b(antidote|remedy|panacea|cure|salts)\b/i.test(stripped)) {
+            const cureIt = consumables.find((it) => it.cure);
+            if (cureIt) return { actor: effActor, item: cureIt, target: recipient };
+        }
+        if (/\b(potion|elixir|draught|vial|flask|medkit|meds|medicine|salve|poultice|herb|bandage|ration|pill)s?\b/i.test(stripped)) {
+            const healIt = consumables.find((it) => it.heal > 0) ?? consumables.find((it) => it.cure);
+            if (healIt) return { actor: effActor, item: healIt, target: recipient };
+        }
+        if (/\b(tonic|stim|stimulant|serum|brew)s?\b/i.test(stripped)) {
+            const buffIt = consumables.find((it) => it.status) ?? consumables.find((it) => it.heal > 0);
+            if (buffIt) return { actor: effActor, item: buffIt, target: recipient };
+        }
+    }
+
+    if (hasStrict && !hasStrike) {
+        const missingMatch = stripped.match(
+            /\b(?:drink|drinks|drinking|quaff|chug|gulp|sip|swallow|eat|bandage|inject|administer|pop)\s+(?:a|an|the|my|our|some)?\s*(?:[a-z-]{3,16}\s+)?(potion|elixir|draught|vial|flask|tonic|antidote|medkit|salve|poultice|herb|bandage|pill|medicine)s?\b/i,
+        );
+        if (missingMatch) {
+            return { actor: effActor, item: null, missing: missingMatch[1].toLowerCase(), target: recipient };
+        }
+    }
+    return null;
+}
+
+const FREEFORM_COVER_MOVE_RE =
+    /\b(?:take\s+cover|duck\s+(?:into\s+cover|behind)|dive\s+(?:into\s+cover|behind)|slip\s+behind|hide\s+behind|crouch\s+behind|get\s+(?:into\s+cover|behind\s+cover)|vault\s+behind|scramble\s+behind)\b/i;
+const FREEFORM_FAR_MOVE_RE =
+    /\b(?:fall\s+back|step\s+back|back\s+(?:up|off|away)|move\s+back|retreat\s+to\s+(?:far|range|the\s+back(?:line)?)|move\s+to\s+(?:far|range|the\s+back(?:line)?)|keep\s+(?:my\s+|some\s+)?distance|create\s+distance|drop\s+back(?:\s+behind\s+\w+)?)\b/i;
+const FREEFORM_NEAR_MOVE_RE =
+    /\b(?:close\s+(?:in|the\s+distance|the\s+gap)|step\s+(?:up|forward)\s+to\s+(?:the\s+front|melee|close\s+range)|move\s+(?:up\s+front|into\s+(?:melee|close\s+range))|advance\s+to\s+(?:the\s+front|melee))\b/i;
+
+function detectFreeformMovePos(text) {
+    if (FREEFORM_COVER_MOVE_RE.test(text)) return 'cover';
+    if (FREEFORM_FAR_MOVE_RE.test(text)) return 'far';
+    if (FREEFORM_NEAR_MOVE_RE.test(text)) return 'near';
+    return null;
+}
+
+function matchFreeformEnemy(combat, text) {
+    if (!combat) return null;
+    const active = combat.enemies.filter((e) => e.state === 'active');
+    if (!active.length) return null;
+    const tNorm = norm(text);
+    const tWords = new Set(wordKeys(text));
+    const sorted = [...active].sort((x, y) => norm(y.name).length - norm(x.name).length);
+    for (const foe of sorted) {
+        const fWords = wordKeys(foe.name);
+        if (fWords.length && fWords.every((w) => tWords.has(w))) return foe;
+        const fNorm = norm(foe.name);
+        if (fNorm && NO_SPACES.test(foe.name) && tNorm.includes(fNorm)) return foe;
+    }
+    const wordCandidates = active.filter((foe) =>
+        wordKeys(foe.name).some((w) => w.length >= 3 && !ITEM_STOP_WORDS.has(w) && tWords.has(w)),
+    );
+    if (wordCandidates.length === 1) return wordCandidates[0];
+    return null;
+}
+
+function maxAffordableSkillTier(state, members) {
+    if (!Array.isArray(members) || !members.length) return -1;
+    if (members.some((m) => !m || m.downed || hasStatus(m, 'SILENCED'))) return -1;
+    for (let idx = M.tiers.length - 1; idx >= 0; idx--) {
+        if (members.every((m) => M.affordable(m, getMemberLv(m, state), M.tiers[idx]))) return idx;
+    }
+    return -1;
+}
+
+function mostInjuredPartyMember(state, fallback = null) {
+    const party = (state?.party ?? []).filter((m) => m);
+    if (!party.length) return fallback;
+    return [...party].sort((x, y) => x.hp / Math.max(1, x.maxHp) - y.hp / Math.max(1, y.maxHp))[0];
+}
+
+const FREEFORM_FLEE_RE =
+    /^(?:i\s+|we\s+)?(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|get\s+out\s+of\s+here|sprint\s+for\s+the\s+exit)\b|\b(?:try\s+to\s+(?:flee|run\s+away|escape)|turn\s+and\s+(?:flee|run|bolt)|flee\s+(?:from\s+)?(?:the\s+)?(?:fight|battle|combat))\b/i;
+const FREEFORM_SURRENDER_RE =
+    /\b(?:demand\s+surrender|(?:tell|order|command|ask)\s+(?:him|her|them|it|[\w\s]{1,25}?)\s+to\s+(?:surrender|yield)|drop\s+your\s+weapons?(?:\s+and\s+(?:surrender|yield))?|surrender\s+now|yield\s+now|give\s+up\s+now|lay\s+down\s+your\s+(?:arms|weapons?))\b|^["“']?(?:surrender|yield)[.!?\s"”']*$/i;
+const FREEFORM_DEFEND_RE =
+    /\b(?:defend(?:\s+myself)?|guard(?:\s+myself)?|brace(?:\s+myself|\s+for\s+(?:impact|the\s+hit))?|raise\s+(?:my\s+)?(?:shield|guard|buckler|arms)|hold\s+(?:my\s+)?(?:shield|guard)|take\s+a\s+defensive\s+stance|hunker\s+down|turtle\s+up)\b/i;
+
+const FREEFORM_AOE_SKILL_RE =
+    /\b(?:all\s+(?:of\s+)?(?:the\s+)?(?:enemies|foes|them|targets|hostiles|monsters|bandits|goblins|guards|orcs|wolves|cultists|soldiers|thugs)|every\s+(?:enemy|foe|single\s+one|one\s+of\s+them)|(?:hit|strike|slash|attack|blast|burn|freeze|stun|knock|sweep|cleave)\s+(?:them\s+all|everyone|all\s+of\s+them)|both\s+(?:of\s+)?(?:them|the\s+\w+|enemies|foes)|cleave\s+(?:through\s+)?(?:all|both|them|the\s+group|the\s+room)|sweep\s+(?:across\s+)?(?:all|both|them|the\s+group|the\s+room)|whirlwind|shockwave|twirl[\s\S]{0,45}\b(?:all|every|both|them|around|enemies|foes)|spin(?:ning)?\s+(?:slash|strike|attack|kick|cleave|sweep)\b[\s\S]{0,30}\b(?:all|every|both|them|group|enemies|foes))\b/i;
+const FREEFORM_SUPPORT_SKILL_RE =
+    /\b(?:cast\s+(?:a\s+)?(?:heal|healing|ward|barrier|shield|blessing|haste|regen)|heal\s+(?:myself|me|us|everyone|the\s+party|all\s+allies|[A-Z][\w'-]*)|healing\s+(?:prayer|spell|light|wave|touch|magic|aura|song)|mend\s+(?:my|our|his|her|[A-Z][\w'-]*)|empower\s+(?:myself|us|the\s+party|[A-Z][\w'-]*)|inspire\s+(?:the\s+party|everyone|us|[A-Z][\w'-]*)|rally\s+(?:the\s+party|everyone|us)|cloak\s+myself\s+in\s+shadow|turn\s+invisible|conceal\s+myself)\b/i;
+const FREEFORM_PARTY_SUPPORT_RE =
+    /\b(?:everyone|whole\s+party|the\s+party|all\s+allies|us\s+all|all\s+of\s+us|our\s+wounds)\b/i;
+const FREEFORM_MAGIC_SKILL_RE =
+    /\b(?:cast|casts|casting|spell|magic|incantation|conjure|summon|channel|fireball|pyroblast|flamethrower|flame\s+(?:wave|burst|jet|lance)|lightning\s+(?:bolt|strike|arc|storm)|thunderbolt|chain\s+lightning|electrocut\w*|shockbolt|frost\s+(?:nova|bolt|lance|breath)|ice\s+(?:lance|shard|spike|blast|wall)|freeze\s+(?:the|him|her|them|it|his|their)|ignite\s+(?:the|him|her|them|it|his|their)|detonate|telekinesis|magnetize|gravity\s+(?:well|crush)|psionic|mind\s+blast|ki\s+blast|energy\s+(?:beam|blast|wave)|holy\s+(?:smite|light|nova)|hex|shadow\s+(?:bind|step|bolt)|arcane\s+(?:blast|missiles?|nova)|limit\s+break|ultimate\s+(?:skill|attack|move|technique))\b/i;
+const FREEFORM_ENV_ACTION_RE =
+    /\b(?:collapse\s+the\s+(?:ceiling|roof|pillars?|scaffolding|wall)|drop\s+the\s+(?:chandelier|beam|cage)|kick\s+(?:the|a)\s+(?:table|chair|crate|barrel|brazier|cart|rack|sand|dirt|ashes|coals|embers)|topple\s+the|overturn\s+the|shatter\s+the\s+(?:glass|window|lantern|pipe|valve|canister)|rupture\s+the|electrify\s+the|flood\s+the)\b/i;
+const FREEFORM_TRICK_SKILL_RE =
+    /\b(?:disarm\s+(?:him|her|them|the)|throw\s+(?:sand|dirt|ash|dust|mud)\s+(?:in|into|at)|blind\s+(?:him|her|them|the)|entangle|ensnare|pin\s+(?:him|her|them)\s+(?:to|down|against)|shatter\s+(?:his|her|their|its)\s+(?:armor|shield|guard)|corrode|seduce|charm\s+(?:him|her|them|the)|bewitch|taunt\s+(?:all|the|him|her|them))\b/i;
+const FREEFORM_TEAM_COMBO_RE =
+    /\b(?:together|combine|combining|combo|team\s+up\s+to|sync|coordinate|in\s+unison|joint\s+(?:attack|skill|strike)|double[- ]team|crossfire|simultaneously|with\s+me)\b/i;
+const FREEFORM_ULTIMATE_TIER_RE =
+    /\b(?:ultimate|limit\s+break|finisher|final\s+(?:attack|strike|move|flash)|all[- ]?out|everything\s+i(?:'ve|\s+have)(?:\s+got)?|maximum\s+power|overdrive|cataclysm|apocalypse|obliterate)\b/i;
+const FREEFORM_STRONG_TIER_RE =
+    /\b(?:strong|heavy|massive|powerful|devastating|full[- ]?(?:force|power|strength|weight)|charged|overpower(?:ing)?|great|giant|huge|colossal|collapse\s+the\s+(?:ceiling|roof|wall)|meteor|inferno|thunderstorm|blizzard)\b/i;
+const FREEFORM_SHOOT_RE =
+    /\b(?:shoot|shoots|shooting|fire|fires|firing|snipe|snipes|sniping|aim|aims|aiming|loose|looses|loosing|nock|draw\s+(?:my\s+)?bow|pull\s+the\s+trigger|arrows?|bolts?|bullets?|shots?|longbow|shortbow|crossbow|bow|gun|pistol|revolver|rifle|shotgun|carbine|musket|blaster|sling|slingshot|shuriken|kunai|chakram|javelin|boomerang|blowgun)\b/i;
+const MELEE_ONLY_VERB_RE =
+    /\b(?:slash|slashes|slashing|stab|stabs|stabbing|punch|punches|punching|kick|kicks|kicking|swing|swings|swinging|cleave|cleaves|tackle|bite|claw|bash|headbutt|grapple)\b/i;
+
+/**
+ * Classifies an unmarked chat-box message during `player` phase into an engine command
+ * (`ITEM`, `FLEE`, `SURRENDER`, `DEFEND`, `SKILL` / `TEAM SKILL`, `TALK`, `SHOOT`, or `FIGHT`).
+ * Ambiguous freeform skills default to `Quick` (25 Momentum), upgrading to `Strong` (50) for
+ * heavy/decisive/party-wide moves or `Ultimate` (100, LV 3+) for explicit ultimates, clamped
+ * to the highest tier the acting member(s) can currently afford.
+ */
+export function inferFreeformCommand(state, actor, strippedText, { movedPos = null, events = null } = {}) {
+    const c = state?.combat;
+    const raw = String(strippedText ?? '').trim();
+    if (!c || !actor) return { action: 'FIGHT' };
+    if (!raw) {
+        if (movedPos === 'cover') return { action: 'DEFEND' };
+        if (movedPos) return { action: 'TALK', description: '' };
+        return { action: 'FIGHT' };
+    }
+
+    // 1. Consumable item in inventory ("I drink the potion", "use medkit on Mira")
+    const itemHit = matchFreeformItem(state, actor, raw);
+    if (itemHit) {
+        return {
+            action: 'ITEM',
+            description: itemHit.item ? itemHit.item.name : itemHit.missing,
+            target: itemHit.target.name,
+        };
+    }
+
+    const hasStrike = DIRECT_STRIKE_VERB_RE.test(raw);
+    const foes = activeEnemies(state);
+    const namedFoe = matchFreeformEnemy(c, raw);
+
+    // 2. Escape / Flee ("I turn and run away!", "flee the battle")
+    if (!hasStrike && FREEFORM_FLEE_RE.test(raw)) {
+        if (M.canFlee(c)) return { action: 'FLEE' };
+        const escapeTierNeeded = M.ordinary(c.cls) ? 1 : 2;
+        if (!c.locked && maxAffordableSkillTier(state, [actor]) >= escapeTierNeeded) {
+            return {
+                action: 'SKILL',
+                tier: escapeTierNeeded,
+                target: actor.name,
+                description: cleanText(raw, 600),
+            };
+        }
+        return { action: 'FLEE' };
+    }
+
+    // 3. Demand surrender ("Drop your weapon and surrender!", "Yield!")
+    if (!hasStrike && FREEFORM_SURRENDER_RE.test(raw)) {
+        const targetFoe = namedFoe ?? (foes.length === 1 ? foes[0] : foes.find((e) => M.canDemand(e)) ?? null);
+        if (!c.locked && !hasStatus(actor, 'SHAMED') && targetFoe && M.canDemand(targetFoe)) {
+            return { action: 'SURRENDER', target: targetFoe.name };
+        }
+        return {
+            action: 'TALK',
+            ...(targetFoe ? { target: targetFoe.name } : {}),
+            description: cleanText(raw, 240),
+        };
+    }
+
+    // 4. Pure defensive guard ("I raise my shield and brace for impact")
+    if (!hasStrike && FREEFORM_DEFEND_RE.test(raw) && !FREEFORM_SUPPORT_SKILL_RE.test(raw) && !FREEFORM_MAGIC_SKILL_RE.test(raw)) {
+        return { action: 'DEFEND' };
+    }
+
+    // 5. Explicit recruitment or pure quoted dialogue without combat/magic keywords
+    const isPureQuotedSpeech = /^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i.test(raw);
+    if (!hasStrike && (RECRUIT_INTENT_RE.test(raw) || isPureQuotedSpeech)) {
+        return { action: 'TALK', description: cleanText(raw, 240) };
+    }
+
+    // 6. Skill / Team SKILL intent (AoE sweeps like "I do a twirl and hit all the enemies", spells, env props, heals/buffs, disables, team combos)
+    const partners = eligibleTeamPartners(state, actor);
+    const msgWords = new Set(wordKeys(raw));
+    const namedPartners = partners.filter((ally) => {
+        const aWords = wordKeys(ally.name);
+        return aWords.length > 0 && aWords.every((w) => msgWords.has(w));
+    });
+    const hasTeamPhrasing =
+        !RECRUIT_INTENT_RE.test(raw) &&
+        ((namedPartners.length > 0 &&
+            (FREEFORM_TEAM_COMBO_RE.test(raw) ||
+                /\b(?:with|and)\b/i.test(raw))) ||
+            (partners.length > 0 && /\b(?:all\s+of\s+us|everyone\s+attacks?\s+together|whole\s+party\s+combines?|team\s+skill|party\s+combo)\b/i.test(raw)));
+    let teamMembers = hasTeamPhrasing
+        ? [actor, ...(namedPartners.length ? namedPartners : partners)]
+        : [];
+    // Do not mistake "heal Mira" / "mend Mira" for a 2-person offensive combo unless combo words are present.
+    if (teamMembers.length >= 2 && FREEFORM_SUPPORT_SKILL_RE.test(raw) && !FREEFORM_TEAM_COMBO_RE.test(raw)) {
+        teamMembers = [];
+    }
+
+    const isAoE = FREEFORM_AOE_SKILL_RE.test(raw);
+    const isSupport = FREEFORM_SUPPORT_SKILL_RE.test(raw);
+    const isPartySupport = isSupport && FREEFORM_PARTY_SUPPORT_RE.test(raw);
+    const isMagic = FREEFORM_MAGIC_SKILL_RE.test(raw);
+    const arenaHook = !FREEFORM_COVER_MOVE_RE.test(raw) ? R.findArenaHook(raw, c.env) : null;
+    const isEnvSkill = Boolean(arenaHook || FREEFORM_ENV_ACTION_RE.test(raw));
+    const isTrick = FREEFORM_TRICK_SKILL_RE.test(raw);
+
+    if (teamMembers.length >= 2 || isAoE || isSupport || isMagic || isEnvSkill || isTrick) {
+        let participants = teamMembers.length >= 2 ? teamMembers : [actor];
+        let maxTier = maxAffordableSkillTier(state, participants);
+        if (participants.length >= 2 && maxTier < 0) {
+            const soloMax = maxAffordableSkillTier(state, [actor]);
+            if (soloMax >= 0) {
+                if (events) {
+                    const shortAlly = participants.slice(1).find((m) => m.momentum < 25 || hasStatus(m, 'SILENCED'));
+                    if (shortAlly) {
+                        say(
+                            events,
+                            'info',
+                            `${shortAlly.name} cannot join a Team SKILL right now — ${actor.name} performs the skill solo.`,
+                        );
+                    }
+                }
+                participants = [actor];
+                maxTier = soloMax;
+            }
+        }
+
+        const wantedTier = FREEFORM_ULTIMATE_TIER_RE.test(raw)
+            ? 2
+            : FREEFORM_STRONG_TIER_RE.test(raw) || (isPartySupport && participants.length < 2)
+              ? 1
+              : 0;
+
+        if (maxTier >= 0) {
+            const tier = Math.min(wantedTier, maxTier);
+            let target;
+            if (isSupport) {
+                if (isPartySupport) {
+                    target =
+                        tier >= 1 || participants.length >= 2
+                            ? 'Party'
+                            : mostInjuredPartyMember(state, actor).name;
+                } else {
+                    const namedAlly = state.party.find((m) => {
+                        if (m === actor) return false;
+                        const w = wordKeys(m.name);
+                        return w.length > 0 && w.every((tok) => msgWords.has(tok));
+                    });
+                    target = (namedAlly ?? actor).name;
+                }
+            } else if (isAoE) {
+                target = 'All enemies';
+            } else {
+                target = namedFoe?.name ?? foes[0]?.name ?? 'All enemies';
+            }
+            return {
+                action: 'SKILL',
+                tier,
+                target,
+                description: cleanText(raw, 600),
+                ...(participants.length >= 2 ? { team: participants.map((m) => m.name) } : {}),
+                ...(wantedTier > tier ? { clampedFromTier: wantedTier } : {}),
+            };
+        }
+
+        // Cannot afford even a Quick (25 M) skill (or actor is SILENCED):
+        if (isSupport && !hasStrike) {
+            return {
+                action: 'SKILL',
+                tier: 0,
+                target: actor.name,
+                description: cleanText(raw, 600),
+            };
+        }
+        // Offensive skill attempt at <25 Momentum falls back to a basic single-target attack so the player still builds Momentum!
+        const rangedEq = ensureEquipment(actor).ranged;
+        const fallbackShoot =
+            Boolean(rangedEq?.name) &&
+            (FREEFORM_SHOOT_RE.test(raw) ||
+                raw.toLowerCase().includes(rangedEq.name.toLowerCase()) ||
+                (hasStatus(actor, 'BOUND') && (actor.pos ?? 'near') === 'far'));
+        if (events) {
+            say(
+                events,
+                'info',
+                hasStatus(actor, 'SILENCED')
+                    ? `${actor.name} is SILENCED — resolved as basic ${fallbackShoot ? 'SHOOT' : 'FIGHT'}.`
+                    : `${actor.name} needs 25 Momentum for a SKILL (${actor.momentum}/100) — resolved as basic ${fallbackShoot ? 'SHOOT' : 'FIGHT'} to build Momentum.`,
+            );
+        }
+        return {
+            action: fallbackShoot ? 'SHOOT' : 'FIGHT',
+            ...(namedFoe ? { target: namedFoe.name } : foes.length === 1 ? { target: foes[0].name } : {}),
+            description: cleanText(raw, 240),
+            unaffordableSkill: true,
+        };
+    }
+
+    // 7. Non-attack dialogue / waiting ("I ask why they're attacking us", "Wait and hold my fire")
+    if (isNonAttackFreeform(raw)) {
+        return {
+            action: 'TALK',
+            ...(namedFoe ? { target: namedFoe.name } : {}),
+            description: cleanText(raw, 240),
+        };
+    }
+
+    // 8. Pure movement message with no attack ("I duck behind the stone pillar", "I fall back behind Garrick")
+    if (movedPos && !hasStrike && !FREEFORM_SHOOT_RE.test(raw)) {
+        if (movedPos === 'cover') return { action: 'DEFEND' };
+        return { action: 'TALK', description: cleanText(raw, 240) };
+    }
+
+    // 9. Basic single-target SHOOT vs melee FIGHT
+    const rangedWeapon = ensureEquipment(actor).ranged;
+    const hasMeleeWeapon = Boolean(ensureEquipment(actor).weapon?.name);
+    const wantsShoot =
+        Boolean(rangedWeapon?.name) &&
+        (FREEFORM_SHOOT_RE.test(raw) ||
+            raw.toLowerCase().includes(rangedWeapon.name.toLowerCase()) ||
+            (!hasMeleeWeapon && !MELEE_ONLY_VERB_RE.test(raw)) ||
+            (hasStatus(actor, 'BOUND') && (actor.pos ?? 'near') === 'far'));
+    return {
+        action: wantsShoot ? 'SHOOT' : 'FIGHT',
+        ...(namedFoe ? { target: namedFoe.name } : {}),
+        description: cleanText(raw, 240),
+    };
+}
+
+const MALFORMED_BRACKET_CMD_RE =
+    /(?:^|[\s\]])\[(?:TEAM\s+SKILL|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK|FLEE|DEMAND\s+SURRENDER|SKIP)\b/i;
+
 function reserve(state, text, index, events) {
     const c = state.combat,
         a = currentActor(state);
     if (c.pending?.cost || c.pending?.payments?.length) {
         refundPendingSkill(state, c.pending, events);
     }
-    const { pos: prefixPos, rest: strippedText } = M.extractPosPrefix(text);
-    if (prefixPos) {
-        doPosition(state, { target: a.name, pos: prefixPos }, events);
-    }
+    const { pos: prefixPos, invalidPos, rest: strippedText } = M.extractPosPrefix(text);
     const parsedCmd = M.command(text);
+    let movedPos = null;
+    if (prefixPos) {
+        if (doPosition(state, { target: a.name, pos: prefixPos }, events)) movedPos = prefixPos;
+    } else if (invalidPos) {
+        doPosition(state, { target: a.name, pos: invalidPos }, events);
+    } else if (!parsedCmd && !MALFORMED_BRACKET_CMD_RE.test(strippedText)) {
+        const freeMove = detectFreeformMovePos(strippedText);
+        if (freeMove && (a.pos ?? 'near') !== freeMove) {
+            if (canMoveToPosition(state, a, freeMove).ok) {
+                if (doPosition(state, { target: a.name, pos: freeMove }, events)) movedPos = freeMove;
+            } else if (!DIRECT_STRIKE_VERB_RE.test(strippedText) && !FREEFORM_SHOOT_RE.test(strippedText)) {
+                doPosition(state, { target: a.name, pos: freeMove }, events);
+            }
+        }
+    }
+    if (!parsedCmd && MALFORMED_BRACKET_CMD_RE.test(strippedText)) {
+        c.pending = { action: 'SKILL', actor: a.name, invalid: true };
+        say(events, 'warn', 'Check the command syntax, skill tier, and target.');
+        return;
+    }
     const p = (c.pending =
-        parsedCmd ??
-        (isNonAttackFreeform(strippedText)
-            ? { action: 'TALK', description: cleanText(strippedText, 240) }
-            : { action: 'FIGHT' }));
+        parsedCmd ?? inferFreeformCommand(state, a, strippedText, { movedPos, events }));
     p.freeform = !parsedCmd;
     p.actor = a.name;
     const hadExplicitTarget = Boolean(p.target && String(p.target).trim());
@@ -2092,7 +2526,15 @@ function reserve(state, text, index, events) {
         const foundItem = p.description ? findItem(state, p.description) : null;
         if (!foundItem || foundItem.slot || (p.target && !findMember(state, p.target))) {
             p.invalid = true;
-            say(events, 'warn', foundItem?.slot ? `${foundItem.name} is equipment (equip it from the Status panel or /momentum equip).` : 'Check the item name and recipient.');
+            say(
+                events,
+                'warn',
+                foundItem?.slot
+                    ? `${foundItem.name} is equipment (equip it from the Status panel or /momentum equip).`
+                    : !foundItem && p.description
+                      ? `There is no "${cleanQueryName(p.description, 40) || '?'}" in the inventory.`
+                      : 'Check the item name and recipient.',
+            );
             return;
         }
     }
@@ -4783,15 +5225,43 @@ export function applyMessage(state, message, index, tags = null, answered = null
     if (isReply) delete state.paused;
 
     if (message.is_user && !state.paused && currentActor(state)) reserve(state, message.mes, index, events);
+    if (message.is_user && !state.paused && state.combat?.phase === 'defense') {
+        const defTargets = new Set(state.combat.attacks.flatMap((att) => att.hits.map((h) => h.name)));
+        const defaultDefActor =
+            state.party.find((m) => !m.downed && defTargets.has(m.name)) ??
+            state.party.find((m) => !m.downed) ??
+            state.party[0];
+        const matchedDefItem = matchFreeformItem(state, defaultDefActor, message.mes);
+        if (matchedDefItem?.item) {
+            state.combat.defenseItem = {
+                actor: matchedDefItem.actor.name,
+                item: matchedDefItem.item.name,
+                target: matchedDefItem.target.name,
+            };
+        } else {
+            delete state.combat.defenseItem;
+        }
+    }
     if (isAi) {
         const phase = state.combat?.phase;
         const pending = state.combat?.pending;
+        const pendingDefItem = state.combat?.defenseItem ?? null;
+        if (state.combat) delete state.combat.defenseItem;
         let acted = false;
         const found = tags ?? parseTags(message.mes);
         // Some models return a separate comment for each targeted defender.
         const defenses = found.filter((t) => t.name === 'DEFEND' && t.data);
         const results = defenses.flatMap((t) => (Array.isArray(t.data.results) ? t.data.results : [t.data]));
         if (found.length) state.usesEngine = true;
+        if (
+            phase === 'defense' &&
+            pendingDefItem &&
+            !found.some((t) => t.name === 'ITEM' && t.data) &&
+            (defenses.length > 0 || (state.forgiving && hasVisibleCombatProse(message.mes)))
+        ) {
+            state.usesEngine = true;
+            doItem(state, pendingDefItem, events);
+        }
         const owedDrop = state.aftermath?.drop === true;
         const dropTier = owedDrop
             ? state.aftermath?.cls === 'BOSS' || state.aftermath?.cls === 'CLIMAX BATTLE'
@@ -4907,8 +5377,139 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const expectedName = pending?.action === 'DEFEND' ? 'GUARD' : pending?.action;
                 const shootMatch = expectedName === 'SHOOT' && (name === 'FIGHT' || name === 'SHOOT');
                 const freeformSkip = Boolean(
-                    pending?.freeform && expectedName === 'FIGHT' && (name === 'SKIP' || name === 'TALK'),
+                    pending?.freeform && (expectedName === 'FIGHT' || expectedName === 'SHOOT') && (name === 'SKIP' || name === 'TALK'),
                 );
+                if (!acted && a && pending && !pending.invalid && pending.freeform) {
+                    // Stubborn cheap-model safeguard: pre-reserved freeform SKILL answered with RPG_FIGHT / RPG_SHOOT.
+                    if (expectedName === 'SKILL' && (name === 'FIGHT' || name === 'SHOOT')) {
+                        const fv = R.normalizeVerdict(data.verdict, R.FIGHT_VERDICTS, 'hit');
+                        const mappedVerdict = fv === 'miss' ? 'fizzle' : fv === 'glancing' ? 'partial' : 'clean';
+                        acted = true;
+                        skill(
+                            state,
+                            { actor: a.name, name: pending.description || 'Skill', verdict: mappedVerdict },
+                            rng,
+                            events,
+                        );
+                        flushDeferredGear();
+                        return;
+                    }
+                    // Freeform chat-box flexibility: when the player typed prose in the chat box (no bracket button)
+                    // and the AI judged it as SKILL, ITEM, SHOOT, GUARD, FLEE, or SURRENDER, honor it within engine limits.
+                    if (expectedName === 'FIGHT' || expectedName === 'SHOOT') {
+                        if (name === 'SKILL' && normalizeSkillVerdict(data.verdict)) {
+                            const maxTier = maxAffordableSkillTier(state, [a]);
+                            if (maxTier >= 0) {
+                                const rawTier = cleanText(data.tier, 16).toLowerCase();
+                                const parsedTier =
+                                    rawTier === 'ultimate' ? 2 : rawTier === 'strong' ? 1 : 0;
+                                const tierIdx = Math.min(parsedTier, maxTier);
+                                const rawTarget = cleanQueryName(
+                                    Array.isArray(data.targets) ? data.targets[0] : (data.target ?? ''),
+                                    40,
+                                );
+                                let resolvedTarget;
+                                if (/^all( enemies| foes)?$/i.test(rawTarget)) {
+                                    resolvedTarget = 'All enemies';
+                                } else if (/^(party|all allies|whole party)$/i.test(rawTarget)) {
+                                    resolvedTarget =
+                                        tierIdx >= 1 ? 'Party' : mostInjuredPartyMember(state, a).name;
+                                } else {
+                                    resolvedTarget =
+                                        findCombatant(state, rawTarget, { activeEnemiesOnly: true })?.name ??
+                                        pending.target ??
+                                        activeEnemies(state)[0]?.name ??
+                                        a.name;
+                                }
+                                const cost = M.tiers[tierIdx].cost;
+                                M.change(a, -cost, events, { raw: true });
+                                pending.action = 'SKILL';
+                                pending.tier = tierIdx;
+                                pending.target = resolvedTarget;
+                                pending.description = pending.description || cleanText(data.name, 120) || 'Skill';
+                                pending.cost = cost;
+                                pending.payments = [{ name: a.name, cost }];
+                                pending.roll ??= rollInt(makeRng(hashString(index + '|roll|' + state.combat.seed)), 1, 6);
+                                acted = true;
+                                skill(state, data, rng, events);
+                            } else {
+                                const sv = normalizeSkillVerdict(data.verdict);
+                                const mappedFight = sv === 'clean' ? 'hit' : sv === 'partial' ? 'glancing' : 'miss';
+                                acted = true;
+                                doFight(
+                                    state,
+                                    {
+                                        actor: a.name,
+                                        target:
+                                            (Array.isArray(data.targets) ? data.targets[0] : data.target) ||
+                                            pending.target,
+                                        verdict: mappedFight,
+                                    },
+                                    rng,
+                                    events,
+                                    { ranged: expectedName === 'SHOOT' },
+                                );
+                            }
+                            flushDeferredGear();
+                            return;
+                        }
+                        if (name === 'ITEM') {
+                            const invHit = findItem(state, data.item ?? data.name);
+                            if (invHit && !invHit.slot) {
+                                acted = true;
+                                doItem(state, { ...data, actor: a.name }, events);
+                                flushDeferredGear();
+                                return;
+                            }
+                        }
+                        if (name === 'GUARD') {
+                            acted = true;
+                            guard(state, data, rng, events);
+                            flushDeferredGear();
+                            return;
+                        }
+                        if (name === 'SHOOT' && expectedName === 'FIGHT') {
+                            acted = true;
+                            doFight(
+                                state,
+                                { ...data, actor: a.name, target: pending.target || data.target },
+                                rng,
+                                events,
+                                { ranged: Boolean(ensureEquipment(a).ranged?.name) },
+                            );
+                            flushDeferredGear();
+                            return;
+                        }
+                        if (name === 'FLEE') {
+                            pending.action = 'FLEE';
+                            pending.roll = rollInt(makeRng(hashString(index + '|flee|' + state.combat.seed)), 1, 6);
+                            pending.success =
+                                M.canFlee(state.combat) &&
+                                pending.roll >= (state.combat.cls === 'MINI-BOSS' ? 5 : 4);
+                            acted = true;
+                            flee(state, data, rng, events);
+                            flushDeferredGear();
+                            return;
+                        }
+                        if (name === 'SURRENDER') {
+                            const foesNow = activeEnemies(state);
+                            const foe =
+                                findEnemy(state.combat, data.enemy ?? data.target ?? pending.target, {
+                                    activeOnly: true,
+                                }) ?? (foesNow.length === 1 ? foesNow[0] : null);
+                            acted = true;
+                            if (foe && M.canDemand(foe) && !state.combat.locked && !hasStatus(a, 'SHAMED')) {
+                                pending.action = 'SURRENDER';
+                                pending.target = foe.name;
+                                demand(state, data, rng, events);
+                            } else {
+                                doTalk(state, { actor: a.name, target: foe?.name }, events);
+                            }
+                            flushDeferredGear();
+                            return;
+                        }
+                    }
+                }
                 if (
                     acted ||
                     !a ||
@@ -5068,12 +5669,46 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     } else {
                         doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
                     }
+                } else if (name === 'TAKE' && answered?.is_user) {
+                    // Story-mode safeguard: if the player drank/used a consumable ("I drink the potion") and a model
+                    // mistakenly emitted RPG_TAKE instead of RPG_ITEM, consume & apply its healing/cure/buff via doItem!
+                    const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
+                    const takenItem = findItem(state, data.item ?? data.name);
+                    if (storyConsume?.item && takenItem && takenItem === storyConsume.item) {
+                        const savedCombat = state.combat;
+                        state.combat = null;
+                        doItem(
+                            state,
+                            { item: storyConsume.item.name, target: data.target || storyConsume.target.name },
+                            events,
+                        );
+                        state.combat = savedCombat;
+                    } else {
+                        doTake(state, data, events);
+                    }
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
         while (deferredPos.length) {
             const posData = deferredPos.shift();
             if (!state.gameOver) doPosition(state, posData, events);
+        }
+        // Story-mode forgiving consumable recovery: if the player explicitly drank/used a consumable in chat
+        // and a small model wrote prose without RPG_ITEM, consume the item and apply its healing/cure/buff.
+        if (
+            state.forgiving &&
+            !phase &&
+            !state.combat &&
+            !state.gameOver &&
+            answered?.is_user &&
+            !found.some((t) => t.name === 'ITEM' || t.name === 'TAKE' || t.name === 'REST') &&
+            hasVisibleCombatProse(message.mes)
+        ) {
+            const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
+            if (storyConsume?.item) {
+                state.usesEngine = true;
+                doItem(state, { item: storyConsume.item.name, target: storyConsume.target.name }, events);
+            }
         }
         // Forgiving party-banner recovery: if the AI announced `## <Name> joined the party.` (per preset rule)
         // without emitting an RPG_JOIN comment tag, register the join so the companion appears in the HUD.

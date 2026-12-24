@@ -54,11 +54,25 @@ export function change(member, delta, events, { raw = false } = {}) {
 }
 export function extractPosPrefix(text) {
     const trimmed = String(text ?? '').trim();
-    const m = trimmed.match(/^\[(?:POS|MOVE|POSITION)\s+(near|far|cover|front|back)\]\s*/i);
-    if (!m) return { pos: null, rest: trimmed };
-    const raw = m[1].toLowerCase();
-    const pos = raw === 'front' ? 'near' : raw === 'back' ? 'far' : raw;
-    return { pos, rest: trimmed.slice(m[0].length).trim() };
+    const head = trimmed.match(/^\[(?:POS|MOVE|POSITION)(?=\s|\]|$)/i);
+    if (!head) return { pos: null, invalidPos: null, rest: trimmed };
+    let depth = 1;
+    let closeAt = -1;
+    for (let i = head[0].length; i < trimmed.length; i++) {
+        if (trimmed[i] === '[') depth++;
+        else if (trimmed[i] === ']' && --depth === 0) {
+            closeAt = i;
+            break;
+        }
+    }
+    if (closeAt < 0) return { pos: null, invalidPos: '?', rest: '' };
+    const raw = trimmed.slice(head[0].length, closeAt).trim().toLowerCase();
+    const rest = trimmed.slice(closeAt + 1).trim();
+    if (['near', 'far', 'cover', 'front', 'back'].includes(raw)) {
+        const pos = raw === 'front' ? 'near' : raw === 'back' ? 'far' : raw;
+        return { pos, invalidPos: null, rest };
+    }
+    return { pos: null, invalidPos: raw || '?', rest };
 }
 function parseTeamList(rawTeam) {
     let body = String(rawTeam ?? '').trim();

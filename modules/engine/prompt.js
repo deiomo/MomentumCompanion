@@ -10,6 +10,7 @@ import {
     getMaxCompanions,
     getMaxEnemies,
     getHordeThreshold,
+    matchFreeformItem,
 } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
@@ -437,9 +438,13 @@ function skillRules(s, actor, p) {
         );
     }
 
+    const clampNote =
+        p.clampedFromTier !== undefined && p.clampedFromTier > p.tier
+            ? ` (clamped to highest affordable tier: ${tier.name})`
+            : '';
     const headerLine = isTeam
-        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum and spend their turn) — Target fixed to ${p.target}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
-        : tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
+        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum${clampNote} and spend their turn) — Target fixed to ${p.target}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
+        : tier.name + ' already paid' + clampNote + '. Target fixed to ' + p.target + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.';
 
     return [
@@ -506,6 +511,12 @@ function storyLines(
             'Director override: execute the parenthetical (...) stage direction in player input directly in prose, then stop once the POV character\'s next reaction is required.',
         );
     }
+    const storyItemHit = matchFreeformItem(s, s.party[0], playerMessage);
+    if (storyItemHit?.item) {
+        lines.push(
+            `Item action detected ("${storyItemHit.item.name}" → ${storyItemHit.target.name}): emit ${event('ITEM', { item: storyItemHit.item.name, target: storyItemHit.target.name })} to consume it and apply its healing/cure/buff (do NOT use RPG_TAKE when consuming an item).`,
+        );
+    }
 
     const maxComp = getMaxCompanions(s);
     const curComp = Math.max(0, s.party.length - 1);
@@ -516,7 +527,7 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
     const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
@@ -618,7 +629,7 @@ function statePrompt(
         'Arena: ' + formatArena(c.env) +
             ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Foe","pos":"near"|"far"|"cover"} if a foe repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
+            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover"} if a combatant repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
@@ -650,6 +661,20 @@ function statePrompt(
                 }
             }
         }
+        const defaultDefActor =
+            s.party.find((m) => !m.downed && defenseTargets.includes(m.name)) ??
+            s.party.find((m) => !m.downed) ??
+            s.party[0];
+        const liveDefItem = matchFreeformItem(s, defaultDefActor, playerMessage);
+        const defItemSpec =
+            c.defenseItem ??
+            (liveDefItem?.item
+                ? {
+                      actor: liveDefItem.actor.name,
+                      item: liveDefItem.item.name,
+                      target: liveDefItem.target.name,
+                  }
+                : null);
         lines.push(
             classCue,
             'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
@@ -657,7 +682,12 @@ function statePrompt(
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
                 : []),
             ...(habits ? [habits] : []),
-            'Show the immediate response. Append only this event with every row\'s verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ' + event('DEFEND', { results: incoming }),
+            ...(defItemSpec
+                ? [
+                      `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
+                  ]
+                : []),
+            `Show the immediate response. Append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
         return lines.join('\n');
@@ -697,6 +727,11 @@ function statePrompt(
                   : targetPos === 'cover'
                     ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} flanks ${target} out of COVER into close range.`
                     : ' Interpret unmarked attempts as FIGHT flavour.';
+            const freeformNote = p.unaffordableSkill
+                ? ` Insufficient Momentum for SKILL (${actor.momentum}/25): resolve "${p.description}" strictly as a basic single-target ${isRanged ? 'ranged shot' : 'strike'} against ${target} with no AoE, magic, or skill payoff (builds Momentum on hit).`
+                : p.freeform && p.description && actor.momentum >= 25 && !(actor.statuses?.SILENCED > 0)
+                  ? ` Freeform chat input ("${p.description}"): keep RPG_FIGHT for an ordinary strike, or if this invokes a special/lore ability, AoE, or arena trick emit ${event('SKILL', { actor: actor.name, tier: 'quick', name: 'Skill', effect: 'damage', targets: [target], verdict: 'clean' })} ("tier":"quick" [25 M] default; "strong" [50 M] only for heavy/party-wide moves at M≥50; "ultimate" [100 M] only for explicit ultimates at LV≥3 & M=100; or RPG_ITEM / RPG_GUARD / RPG_TALK if matching).`
+                  : '';
             if (adapt?.kind === 'dodge') {
                 return (
                     event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
@@ -707,6 +742,7 @@ function statePrompt(
                 event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
                 ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent.' +
                 rangedNote +
+                freeformNote +
                 (adapt?.kind === 'guard'
                     ? ` ENEMY READ & GUARD (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the ${isRanged ? 'shot' : 'blow'} lands (${isRanged ? 'ranged shots pierce GUARDED at ×0.75; shatter GUARDED with a SKILL strike or counter' : 'halving basic FIGHT damage until shattered by a SKILL strike or counter'}) — show ${adapt.target} bracing into guard.`
                     : p.adaptRoll?.hit
