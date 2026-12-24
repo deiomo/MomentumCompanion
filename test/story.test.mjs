@@ -801,5 +801,71 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     );
 });
 
+test('noGameOver is off by default, auto-activates when NSFW battles are on, syncs <!-- game_over --> HP, and warns against instant trap deaths', () => {
+    // 1. Default state: noGameOver is false; story prompt warns against instant trap deaths and omits No-game-over cue
+    const sfw = replayChat(
+        [
+            { is_user: true, mes: 'Inspect the pouch.' },
+            {
+                is_user: false,
+                mes: 'Boiling fluid erupts.\n<!-- game_over -->',
+            },
+        ],
+        { pcName: 'Hana' },
+    );
+    assert.equal(sfw.state.noGameOver, false);
+    assert.equal(sfw.state.gameOver, true);
+    assert.equal(sfw.state.party[0].hp, 0);
+    assert.equal(sfw.state.party[0].downed, true);
 
+    // /momentum revive clears gameOver and restores 1 HP
+    const revived = replayChat(
+        [
+            { is_user: true, mes: 'Inspect the pouch.' },
+            {
+                is_user: false,
+                mes: 'Boiling fluid erupts.\n<!-- game_over -->',
+                extra: { momentum_fixes: [{ op: 'revive' }] },
+            },
+        ],
+        { pcName: 'Hana' },
+    );
+    assert.equal(revived.state.gameOver, false);
+    assert.equal(revived.state.party[0].hp, 1);
+    assert.equal(revived.state.party[0].downed, false);
+    const sfwPrompt = buildStatePrompt(revived.state);
+    assert.doesNotMatch(sfwPrompt, /No-game-over mode active/);
+    assert.match(sfwPrompt, /lethal trap or sudden hazard triggers/);
+    assert.match(sfwPrompt, /never kill a healthy pc instantly in one story message without a defense turn/);
+
+    // 2. NSFW battles automatically enable noGameOver even when noGameOver option is false/omitted
+    const nsfwChat = replayChat(
+        [
+            { is_user: true, mes: 'Step into the snare.' },
+            { is_user: false, mes: '<!-- game_over -->' },
+        ],
+        { pcName: 'Hana', nsfw: true },
+    );
+    assert.equal(nsfwChat.state.noGameOver, true);
+    assert.equal(nsfwChat.state.gameOver, false);
+    assert.equal(nsfwChat.state.party[0].hp, 1);
+    assert.equal(nsfwChat.state.party[0].wounded, true);
+    assert.equal(nsfwChat.state.party[0].statuses.EXHAUSTED, 1);
+    assert.ok(nsfwChat.events.get(1)?.some((e) => /survived lethal trauma at 1 HP/i.test(e.text)));
+    assert.match(buildStatePrompt(nsfwChat.state), /No-game-over mode active: NEVER permanently kill the PC or emit <!-- game_over -->/);
+
+    // 3. Setup check does NOT nag for noGameOver when NSFW battles are enabled even if settings.engine.noGameOver is false
+    const nsfwAutoNoGo = checkSetup({
+        settings: {
+            enabled: true,
+            engine: { enabled: true, noGameOver: false, encounters: { mode: 'anywhere' }, nsfw: { enabled: true } },
+            world: { enabled: false },
+        },
+        prompts: preset.prompts.map((p) => (p.identifier === 'momentum-dol' ? { ...p, enabled: true } : p)),
+    }).filter((x) => x.level === 'warn');
+    assert.equal(
+        nsfwAutoNoGo.some((w) => /No game over on party wipe/i.test(w.text)),
+        false,
+    );
+});
 

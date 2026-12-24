@@ -457,6 +457,11 @@ function bindSettingsUI() {
         document.querySelector('.momentum-nsfw-body')?.classList.toggle('momentum-dim', !on);
         document.querySelector('.momentum-enc-general')?.classList.toggle('displayNone', on);
         document.querySelector('.momentum-enc-nsfw-note')?.classList.toggle('displayNone', !on);
+        const noGoEl = document.getElementById('momentum_engine_nogameover');
+        if (noGoEl) {
+            noGoEl.checked = Boolean(on || settings.engine.noGameOver);
+            noGoEl.disabled = on;
+        }
     };
     bindCheckbox('#momentum_nsfw_enabled', () => nsfw().enabled, (v) => { nsfw().enabled = v; }, () => { showNsfw(); evaluateState(); });
     const femaleEl = document.getElementById('momentum_nsfw_female');
@@ -547,10 +552,11 @@ function bindSettingsUI() {
  * v2: clear preset currency ("G") and switch "anywhere" to "normal".
  * v3: rename the legacy 0.2.0 "Bandits" encounter theme line to "Thugs".
  * v4: raise default normal-mode post-fight encounter cooldown from 2 to 5 story replies.
+ * v5: ensure noGameOver defaults to off unless NSFW battles are enabled.
  */
 function migrateDefaults(settings) {
     const version = Number(settings.defaultsVersion ?? 0);
-    if (version >= 4) return;
+    if (version >= 5) return;
     const engine = settings.engine ?? {};
     if (version < 2) {
         if (engine.currency === 'G') engine.currency = '';
@@ -566,7 +572,10 @@ function migrateDefaults(settings) {
     if (version < 4 && engine.encounters?.mode === 'normal' && Number(engine.encounters.cooldown) === 2) {
         engine.encounters.cooldown = 5;
     }
-    settings.defaultsVersion = 4;
+    if (version < 5 && !engine.nsfw?.enabled) {
+        engine.noGameOver = false;
+    }
+    settings.defaultsVersion = 5;
     saveSettingsDebounced();
 }
 

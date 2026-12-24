@@ -279,8 +279,8 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
             const setNsfw = (on) => (choice.nsfw !== 'default'
                 ? { label: `Turn NSFW battles ${on ? 'on' : 'off'} for this chat`, chat: 'nsfw', value: on ? 'on' : 'off' }
                 : { label: `Turn NSFW battles ${on ? 'on' : 'off'}`, setting: 'engine.nsfw.enabled', value: on });
-            if (!settings.engine?.noGameOver) {
-                warn('Horny Enemies / DOL mode needs "No game over on party wipe": turn it on under Combat Engine.', [
+            if (!settings.engine?.noGameOver && !nsfw.enabled) {
+                warn('Horny Enemies / DOL mode needs "No game over on party wipe" (or NSFW Battles on): turn it on under Combat Engine.', [
                     { label: 'Turn it on', setting: 'engine.noGameOver', value: true },
                 ]);
             }

@@ -274,6 +274,7 @@ function renderSummary(state) {
         el('span', 'momentum-hud-crest', '✦'),
         el('span', 'momentum-hud-pc', pc.name),
         el('span', 'momentum-hud-hp', `HP ${pc.hp}/${pc.maxHp}`),
+        ...(state.gameOver ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-down', 'GAME OVER')] : []),
         el('span', 'momentum-hud-sep', '·'),
         el('span', 'momentum-hud-mom', `${pc.momentum}M`),
         el('span', 'momentum-hud-sep momentum-long', '·'),
@@ -338,7 +339,14 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     const statusCard = el('div', 'momentum-status-box');
     statusCard.append(el('div', 'momentum-status-caption', '▸ STATUS'));
     const pcStatus = statusChips(pc, false);
-    statusCard.append(pcStatus ?? el('div', 'momentum-muted', 'Healthy'));
+    statusCard.append(
+        pcStatus ??
+            (state.gameOver
+                ? el('div', 'momentum-down', 'FALLEN (GAME OVER)')
+                : pc.downed || pc.hp <= 0
+                  ? el('div', 'momentum-down', 'DOWNED')
+                  : el('div', 'momentum-muted', 'Healthy')),
+    );
 
     const makeOption = (value, label, selected = false) => {
         const opt = el('option', '', label);

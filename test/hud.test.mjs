@@ -640,7 +640,50 @@ test('SKILL submenu renders clickable Arena (ENV) chips that prefill the skill d
     }
 });
 
+test('<!-- game_over --> zeroes HP and renders GAME OVER / FALLEN instead of Healthy in the HUD', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
 
+    try {
+        const state = replayChat(
+            [
+                { is_user: false, mes: '<!-- RPG_JOIN {"name":"Mira","level":2} -->' },
+                { is_user: true, mes: 'Pull the corroded canister free.' },
+                { is_user: false, mes: 'The pressurized seal shears off.\n<!-- game_over -->' },
+            ],
+            { pcName: 'Hana' },
+        ).state;
+        assert.equal(state.noGameOver, false);
+        assert.equal(state.gameOver, true);
+        assert.equal(state.party[0].hp, 0);
+        assert.equal(state.party[0].downed, true);
+        assert.equal(state.party[1].hp, 0);
+        assert.equal(state.party[1].downed, true);
 
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: () => {},
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+        assert.match(hud.querySelector('.momentum-hud-summary').textContent, /HP 0\/20.*GAME OVER/);
+        assert.equal(hud.querySelector('.momentum-gameover').textContent, 'GAME OVER');
 
+        const detailsBtn = hud.querySelector('[data-momentum-key="details"]');
+        if (detailsBtn.getAttribute('aria-expanded') !== 'true') detailsBtn.click();
+        const details = hud.querySelector('.momentum-hud-details');
+        assert.match(details.textContent, /Hana \(DOWNED\)/);
+        assert.match(details.textContent, /0 \/ 20/);
+        assert.match(details.textContent, /FALLEN \(GAME OVER\)/);
+        assert.doesNotMatch(details.textContent, /Healthy/);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
 

@@ -552,7 +552,7 @@ export function createState({
         aftermath: null,
         lastEvents: [],
         usesEngine: false,
-        noGameOver: Boolean(noGameOver),
+        noGameOver: Boolean(noGameOver || nsfw),
         nsfw: Boolean(nsfw),
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
@@ -4270,9 +4270,31 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 HANDLERS[name](state, data, rng, events, index, answered);
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
+                    for (const m of state.party) {
+                        m.hp = 0;
+                        m.downed = true;
+                        m.momentum = 0;
+                        m.guard = false;
+                        delete m.wounded;
+                        delete m.wasDowned;
+                        m.statuses = {};
+                    }
                     state.combat = null;
                     state.gameOver = true;
                     say(events, 'bad', 'GAME OVER.');
+                } else if (state.combat) {
+                    endCombat(state, 'defeat', rng, events);
+                } else {
+                    const pc = state.party[0];
+                    pc.hp = 1;
+                    pc.downed = false;
+                    pc.momentum = 0;
+                    pc.guard = false;
+                    if (!memberResistingGear(pc, 'EXHAUSTED')) {
+                        pc.wounded = true;
+                        pc.statuses.EXHAUSTED = 1;
+                    }
+                    say(events, 'warn', `${pc.name} survived lethal trauma at 1 HP (No game over mode active).`);
                 }
             } else if (!phase && name !== 'END') {
                 if (name === 'GIVE') {

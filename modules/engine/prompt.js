@@ -496,6 +496,11 @@ function storyLines(
             'STARTER LOADOUT: no starting gear or items are recorded yet — if Persona, Character Card, or the opening scene already establishes any weapon, ranged weapon, armor, accessory, carried items, money, outfit, or present party companion currently with the PC, register them once in this reply via RPG_GIVE (add "equip":true & "slot":"weapon"|"ranged"|"armor"|"accessory" for worn/wielded gear, or +"heal":true for healing items; for a companion\'s gear use RPG_EQUIP {"item":"...","slot":"...","target":"Companion"}), RPG_GOLD, RPG_CLOTHING, or RPG_JOIN (ignore past/lost backstory items not currently carried; skip if truly unarmed/empty-handed).',
         );
     }
+    if (s.noGameOver) {
+        lines.push(
+            'No-game-over mode active: NEVER permanently kill the PC or emit <!-- game_over --> — resolve defeats, failed traps, or overwhelming odds through non-lethal injury, knockout, capture, humiliation, or harrowing survival.',
+        );
+    }
     const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
@@ -522,7 +527,7 @@ function storyLines(
         return lines;
     }
     lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies get the drop on the party) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));

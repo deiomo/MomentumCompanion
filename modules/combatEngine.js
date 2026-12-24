@@ -203,7 +203,7 @@ export function computeEngine(upTo) {
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         maxCompanions,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
-        noGameOver: Boolean(settings.noGameOver),
+        noGameOver: Boolean(settings.noGameOver || battles.nsfw?.enabled),
         nsfw: Boolean(battles.nsfw?.enabled),
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
