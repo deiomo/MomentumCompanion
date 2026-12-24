@@ -937,7 +937,19 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
     if (!isActive) head.append(el('span', '', enemy.state));
     else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
         head.append(
-            button('DEMAND SURRENDER', 'momentum-demand', () => send('[DEMAND SURRENDER → ' + enemy.name + ']', true)),
+            button('DEMAND SURRENDER', 'momentum-demand', () => {
+                const actorNow = currentActor(state);
+                const actorPos = actorNow?.pos ?? 'near';
+                let cmd = '[DEMAND SURRENDER → ' + enemy.name + ']';
+                if (!lastArgs?.onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
+                    cmd = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmd}`;
+                }
+                ui.draftText = '';
+                ui.skillTier = null;
+                ui.teamPartners = [];
+                ui.stagedPos = null;
+                send(cmd, true);
+            }),
         );
     row.append(head);
     const hp = el('div', 'momentum-stat-row');
@@ -1066,13 +1078,20 @@ function playerMenu(state, actor, send, onFix = null) {
     const enemies = activeEnemies(state).map((e) => e.name);
     const selectedFoe = resolveSelectedEnemy(state)?.name ?? enemies[0] ?? '';
     const allies = state.party.map((m) => m.name);
-    const targets = [...enemies, 'All enemies', ...allies, 'Party'];
+    const targets = [
+        ...enemies,
+        ...(enemies.length > 1 ? ['All enemies'] : []),
+        ...allies,
+        ...(allies.length > 1 ? ['Party'] : []),
+    ];
     const box = el('div', 'momentum-menu-box'),
         posBar = el('div', 'momentum-pos-bar'),
         row = el('div', 'momentum-menu'),
         sub = el('div', 'momentum-submenu');
     const actorPos = actor.pos ?? 'near';
     const effectivePos = !onFix && ui.stagedPos ? ui.stagedPos : actorPos;
+    const boundInFar = Boolean(actor.statuses?.BOUND > 0 && effectivePos === 'far');
+    if (boundInFar && ui.menu === 'FIGHT') ui.menu = null;
     posBar.append(el('span', 'momentum-option-title', 'Position'));
     for (const [posKey, posLabel, posTip] of [
         ['near', '⚔ Front', 'Close range (NEAR) — full melee FIGHT power (free move, 0 turns)'],
@@ -1129,7 +1148,10 @@ function playerMenu(state, actor, send, onFix = null) {
     const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
     for (const name of menuOrder) {
         const btn = menuToggle(name);
-        if (name === 'SHOOT') {
+        if (name === 'FIGHT' && boundInFar) {
+            btn.disabled = true;
+            btn.title = 'BOUND in backline (FAR) — cannot rush into melee (use SHOOT, SKILL, ITEM, or DEFEND)';
+        } else if (name === 'SHOOT') {
             const statBit = formatGearStats(rangedWeapon);
             btn.title = `Fire ${rangedWeapon.name}${statBit ? ` (${statBit})` : ''} — strikes at range and pierces GUARDED (×0.75)`;
         } else if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
@@ -1484,8 +1506,11 @@ function playerMenu(state, actor, send, onFix = null) {
                     actor.recent.map((r) => {
                         const t = M.tiers[r.tier];
                         const same = targets.includes(r.target);
+                        const effTarget = same ? r.target : activeSkillTarget;
+                        const needsTeamForQuickParty =
+                            !isTeam && r.tier === 0 && /^(party|all allies|whole party)$/i.test(effTarget);
                         return optionButton(
-                            r.name + ' · ' + t.cost + (isTeam ? ' each' : '') + ' → ' + (same ? r.target : activeSkillTarget),
+                            r.name + ' · ' + t.cost + (isTeam ? ' each' : '') + ' → ' + effTarget,
                             () => {
                                 if (same) cast(t, r.target, r.description);
                                 else {
@@ -1495,7 +1520,12 @@ function playerMenu(state, actor, send, onFix = null) {
                                     cast(t, activeSkillTarget, r.description);
                                 }
                             },
-                            { disabled: !canTeamAfford(t), title: r.description },
+                            {
+                                disabled: !canTeamAfford(t) || needsTeamForQuickParty,
+                                title: needsTeamForQuickParty
+                                    ? 'Quick Party skills require a Team SKILL (toggle a teammate in Combine with)'
+                                    : r.description,
+                            },
                         );
                     }),
                 ),

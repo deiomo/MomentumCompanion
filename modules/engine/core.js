@@ -48,10 +48,25 @@ const THINK_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
 const DETAILS_OR_PLAN_BLOCK = /<details\b[^>]*>[\s\S]*?<\/details>|\[PLAN\][\s\S]*?\[\/PLAN\]/gi;
 const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
 const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
-const PLACEHOLDER_NAMES = new Set(['none', 'null', 'n/a', 'na', 'nothing', 'empty']);
+const PLACEHOLDER_NAMES = new Set([
+    'none',
+    'null',
+    'undefined',
+    'nan',
+    'true',
+    'false',
+    'n/a',
+    'na',
+    'nothing',
+    'empty',
+    '__proto__',
+    'constructor',
+    'prototype',
+]);
 const RESERVED_COMBAT_NAMES = new Set([
     ...PC_ALIASES,
     ...PLACEHOLDER_NAMES,
+    '*',
     'all',
     'all enemies',
     'all foes',
@@ -402,6 +417,28 @@ const cleanText = (value, max = 60) =>
         .trim()
         .slice(0, max);
 const norm = nameKey;
+const MYSTERY_NAME_RE = /^\s*\?{2,}\s*$/;
+const cleanQueryName = (value, max = 40) => {
+    if (typeof value === 'string' && MYSTERY_NAME_RE.test(value)) return 'Unknown Stranger';
+    const cleaned = cleanText(value, max);
+    if (!cleaned || PLACEHOLDER_NAMES.has(cleaned.toLowerCase())) return '';
+    return cleaned;
+};
+const cleanEntityName = (value, max = 40) => {
+    if (typeof value === 'number') return '';
+    if (typeof value === 'string' && MYSTERY_NAME_RE.test(value)) return 'Unknown Stranger';
+    const cleaned = cleanText(value, max);
+    if (!cleaned || !norm(cleaned) || /^-\d+(?:\.\d+)?$/.test(cleaned)) return '';
+    if (RESERVED_COMBAT_NAMES.has(cleaned.toLowerCase())) return '';
+    return cleaned;
+};
+const cleanItemName = (value, max = 40) => {
+    if (typeof value === 'number') return '';
+    const cleaned = cleanText(value, max);
+    if (!cleaned || !norm(cleaned) || /^-\d+(?:\.\d+)?$/.test(cleaned)) return '';
+    if (PLACEHOLDER_NAMES.has(cleaned.toLowerCase())) return '';
+    return cleaned;
+};
 const isBoolTrue = (val) => val === true || /^(true|yes|1)$/i.test(String(val ?? '').trim());
 const isBoolFalse = (val) => val === false || /^(false|no|0)$/i.test(String(val ?? '').trim());
 
@@ -592,13 +629,13 @@ function syncPartyFormation(state) {
 }
 
 /** Enforces live combat position invariants: cover requires arena objects, and FAR collapses when no frontline remains. */
-function collapsePositions(state, events = null, { quiet = false } = {}) {
+function collapsePositions(state, events = null, { quiet = false, allowNullEnv = false } = {}) {
     const c = state?.combat;
     if (!c) {
         syncPartyFormation(state);
         return;
     }
-    if (c.env && !R.hasCoverProps(c.env)) {
+    if ((!allowNullEnv || c.env !== null) && !R.hasCoverProps(c.env)) {
         for (const m of state.party) {
             if (!m.downed && m.pos === 'cover') {
                 m.pos = 'near';
@@ -684,8 +721,8 @@ function logNpc(state, list, name) {
 }
 
 function isTrackableNpcName(rawName) {
-    const trimmed = cleanText(rawName, 40);
-    if (!trimmed || RESERVED_COMBAT_NAMES.has(trimmed.toLowerCase()) || /\s+#?\d+$/.test(trimmed)) return '';
+    const trimmed = cleanEntityName(rawName, 40);
+    if (!trimmed || /\s+#?\d+$/.test(trimmed)) return '';
     return trimmed;
 }
 
@@ -751,8 +788,8 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
         const n = toInt(value);
         return n === null ? fallback : clamp(n, lo, hi);
     };
-    const name = cleanText(raw.name, 40);
-    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return null;
+    const name = cleanItemName(raw.name, 40);
+    if (!name) return null;
     const slotCandidate = forceSlot ?? cleanText(raw.slot, 16).toLowerCase();
     const slot = R.EQUIP_SLOTS.includes(slotCandidate) ? slotCandidate : null;
     if (slot) {
@@ -912,9 +949,8 @@ function applyCarry(state, carry) {
     const maxComp = R.clampMaxCompanions(state.maxCompanions);
     for (const raw of people) {
         if (raw === pc || state.party.length > maxComp) continue;
-        const name = cleanText(raw.name, 40);
-        if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((m) => norm(m.name) === norm(name)))
-            continue;
+        const name = cleanEntityName(raw.name, 40);
+        if (!name || state.party.some((m) => norm(m.name) === norm(name))) continue;
         const member = makeMember(name, 1);
         sizeUp(member, raw);
         state.party.push(member);
@@ -940,8 +976,8 @@ function applyCarry(state, carry) {
         const cleanedNemeses = [];
         for (const raw of carry.nemeses.slice(0, 16)) {
             if (!raw || typeof raw !== 'object') continue;
-            const name = cleanText(raw.name, 40);
-            if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase())) continue;
+            const name = cleanEntityName(raw.name, 40);
+            if (!name) continue;
             const outcome = raw.outcome === 'yielded' ? 'yielded' : 'defeated';
             const cls = R.normalizeClass(raw.cls);
             const count = int(raw.count, 1, 999, 1);
@@ -991,11 +1027,12 @@ function wordKeys(value) {
 }
 
 function findByName(list, name) {
-    const key = norm(name);
+    const query = cleanQueryName(name, 60);
+    const key = norm(query);
     if (!key) return null;
     const exact = list.find((item) => norm(item.name) === key);
     if (exact) return exact;
-    const qWords = wordKeys(name);
+    const qWords = wordKeys(query);
     if (qWords.length) {
         const wordHits = list.filter((item) => {
             const iWords = wordKeys(item.name);
@@ -1004,7 +1041,7 @@ function findByName(list, name) {
         });
         if (wordHits.length === 1) return wordHits[0];
     }
-    if (NO_SPACES.test(textOf(name))) {
+    if (NO_SPACES.test(textOf(query))) {
         const cjkHits = list.filter((item) => {
             const n = norm(item.name);
             return n && (n.includes(key) || key.includes(n));
@@ -1028,7 +1065,8 @@ function findEnemy(combat, name, { activeOnly = false } = {}) {
 /** Resolves a party member or enemy, preferring exact matches across both rosters before fuzzy word matching. */
 export function findCombatant(state, name, { activeEnemiesOnly = false } = {}) {
     if (PC_ALIASES.has(textOf(name).trim().toLowerCase())) return state.party[0];
-    const key = norm(name);
+    const query = cleanQueryName(name, 60);
+    const key = norm(query);
     if (!key) return null;
     const foes = state.combat
         ? activeEnemiesOnly
@@ -1036,7 +1074,7 @@ export function findCombatant(state, name, { activeEnemiesOnly = false } = {}) {
             : state.combat.enemies
         : [];
     const pool = [...state.party, ...foes];
-    return pool.find((item) => norm(item.name) === key) ?? findByName(pool, name);
+    return pool.find((item) => norm(item.name) === key) ?? findByName(pool, query);
 }
 
 export function activeEnemies(state) {
@@ -1081,7 +1119,7 @@ export function previewTurn(state, playerMessage = '') {
     if (pending?.action === 'SURRENDER') {
         const foes = activeEnemies(state);
         const target =
-            (pending.target ? foes.find((e) => norm(e.name) === norm(pending.target)) : null) ??
+            (pending.target ? findEnemy(combat, pending.target, { activeOnly: true }) : null) ??
             (foes.length === 1 ? foes[0] : null);
         if (target && M.canDemand(target) && !combat.locked) {
             const remaining = foes.filter((e) => e !== target);
@@ -1294,10 +1332,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
         .map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
-        .filter((entry) => {
-            const name = cleanText(entry?.name, 40);
-            return Boolean(name && !RESERVED_COMBAT_NAMES.has(name.toLowerCase()));
-        });
+        .filter((entry) => Boolean(cleanEntityName(entry?.name, 40)));
 
     const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
     const pendingEnc = state.encounter?.pending;
@@ -1324,7 +1359,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             for (const m of standingStart) m.pos = 'near';
         }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
-        const seed = hashString(`${cls}|${entries.map((entry) => cleanText(entry.name, 40)).join('|')}`);
+        const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
         let ambush = false;
         if (isBoolTrue(data.ambush)) ambush = true;
         else if (isBoolFalse(data.ambush)) ambush = false;
@@ -1368,7 +1403,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const resolveRawEnemyPos = (rawEntry) => {
         const exp = R.normalizePosition(rawEntry?.pos ?? rawEntry?.position ?? data.pos ?? data.position);
         if (exp) return exp;
-        const nm = cleanText(rawEntry?.name, 40);
+        const nm = cleanEntityName(rawEntry?.name, 40);
         return R.isBacklineEnemyName(nm) ? 'far' : 'near';
     };
     const batchHasEnemyFront =
@@ -1377,8 +1412,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
 
     for (const entry of entries) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
-        const name = cleanText(entry.name, 40);
-        if (state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
+        const name = cleanEntityName(entry.name, 40);
+        if (!name || state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
         if (activeEnemies(state).length >= maxEnemies) {
             droppedForCap += 1;
             continue;
@@ -1421,12 +1456,16 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                   : null;
         let foePos = resolveRawEnemyPos(entry);
         if (foePos === 'far' && !batchHasEnemyFront) foePos = 'near';
+        const foeLine =
+            R.isTrapHazardName(name) && state.combat.surrender !== true
+                ? 0
+                : M.surrenderLine(state.combat.cls, state.combat.surrender);
         const foeObj = {
             name,
             level: foeLv,
             hp: maxHp,
             maxHp,
-            line: M.surrenderLine(state.combat.cls, state.combat.surrender),
+            line: foeLine,
             statuses: {},
             pos: foePos,
             state: 'active',
@@ -1463,9 +1502,9 @@ function setOptions(state, data) {
     if (Array.isArray(data.options)) {
         const ideas = data.options
             .map((x) => cleanText(x, 80))
-            .filter((x) => x && !/^(idea [ab12]|option [ab12]|\.{2,})$/i.test(x))
+            .filter((x) => x && norm(x) && !PLACEHOLDER_NAMES.has(x.toLowerCase()) && !/^(idea [ab12]|option [ab12]|\.{2,})$/i.test(x))
             .slice(0, 4);
-        if (ideas.length) state.combat.options = { actor: cleanText(data.actor), ideas };
+        if (ideas.length) state.combat.options = { actor: cleanQueryName(data.actor, 40), ideas };
     }
 }
 
@@ -1475,7 +1514,7 @@ function setEnv(state, data, events = null) {
     const list = (value) =>
         (Array.isArray(value) ? value : value ? [value] : [])
             .map((entry) => cleanText(entry, 80))
-            .filter((entry) => entry && !/^none$/i.test(entry))
+            .filter((entry) => entry && norm(entry) && !PLACEHOLDER_NAMES.has(entry.toLowerCase()))
             .slice(0, 6);
     const old = state.combat.env ?? { objects: [], bystanders: [], factors: [] };
     const pick = (...keys) => {
@@ -1492,9 +1531,9 @@ function setEnv(state, data, events = null) {
 
 /** Who is acting: the named member if valid, else whoever is up next. */
 function resolveActor(state, data, events) {
-    const name = data.actor ?? data.by ?? data.member;
+    const name = cleanQueryName(data.actor ?? data.by ?? data.member, 40);
     let member = name ? findMember(state, name) : null;
-    if (name && !member) say(events, 'warn', `Unknown party member "${cleanText(name)}"; used whoever was up next.`);
+    if (name && !member) say(events, 'warn', `Unknown party member "${name}"; used whoever was up next.`);
     member ??= currentActor(state) ?? state.party.find((m) => !m.downed) ?? null;
     if (member?.downed) {
         say(events, 'warn', `${member.name} is DOWNED and can't act.`);
@@ -1527,11 +1566,12 @@ function useTurn(state, member, events) {
 }
 
 function pickTarget(state, name, events, label) {
-    const enemy = findEnemy(state.combat, name, { activeOnly: true });
+    const query = cleanQueryName(name, 40);
+    const enemy = query ? findEnemy(state.combat, query, { activeOnly: true }) : null;
     if (enemy) return enemy;
     const active = activeEnemies(state);
-    if (!name && active.length === 1) return active[0];
-    say(events, 'warn', `${label}: no active enemy named "${cleanText(name) || '?'}".`);
+    if (!query && active.length === 1) return active[0];
+    say(events, 'warn', `${label}: no active enemy named "${query || '?'}".`);
     return null;
 }
 
@@ -1644,6 +1684,7 @@ function calcSkillStrike(
                   approach,
                   tierIndex,
                   actor,
+                  teamMembers: team,
                   target,
                   party: state.party,
                   env: state.combat?.env,
@@ -1832,8 +1873,13 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
     const actor = resolveActor(state, data, events);
     if (!actor) return;
     const c = state.combat;
-    const ranged = Boolean(forceRanged || c.pending?.action === 'SHOOT' || isBoolTrue(data.ranged));
-    const rangedWeapon = ranged ? ensureEquipment(actor).ranged : null;
+    const equippedRanged = ensureEquipment(actor).ranged;
+    const hasRangedGear = Boolean(equippedRanged?.name);
+    const explicitMeleeCmd = c.pending?.action === 'FIGHT' && !c.pending.freeform;
+    const ranged = Boolean(
+        c.pending?.action === 'SHOOT' || (!explicitMeleeCmd && hasRangedGear && (forceRanged || isBoolTrue(data.ranged))),
+    );
+    const rangedWeapon = ranged ? equippedRanged : null;
     const target = pickTarget(state, data.target, events, ranged ? 'SHOOT' : 'FIGHT');
     if (target) {
         c.fightStreaks ??= {};
@@ -2002,6 +2048,8 @@ function reserve(state, text, index, events) {
             : { action: 'FIGHT' }));
     p.freeform = !parsedCmd;
     p.actor = a.name;
+    const hadExplicitTarget = Boolean(p.target && String(p.target).trim());
+    if (p.target !== undefined) p.target = cleanQueryName(p.target, 40);
     const tier = M.tiers[p.tier];
     const foes = activeEnemies(state);
     if (p.action === 'FIGHT' && hasStatus(a, 'BOUND') && (a.pos ?? 'near') === 'far') {
@@ -2022,8 +2070,13 @@ function reserve(state, text, index, events) {
         }
         p.weapon = rangedWeapon.name;
     }
-    if ((p.action === 'FIGHT' || p.action === 'SHOOT') && p.target && !foes.some((e) => norm(e.name) === norm(p.target)))
-        p.invalid = true;
+    if (p.action === 'FIGHT' || p.action === 'SHOOT') {
+        if (hadExplicitTarget) {
+            const matchedFoe = p.target ? findEnemy(c, p.target, { activeOnly: true }) : null;
+            if (!matchedFoe) p.invalid = true;
+            else p.target = matchedFoe.name;
+        }
+    }
     if (p.action === 'SURRENDER') {
         if (hasStatus(a, 'SHAMED')) {
             p.invalid = true;
@@ -2031,7 +2084,9 @@ function reserve(state, text, index, events) {
             return;
         }
         if (!p.target && foes.length === 1) p.target = foes[0].name;
-        if (c.locked || !foes.some((e) => norm(e.name) === norm(p.target) && M.canDemand(e))) p.invalid = true;
+        const matchedFoe = p.target ? findEnemy(c, p.target, { activeOnly: true }) : null;
+        if (c.locked || !matchedFoe || !M.canDemand(matchedFoe)) p.invalid = true;
+        else p.target = matchedFoe.name;
     }
     if (p.action === 'ITEM') {
         const foundItem = p.description ? findItem(state, p.description) : null;
@@ -2061,7 +2116,7 @@ function reserve(state, text, index, events) {
                     const member = findMember(state, rawName);
                     if (!member) {
                         p.invalid = true;
-                        say(events, 'warn', `Unknown party member "${cleanText(rawName)}" in Team SKILL.`);
+                        say(events, 'warn', `Unknown party member "${cleanQueryName(rawName, 40) || '?'}" in Team SKILL.`);
                         return;
                     }
                     if (member === a || teamMembers.includes(member)) continue;
@@ -2583,7 +2638,9 @@ function flee(state, data, rng, events) {
 function demand(state, data, rng, events) {
     const foes = activeEnemies(state);
     const targetName = state.combat.pending?.target;
-    const enemy = (targetName ? foes.find((e) => norm(e.name) === norm(targetName)) : null) ?? (foes.length === 1 ? foes[0] : null);
+    const enemy =
+        (targetName ? findEnemy(state.combat, targetName, { activeOnly: true }) : null) ??
+        (foes.length === 1 ? foes[0] : null);
     if (!enemy || !M.canDemand(enemy) || state.combat.locked) return;
     if (norm(data.verdict) === 'yields') enemy.state = 'yielded';
     say(events, 'info', enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' refused.'));
@@ -2632,11 +2689,12 @@ function doItem(state, data, events) {
     if (!actor) return;
     const item = findItem(state, data.item ?? data.name);
     if (!item) {
-        say(events, 'warn', `There is no "${cleanText(data.item ?? data.name) || '?'}" in the inventory.`);
+        say(events, 'warn', `There is no "${cleanQueryName(data.item ?? data.name, 40) || '?'}" in the inventory.`);
     } else {
-        const target = data.target ? findMember(state, data.target) : actor;
+        const targetQuery = cleanQueryName(data.target, 40);
+        const target = targetQuery ? findMember(state, targetQuery) : actor;
         if (!target) {
-            say(events, 'warn', `ITEM: unknown target "${cleanText(data.target)}".`);
+            say(events, 'warn', `ITEM: unknown target "${targetQuery || '?'}".`);
         } else {
             const parts = [];
             if (item.heal > 0) {
@@ -2684,7 +2742,7 @@ function doTalk(state, data, events) {
     if (!canTakeTurn(state, 'TALK', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
-    const who = cleanText(data?.target, 40);
+    const who = cleanQueryName(data?.target, 40);
     say(events, 'info', who ? `${actor.name} spoke to ${who}.` : `${actor.name} spoke.`);
     useTurn(state, actor, events);
 }
@@ -2700,7 +2758,7 @@ function doAttack(state, data, rng, events) {
         return;
     }
     if (!activeEnemies(state).length || waitingMembers(state).length) return;
-    const rawAttacker = cleanText(data.attacker ?? data.enemy, 40);
+    const rawAttacker = cleanQueryName(data.attacker ?? data.enemy, 40);
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
         attacker = activeEnemies(state).find(
@@ -2710,7 +2768,7 @@ function doAttack(state, data, rng, events) {
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
     const standing = state.party.filter((m) => !m.downed);
-    const rawAttackName = cleanText(data.name ?? data.attack, 50);
+    const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
     const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
     const rangedAttack = R.isRangedEnemyAttack(attacker.name, name);
     const forcedSingle =
@@ -3188,6 +3246,8 @@ function startNextRound(state, rng, events) {
     combat.options = null;
     combat.acted = [];
     combat.attacks = [];
+    delete combat.ambush;
+    delete combat.moved;
     combat.phase = 'player';
     const fresh = new Set(combat.fresh ?? []);
     combat.fresh = [];
@@ -3328,7 +3388,7 @@ function doStatus(state, data, events) {
     const turns = clamp(rawTurns ?? 1, 1, R.MAX_STATUS_TURNS);
     const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
     if (!target) {
-        say(events, 'warn', `STATUS: unknown target "${cleanText(data.target) || '?'}".`);
+        say(events, 'warn', `STATUS: unknown target "${cleanQueryName(data.target, 40) || '?'}".`);
         return;
     }
     const isEnemy = target.line !== undefined;
@@ -3535,15 +3595,15 @@ function pickSlotString(val) {
 
 function extractGearTagName(data) {
     if (!data || typeof data !== 'object') return { name: '', inferredSlot: undefined };
-    const primary = cleanText(data.item, 40) || cleanText(data.name, 40);
+    const primary = cleanItemName(data.item, 40) || cleanItemName(data.name, 40);
     if (primary) return { name: primary, inferredSlot: data.slot };
-    const w = cleanText(pickSlotString(data.weapon), 40);
+    const w = cleanItemName(pickSlotString(data.weapon), 40);
     if (w) return { name: w, inferredSlot: data.slot ?? 'weapon' };
-    const rg = cleanText(pickSlotString(data.ranged), 40);
+    const rg = cleanItemName(pickSlotString(data.ranged), 40);
     if (rg) return { name: rg, inferredSlot: data.slot ?? 'ranged' };
-    const a = cleanText(pickSlotString(data.armor), 40);
+    const a = cleanItemName(pickSlotString(data.armor), 40);
     if (a) return { name: a, inferredSlot: data.slot ?? 'armor' };
-    const acc = cleanText(pickSlotString(data.accessory), 40);
+    const acc = cleanItemName(pickSlotString(data.accessory), 40);
     if (acc) return { name: acc, inferredSlot: data.slot ?? 'accessory' };
     return { name: '', inferredSlot: data.slot };
 }
@@ -3648,7 +3708,8 @@ function inferResistFromName(name, nsfw) {
  * (clamped to level/slot balance limits) and deterministically rolls missing values via rng.
  */
 function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null, ownerLv = null } = {}) {
-    const name = cleanText(data.item ?? data.name, 40);
+    const name = cleanItemName(data.item ?? data.name, 40);
+    if (!name) return null;
     const slot = resolveGearSlot(data, name, { forceGear });
     if (!slot) return null;
     const tier = resolveGearTier(data, name, dropTier);
@@ -3768,16 +3829,17 @@ function returnGearToInventory(state, gearItem) {
 
 function resolveEquipTarget(state, data) {
     if (typeof data.equip === 'string') {
-        const trimmed = data.equip.trim();
+        const trimmed = cleanQueryName(data.equip, 40);
         if (trimmed && !/^(true|yes|1)$/i.test(trimmed)) return findMember(state, trimmed);
     }
-    if (data.target) return findMember(state, data.target);
+    const targetQuery = cleanQueryName(data.target, 40);
+    if (targetQuery) return findMember(state, targetQuery);
     return state.party[0];
 }
 
 function doGive(state, data, events, { uncapped = false, rng = null, dropTier = null } = {}) {
-    const name = cleanText(data.item ?? data.name, 40);
-    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+    const name = cleanItemName(data.item ?? data.name, 40);
+    if (!name) return;
     const dice = rng ?? makeRng(hashString(`give|${name}|${state.level}`));
     const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
@@ -3835,14 +3897,14 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
 }
 
 function doEquip(state, data, rng, events, { uncapped = false, dropTier = null } = {}) {
-    const targetName = data.target ?? data.member ?? data.actor;
+    const targetName = cleanQueryName(data.target ?? data.member ?? data.actor, 40);
     const target = targetName ? findMember(state, targetName) : state.party[0];
     if (!target) {
-        say(events, 'warn', `EQUIP: unknown party member "${cleanText(targetName) || '?'}".`);
+        say(events, 'warn', `EQUIP: unknown party member "${targetName || '?'}".`);
         return;
     }
     const { name, inferredSlot: inferredSlotFromKey } = extractGearTagName(data);
-    if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
+    if (!name) return;
     const targetLv = getMemberLv(target, state);
     const dice = rng ?? makeRng(hashString(`equip|${target.name}|${name}|${targetLv}`));
     const eq = ensureEquipment(target);
@@ -3923,14 +3985,14 @@ function doEquip(state, data, rng, events, { uncapped = false, dropTier = null }
 }
 
 function doUnequip(state, data, events) {
-    const targetName = data.target ?? data.member ?? data.actor;
+    const targetName = cleanQueryName(data.target ?? data.member ?? data.actor, 40);
     const target = targetName ? findMember(state, targetName) : state.party[0];
     if (!target) {
-        say(events, 'warn', `UNEQUIP: unknown party member "${cleanText(targetName) || '?'}".`);
+        say(events, 'warn', `UNEQUIP: unknown party member "${targetName || '?'}".`);
         return;
     }
     const eq = ensureEquipment(target);
-    const rawSlot = cleanText(data.slot ?? data.item ?? data.name, 40);
+    const rawSlot = cleanQueryName(data.slot ?? data.item ?? data.name, 40);
     if (!rawSlot) return;
     if (/^all$/i.test(rawSlot.trim())) {
         const removed = [];
@@ -3982,7 +4044,7 @@ function doTake(state, data, events) {
             return;
         }
     }
-    say(events, 'warn', `Could not remove "${cleanText(query) || '?'}": not in the inventory.`);
+    say(events, 'warn', `Could not remove "${cleanQueryName(query, 40) || '?'}": not in the inventory.`);
 }
 
 function doGold(state, data, events) {
@@ -4002,10 +4064,9 @@ function doGold(state, data, events) {
 
 function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false } = {}) {
     syncPcLevel(state);
-    const name = cleanText(data.name, 40);
+    const name = cleanEntityName(data.name, 40);
     // Already in the party under any case or spelling of the name (or a reserved target keyword).
-    if (!name || RESERVED_COMBAT_NAMES.has(name.toLowerCase()) || state.party.some((member) => norm(member.name) === norm(name)))
-        return false;
+    if (!name || state.party.some((member) => norm(member.name) === norm(name))) return false;
     const maxComp = getMaxCompanions(state);
     if (state.party.length > maxComp) {
         say(
@@ -4037,7 +4098,9 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const requestedJoinPos = R.normalizePosition(data.pos ?? data.position ?? data.formation);
     const joinFormation = requestedJoinPos === 'far' ? 'far' : 'near';
     const joinBattlePos =
-        state.combat && requestedJoinPos === 'cover' && R.hasCoverProps(state.combat.env)
+        state.combat &&
+        requestedJoinPos === 'cover' &&
+        (state.combat.env === null || R.hasCoverProps(state.combat.env))
             ? 'cover'
             : joinFormation;
     const member = {
@@ -4050,7 +4113,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     };
     state.party.push(member);
     if (!state.combat) syncPartyFormation(state);
-    else collapsePositions(state, null, { quiet: true });
+    else collapsePositions(state, null, { quiet: true, allowNullEnv: true });
     if (Array.isArray(state.nemeses)) {
         const key = norm(name);
         const filtered = state.nemeses.filter((n) => norm(n.name) !== key);
@@ -4078,6 +4141,15 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
 function doLeave(state, data, events) {
     const member = findMember(state, data.name);
     if (!member || member.pc) return;
+    if (
+        state.combat?.pending &&
+        (norm(state.combat.pending.actor) === norm(member.name) ||
+            state.combat.pending.payments?.some((pay) => norm(pay.name) === norm(member.name)) ||
+            state.combat.pending.team?.some((n) => norm(n) === norm(member.name)))
+    ) {
+        refundPendingSkill(state, state.combat.pending, events);
+        delete state.combat.pending;
+    }
     rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0);
     for (const item of equippedItems(member)) returnGearToInventory(state, item);
     state.party = state.party.filter((m) => m !== member);
@@ -4095,14 +4167,15 @@ function doPosition(state, data, events) {
         say(
             events,
             'warn',
-            `POS: unknown position "${cleanText(data?.pos ?? data?.position ?? data?.value) || '?'}" (use near, far, or cover).`,
+            `POS: unknown position "${cleanQueryName(data?.pos ?? data?.position ?? data?.value, 24) || '?'}" (use near, far, or cover).`,
         );
         return false;
     }
     if (!state.combat) {
-        const target = data?.target ? findMember(state, data.target) : state.party[0];
+        const targetQuery = cleanQueryName(data?.target, 40);
+        const target = targetQuery ? findMember(state, targetQuery) : state.party[0];
         if (!target) {
-            say(events, 'warn', `POS: unknown party member "${cleanText(data?.target) || '?'}".`);
+            say(events, 'warn', `POS: unknown party member "${targetQuery || '?'}".`);
             return false;
         }
         if (pos === 'cover') {
@@ -4136,9 +4209,10 @@ function doPosition(state, data, events) {
     }
 
     const fallbackWho = currentActor(state)?.name ?? state.party[0]?.name ?? 'PC';
-    const target = findCombatant(state, data?.target ?? fallbackWho, { activeEnemiesOnly: true });
+    const targetQuery = cleanQueryName(data?.target, 40);
+    const target = findCombatant(state, targetQuery || fallbackWho, { activeEnemiesOnly: true });
     if (!target) {
-        say(events, 'warn', `POS: unknown combatant "${cleanText(data?.target) || '?'}".`);
+        say(events, 'warn', `POS: unknown combatant "${targetQuery || '?'}".`);
         return false;
     }
     const isEnemy = target.line !== undefined;
@@ -4175,7 +4249,8 @@ function doPosition(state, data, events) {
 }
 
 function doSetup(state, data, events) {
-    const currency = cleanText(data.currency, 20);
+    const rawCur = cleanQueryName(data.currency, 20);
+    const currency = rawCur && norm(rawCur) ? rawCur : '';
     if (currency) state.currency = currency;
     const maxHp = toInt(data.maxHp);
     if (maxHp && !state.combat) {
@@ -4193,14 +4268,20 @@ function doSetup(state, data, events) {
 }
 
 function doClothing(state, data, events) {
-    const target = data.target ? findMember(state, data.target) : state.party[0];
+    const targetQuery = cleanQueryName(data.target, 40);
+    const target = targetQuery ? findMember(state, targetQuery) : state.party[0];
     if (!target) {
-        say(events, 'warn', `CLOTHING: unknown party member "${cleanText(data.target) || '?'}".`);
+        say(events, 'warn', `CLOTHING: unknown party member "${targetQuery || '?'}".`);
         return;
     }
-    const outfit = data.clear
-        ? ''
-        : cleanText(data.outfit ?? data.clothing ?? data.wearing ?? data.wear ?? data.text ?? data.description ?? '', 180);
+    const rawOutfit = cleanText(
+        data.outfit ?? data.clothing ?? data.wearing ?? data.wear ?? data.text ?? data.description ?? '',
+        180,
+    );
+    const invalidOutfit = ['undefined', 'null', 'nan', 'true', 'false', '__proto__', 'constructor', 'prototype'].includes(
+        rawOutfit.toLowerCase(),
+    );
+    const outfit = data.clear || invalidOutfit ? '' : rawOutfit;
     target.clothing = outfit;
     say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
 }
@@ -4548,6 +4629,7 @@ function applyFix(state, fix, rng, events) {
                 useUp(member, 'EXHAUSTED');
                 member.hp = Math.max(member.hp, 1);
             }
+            syncPartyFormation(state);
             say(events, 'fix', 'Game over cleared; the party is back on its feet.');
             break;
         default:
@@ -4617,11 +4699,12 @@ function settle(state, rng, events) {
             }
             state.gameOver = true;
             state.combat = null;
+            syncPartyFormation(state);
         }
     };
     if (state.combat && !activeEnemies(state).length) endCombat(state, 'victory', rng, events);
     checkPartyWipe();
-    if (state.combat) collapsePositions(state, events);
+    collapsePositions(state, events);
     const pc = state.party[0];
     if (!state.combat && pc.hp === 0 && !state.gameOver) {
         if (state.noGameOver) {
@@ -4636,12 +4719,23 @@ function settle(state, rng, events) {
     if (state.combat && state.combat.phase === 'player' && !waitingMembers(state).length) {
         state.combat.phase = 'enemy';
     }
-    if (state.combat?.pending && (state.combat.phase !== 'player' || currentActor(state)?.name !== state.combat.pending.actor)) {
-        if (state.combat.pending.cost) {
-            const payer = state.combat.pending.actor ? findMember(state, state.combat.pending.actor) : null;
-            M.change(payer, state.combat.pending.cost, events, { raw: true });
+    if (state.combat?.pending) {
+        const pend = state.combat.pending;
+        const waiting = waitingMembers(state);
+        const actorNow = currentActor(state);
+        const teamBroken =
+            pend.action === 'SKILL' &&
+            ((actorNow && hasStatus(actorNow, 'SILENCED')) ||
+                (Array.isArray(pend.team) &&
+                    pend.team.length >= 2 &&
+                    pend.team.some((name) => {
+                        const m = findMember(state, name);
+                        return !m || !waiting.includes(m) || hasStatus(m, 'SILENCED');
+                    })));
+        if (state.combat.phase !== 'player' || actorNow?.name !== pend.actor || teamBroken) {
+            refundPendingSkill(state, pend, events);
+            delete state.combat.pending;
         }
-        delete state.combat.pending;
     }
     // The enemies' turn has come (or its attacks are in): CONFUSED enemies swing wildly.
     if (state.combat && (state.combat.phase === 'enemy' || state.combat.phase === 'defense'))
@@ -4742,8 +4836,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const deferJoinTurn = () => Boolean(state.combat && (state.combat.phase !== 'player' || hasAttackTag));
         const pendingJoinKeys = new Set(
             found
-                .filter((t) => t.name === 'JOIN' && t.data?.name)
-                .map((t) => norm(cleanText(t.data.name, 40)))
+                .filter((t) => t.name === 'JOIN' && t.data?.name !== undefined)
+                .map((t) => norm(cleanEntityName(t.data.name, 40)))
                 .filter(Boolean),
         );
         if (state.forgiving && !found.some((t) => t.name === 'JOIN')) {
@@ -4752,12 +4846,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 .replace(DETAILS_OR_PLAN_BLOCK, '\n')
                 .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
             for (const m of visibleForJoin.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
-                const k = norm(cleanText(m[1], 40));
+                const k = norm(cleanEntityName(m[1], 40));
                 if (k) pendingJoinKeys.add(k);
             }
         }
         const awaitsJoin = (targetName) => {
-            const cleaned = cleanText(targetName, 40);
+            const cleaned = cleanEntityName(targetName, 40);
             if (!cleaned || findMember(state, cleaned)) return false;
             return pendingJoinKeys.has(norm(cleaned));
         };
@@ -4770,6 +4864,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             }
         };
+        const deferredPos = [];
         const deferredGear = [];
         const flushDeferredGear = () => {
             while (deferredGear.length) {
@@ -4840,7 +4935,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             } else if (name === 'ATTACK') {
                 if (
                     phase === 'enemy' ||
-                    (!phase && state.combat?.phase === 'enemy') ||
+                    (!phase && (state.combat?.phase === 'enemy' || state.combat?.ambush)) ||
                     ((phase === 'player' || (!phase && state.combat)) && acted)
                 )
                     doAttack(state, data, rng, events);
@@ -4865,6 +4960,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doUnequip(state, data, events);
                 }
             } else if (name === 'JOIN') {
+                const wasOutOfCombat = !state.combat;
                 if (
                     doJoin(
                         state,
@@ -4884,6 +4980,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 ) {
                     joinedThisReply = true;
                     flushPostJoin();
+                    if (
+                        wasOutOfCombat &&
+                        R.normalizePosition(data.pos ?? data.position ?? data.formation) === 'cover' &&
+                        found.slice(n + 1).some((t) => t.name === 'ENCOUNTER' && t.data)
+                    ) {
+                        deferredPos.push({ target: data.name, pos: 'cover' });
+                    }
                 }
             } else if (name === 'LEAVE') {
                 doLeave(state, data, events);
@@ -4892,8 +4995,28 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     who: data.target,
                     run: () => (name === 'POS' ? doPosition(state, data, events) : doClothing(state, data, events)),
                 });
+            } else if (
+                name === 'POS' &&
+                ((!state.combat &&
+                    data?.target &&
+                    !findMember(state, data.target) &&
+                    found.slice(n + 1).some((t) => t.name === 'ENCOUNTER' && t.data)) ||
+                    (R.normalizePosition(data?.pos ?? data?.position ?? data?.value) === 'cover' &&
+                        !R.hasCoverProps(state.combat?.env) &&
+                        found.slice(n + 1).some((t) => t.name === 'ENV' && t.data)))
+            ) {
+                deferredPos.push(data);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS'].includes(name)) {
                 HANDLERS[name](state, data, rng, events, index, answered);
+                if ((name === 'ENV' || name === 'ENCOUNTER') && deferredPos.length) {
+                    const hasLaterEnv = found.slice(n + 1).some((t) => t.name === 'ENV' && t.data);
+                    if (name === 'ENV' || !hasLaterEnv) {
+                        while (deferredPos.length) {
+                            const posData = deferredPos.shift();
+                            if (!state.gameOver) doPosition(state, posData, events);
+                        }
+                    }
+                }
             } else if (name === 'GAME_OVER') {
                 if (!state.noGameOver) {
                     for (const m of state.party) {
@@ -4907,6 +5030,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     }
                     state.combat = null;
                     state.gameOver = true;
+                    syncPartyFormation(state);
                     say(events, 'bad', 'GAME OVER.');
                 } else if (state.combat) {
                     endCombat(state, 'defeat', rng, events);
@@ -4947,6 +5071,10 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        while (deferredPos.length) {
+            const posData = deferredPos.shift();
+            if (!state.gameOver) doPosition(state, posData, events);
+        }
         // Forgiving party-banner recovery: if the AI announced `## <Name> joined the party.` (per preset rule)
         // without emitting an RPG_JOIN comment tag, register the join so the companion appears in the HUD.
         if (state.forgiving && !state.gameOver && !found.some((t) => t.name === 'JOIN')) {

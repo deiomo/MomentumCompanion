@@ -1,16 +1,20 @@
 // The player's command is the only source of tier, cost and intended target.
 import { nameKey } from './text.js';
 
+const PC_TARGET_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
+
 // Share target resolution between the model's instructions and replay.
 export function skillScope(state, pending) {
     const { target, tier } = pending;
     const isTeam = Array.isArray(pending.team) && pending.team.length > 0;
     const combat = state.combat;
+    const rawKey = String(target ?? '').trim().toLowerCase();
     const matches = (m) => nameKey(m.name) === nameKey(target);
     const enemy = combat.enemies.find((e) => e.state === 'active' && matches(e));
+    const ally = PC_TARGET_ALIASES.has(rawKey) ? state.party[0] : state.party.find(matches);
     return {
         enemy,
-        ally: state.party.find(matches),
+        ally,
         all: /^all( enemies| foes)?$/i.test(target),
         party: /^(party|all allies|whole party)$/i.test(target),
         isTeam,
@@ -58,12 +62,71 @@ export function extractPosPrefix(text) {
 }
 function parseTeamList(rawTeam) {
     let body = String(rawTeam ?? '').trim();
-    if (body.startsWith('(') && body.endsWith(')')) body = body.slice(1, -1).trim();
+    if (body.startsWith('(') && body.endsWith(')')) {
+        let pDepth = 0;
+        let wrapsAll = true;
+        for (let i = 0; i < body.length; i++) {
+            if (body[i] === '(') pDepth++;
+            else if (body[i] === ')' && --pDepth === 0 && i < body.length - 1) {
+                wrapsAll = false;
+                break;
+            }
+        }
+        if (wrapsAll) body = body.slice(1, -1).trim();
+    }
     body = body.replace(/^\+\s*/, '');
-    return body
-        .split(/\s*(?:\+|&|,|\band\b)\s*/i)
-        .map((s) => s.trim())
-        .filter(Boolean);
+    const items = [];
+    let cur = '';
+    let pDepth = 0;
+    let bDepth = 0;
+    for (let i = 0; i < body.length; i++) {
+        const ch = body[i];
+        if (ch === '(') pDepth++;
+        else if (ch === ')' && pDepth > 0) pDepth--;
+        else if (ch === '[') bDepth++;
+        else if (ch === ']' && bDepth > 0) bDepth--;
+
+        if (pDepth === 0 && bDepth === 0) {
+            if (ch === '+' || ch === '&' || ch === ',') {
+                if (cur.trim()) items.push(cur.trim());
+                cur = '';
+                continue;
+            }
+            const andMatch = body.slice(i).match(/^\s+and\s+/i);
+            if (andMatch) {
+                if (cur.trim()) items.push(cur.trim());
+                cur = '';
+                i += andMatch[0].length - 1;
+                continue;
+            }
+        }
+        cur += ch;
+    }
+    if (cur.trim()) items.push(cur.trim());
+    return items;
+}
+function splitTeamAndTarget(inside) {
+    if (inside.startsWith('(')) {
+        let pDepth = 0;
+        let closeIdx = -1;
+        for (let i = 0; i < inside.length; i++) {
+            if (inside[i] === '(') pDepth++;
+            else if (inside[i] === ')' && --pDepth === 0) {
+                closeIdx = i;
+                break;
+            }
+        }
+        if (closeIdx < 0) return null;
+        const tail = inside.slice(closeIdx + 1).match(/^\s*(?:→|->)\s*([\s\S]+)$/);
+        if (!tail) return null;
+        return { rawTeam: inside.slice(0, closeIdx + 1), rawTarget: tail[1].trim() };
+    }
+    if (inside.startsWith('+')) {
+        const m = inside.match(/^(\+[\s\S]+?)\s*(?:→|->)\s*([\s\S]+)$/);
+        if (!m) return null;
+        return { rawTeam: m[1], rawTarget: m[2].trim() };
+    }
+    return null;
 }
 export function command(text) {
     const { pos, rest: trimmed } = extractPosPrefix(text);
@@ -95,12 +158,12 @@ export function command(text) {
             target = directArrow[1].trim();
             if (isTeamKeyword) team = ['*'];
         } else if (normAction === 'SKILL') {
-            const teamArrow = inside.match(/^(\([^()]+\)|\+[\s\S]+?)\s*(?:→|->)\s*([\s\S]+)$/);
-            if (!teamArrow) return null;
-            const parsedTeam = parseTeamList(teamArrow[1]);
+            const split = splitTeamAndTarget(inside);
+            if (!split) return null;
+            const parsedTeam = parseTeamList(split.rawTeam);
             if (!parsedTeam.length) return null;
             team = parsedTeam;
-            target = teamArrow[2].trim();
+            target = split.rawTarget;
         } else {
             return null;
         }

@@ -699,11 +699,19 @@ export const SYNERGY_MULTS = {
 };
 
 const MINDLESS_FOE_RE =
-    /\b(slime|ooze|jelly|blob|pudding|amoeba|rat|rats|mouse|vermin|wolf|wolves|hound|dog|bear|boar|hog|spider|beetle|wasp|hornet|bee|bees|insect|bug|roach|ant|ants|worm|grub|leech|maggot|bat|bats|crab|scorpion|frog|toad|snake|viper|fish|shark|swarm|horde|zombie|zombies|skeleton|skeletons|ghoul|ghouls|corpse|shambler|drone|turret|automaton|construct|golem|mannequin|puppet|dummy|tentacle|tentacles|vine|vines|plant|fungus|mushroom|spore|mold|boulder|hazard)\b/i;
+    /\b(slime|ooze|jelly|blob|pudding|amoeba|rat|rats|mouse|vermin|wolf|wolves|hound|dog|bear|boar|hog|spider|beetle|wasp|hornet|bee|bees|insect|bug|roach|ant|ants|worm|grub|leech|maggot|bat|bats|crab|scorpion|frog|toad|snake|viper|fish|shark|swarm|horde|zombie|zombies|skeleton|skeletons|ghoul|ghouls|corpse|shambler|drone|turret|automaton|construct|golem|mannequin|puppet|dummy|tentacle|tentacles|vine|vines|plant|fungus|mushroom|spore|mold|boulder|hazard|trap|traps|snare|mine|mines|minefield|mechanism|pendulum|spikes|pitfall|canister|laser\s+grid)\b/i;
+
+const INANIMATE_TRAP_RE =
+    /\b(trap|traps|hazard|mechanism|minefield|pendulum|pitfall|canister|laser\s+grid)\b/i;
+
+/** True when an enemy represents an inanimate trap or environmental hazard mechanism (cannot yield/surrender). */
+export function isTrapHazardName(name) {
+    return INANIMATE_TRAP_RE.test(String(name ?? ''));
+}
 
 /**
  * True when an enemy has the tactical intelligence to adapt to repeated SKILL approaches.
- * Mindless beasts, oozes, shambling undead, constructs, turrets, and `"mindless": true` foes never adapt.
+ * Mindless beasts, oozes, shambling undead, constructs, turrets, traps, and `"mindless": true` foes never adapt.
  */
 export function isSmartEnemy(enemy) {
     if (!enemy) return false;
@@ -908,6 +916,7 @@ export function detectSkillSynergy({
     approach = null,
     tierIndex = 0,
     actor = null,
+    teamMembers = null,
     target = null,
     party = null,
     env = null,
@@ -917,6 +926,7 @@ export function detectSkillSynergy({
     if (!target) return null;
     const app = approach ?? classifySkillApproach(skillText);
     const statuses = target.statuses ?? {};
+    const participants = Array.isArray(teamMembers) && teamMembers.length >= 2 ? teamMembers : actor ? [actor] : [];
 
     // 1. Conductive Shock: Lightning/Shock + Wet arena/weather OR Chilled target → ×1.25 damage + 1t STUNNED
     if (app.key === 'SHOCK') {
@@ -976,13 +986,21 @@ export function detectSkillSynergy({
 
     // 4. Party Crossfire / Blindside Ambush
     const allyProvoked =
-        (statuses.PROVOKED ?? 0) > 0 && Boolean(target.provokedBy && target.provokedBy !== actor?.name);
+        (statuses.PROVOKED ?? 0) > 0 &&
+        Boolean(target.provokedBy && participants.some((m) => m?.name && m.name !== target.provokedBy));
     const allyTaunting =
         Array.isArray(party) &&
-        party.some((m) => m && !m.downed && m.name !== actor?.name && (m.statuses?.TAUNTING ?? 0) > 0);
+        party.some(
+            (m) =>
+                m &&
+                !m.downed &&
+                (m.statuses?.TAUNTING ?? 0) > 0 &&
+                participants.some((p) => p?.name && p.name !== m.name),
+        );
+    const anyConcealed = participants.some((m) => (m?.statuses?.CONCEALED ?? 0) > 0);
     const blindsideAmbush =
         ((statuses.BLINDED ?? 0) > 0 || (statuses.DISTRACTED ?? 0) > 0) &&
-        ((actor?.statuses?.CONCEALED ?? 0) > 0 || STEALTH_FLANK_RE.test(String(skillText ?? '')));
+        (anyConcealed || STEALTH_FLANK_RE.test(String(skillText ?? '')));
 
     if (allyProvoked || allyTaunting || blindsideAmbush) {
         return {

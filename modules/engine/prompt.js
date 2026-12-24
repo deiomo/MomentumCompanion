@@ -378,6 +378,7 @@ function skillRules(s, actor, p) {
         : approach
           ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key !== approach.key)
           : [];
+    const teamMembers = isTeam ? p.team.map((n) => s.party.find((m) => m.name === n)).filter(Boolean) : null;
     const synergies = approach
         ? foeTargets
               .filter((e) => isTeam || !(e.adapt?.active && e.adapt.key === approach.key))
@@ -387,6 +388,7 @@ function skillRules(s, actor, p) {
                       approach,
                       tierIndex: p.tier,
                       actor,
+                      teamMembers,
                       target: e,
                       party: s.party,
                       env: s.combat?.env,
@@ -665,15 +667,18 @@ function statePrompt(
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
         const isTeamSkill = p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2;
-        const movedTo = c.moved?.[actor.name];
-        const moveCue =
-            movedTo === 'cover'
-                ? ` ${actor.name} just ducked into COVER${c.env?.objects?.[0] ? ` behind ${c.env.objects[0]}` : ''} before acting — weave that reposition into the prose.`
-                : movedTo === 'far'
-                  ? ` ${actor.name} just stepped back to range (FAR) before acting — weave that reposition into the prose.`
-                  : movedTo === 'near'
-                    ? ` ${actor.name} just stepped up to close range (NEAR) before acting — weave that reposition into the prose.`
-                    : '';
+        const actingNamesList = isTeamSkill ? p.team : [actor.name];
+        const moveCues = actingNamesList
+            .map((who) => {
+                const movedTo = c.moved?.[who];
+                if (movedTo === 'cover')
+                    return `${who} just ducked into COVER${c.env?.objects?.[0] ? ` behind ${c.env.objects[0]}` : ''} before acting`;
+                if (movedTo === 'far') return `${who} just stepped back to range (FAR) before acting`;
+                if (movedTo === 'near') return `${who} just stepped up to close range (NEAR) before acting`;
+                return '';
+            })
+            .filter(Boolean);
+        const moveCue = moveCues.length ? ` ${moveCues.join('; ')} — weave that reposition into the prose.` : '';
         lines.push(
             isTeamSkill
                 ? `Resolve ${p.team.join(' + ')}'s combined TEAM SKILL now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
