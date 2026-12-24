@@ -746,11 +746,14 @@ function statePrompt(
         const makeStrikeRule = (isRanged) => {
             const rangedNote = isRanged
                 ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against FAR or GUARDED foes (pierces GUARDED at ×0.75 instead of ×0.5${targetPos === 'cover' ? `; ${target} is behind COVER for ×0.65 ranged mitigation` : ''}${(actor.pos ?? 'near') === 'far' ? '; firing from FAR vantage ×1.1' : ''}).`
-                : targetPos === 'far'
-                  ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} rushes past the frontline to close with ${target} (×0.75 break-through rush, pulling ${target} to NEAR).`
-                  : targetPos === 'cover'
-                    ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} flanks ${target} out of COVER into close range.`
-                    : ' Interpret unmarked attempts as FIGHT flavour.';
+                : (targetPos === 'far'
+                      ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} rushes past the frontline to close with ${target} (×0.75 break-through rush, pulling ${target} to NEAR).`
+                      : targetPos === 'cover'
+                        ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} flanks ${target} out of COVER into close range.`
+                        : ' Interpret unmarked attempts as FIGHT flavour.') +
+                  ((actor.pos ?? 'near') === 'cover'
+                      ? ` ${actor.name} strikes out from their own COVER — a rushed, lighter blow (×0.8)${actor.statuses?.BOUND ? '' : ' that leaves them at NEAR'}.`
+                      : '');
             const freeformNote = p.unaffordableSkill
                 ? ` Insufficient Momentum for SKILL (${actor.momentum}/25): resolve "${p.description}" strictly as a basic single-target ${isRanged ? 'ranged shot' : 'strike'} against ${hasLockedTarget ? target : `the matching foe from [${foeListText}]`} with no AoE, magic, or skill payoff (builds Momentum on hit).`
                 : p.freeform && p.description && actor.momentum >= 25 && !(actor.statuses?.SILENCED > 0)

@@ -1651,6 +1651,7 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
     );
     if (!ranged) {
         mod(targetPos === 'far', `${target.name} FAR (rush break-through)`, R.FIGHT_VS_FAR_MULT);
+        mod(actorPos === 'cover', `${actor.name} breaking COVER`, R.FIGHT_FROM_COVER_MULT);
     } else {
         mod(isShooterCrowded(state, actor), 'crowded melee', R.SHOOT_CROWDED_MULT);
         mod(actorPos === 'far', 'FAR vantage', R.SHOOT_FAR_MULT);
@@ -1707,6 +1708,7 @@ function calcSkillStrike(
               })
             : null;
     const coverMitigated = !fromDefense && !isAoE && !team && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
+    const breaksCover = !fromDefense && !isAoE && !team && mode === 'melee' && (actor.pos ?? 'near') === 'cover';
     const blindedMult = participants.every((m) => m.statuses.BLINDED)
         ? 0.6
         : participants.some((m) => m.statuses.BLINDED)
@@ -1725,6 +1727,7 @@ function calcSkillStrike(
         (target.statuses.UNDRESSED ? 1.25 : 1) *
         guardedMult *
         (coverMitigated ? R.SKILL_RANGED_VS_COVER_MULT : 1) *
+        (breaksCover ? R.SKILL_MELEE_FROM_COVER_MULT : 1) *
         (adapted ? R.ADAPTED_SKILL_MULT : 1) *
         (synergy ? synergy.mult : 1);
     return {
@@ -1735,6 +1738,7 @@ function calcSkillStrike(
         synergy,
         approach,
         coverMitigated,
+        breaksCover,
     };
 }
 
@@ -3436,7 +3440,7 @@ function strike(
     const participants = team ?? [a];
     const actorLabel = team ? team.map((m) => m.name).join(' + ') : a.name;
     const wasGuarded = hasStatus(e, 'GUARDED');
-    const { amount, scale, teamMult, adapted, synergy, approach, coverMitigated } = calcSkillStrike(a, e, base, mult, {
+    const { amount, scale, teamMult, adapted, synergy, approach, coverMitigated, breaksCover } = calcSkillStrike(a, e, base, mult, {
         state,
         skillText,
         tierIndex,
@@ -3454,6 +3458,7 @@ function strike(
     const detailNotes = [`${base} ${times(scale)}`];
     if (team) detailNotes.push(`TEAM(${team.length}) ${times(teamMult)}`);
     if (coverMitigated) detailNotes.push(`${e.name} COVER ${times(R.SKILL_RANGED_VS_COVER_MULT)}`);
+    if (breaksCover) detailNotes.push(`${a.name} breaking COVER ${times(R.SKILL_MELEE_FROM_COVER_MULT)}`);
     if (synergy) detailNotes.push(`${synergy.label} ${times(synergy.mult)}`);
     if (adapted) detailNotes.push(`ADAPTED:${e.adapt.label} ${times(R.ADAPTED_SKILL_MULT)}`);
     say(

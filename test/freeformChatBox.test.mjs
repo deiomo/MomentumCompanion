@@ -932,3 +932,28 @@ test('Chat-box obscure targeting: exclusions, negations, wrong actor, friendly f
     assert.equal(inferFreeformCommand(s, mira, 'I hit him again').target, 'Goblin Warlord');
     assert.notEqual(inferFreeformCommand(s, mira, 'I heal him').target, 'Goblin Warlord');
 });
+
+test('Melee from own COVER deals reduced damage (×0.8) and moves the attacker to NEAR', () => {
+    const run = (pos, mes, equip = '') => {
+        const chat = [
+            {
+                is_user: false,
+                mes:
+                    tag('ENCOUNTER', { ambush: false, enemies: [{ name: 'Ogre', maxhp: 300, hp: 300 }] }) +
+                    tag('ENV', { objects: ['stone pillar'] }) +
+                    equip +
+                    (pos === 'cover' ? tag('POS', { target: 'Kai', pos: 'cover' }) : ''),
+            },
+            { is_user: true, mes },
+            { is_user: false, mes: tag(/shoot/i.test(mes) ? 'SHOOT' : 'FIGHT', { target: 'Ogre', verdict: 'hit' }) },
+        ];
+        const r = replayChat(chat, { pcName: 'Kai' });
+        return { dealt: 300 - r.state.combat.enemies[0].hp, pos: r.state.party[0].pos, events: r.events.get(2) ?? [] };
+    };
+    const near = run('near', 'I slash the ogre');
+    const cover = run('cover', 'I slash the ogre');
+    assert.ok(cover.dealt < near.dealt, `cover melee ${cover.dealt} should be < near melee ${near.dealt}`);
+    assert.equal(cover.pos, 'near');
+    assert.ok(cover.events.some((e) => /breaking COVER ×0\.8/.test(e.detail ?? '')));
+    assert.ok(!near.events.some((e) => /breaking COVER/.test(e.detail ?? '')));
+});

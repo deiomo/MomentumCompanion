@@ -1106,6 +1106,12 @@ export const POS_LABELS = {
 /** Melee rush break-through multiplier against an enemy screened in FAR (also pulls target to NEAR). */
 export const FIGHT_VS_FAR_MULT = 0.75;
 
+/** Melee FIGHT multiplier when the attacker breaks out of their own COVER to strike (also moves them to NEAR). */
+export const FIGHT_FROM_COVER_MULT = 0.8;
+
+/** Solo single-target melee SKILL multiplier when the attacker breaks out of their own COVER (AoE/Team/counters exempt). */
+export const SKILL_MELEE_FROM_COVER_MULT = 0.9;
+
 /** Ranged SHOOT point-blank crowding penalty when shooter is in NEAR during a multi-combatant brawl. */
 export const SHOOT_CROWDED_MULT = 0.85;
 
