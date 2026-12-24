@@ -688,6 +688,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         assert.match(simpleById.get(id).content, /\(beats: `[^`]+`/);
         assert.match(simpleById.get(id).content, /\*rpg feel\*:/i);
         assert.match(simpleById.get(id).content, /\*combat & violence\*:/i);
+        assert.match(simpleById.get(id).content, /\*prose & cast \((?:stable|shifting|whiplash) beats\)\*:/i);
         for (const group of simplePreset.prompt_order) {
             assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
@@ -701,12 +702,31 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     for (const id of pacingIds) {
         assert.ok(simpleById.has(id), `missing prose pacing preset ${id}`);
         assert.match(simpleById.get(id).content, /\*\*sentence rhythm\*\*:/i);
+        assert.match(simpleById.get(id).content, /\*\*dialogue & exposition\*\*:/i);
         assert.match(simpleById.get(id).content, /<!-- Momentum rules: story -->/);
         for (const group of simplePreset.prompt_order) {
             assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
         }
     }
-    // Granular Pacing, Combat Choreography, and Violence Intensity prompts are consolidated into Simple's Pacing & Campaign Themes
+    // Narrative Modes consolidate Narrative Distance, Internal Thoughts Frequency, and Plot Momentum; PoV & Tense remain standalone; extras sit in Narrative Addons
+    assert.match(simpleById.get('0e04db61-8e92-4153-b817-e7746e572639').content, /external distance[\s\S]*plot momentum — responsive/i);
+    assert.match(simpleById.get('50757c3a-90ad-47bf-ad78-8d6c4f68d7b5').content, /frequent internal thoughts[\s\S]*plot momentum — active/i);
+    assert.match(simpleById.get('9c5ddc84-fc02-4ff7-ac6a-02533def5f36').content, /constant internal monologue[\s\S]*plot momentum — active/i);
+    assert.ok(simpleById.has('37ed65f8-ecdc-4e3f-ad94-c77f60cbe6bd'), 'PoV section preserved');
+    assert.ok(simpleById.has('97413c9e-209a-4063-a6cc-57bb803bd761'), 'Tense section preserved');
+    const addonsIdx = order.findIndex((o) => o.identifier === 'f96be0ef-fa66-43a1-85c9-c282e4f9f133');
+    const cotIdx = order.findIndex((o) => o.identifier === 'f519072a-79b0-419d-919d-afb7e31abbc7');
+    for (const addonId of [
+        '3c5fefb8-c956-47b7-9f60-a88cfed691b5', // Show Side Character Thoughts
+        '45c19f4d-eea0-4b2b-8324-f5c4d265a3a5', // Narrator Asides
+        'f2006129-f196-4427-9f45-7347d1b25ec9', // Stubborn / Hard-to-Sway NPCs
+    ]) {
+        const idx = order.findIndex((o) => o.identifier === addonId);
+        assert.ok(idx > addonsIdx && idx < cotIdx, `${addonId} relocated into Narrative Addons`);
+        assert.equal(order[idx].enabled, false, `${addonId} defaults off`);
+    }
+
+    // Granular Pacing, Combat Choreography, Violence, Vocabulary, Figurative, Distance, Thoughts, Show/Tell, Dialogue, Resistance, Adherence, Profanity, Volatility & Plot Momentum menus are consolidated out of Simple
     for (const removedId of [
         'c8ed6bc6-3c44-4371-bba2-9b2d3264315a', // Adaptive Short
         '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense
@@ -722,13 +742,27 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         '28da8495-760e-40d3-999e-ac3e107b9261', // Grounded
         '2e2ccdd9-eeec-4fa2-8f74-9d86e84d2d32', // Visceral
         '5233f185-6a29-429f-870f-3d9421ab44dc', // Adaptive Violence
+        '65518bd0-4ef3-4326-8999-11f7b61cb3fd', // ---Plot Momentum---
+        '9c21d703-fb8c-44fc-a9ab-47043b21afa8', // ---Profanity---
+        '05c87fa1-7439-4f74-a436-6e77820de6aa', // ---Tone Volatility---
+        '776e12e7-bb91-4ee9-b364-866702cd4b66', // ---Vocabulary Level---
+        'eada037b-d702-4a90-ae27-8b1c18228e08', // ---Figurative Language Frequency---
+        '0f2597a5-150c-439d-a6c7-bcdcdf1a52cf', // ---Narrative Distance---
+        'c79717b8-47b6-4950-83b1-ad933b0d21cc', // ---Internal Thoughts Frequency---
+        '488648d2-6b9f-445a-92ba-a399bae9e938', // ---Show And Tell Levels---
+        '52aeacb2-1904-4371-b51d-0637fc7d4840', // ---Exposition Style---
+        '2aec6c0b-55bf-45f1-b1ef-32906fc333c1', // ---Dialogue Frequency---
+        '5a28488a-49d4-4258-ab01-4e862ba2ddee', // ---Dialogue Naturalism---
+        'a64f8f4a-5509-4889-b328-2f948253edcb', // ---Dialogue Depth---
+        '044f8a56-8f4c-43c0-bad2-ed522c59dfd9', // ---Character Change Resistance---
+        '049b4047-e0b5-4d5e-b2fc-2eaf87a823b9', // ---Character Personality Trait Adherence---
     ]) {
         assert.ok(!simpleById.has(removedId), `consolidated prompt ${removedId} should be removed in Simple`);
     }
     assert.match(simpleById.get('momentum-theme-lewd').content, /non-consensual acts when fitting/i);
     assert.match(simpleById.get('momentum-theme-ecchi').content, /ecchi-anime compromises/i);
 
-    // Themes, lenses, premades, and Prose Pacing's sentence rhythm persist into combat while Scene Plan & story length/density/time pause
+    // Themes, lenses, premades, and Response Length's sentence rhythm persist into combat while Scene Plan & story length/density/time/dialogue-expo pause
     const { state, send } = play();
     const chosen = ['momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535'];
     const merged = [...chosen, 'momentum-pacing-balanced', '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', 'momentum-battle']
@@ -738,6 +772,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     assert.match(storyTextGated, /\*\*sentence rhythm\*\*:/);
     assert.match(storyTextGated, /\*\*length & density\*\*:/);
     assert.match(storyTextGated, /\*\*time \(elastic\)\*\*:/);
+    assert.match(storyTextGated, /\*\*dialogue & exposition\*\*:/);
 
     send(tag('ENCOUNTER', { enemies: ['Drone'] }));
     const combatText = gateText(merged, rulePhases(state));
@@ -746,6 +781,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     assert.match(combatText, /\*\*sentence rhythm\*\*:/, 'sentence rhythm should carry into combat');
     assert.doesNotMatch(combatText, /\*\*length & density\*\*:/, 'story paragraph caps should pause in combat');
     assert.doesNotMatch(combatText, /\*\*time \(elastic\)\*\*:/, 'story temporal cadence should pause in combat');
+    assert.doesNotMatch(combatText, /\*\*dialogue & exposition\*\*:/, 'story dialogue/expo pacing should pause in combat');
     assert.ok(!combatText.includes('## rule: scene plan'));
 
     // Setup check: 1-2 themes + 1 lens/premade + 1 prose pacing = clean; 3 themes + lens+premade + 2 prose pacings = 3 warnings

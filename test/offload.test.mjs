@@ -64,42 +64,46 @@ test('1. [PLAN] LOCK pre-computes theme, narrator, pacing/rhythm, adherence, voc
     const simpleBase = extractPresetPrompts(simplePreset);
     assert.equal(buildPlanPrefill(simpleBase), null, 'returns null when user has not toggled any tone/pacing options yet');
 
-    // Simple preset: mix two themes (Grimdark + Cozy Trail), Wry GM lens, Snappy Light Novel pacing, Pronounced adherence, Literary vocab, Shifting volatility, Driving momentum
-    const simpleConfigured = enableByMatchers(simpleBase, [
-        /Grimdark \/ Soulslike/i,
-        /Cozy Tavern & Trail/i,
-        /Wry \/ Sardonic GM/i,
-        /Snappy \/ Light Novel/i,
-        /^Pronounced$/i,
-        /Non-CEFR Literary/i,
-        /^Shifting \(/i,
-        /^Driving \(/i,
-    ]);
+    // Simple preset: mix two themes (Grimdark [stable] + Gritty Scoundrel [shifting] -> shifting), Wry GM lens, Snappy Light Novel length, Active Persona mode (active plot momentum)
+    const simpleConfigured = enableByMatchers(
+        simpleBase.map((p) => (p.identifier === '0e04db61-8e92-4153-b817-e7746e572639' ? { ...p, enabled: false } : p)),
+        [
+            /Grimdark \/ Soulslike/i,
+            /Gritty Sword & Scoundrel/i,
+            /Wry \/ Sardonic GM/i,
+            /Snappy \/ Light Novel/i,
+            /Active Persona/i,
+        ],
+    );
     const parsedSimple = parsePlanSettings(simpleConfigured, { seed: 42 });
     assert.equal(parsedSimple.mode, 'simple');
-    assert.equal(parsedSimple.theme, 'grimdark + cozy trail');
+    assert.equal(parsedSimple.theme, 'grimdark + gritty scoundrel');
     assert.equal(parsedSimple.narrator, 'wry gm');
     assert.equal(parsedSimple.pacing, 'snappy light novel');
-    assert.equal(parsedSimple.adherence, 'pronounced');
-    assert.equal(parsedSimple.vocab, 'literary');
+    assert.equal(parsedSimple.adherence, '');
+    assert.equal(parsedSimple.vocab, '');
     assert.equal(parsedSimple.volatility, 'shifting');
-    assert.equal(parsedSimple.plotMomentum, 'driving');
-    assert.deepEqual(parsedSimple.beats, ['bleak', 'dark', 'merciless', 'melancholic', 'cozy', 'warm', 'chill', 'tender']);
+    assert.equal(parsedSimple.plotMomentum, 'active');
+    assert.deepEqual(parsedSimple.beats, ['bleak', 'dark', 'merciless', 'melancholic', 'cynical', 'serious', 'hostile', 'cruel']);
     assert.equal(parsedSimple.suggestedBeats.length, 3);
     for (const b of parsedSimple.suggestedBeats) assert.ok(parsedSimple.beats.includes(b));
 
     const simpleLine = buildPlanPrefill(simpleConfigured, { seed: 42 });
     assert.match(simpleLine, /^\[PLAN\] LOCK/);
-    assert.match(simpleLine, /theme: grimdark \+ cozy trail/);
+    assert.match(simpleLine, /theme: grimdark \+ gritty scoundrel/);
     assert.match(simpleLine, /narrator: wry gm/);
     assert.match(simpleLine, /pacing: snappy light novel/);
-    assert.match(simpleLine, /final="[^"]+, driving"/);
+    assert.doesNotMatch(simpleLine, /character trait adherence:|narration vocabulary level:/);
+    assert.match(simpleLine, /final="[^"]+, active"/);
 
-    // Stable volatility switches to steady blend guidance
-    const simpleStable = enableByMatchers(simpleBase, [/Classic JRPG/i, /Paige/i, /^Stable \(/i]);
+    // Stable theme (Cozy Tavern & Trail + Grimdark, default Roleplay mode -> responsive) switches to steady blend guidance
+    const simpleStable = enableByMatchers(simpleBase, [/Grimdark \/ Soulslike/i, /Cozy Tavern & Trail/i, /Paige/i]);
+    const stableParsed = parsePlanSettings(simpleStable, { seed: 5 });
+    assert.equal(stableParsed.volatility, 'stable');
+    assert.equal(stableParsed.plotMomentum, 'responsive');
     const stableLine = buildPlanPrefill(simpleStable, { seed: 5 });
     assert.match(stableLine, /narrator: Paige/);
-    assert.match(stableLine, /Allowed beat palette \(blend steadily\): \[grand, hopeful, wondrous, sincere\]/);
+    assert.match(stableLine, /Allowed beat palette \(blend steadily\): \[bleak, dark, merciless, melancholic, cozy, warm, chill, tender\]/);
 
     // Unlimited preset: Story & World Tones + Build-Your-Own Narrator Voice Tones + Sentence Rhythm
     const unlimBase = extractPresetPrompts(unlimPreset);
@@ -124,7 +128,7 @@ test('1. [PLAN] LOCK pre-computes theme, narrator, pacing/rhythm, adherence, voc
     // Injected during story turns, omitted during combat or when Scene Plan is disabled
     const { state, send } = play();
     const storyPrompt = buildStatePrompt(state, { presetPrompts: simpleConfigured, messageIndex: 42 });
-    assert.match(storyPrompt, /\[PLAN\] LOCK.*theme: grimdark \+ cozy trail/);
+    assert.match(storyPrompt, /\[PLAN\] LOCK.*theme: grimdark \+ gritty scoundrel/);
 
     const planOff = simpleConfigured.map((p) =>
         p.identifier === '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5' ? { ...p, enabled: false } : p,

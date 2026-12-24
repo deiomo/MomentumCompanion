@@ -82,7 +82,10 @@ export function parsePlanSettings(prompts, { seed = 0 } = {}) {
     let rhythm = '';
     let vocab = '';
     let volatility = '';
+    let themeVolatility = '';
     let plotMomentum = '';
+    let modePlotMomentum = '';
+    const VOL_RANK = { stable: 1, shifting: 2, whiplash: 3 };
 
     const idxStoryHeader = prompts.findIndex((p) => p?.identifier === STORY_TONES_HEADER);
     const idxNarrPrimer = prompts.findIndex((p) => p?.identifier === NARRATOR_PRIMER);
@@ -99,6 +102,8 @@ export function parsePlanSettings(prompts, { seed = 0 } = {}) {
         } else {
             const pmMatch = body.match(/##\s*rule:\s*plot momentum\s*[—-]\s*([^\r\n]+)/i);
             if (pmMatch) plotMomentum = cleanLabel(pmMatch[1]).toLowerCase();
+            const modePmMatch = body.match(/\*\*plot momentum\s*[—-]\s*(responsive|active|driving)\*\*/i);
+            if (modePmMatch) modePlotMomentum = modePmMatch[1].toLowerCase();
         }
 
         const themeMatch = body.match(/\*\*theme\s*[—-]\s*([^*]+)\*\*(?:\s*\(beats:\s*([^)]+)\))?/i);
@@ -109,6 +114,13 @@ export function parsePlanSettings(prompts, { seed = 0 } = {}) {
                 for (const rawBeat of themeMatch[2].split(',')) {
                     const b = cleanLabel(rawBeat).toLowerCase();
                     if (b && !beats.includes(b)) beats.push(b);
+                }
+            }
+            const themeVolMatch = body.match(/\*prose & cast\s*\((stable|shifting|whiplash)\s+beats\)\*/i);
+            if (themeVolMatch) {
+                const candidate = themeVolMatch[1].toLowerCase();
+                if ((VOL_RANK[candidate] ?? 0) > (VOL_RANK[themeVolatility] ?? 0)) {
+                    themeVolatility = candidate;
                 }
             }
             return;
@@ -188,7 +200,9 @@ export function parsePlanSettings(prompts, { seed = 0 } = {}) {
         plotMomentum;
     if (!hasAny) return null;
 
-    const suggestedBeats = pickSuggestedBeats(beats, volatility || 'shifting', seed);
+    const resolvedVolatility = volatility || themeVolatility;
+    const resolvedPlotMomentum = plotMomentum || modePlotMomentum;
+    const suggestedBeats = pickSuggestedBeats(beats, resolvedVolatility || 'shifting', seed);
     return {
         mode: isSimple ? 'simple' : 'unlimited',
         theme: themes.join(' + ') || '',
@@ -197,8 +211,8 @@ export function parsePlanSettings(prompts, { seed = 0 } = {}) {
         pacing,
         rhythm,
         vocab,
-        volatility,
-        plotMomentum,
+        volatility: resolvedVolatility,
+        plotMomentum: resolvedPlotMomentum,
         beats,
         suggestedBeats,
     };

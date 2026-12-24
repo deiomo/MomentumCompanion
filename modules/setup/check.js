@@ -189,6 +189,19 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         } else if (enabledSimpleNarrators.length === 1) {
             ok(`Narrator: ${enabledSimpleNarrators[0].name.trim()}.`);
         }
+
+        const simplePacingIds = new Set([
+            'momentum-pacing-micro',
+            'momentum-pacing-snappy',
+            'momentum-pacing-balanced',
+            'momentum-pacing-novel',
+            'momentum-pacing-epic',
+            'momentum-pacing-adaptive',
+        ]);
+        const enabledSimplePacing = prompts.filter((p) => simplePacingIds.has(p.identifier) && p.enabled);
+        if (enabledSimplePacing.length === 1) {
+            ok(`Response Length: ${enabledSimplePacing[0].name.trim()}.`);
+        }
     } else {
         const idxWorldHdr = prompts.findIndex((p) => p.identifier === '50d600d4-17c8-44da-8eb3-cd620accd048');
         const idxNarrPrimer = prompts.findIndex((p) => p.identifier === '7c2b6c2f-a6c9-45ce-99de-11e1eeaa2dca');
