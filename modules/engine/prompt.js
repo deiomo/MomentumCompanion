@@ -21,6 +21,7 @@ import {
     ADAPTED_SKILL_MULT,
     CREATIVE_SKILL_REFUNDS,
     POS_LABELS,
+    TEAM_SKILL_GUARDED_MULT,
     formatGearStats,
     classifySkillApproach,
     detectSkillSynergy,
@@ -28,6 +29,7 @@ import {
     findArenaHook,
     hasTacticalSkillIntent,
     isBacklineEnemyName,
+    teamSkillMultiplier,
 } from './rules.js';
 import { buildPlanPrefill } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -279,12 +281,14 @@ function outcomePreviewLine(outcome, actor) {
         );
     }
     if (outcome.action === 'SKILL') {
+        const actorName = outcome.team?.length >= 2 ? outcome.team.join(' + ') : actor.name;
+        const skillLabel = outcome.team?.length >= 2 ? 'finishing Team SKILL' : 'finishing skill';
         if (outcome.endsOnPartial) {
             const who = outcome.partialKills.join(', ');
             const verb = outcome.partialKills.length > 1 ? 'are' : 'is';
             return (
                 `OUTCOME PREVIEW: if effect is damage with verdict partial or clean, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
-                `narrate ${actor.name}'s finishing skill and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).`
+                `narrate ${actorName}'s ${skillLabel} and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).`
             );
         }
         if (outcome.endsOnClean) {
@@ -295,7 +299,7 @@ function outcomePreviewLine(outcome, actor) {
                 : '';
             return (
                 `OUTCOME PREVIEW: if effect is damage with verdict clean, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
-                `narrate ${actor.name}'s finishing skill and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).${partialBit}`
+                `narrate ${actorName}'s ${skillLabel} and their defeat, emit RPG_SKILL, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).${partialBit}`
             );
         }
         const parts = [];
@@ -330,11 +334,19 @@ const event = (name, data) => '<!-- RPG_' + name + ' ' + JSON.stringify(data) + 
 
 function skillRules(s, actor, p) {
     const tier = tiers[p.tier];
+    const isTeam = Array.isArray(p.team) && p.team.length >= 2;
+    const teamLabel = isTeam ? p.team.join(' + ') : actor.name;
+    const teamMult = isTeam ? teamSkillMultiplier(p.team.length) : 1;
     const { enemy, ally, all, party, persuade, escape } = skillScope(s, p);
     const options = [];
     if (enemy || all) options.push(all ? 'damage — reduced per foe' : 'damage — one foe');
-    if (ally || (party && tier.party)) options.push(party ? 'heal — whole party' : 'heal — one member');
-    if (ally) options.push('buff — add "buff" from ' + PARTY_BUFFS.map((x) => x.toLowerCase()).join(', '));
+    if (ally || (party && (tier.party || isTeam))) options.push(party ? 'heal — whole party' : 'heal — one member');
+    if (ally || (party && isTeam)) {
+        options.push(
+            (party ? 'buff — whole standing party, add "buff" from ' : 'buff — add "buff" from ') +
+                PARTY_BUFFS.map((x) => x.toLowerCase()).join(', '),
+        );
+    }
     if (enemy) {
         const pool = s.nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
         const allowed = pool.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
@@ -348,7 +360,7 @@ function skillRules(s, actor, p) {
     const defaultEffect =
         enemy || all
             ? 'damage'
-            : ally || (party && tier.party)
+            : ally || (party && (tier.party || isTeam))
               ? 'heal'
               : persuade
                 ? 'persuade'
@@ -360,11 +372,15 @@ function skillRules(s, actor, p) {
     const foes = activeEnemies(s);
     const foeTargets = all ? foes : enemy ? [enemy] : [];
     const approach = foeTargets.length ? classifySkillApproach(p.description) : null;
-    const adaptedTargets = approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key === approach.key) : [];
-    const brokenTargets = approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key !== approach.key) : [];
+    const adaptedTargets = !isTeam && approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key === approach.key) : [];
+    const brokenTargets = isTeam
+        ? foeTargets.filter((e) => e.adapt?.active)
+        : approach
+          ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key !== approach.key)
+          : [];
     const synergies = approach
         ? foeTargets
-              .filter((e) => !(e.adapt?.active && e.adapt.key === approach.key))
+              .filter((e) => isTeam || !(e.adapt?.active && e.adapt.key === approach.key))
               .map((e) => ({
                   foe: e.name,
                   syn: detectSkillSynergy({
@@ -393,9 +409,11 @@ function skillRules(s, actor, p) {
             `ENEMY ADAPTED: ${adaptedTargets.map((e) => e.name).join(', ')} is actively adapted against ${approach.label} skills (×${ADAPTED_SKILL_MULT} damage, 1t max status, no creative bonus) — show them anticipating and partially countering the repeated ${approach.label} approach.`,
         );
     }
-    if (brokenTargets.length && approach) {
+    if (brokenTargets.length) {
         extraCues.push(
-            `ADAPTATION BROKEN: ${brokenTargets.map((e) => `${e.name} (was adapted to ${e.adapt.label})`).join(', ')} is caught off-guard by ${approach.label} — switching approaches shatters their counter-stance at full power!`,
+            isTeam
+                ? `TEAM COMBO OVERWHELM: ${teamLabel}'s combined Team SKILL overwhelms ${brokenTargets.map((e) => `${e.name}'s ${e.adapt.label} adaptation`).join(', ')} and shatters their counter-stance at full combo power!`
+                : `ADAPTATION BROKEN: ${brokenTargets.map((e) => `${e.name} (was adapted to ${e.adapt.label})`).join(', ')} is caught off-guard by ${approach.label} — switching approaches shatters their counter-stance at full power!`,
         );
     }
     if (synergies.length) {
@@ -413,16 +431,21 @@ function skillRules(s, actor, p) {
     if (showCreativeField) {
         const refund = CREATIVE_SKILL_REFUNDS[p.tier] ?? 5;
         extraCues.push(
-            `Creative tactic check: set "creative":true (clean creative skills refund +${refund} Momentum, and creative "damage" skills can also include an optional secondary "status" rider; emit updated RPG_ENV if an arena prop/hazard is consumed or altered) ONLY when the move exploits arena surroundings, enemy weaknesses/gear/stance, or party setups — reward tactical intent, NEVER verbosity or word count.`,
+            `Creative tactic check: set "creative":true (clean creative skills refund +${refund} Momentum${isTeam ? ' to each participating teammate' : ''}, and creative "damage" skills can also include an optional secondary "status" rider; emit updated RPG_ENV if an arena prop/hazard is consumed or altered) ONLY when the move exploits arena surroundings, enemy weaknesses/gear/stance, or party setups — reward tactical intent, NEVER verbosity or word count.`,
         );
     }
 
+    const headerLine = isTeam
+        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum and spend their turn) — Target fixed to ${p.target}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
+        : tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
+            ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.';
+
     return [
-        tier.name + ' already paid. Target fixed to ' + p.target + '. Scope: ' +
-            ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.',
+        headerLine,
         'Set "verdict" to "clean", "partial", or "fizzle" and choose the matching "effect" in ' +
             event('SKILL', {
                 actor: actor.name,
+                ...(isTeam ? { team: p.team } : {}),
                 name: prefilledName,
                 effect: defaultEffect,
                 targets: [p.target],
@@ -641,6 +664,7 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
+        const isTeamSkill = p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2;
         const movedTo = c.moved?.[actor.name];
         const moveCue =
             movedTo === 'cover'
@@ -650,7 +674,11 @@ function statePrompt(
                   : movedTo === 'near'
                     ? ` ${actor.name} just stepped up to close range (NEAR) before acting — weave that reposition into the prose.`
                     : '';
-        lines.push('Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue);
+        lines.push(
+            isTeamSkill
+                ? `Resolve ${p.team.join(' + ')}'s combined TEAM SKILL now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
+                : 'Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue,
+        );
         const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
         const targetObj = foes.find((e) => e.name.toLowerCase() === String(target).toLowerCase()) ?? (foes.length === 1 ? foes[0] : null);
         const targetPos = targetObj?.pos ?? 'near';
@@ -703,7 +731,8 @@ function statePrompt(
         const previewLine = outcomePreviewLine(outcome, actor);
         if (previewLine) lines.push(previewLine);
         if (p.success) return lines.join('\n');
-        const next = waitingMembers(s)[1];
+        const actingNames = new Set(isTeamSkill ? p.team : [actor.name]);
+        const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
         if (next) return lines.concat(
             (endsBattle
                 ? 'Only if the fight continues (battle did not end on the OUTCOME PREVIEW above), '

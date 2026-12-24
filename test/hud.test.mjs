@@ -800,3 +800,73 @@ test('HUD free Position Bar (Front, Back, Cover) and Status formation toggles sw
         delete globalThis.CSS;
     }
 });
+
+test('HUD SKILL menu toggles Combine with partner chips, enforces shared tier Momentum, shows acted status, and sends [TEAM SKILL ...]', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const state = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes: '<!-- RPG_JOIN {"name":"Mira","level":2} --><!-- RPG_JOIN {"name":"Garrick","level":3} --><!-- RPG_ENCOUNTER {"class":"BOSS","enemies":["Drake"]} -->',
+                },
+            ],
+            { pcName: 'Kai' },
+        ).state;
+        state.party[0].momentum = 60; // Kai: can afford Quick & Strong solo
+        state.party[1].momentum = 30; // Mira: can afford Quick (25), NOT Strong (50)
+        state.party[2].momentum = 55; // Garrick
+        state.combat.acted.push('Garrick'); // Garrick already acted!
+
+        const sent = [];
+        const redraw = () =>
+            renderHud(state, {
+                enabled: true,
+                collapsed: false,
+                keyboard: true,
+                send: (cmd) => sent.push(cmd),
+                onToggle: () => {},
+            });
+        redraw();
+
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        let hud = doc.getElementById('momentum-hud');
+
+        const miraChip = hud.querySelector('[data-momentum-key="skteam:Mira"]');
+        const garrickChip = hud.querySelector('[data-momentum-key="skteam:Garrick"]');
+        assert.ok(miraChip && garrickChip);
+        assert.equal(miraChip.disabled, false);
+        assert.match(miraChip.textContent, /\+ Mira \(30M\)/);
+        assert.equal(garrickChip.disabled, true, 'Garrick already used his turn and cannot join');
+        assert.match(garrickChip.textContent, /Garrick \(acted\)/);
+
+        // Solo: Strong (50) is enabled for Kai (60M)
+        let tierOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(tierOpts[1].disabled, false, 'Solo Strong enabled for Kai (60M)');
+
+        // Toggle Mira into Team SKILL -> Strong (50 each) becomes disabled because Mira has 30M; Quick becomes "Quick · 25 each"
+        miraChip.click();
+        hud = doc.getElementById('momentum-hud');
+        tierOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.match(tierOpts[0].textContent, /Quick · 25 each/);
+        assert.equal(tierOpts[0].disabled, false);
+        assert.match(tierOpts[1].textContent, /Strong · 50 each/);
+        assert.equal(tierOpts[1].disabled, true, 'Strong disabled when partner Mira only has 30M');
+        assert.match(tierOpts[3].textContent, /Use Team Quick \(−25 each · Kai \+ Mira\) → Drake/);
+
+        const draft = hud.querySelector('.momentum-draft-input');
+        draft.value = 'Vault off Mira shield for a twin plunge';
+        tierOpts[3].click();
+        assert.deepEqual(sent, ['[TEAM SKILL Quick (Kai + Mira) → Drake] Vault off Mira shield for a twin plunge']);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+

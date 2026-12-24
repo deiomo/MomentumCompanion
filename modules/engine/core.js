@@ -1043,7 +1043,26 @@ export function activeEnemies(state) {
     return state.combat ? state.combat.enemies.filter((enemy) => enemy.state === 'active') : [];
 }
 
-export function previewTurn(state) {
+function countCommandTeamActors(state, playerMessage) {
+    const actor = currentActor(state);
+    if (!actor || !playerMessage) return 1;
+    const cmd = M.command(playerMessage);
+    if (cmd?.action !== 'SKILL' || !Array.isArray(cmd.team) || !cmd.team.length) return 1;
+    if (cmd.team.length === 1 && cmd.team[0] === '*') {
+        const partners = eligibleTeamPartners(state, actor);
+        return partners.length ? 1 + partners.length : 1;
+    }
+    const waiting = waitingMembers(state);
+    const picked = new Set([actor]);
+    for (const rawName of cmd.team) {
+        const m = findMember(state, rawName);
+        if (!m || !waiting.includes(m) || hasStatus(m, 'SILENCED')) return 1;
+        picked.add(m);
+    }
+    return picked.size >= 2 ? picked.size : 1;
+}
+
+export function previewTurn(state, playerMessage = '') {
     const combat = state?.combat;
     if (!combat || state.gameOver) return { attacksDue: false };
     const anyCanAttack = activeEnemies(state).some((e) => canAttack(state, e));
@@ -1053,7 +1072,12 @@ export function previewTurn(state) {
     if (pending?.invalid) return { attacksDue: false };
     if (pending?.action === 'FLEE' && pending.success) return { fleeSuccess: true, attacksDue: false };
     const waiting = waitingMembers(state).length;
-    const due = waiting === 1 && anyCanAttack;
+    const teamSize = pending
+        ? pending.action === 'SKILL' && Array.isArray(pending.team) && pending.team.length >= 2
+            ? pending.team.length
+            : 1
+        : countCommandTeamActors(state, playerMessage);
+    const due = waiting <= teamSize && anyCanAttack;
     if (pending?.action === 'SURRENDER') {
         const foes = activeEnemies(state);
         const target =
@@ -1078,6 +1102,12 @@ export function waitingMembers(state) {
     const combat = state.combat;
     if (!combat || combat.phase !== 'player') return [];
     return state.party.filter((m) => !m.downed && !combat.acted.includes(m.name));
+}
+
+/** Ready allies who still have a turn this round and are not SILENCED, able to join `actor` in a Team SKILL. */
+export function eligibleTeamPartners(state, actor = currentActor(state)) {
+    if (!actor) return [];
+    return waitingMembers(state).filter((m) => m !== actor && !hasStatus(m, 'SILENCED'));
 }
 
 function hasStatus(entity, status) {
@@ -1576,15 +1606,38 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
 }
 
+function resolvePendingSkillTeam(state, p, actor) {
+    if (!Array.isArray(p?.team) || p.team.length < 2) return [actor];
+    const resolved = [];
+    for (const name of p.team) {
+        const m = findMember(state, name);
+        if (m && !resolved.includes(m)) resolved.push(m);
+    }
+    return resolved.length >= 2 ? resolved : [actor];
+}
+
+function calcTeamSkillBase(state, teamMembers, rolls, description) {
+    let total = 0;
+    teamMembers.forEach((member, idx) => {
+        const mode = skillAttackMode(member, description);
+        const die = rolls?.[idx] ?? 3;
+        total += die + R.fightPower(getMemberLv(member, state), member.pc) + memberAtkBonus(member, { mode });
+    });
+    return total;
+}
+
 function calcSkillStrike(
     actor,
     target,
     base,
     mult,
-    { state = null, skillText = '', tierIndex = 0, fromDefense = false, mode = 'melee', isAoE = false } = {},
+    { state = null, skillText = '', tierIndex = 0, fromDefense = false, mode = 'melee', isAoE = false, teamMembers = null } = {},
 ) {
+    const team = Array.isArray(teamMembers) && teamMembers.length >= 2 ? teamMembers : null;
+    const participants = team ?? [actor];
+    const teamMult = team ? R.teamSkillMultiplier(team.length) : 1;
     const approach = !fromDefense && skillText ? R.classifySkillApproach(skillText) : null;
-    const adapted = Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+    const adapted = !team && Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
     const synergy =
         !fromDefense && !adapted && approach && state
             ? R.detectSkillSynergy({
@@ -1598,23 +1651,31 @@ function calcSkillStrike(
                   skillText,
               })
             : null;
-    const coverMitigated = !fromDefense && !isAoE && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
+    const coverMitigated = !fromDefense && !isAoE && !team && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
+    const blindedMult = participants.every((m) => m.statuses.BLINDED)
+        ? 0.6
+        : participants.some((m) => m.statuses.BLINDED)
+          ? 0.8
+          : 1;
+    const guardedMult = target.statuses.GUARDED ? (team ? R.TEAM_SKILL_GUARDED_MULT : 0.5) : 1;
     const scale =
         mult *
-        (actor.statuses.EMPOWERED ? 1.5 : 1) *
-        (actor.statuses.CONCEALED ? 1.5 : 1) *
-        (actor.statuses.BLINDED ? 0.6 : 1) *
+        teamMult *
+        (participants.some((m) => m.statuses.EMPOWERED) ? 1.5 : 1) *
+        (participants.some((m) => m.statuses.CONCEALED) ? 1.5 : 1) *
+        blindedMult *
         (target.statuses.EXPOSED ? 1.5 : 1) *
         (target.statuses.MARKED ? 1.25 : 1) *
         (target.statuses.CORRODED ? 1.35 : 1) *
         (target.statuses.UNDRESSED ? 1.25 : 1) *
-        (target.statuses.GUARDED ? 0.5 : 1) *
+        guardedMult *
         (coverMitigated ? R.SKILL_RANGED_VS_COVER_MULT : 1) *
         (adapted ? R.ADAPTED_SKILL_MULT : 1) *
         (synergy ? synergy.mult : 1);
     return {
         amount: Math.max(1, Math.round(base * scale)),
         scale,
+        teamMult,
         adapted,
         synergy,
         approach,
@@ -1720,9 +1781,19 @@ export function previewOutcome(state) {
         const { enemy, all } = M.skillScope(state, p);
         if (!enemy && !all) return null;
         const targets = all ? foes : [enemy];
+        const teamMembers = resolvePendingSkillTeam(state, p, actor);
+        const isTeam = teamMembers.length >= 2;
         const atkMode = skillAttackMode(actor, p.description);
-        const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor, { mode: atkMode });
-        const strikeOpts = { state, skillText: p.description, tierIndex: p.tier, mode: atkMode, isAoE: Boolean(all) };
+        const rolls = isTeam ? teamMembers.map((_, idx) => p.teamRolls?.[idx] ?? p.roll) : [p.roll];
+        const base = calcTeamSkillBase(state, teamMembers, rolls, p.description);
+        const strikeOpts = {
+            state,
+            skillText: p.description,
+            tierIndex: p.tier,
+            mode: atkMode,
+            isAoE: Boolean(all),
+            teamMembers: isTeam ? teamMembers : null,
+        };
         const killedAt = (strength) =>
             targets
                 .filter(
@@ -1737,6 +1808,7 @@ export function previewOutcome(state) {
         const leftAfter = (killed) => foes.filter((e) => !killed.includes(e.name)).map((e) => e.name);
         return {
             action: 'SKILL',
+            ...(isTeam ? { team: teamMembers.map((m) => m.name) } : {}),
             cleanKills,
             partialKills,
             endsOnClean: cleanKills.length > 0 && leftAfter(cleanKills).length === 0,
@@ -1898,12 +1970,25 @@ export function isNonAttackFreeform(text) {
     return false;
 }
 
+function refundPendingSkill(state, pending, events, { fraction = 1 } = {}) {
+    if (Array.isArray(pending?.payments) && pending.payments.length) {
+        for (const payment of pending.payments) {
+            const member = findMember(state, payment.name);
+            if (member && payment.cost > 0) M.change(member, payment.cost * fraction, events, { raw: true });
+        }
+        return;
+    }
+    if (pending?.cost) {
+        const payer = (pending.actor && findMember(state, pending.actor)) ?? currentActor(state);
+        if (payer) M.change(payer, pending.cost * fraction, events, { raw: true });
+    }
+}
+
 function reserve(state, text, index, events) {
     const c = state.combat,
         a = currentActor(state);
-    if (c.pending?.cost) {
-        const prev = (c.pending.actor && findMember(state, c.pending.actor)) ?? a;
-        M.change(prev, c.pending.cost, events, { raw: true });
+    if (c.pending?.cost || c.pending?.payments?.length) {
+        refundPendingSkill(state, c.pending, events);
     }
     const { pos: prefixPos, rest: strippedText } = M.extractPosPrefix(text);
     if (prefixPos) {
@@ -1962,18 +2047,91 @@ function reserve(state, text, index, events) {
             say(events, 'warn', `${a.name} is SILENCED and cannot use skills.`);
             return;
         }
-        const scope = p.target ? M.skillScope(state, p) : null;
-        const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
-        if (!tier || !p.description || !hasTarget || !M.affordable(a, getMemberLv(a, state), tier)) {
-            p.invalid = true;
-            say(events, 'warn', 'Check the skill tier, target, description and available Momentum.');
-            return;
+        if (Array.isArray(p.team) && p.team.length) {
+            const teamMembers = [a];
+            if (p.team.length === 1 && p.team[0] === '*') {
+                teamMembers.push(...eligibleTeamPartners(state, a));
+                if (teamMembers.length < 2) {
+                    p.invalid = true;
+                    say(events, 'warn', 'No ready teammates can join a Team SKILL right now.');
+                    return;
+                }
+            } else {
+                for (const rawName of p.team) {
+                    const member = findMember(state, rawName);
+                    if (!member) {
+                        p.invalid = true;
+                        say(events, 'warn', `Unknown party member "${cleanText(rawName)}" in Team SKILL.`);
+                        return;
+                    }
+                    if (member === a || teamMembers.includes(member)) continue;
+                    if (member.downed) {
+                        p.invalid = true;
+                        say(events, 'warn', `${member.name} is DOWNED and cannot join a Team SKILL.`);
+                        return;
+                    }
+                    if (c.acted.includes(member.name)) {
+                        p.invalid = true;
+                        say(events, 'warn', `${member.name} already acted this round and cannot join a Team SKILL.`);
+                        return;
+                    }
+                    if (hasStatus(member, 'SILENCED')) {
+                        p.invalid = true;
+                        say(events, 'warn', `${member.name} is SILENCED and cannot join a Team SKILL.`);
+                        return;
+                    }
+                    teamMembers.push(member);
+                }
+                if (teamMembers.length < 2) {
+                    p.invalid = true;
+                    say(events, 'warn', 'Select at least one ready teammate to combine a Team SKILL.');
+                    return;
+                }
+            }
+            p.team = teamMembers.map((m) => m.name);
+            const scope = p.target ? M.skillScope(state, p) : null;
+            const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
+            if (!tier || !p.description || !hasTarget) {
+                p.invalid = true;
+                say(events, 'warn', 'Check the skill tier, target, description and available Momentum.');
+                return;
+            }
+            const shortMember = teamMembers.find((m) => !M.affordable(m, getMemberLv(m, state), tier));
+            if (shortMember) {
+                p.invalid = true;
+                const shortLv = getMemberLv(shortMember, state);
+                say(
+                    events,
+                    'warn',
+                    tier.cost >= 100 && shortLv < 3
+                        ? `${shortMember.name} must be LV 3+ to use an Ultimate Team SKILL.`
+                        : `${shortMember.name} needs ${tier.cost} Momentum for ${tier.name} Team SKILL (${shortMember.momentum}/100).`,
+                );
+                return;
+            }
+            p.cost = tier.cost;
+            p.payments = teamMembers.map((m) => ({ name: m.name, cost: tier.cost }));
+            for (const m of teamMembers) M.change(m, -tier.cost, events, { raw: true });
+        } else {
+            const scope = p.target ? M.skillScope(state, p) : null;
+            const hasTarget = Boolean(scope && (scope.enemy || scope.ally || scope.all || scope.party));
+            if (!tier || !p.description || !hasTarget || !M.affordable(a, getMemberLv(a, state), tier)) {
+                p.invalid = true;
+                say(events, 'warn', 'Check the skill tier, target, description and available Momentum.');
+                return;
+            }
+            p.cost = tier.cost;
+            p.payments = [{ name: a.name, cost: tier.cost }];
+            M.change(a, -p.cost, events, { raw: true });
         }
-        p.cost = tier.cost;
-        M.change(a, -p.cost, events, { raw: true });
     }
     if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT' || p.action === 'SKILL')) {
         p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
+        if (p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2) {
+            p.teamRolls = p.team.map((_, idx) =>
+                idx === 0 ? p.roll : rollInt(makeRng(hashString(`${index}|troll|${idx}|${c.seed}`)), 1, 6),
+            );
+        }
     }
     if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT')) {
         const priorFights = c.fightStreaks?.[a.name] ?? 0;
@@ -2007,30 +2165,46 @@ function strike(
     base,
     mult,
     events,
-    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0, mode = 'melee', isAoE = false } = {},
+    {
+        rng = null,
+        procMult = 1,
+        fromDefense = false,
+        skillText = '',
+        tierIndex = 0,
+        mode = 'melee',
+        isAoE = false,
+        teamMembers = null,
+    } = {},
 ) {
     if (!e || e.state !== 'active') return null;
+    const team = Array.isArray(teamMembers) && teamMembers.length >= 2 ? teamMembers : null;
+    const participants = team ?? [a];
+    const actorLabel = team ? team.map((m) => m.name).join(' + ') : a.name;
     const wasGuarded = hasStatus(e, 'GUARDED');
-    const { amount, scale, adapted, synergy, approach, coverMitigated } = calcSkillStrike(a, e, base, mult, {
+    const { amount, scale, teamMult, adapted, synergy, approach, coverMitigated } = calcSkillStrike(a, e, base, mult, {
         state,
         skillText,
         tierIndex,
         fromDefense,
         mode,
         isAoE,
+        teamMembers: team,
     });
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
     if (!e.hp) e.state = 'defeated';
-    if (hasStatus(e, 'MARKED')) M.change(a, 10, events);
+    if (hasStatus(e, 'MARKED')) {
+        for (const m of participants) M.change(m, 10, events);
+    }
     const detailNotes = [`${base} ${times(scale)}`];
+    if (team) detailNotes.push(`TEAM(${team.length}) ${times(teamMult)}`);
     if (coverMitigated) detailNotes.push(`${e.name} COVER ${times(R.SKILL_RANGED_VS_COVER_MULT)}`);
     if (synergy) detailNotes.push(`${synergy.label} ${times(synergy.mult)}`);
     if (adapted) detailNotes.push(`ADAPTED:${e.adapt.label} ${times(R.ADAPTED_SKILL_MULT)}`);
     say(
         events,
         'good',
-        a.name + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
+        actorLabel + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
         detailNotes.join(' · '),
     );
     if (synergy) {
@@ -2060,7 +2234,7 @@ function strike(
             say(
                 events,
                 'good',
-                `SYNERGY · ${synergy.label}! ${a.name} exploited the opening on ${e.name} (${times(synergy.mult)} damage)!`,
+                `SYNERGY · ${synergy.label}! ${actorLabel} exploited the opening on ${e.name} (${times(synergy.mult)} damage)!`,
             );
         }
     }
@@ -2070,7 +2244,15 @@ function strike(
             say(events, 'good', `${e.name}'s GUARDED stance was shattered!`);
         }
         checkBloodiedFury(state, e, events);
-        if (rng) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense, mode });
+        if (rng) {
+            for (const m of participants) {
+                if (e.hp <= 0) break;
+                tryWeaponInflict(state, m, e, rng, events, procMult, {
+                    fromDefense,
+                    mode: team ? skillAttackMode(m, skillText) : mode,
+                });
+            }
+        }
     }
     return { hit: true, adapted, synergy, approach };
 }
@@ -2087,7 +2269,13 @@ function skill(state, data, rng, events) {
         a = currentActor(state),
         p = c.pending,
         t = M.tiers[p.tier];
-    if (c.fightStreaks) delete c.fightStreaks[a.name];
+    const teamMembers = resolvePendingSkillTeam(state, p, a);
+    const isTeam = teamMembers.length >= 2;
+    const teamMult = R.teamSkillMultiplier(teamMembers.length);
+    const actorLabel = isTeam ? teamMembers.map((m) => m.name).join(' + ') : a.name;
+    if (c.fightStreaks) {
+        for (const m of teamMembers) delete c.fightStreaks[m.name];
+    }
     const rawName = cleanText(data.name, 45);
     const name = (rawName && !/^skill name$/i.test(rawName) ? rawName : '') || cleanText(p.description, 32) || 'Skill';
     const foes = activeEnemies(state);
@@ -2096,13 +2284,13 @@ function skill(state, data, rng, events) {
     let effect = norm(data.effect);
     if (!effect || effect === 'effect') {
         const buffProbe = R.normalizeStatusName(rawStatusField, { isEnemy: false, isBuff: true, nsfw: state.nsfw });
-        if (data.buff && ally) effect = 'buff';
+        if (data.buff && (ally || (party && isTeam))) effect = 'buff';
         else if ((data.debuff || data.status) && enemy) effect = 'status';
-        else if (buffProbe && ally && R.PARTY_BUFFS.includes(buffProbe))
+        else if (buffProbe && (ally || (party && isTeam)) && R.PARTY_BUFFS.includes(buffProbe))
             effect = 'buff';
         else if (all) effect = 'damageall';
         else if (enemy) effect = 'damage';
-        else if (party && t.party) effect = 'healparty';
+        else if (party && (t.party || isTeam)) effect = 'healparty';
         else if (ally) effect = 'heal';
         else if (persuade) effect = 'persuade';
         else if (escape) effect = 'escape';
@@ -2123,28 +2311,41 @@ function skill(state, data, rng, events) {
     const awardCreativeRefund = () => {
         const refund = R.CREATIVE_SKILL_REFUNDS[p.tier] ?? 0;
         if (refund > 0) {
-            M.change(a, refund, events, { raw: true });
+            for (const m of teamMembers) M.change(m, refund, events, { raw: true });
             say(
                 events,
                 'good',
-                `Creative Momentum refund: +${refund} Momentum${arenaHook ? ` (${arenaHook})` : ''}.`,
+                `Creative Momentum refund: +${refund} Momentum${isTeam ? ' each' : ''}${arenaHook ? ` (${arenaHook})` : ''}.`,
             );
         }
     };
 
-    a.recent = [
-        { name, tier: p.tier, description: p.description, target: p.target },
-        ...a.recent.filter((x) => x.name !== name),
-    ].slice(0, 4);
-    say(events, 'info', name + ' · ' + t.name + ' (−' + t.cost + ' Momentum) · ' + (strength ? v : 'fizzle'));
-    useTurn(state, a, events);
+    for (const m of teamMembers) {
+        m.recent = [
+            { name, tier: p.tier, description: p.description, target: p.target },
+            ...m.recent.filter((x) => x.name !== name),
+        ].slice(0, 4);
+    }
+    say(
+        events,
+        'info',
+        (isTeam ? `[TEAM · ${actorLabel}] ` : '') +
+            name +
+            ' · ' +
+            t.name +
+            ' (−' +
+            t.cost +
+            (isTeam ? ' Momentum each) · ' : ' Momentum) · ') +
+            (strength ? v : 'fizzle'),
+    );
+    for (const m of teamMembers) useTurn(state, m, events);
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
             const atkMode = skillAttackMode(a, p.description);
-            const base =
-                (p?.roll ?? rollInt(rng, 1, 6)) +
-                R.fightPower(getMemberLv(a, state), a.pc) +
-                memberAtkBonus(a, { mode: atkMode });
+            const rolls = isTeam
+                ? teamMembers.map((_, idx) => p.teamRolls?.[idx] ?? rollInt(rng, 1, 6))
+                : [p?.roll ?? rollInt(rng, 1, 6)];
+            const base = calcTeamSkillBase(state, teamMembers, rolls, p.description);
             const explicitRiderRaw = cleanText(data.debuff ?? data.status, 24);
             const explicitRider = explicitRiderRaw
                 ? R.normalizeStatusName(explicitRiderRaw, { isEnemy: true, isBuff: false, nsfw: state.nsfw })
@@ -2172,6 +2373,7 @@ function skill(state, data, rng, events) {
             let anyUnadapted = false;
             const hitTargets = [];
             for (const e of all ? foes : [enemy]) {
+                const hadAdapt = isTeam && e.adapt?.active ? e.adapt.label : null;
                 const hitInfo = strike(state, a, e, base, (t.damage * strength) / (all ? 2 : 1), events, {
                     rng,
                     procMult: strength * (all ? 0.75 : 1),
@@ -2179,10 +2381,16 @@ function skill(state, data, rng, events) {
                     tierIndex: p.tier,
                     mode: atkMode,
                     isAoE: Boolean(all),
+                    teamMembers: isTeam ? teamMembers : null,
                 });
                 if (!hitInfo?.hit) continue;
                 hitTargets.push(e);
                 if (!hitInfo.adapted) anyUnadapted = true;
+                if (hadAdapt && e.hp > 0 && e.adapt) {
+                    e.adapt.active = false;
+                    e.adapt.hits = 0;
+                    say(events, 'good', `${actorLabel}'s Team SKILL overwhelmed ${e.name}'s ${hadAdapt} adaptation!`);
+                }
                 if (hitInfo.synergy) {
                     anySynergy = true;
                     if (hitInfo.synergy.bonusMomentum > crossfireBonus) crossfireBonus = hitInfo.synergy.bonusMomentum;
@@ -2197,7 +2405,9 @@ function skill(state, data, rng, events) {
                     riderStatus !== 'GUARDED' &&
                     (riderStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE')
                 ) {
-                    const riderTurns = ['STUNNED', 'FEAR'].includes(riderStatus) ? 1 : v === 'clean' && p.tier >= 1 ? 2 : 1;
+                    const riderTurns = ['STUNNED', 'FEAR'].includes(riderStatus)
+                        ? 1
+                        : Math.min(R.MAX_STATUS_TURNS, (v === 'clean' && p.tier >= 1 ? 2 : 1) + (isTeam ? 1 : 0));
                     const markFresh =
                         ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(riderStatus) &&
                         waitingMembers(state).length === 0;
@@ -2213,34 +2423,44 @@ function skill(state, data, rng, events) {
                             : `Creative tactic! ${e.name} is ${appliedRider} (${riderTurns} round${riderTurns > 1 ? 's' : ''}).`,
                     );
                 }
-                if (e.hp > 0 && hitInfo.approach) {
+                if (e.hp > 0 && !isTeam && hitInfo.approach) {
                     advanceEnemySkillAdaptation(state, a, e, hitInfo.approach, events);
                 }
             }
-            if (atkMode === 'melee' && !all && (a.pos ?? 'near') !== 'near' && !hasStatus(a, 'BOUND')) {
-                a.pos = 'near';
+            for (const m of teamMembers) {
+                const mMode = skillAttackMode(m, p.description);
+                if (mMode === 'melee' && !all && (m.pos ?? 'near') !== 'near' && !hasStatus(m, 'BOUND')) {
+                    m.pos = 'near';
+                }
             }
+            const anyMeleeParticipant = teamMembers.some((m) => skillAttackMode(m, p.description) === 'melee');
             for (const e of hitTargets) {
                 if (e.hp <= 0) continue;
                 const ePos = e.pos ?? 'near';
-                if (ePos === 'cover' && (atkMode === 'melee' || all || arenaHook)) {
+                if (ePos === 'cover' && (anyMeleeParticipant || isTeam || all || arenaHook)) {
                     e.pos = 'near';
                     say(events, 'good', `${e.name} was flushed out of COVER!`);
-                } else if (ePos === 'far' && atkMode === 'melee' && !all) {
+                } else if (ePos === 'far' && anyMeleeParticipant && !all) {
                     e.pos = 'near';
                     say(events, 'good', `${e.name} was pulled into close range (NEAR)!`);
                 }
             }
-            if (hasStatus(a, 'CONCEALED')) useUp(a, 'CONCEALED');
-            if (crossfireBonus > 0) M.change(a, crossfireBonus, events, { raw: true });
+            for (const m of teamMembers) {
+                if (hasStatus(m, 'CONCEALED')) useUp(m, 'CONCEALED');
+            }
+            if (crossfireBonus > 0) {
+                for (const m of teamMembers) M.change(m, crossfireBonus, events, { raw: true });
+            }
             if (v === 'clean' && !isRepeated && anyUnadapted && (aiCreative || Boolean(arenaHook) || anySynergy)) {
                 awardCreativeRefund();
             }
             return;
         }
-        if (['heal', 'healparty'].includes(effect) && (ally || (party && t.party))) {
+        if (['heal', 'healparty'].includes(effect) && (ally || (party && (t.party || isTeam)))) {
+            const partyShare = t.party || (isTeam ? R.TEAM_QUICK_PARTY_HEAL : 0);
             for (const m of party ? state.party : [ally]) {
-                const amount = Math.min(m.maxHp - m.hp, Math.round(m.maxHp * (party ? t.party : t.heal) * strength));
+                const share = (party ? partyShare : t.heal) * teamMult;
+                const amount = Math.min(m.maxHp - m.hp, Math.round(m.maxHp * share * strength));
                 m.hp += amount;
                 m.downed = m.hp === 0;
                 tally(state, 'healed', amount);
@@ -2250,6 +2470,7 @@ function skill(state, data, rng, events) {
             return;
         }
         const isBuff = effect === 'buff';
+        const partyBuff = Boolean(isBuff && party && isTeam);
         const target = isBuff ? ally : enemy;
         let rawStatus = rawStatusField
             ? R.normalizeStatusName(rawStatusField, { isEnemy: !isBuff, isBuff, nsfw: state.nsfw })
@@ -2267,10 +2488,32 @@ function skill(state, data, rng, events) {
                 : (effect === 'debuff' || effect === 'status') &&
                   allowedEnemy.includes(rawStatus) &&
                   (rawStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE');
+        if (partyBuff && valid) {
+            const effTurns = Math.min(R.MAX_STATUS_TURNS, turns);
+            for (const m of state.party.filter((member) => !member.downed)) {
+                const markFresh =
+                    ['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
+                    c.acted.includes(m.name);
+                const { status, escalatedFrom } = applyStatusEffect(state, m, rawStatus, effTurns, {
+                    actor: a,
+                    markFresh,
+                });
+                say(
+                    events,
+                    'good',
+                    escalatedFrom
+                        ? `${m.name} · ${escalatedFrom} escalated to ${status} for ${effTurns} round(s)`
+                        : `${m.name} · ${status} for ${effTurns} round(s)`,
+                );
+            }
+            if (v === 'clean' && !isRepeated && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
+            return;
+        }
         if (target && valid) {
             const approach = !isBuff ? R.classifySkillApproach(p.description) : null;
-            const adapted = Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
-            const effTurns = adapted ? 1 : turns;
+            const adapted = !isTeam && Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+            const bonusTurn = isTeam && !['STUNNED', 'FEAR'].includes(rawStatus) ? 1 : 0;
+            const effTurns = adapted ? 1 : Math.min(R.MAX_STATUS_TURNS, turns + bonusTurn);
             // Offensive effects tick after the beneficiary's next opportunity to use them.
             const markFresh =
                 (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
@@ -2288,14 +2531,21 @@ function skill(state, data, rng, events) {
                     ? `${target.name} · ${escalatedFrom} escalated to ${status} for ${effTurns} round(s)`
                     : `${target.name} · ${status} for ${effTurns} round(s)`,
             );
-            if (!isBuff && approach) advanceEnemySkillAdaptation(state, a, target, approach, events);
+            if (!isBuff && isTeam && target.adapt?.active) {
+                const brokenLabel = target.adapt.label;
+                target.adapt.active = false;
+                target.adapt.hits = 0;
+                say(events, 'good', `${actorLabel}'s Team SKILL overwhelmed ${target.name}'s ${brokenLabel} adaptation!`);
+            } else if (!isBuff && approach) {
+                advanceEnemySkillAdaptation(state, a, target, approach, events);
+            }
             if (v === 'clean' && !isRepeated && !adapted && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
             return;
         }
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
             if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
             else {
-                const gain = Math.round(t.line * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
+                const gain = Math.round(t.line * teamMult * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
                 enemy.line = Math.min(100, enemy.line + gain);
             }
             say(
@@ -2311,8 +2561,12 @@ function skill(state, data, rng, events) {
             return;
         }
     }
-    say(events, 'warn', 'Skill fizzled. Half the cost returned.');
-    M.change(a, p.cost / 2, events, { raw: true });
+    say(
+        events,
+        'warn',
+        isTeam ? 'Team skill fizzled. Half the cost returned to each participant.' : 'Skill fizzled. Half the cost returned.',
+    );
+    refundPendingSkill(state, p, events, { fraction: 0.5 });
 }
 function guard(state, data, rng, events) {
     const actor = currentActor(state);
@@ -4811,9 +5065,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.combat && pending) {
             if (!acted && !pending.invalid && !pending.cost)
                 say(events, 'warn', 'Missing ' + pending.action + ' result. Retry this turn.');
-            if (!acted && pending.cost) {
-                const payer = (pending.actor && findMember(state, pending.actor)) ?? currentActor(state);
-                M.change(payer, pending.cost, events, { raw: true });
+            if (!acted && (pending.cost || pending.payments?.length)) {
+                refundPendingSkill(state, pending, events);
                 say(events, 'warn', 'Missing skill verdict. Refunded the cost. Retry this turn.');
             }
             delete state.combat.pending;

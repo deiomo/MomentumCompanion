@@ -1138,3 +1138,25 @@ export function isBacklineEnemyName(name) {
 export function isRangedEnemyAttack(attackerName, attackName) {
     return BACKLINE_FOE_RE.test(String(attackerName ?? '')) || RANGED_ENEMY_ATTACK_RE.test(String(attackName ?? ''));
 }
+
+// ---------- Team SKILL Combos ----------
+
+/** Guarded enemy damage multiplier against a combined multi-member Team SKILL (pierces GUARDED better than solo 0.5x before shattering it). */
+export const TEAM_SKILL_GUARDED_MULT = 0.75;
+
+/** Whole-party healing share unlocked when 2+ party members combine into a Quick Team SKILL. */
+export const TEAM_QUICK_PARTY_HEAL = 0.15;
+
+/**
+ * Team SKILL combo synergy multiplier applied on top of the summed base power of all participating members
+ * (or applied to healing / persuade output for support Team SKILLs):
+ * 2 members = ×1.2, 3 members = ×1.35, 4+ members = ×1.5.
+ */
+export function teamSkillMultiplier(teamSize) {
+    const n = Math.floor(Number(teamSize) || 1);
+    if (n <= 1) return 1;
+    if (n === 2) return 1.2;
+    if (n === 3) return 1.35;
+    return 1.5;
+}
+

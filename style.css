@@ -1434,10 +1434,15 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     letter-spacing: 0.04em;
 }
 
-#momentum-hud .momentum-chip:hover,
-#momentum-hud .momentum-chip:focus-visible {
+#momentum-hud .momentum-chip:hover:not(:disabled),
+#momentum-hud .momentum-chip:focus-visible:not(:disabled) {
     border-color: #fff;
     color: #fff;
+}
+
+#momentum-hud .momentum-chip:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 #momentum-hud .momentum-chip.is-selected {

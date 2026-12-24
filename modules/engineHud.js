@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, canMoveToPosition, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
-import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
+import { activeEnemies, canMoveToPosition, currentActor, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
+import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamSkillMultiplier } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -25,6 +25,7 @@ const ui = {
     targetEnemy: null,
     skillTarget: null,
     skillTier: null,
+    teamPartners: [],
     talkTarget: null,
     stagedPos: null,
     draftText: '',
@@ -1117,6 +1118,7 @@ function playerMenu(state, actor, send, onFix = null) {
         if (autoSend) {
             ui.draftText = '';
             ui.skillTier = null;
+            ui.teamPartners = [];
             ui.stagedPos = null;
         }
         send(out, autoSend);
@@ -1284,6 +1286,58 @@ function playerMenu(state, actor, send, onFix = null) {
             );
         }
     } else if (ui.menu === 'SKILL') {
+        const readyPartners = eligibleTeamPartners(state, actor);
+        const readySet = new Set(readyPartners.map((m) => m.name));
+        ui.teamPartners = ui.teamPartners.filter((n) => readySet.has(n));
+        const selectedPartners = readyPartners.filter((m) => ui.teamPartners.includes(m.name));
+        const teamMembers = [actor, ...selectedPartners];
+        const isTeam = teamMembers.length >= 2;
+        const teamNames = teamMembers.map((m) => m.name);
+        const teamMult = teamSkillMultiplier(teamMembers.length);
+
+        const otherPartyMembers = state.party.filter((m) => m !== actor);
+        const partnerChips = otherPartyMembers.map((m) => {
+            const canJoin = readySet.has(m.name);
+            const selected = canJoin && ui.teamPartners.includes(m.name);
+            const unavailableNote = m.downed
+                ? 'down'
+                : combat.acted.includes(m.name)
+                  ? 'acted'
+                  : m.statuses?.SILENCED > 0
+                    ? 'silenced'
+                    : '';
+            const label = canJoin
+                ? `${selected ? '✓' : '+'} ${m.name} (${m.momentum}M)`
+                : `${m.name} (${unavailableNote})`;
+            const chip = button(
+                label,
+                `momentum-chip${selected ? ' is-selected' : ''}`,
+                () => {
+                    syncDraft();
+                    if (ui.teamPartners.includes(m.name)) {
+                        ui.teamPartners = ui.teamPartners.filter((n) => n !== m.name);
+                    } else {
+                        ui.teamPartners = [...ui.teamPartners, m.name];
+                    }
+                    ui.focusKey = `skteam:${m.name}`;
+                    refreshHud();
+                },
+                {
+                    disabled: !canJoin,
+                    title: canJoin
+                        ? `Combine turns & Momentum with ${m.name} (${m.momentum}M · spends ${m.name}'s turn this round so they cannot act afterwards)`
+                        : m.downed
+                          ? `${m.name} is DOWNED and cannot join a Team SKILL`
+                          : combat.acted.includes(m.name)
+                            ? `${m.name} already used their turn this round`
+                            : `${m.name} is SILENCED and cannot use skills`,
+                },
+            );
+            chip.setAttribute('aria-pressed', String(selected));
+            chip.dataset.momentumKey = `skteam:${m.name}`;
+            return chip;
+        });
+
         const nonSingleScopes = ['All enemies', ...allies, 'Party'];
         const activeSkillTarget = nonSingleScopes.includes(ui.skillTarget) ? ui.skillTarget : selectedFoe;
         const makeSkillTargetChip = (value, label, isEnemyTarget = false) => {
@@ -1314,22 +1368,47 @@ function playerMenu(state, actor, send, onFix = null) {
             ...allies.map((a) => makeSkillTargetChip(a, a)),
             ...(allies.length > 1 ? [makeSkillTargetChip('Party', 'Party')] : []),
         ];
-        text.placeholder = 'Describe the skill and its intended effect';
-        const cast = (t, to, desc) => sendAndClear('[SKILL ' + t.name + ' → ' + to + '] ' + desc.trim(), true);
+        text.placeholder = isTeam
+            ? `Describe ${teamNames.join(' + ')}'s combined Team SKILL (×${teamMult} power · uses each member's turn)`
+            : 'Describe the skill and its intended effect';
+        const cast = (t, to, desc) =>
+            sendAndClear(
+                isTeam
+                    ? `[TEAM SKILL ${t.name} (${teamNames.join(' + ')}) → ${to}] ${desc.trim()}`
+                    : '[SKILL ' + t.name + ' → ' + to + '] ' + desc.trim(),
+                true,
+            );
         let chosen;
         const updateSubmitLabel = () => {
             if (!chosen) return;
-            submit.querySelector('.momentum-opt-label').textContent =
-                `Use ${chosen.name} (−${chosen.cost}) → ${activeSkillTarget}`;
+            submit.querySelector('.momentum-opt-label').textContent = isTeam
+                ? `Use Team ${chosen.name} (−${chosen.cost} each · ${teamNames.join(' + ')}) → ${activeSkillTarget}`
+                : `Use ${chosen.name} (−${chosen.cost}) → ${activeSkillTarget}`;
         };
         const submit = optionButton('Use skill', () => {
             if (chosen && text.value.trim()) cast(chosen, activeSkillTarget, text.value);
             else text.focus();
         });
         const actorLv = getMemberLv(actor, state);
+        const canTeamAfford = (t) => teamMembers.every((m) => M.affordable(m, getMemberLv(m, state), t));
+        const tierBlockReason = (t) => {
+            if (!isTeam) {
+                return t.cost === 100 && actor.statuses?.EDGED > 0
+                    ? 'Blocked by EDGED (75 M cap)'
+                    : t.cost === 100 && actorLv < 3
+                      ? 'Unlocks at LV 3'
+                      : '';
+            }
+            const blocker = teamMembers.find((m) => !M.affordable(m, getMemberLv(m, state), t));
+            if (!blocker) return `×${teamMult} Team SKILL combo (${teamNames.join(' + ')})`;
+            const bLv = getMemberLv(blocker, state);
+            if (t.cost === 100 && blocker.statuses?.EDGED > 0) return `${blocker.name} blocked by EDGED (75 M cap)`;
+            if (t.cost === 100 && bLv < 3) return `${blocker.name} unlocks Ultimate at LV 3`;
+            return `${blocker.name} needs ${t.cost} M (${blocker.momentum}/100)`;
+        };
         const buttons = M.tiers.map((t) =>
             optionButton(
-                t.name + ' · ' + t.cost,
+                t.name + ' · ' + t.cost + (isTeam ? ' each' : ''),
                 () => {
                     chosen = t;
                     ui.skillTier = t.name;
@@ -1337,20 +1416,27 @@ function playerMenu(state, actor, send, onFix = null) {
                     updateSubmitLabel();
                 },
                 {
-                    disabled: !M.affordable(actor, actorLv, t),
-                    title:
-                        t.cost === 100 && actor.statuses?.EDGED > 0
-                            ? 'Blocked by EDGED (75 M cap)'
-                            : t.cost === 100 && actorLv < 3
-                              ? 'Unlocks at LV 3'
-                              : '',
+                    disabled: !canTeamAfford(t),
+                    title: tierBlockReason(t),
                 },
             ),
         );
         const savedTierIdx = ui.skillTier ? M.tiers.findIndex((t) => t.name === ui.skillTier) : -1;
-        const initialTierIdx = savedTierIdx >= 0 && !buttons[savedTierIdx].disabled ? savedTierIdx : 0;
+        const firstAffordableIdx = buttons.findIndex((b) => !b.disabled);
+        const initialTierIdx =
+            savedTierIdx >= 0 && !buttons[savedTierIdx].disabled
+                ? savedTierIdx
+                : firstAffordableIdx >= 0
+                  ? firstAffordableIdx
+                  : 0;
         if (!buttons[initialTierIdx].disabled) buttons[initialTierIdx].click();
-        if (!chosen) submit.disabled = true;
+        if (!chosen) {
+            submit.disabled = true;
+            if (isTeam) {
+                submit.querySelector('.momentum-opt-label').textContent = `Need 25+ Momentum each (${teamNames.join(' + ')})`;
+            }
+        }
+        if (partnerChips.length) sub.append(optionRow('Combine with', partnerChips));
         sub.append(optionRow('Tier', buttons), optionRow('Target', skillTargetChips), text, submit);
         if (combat.options?.actor === actor.name)
             sub.append(
@@ -1399,7 +1485,7 @@ function playerMenu(state, actor, send, onFix = null) {
                         const t = M.tiers[r.tier];
                         const same = targets.includes(r.target);
                         return optionButton(
-                            r.name + ' · ' + t.cost + ' → ' + (same ? r.target : activeSkillTarget),
+                            r.name + ' · ' + t.cost + (isTeam ? ' each' : '') + ' → ' + (same ? r.target : activeSkillTarget),
                             () => {
                                 if (same) cast(t, r.target, r.description);
                                 else {
@@ -1409,7 +1495,7 @@ function playerMenu(state, actor, send, onFix = null) {
                                     cast(t, activeSkillTarget, r.description);
                                 }
                             },
-                            { disabled: !M.affordable(actor, actorLv, t), title: r.description },
+                            { disabled: !canTeamAfford(t), title: r.description },
                         );
                     }),
                 ),
@@ -1680,6 +1766,7 @@ export function renderHud(
         ui.targetEnemy = null;
         ui.skillTarget = null;
         ui.skillTier = null;
+        ui.teamPartners = [];
         ui.talkTarget = null;
         ui.stagedPos = null;
         ui.draftText = '';
@@ -1695,6 +1782,7 @@ export function renderHud(
         ui.menu = null;
         ui.skillTarget = null;
         ui.skillTier = null;
+        ui.teamPartners = [];
         ui.talkTarget = null;
         ui.stagedPos = null;
         ui.draftText = '';

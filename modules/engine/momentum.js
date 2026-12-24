@@ -4,6 +4,7 @@ import { nameKey } from './text.js';
 // Share target resolution between the model's instructions and replay.
 export function skillScope(state, pending) {
     const { target, tier } = pending;
+    const isTeam = Array.isArray(pending.team) && pending.team.length > 0;
     const combat = state.combat;
     const matches = (m) => nameKey(m.name) === nameKey(target);
     const enemy = combat.enemies.find((e) => e.state === 'active' && matches(e));
@@ -12,6 +13,7 @@ export function skillScope(state, pending) {
         ally: state.party.find(matches),
         all: /^all( enemies| foes)?$/i.test(target),
         party: /^(party|all allies|whole party)$/i.test(target),
+        isTeam,
         persuade: Boolean(enemy?.line && !combat.locked && (tier < 2 || ordinary(combat.cls))),
         escape: !combat.locked && (tier === 2 || (tier === 1 && ordinary(combat.cls))),
     };
@@ -54,13 +56,24 @@ export function extractPosPrefix(text) {
     const pos = raw === 'front' ? 'near' : raw === 'back' ? 'far' : raw;
     return { pos, rest: trimmed.slice(m[0].length).trim() };
 }
+function parseTeamList(rawTeam) {
+    let body = String(rawTeam ?? '').trim();
+    if (body.startsWith('(') && body.endsWith(')')) body = body.slice(1, -1).trim();
+    body = body.replace(/^\+\s*/, '');
+    return body
+        .split(/\s*(?:\+|&|,|\band\b)\s*/i)
+        .map((s) => s.trim())
+        .filter(Boolean);
+}
 export function command(text) {
     const { pos, rest: trimmed } = extractPosPrefix(text);
     const head = trimmed.match(
-        /^\[(FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?=\s*(?:→|->|\])|$)/i,
+        /^\[(TEAM\s+SKILL|FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?:\s+(Quick|Strong|Ultimate))?(?=\s*(?:\(|\+|→|->|\])|$)/i,
     );
     if (!head) return null;
-    const [, action, tier] = head;
+    const [, rawAction, tier] = head;
+    const isTeamKeyword = /^team\s+skill$/i.test(rawAction);
+    const normAction = isTeamKeyword ? 'SKILL' : rawAction.toUpperCase().replace('DEMAND ', '');
     const rest = trimmed.slice(head[0].length);
     let depth = 1;
     let closeAt = -1;
@@ -75,17 +88,30 @@ export function command(text) {
     if (closeAt < 0) return null;
     const inside = rest.slice(0, closeAt).trim();
     let target;
+    let team = null;
     if (inside) {
-        const arrow = inside.match(/^(?:→|->)\s*([\s\S]+)$/);
-        if (!arrow) return null;
-        target = arrow[1].trim();
+        const directArrow = inside.match(/^(?:→|->)\s*([\s\S]+)$/);
+        if (directArrow) {
+            target = directArrow[1].trim();
+            if (isTeamKeyword) team = ['*'];
+        } else if (normAction === 'SKILL') {
+            const teamArrow = inside.match(/^(\([^()]+\)|\+[\s\S]+?)\s*(?:→|->)\s*([\s\S]+)$/);
+            if (!teamArrow) return null;
+            const parsedTeam = parseTeamList(teamArrow[1]);
+            if (!parsedTeam.length) return null;
+            team = parsedTeam;
+            target = teamArrow[2].trim();
+        } else {
+            return null;
+        }
     }
     const description = rest.slice(closeAt + 1).trim().slice(0, 600);
     return {
-        action: action.toUpperCase().replace('DEMAND ', ''),
+        action: normAction,
         tier: tiers.findIndex((t) => t.name.toLowerCase() === tier?.toLowerCase()),
         target,
         description,
+        ...(team ? { team } : {}),
         ...(pos ? { pos } : {}),
     };
 }
