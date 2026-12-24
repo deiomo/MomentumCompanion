@@ -650,10 +650,13 @@ export function statusInfo(status, isEnemy = false) {
 
 // ---------- weapons, armor & accessories ----------
 
-export const EQUIP_SLOTS = ['weapon', 'armor', 'accessory'];
+export const EQUIP_SLOTS = ['weapon', 'ranged', 'armor', 'accessory'];
 export const EQUIP_TIERS = ['common', 'uncommon', 'rare', 'epic'];
-export const SLOT_ICONS = { weapon: '⚔', armor: '🛡', accessory: '◈' };
-export const SLOT_LABELS = { weapon: 'Weapon', armor: 'Armor', accessory: 'Accessory' };
+export const SLOT_ICONS = { weapon: '⚔', ranged: '🏹', armor: '🛡', accessory: '◈' };
+export const SLOT_LABELS = { weapon: 'Weapon', ranged: 'Ranged', armor: 'Armor', accessory: 'Accessory' };
+
+/** Ranged SHOOT pierces enemy GUARDED better than basic melee FIGHT (×0.75 vs ×0.5). */
+export const RANGED_GUARDED_MULT = 0.75;
 
 /** Each point of DEF reduces incoming enemy hit damage by 6%, capped at 7 total DEF (42% reduction). */
 export const DEF_MITIGATION_PER_POINT = 0.06;

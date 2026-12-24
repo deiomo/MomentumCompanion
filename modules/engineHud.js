@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, recapLine } from './engine/core.js';
-import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
+import { activeEnemies, currentActor, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
+import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, SLOT_ICONS, SLOT_LABELS, statusInfo } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -27,6 +27,16 @@ const ui = {
     skillTier: null,
     talkTarget: null,
     draftText: '',
+    addGearOpen: false,
+    addGearSlot: 'weapon',
+    addGearTier: 'auto',
+    addGearName: '',
+    addItemOpen: false,
+    addItemKind: 'auto',
+    addItemQty: 1,
+    addItemName: '',
+    editClothingOpen: false,
+    clothingDraft: null,
 };
 
 function el(tag, className, text) {
@@ -297,10 +307,12 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     const stats = el('div', 'momentum-status-meta');
     stats.append(el('span', 'momentum-status-lv', `LV ${getLv(state)}`));
     const pcAtk = memberAtkBonus(pc);
+    const pcRng = memberRangedBonus(pc);
     const pcDef = memberDefBonus(pc);
-    if (pcAtk || pcDef) {
+    if (pcAtk || pcRng || pcDef) {
         const totals = [
             pcAtk ? `+${pcAtk} ATK` : '',
+            pcRng ? `+${pcRng} RNG` : '',
             pcDef ? `-${Math.round(pcDef * DEF_MITIGATION_PER_POINT * 100)}% DMG` : '',
         ]
             .filter(Boolean)
@@ -328,8 +340,65 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     const pcStatus = statusChips(pc, false);
     statusCard.append(pcStatus ?? el('div', 'momentum-muted', 'Healthy'));
 
+    const makeOption = (value, label, selected = false) => {
+        const opt = el('option', '', label);
+        opt.value = value;
+        if (selected) opt.selected = true;
+        return opt;
+    };
+
     const clothingCard = el('div', 'momentum-status-box momentum-status-clothing');
-    clothingCard.append(el('div', 'momentum-status-caption', '▸ CLOTHING'));
+    const clothingHead = el('div', 'momentum-equip-head');
+    clothingHead.append(el('div', 'momentum-status-caption', '▸ CLOTHING'));
+    if (onFix) {
+        const clothToggle = button(
+            ui.editClothingOpen ? 'Cancel' : equipTarget.clothing ? 'Edit' : '+ Set',
+            'momentum-gear-btn',
+            () => {
+                ui.editClothingOpen = !ui.editClothingOpen;
+                ui.clothingDraft = ui.editClothingOpen ? (equipTarget.clothing ?? '') : null;
+                ui.focusKey = ui.editClothingOpen ? 'edit-clothing-input' : 'toggle-edit-clothing';
+                refreshHud();
+            },
+            {
+                disabled: !canChangeGear,
+                title: canChangeGear
+                    ? `Set or edit ${equipTarget.name}'s current outfit`
+                    : 'Cannot edit while a reply is generating',
+            },
+        );
+        clothToggle.dataset.momentumKey = 'toggle-edit-clothing';
+        clothingHead.append(clothToggle);
+    }
+    clothingCard.append(clothingHead);
+    if (ui.editClothingOpen && onFix && canChangeGear) {
+        const clothForm = el('div', 'momentum-quick-add');
+        const clothInput = el('input', 'text_pole momentum-quick-input');
+        clothInput.type = 'text';
+        clothInput.maxLength = 180;
+        clothInput.placeholder = `${equipTarget.name}'s outfit (leave blank to clear)`;
+        clothInput.value = ui.clothingDraft ?? equipTarget.clothing ?? '';
+        clothInput.dataset.momentumKey = 'edit-clothing-input';
+        clothInput.addEventListener('input', () => {
+            ui.clothingDraft = clothInput.value;
+        });
+        const submitClothing = () => {
+            const outfit = String(clothInput.value ?? '').trim();
+            ui.editClothingOpen = false;
+            ui.clothingDraft = null;
+            onFix({ op: 'clothing', target: equipTarget.name, outfit, clear: !outfit });
+        };
+        clothInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitClothing();
+            }
+        });
+        const saveClothBtn = button('Save', 'momentum-gear-btn', submitClothing);
+        saveClothBtn.dataset.momentumKey = 'submit-edit-clothing';
+        clothForm.append(clothInput, saveClothBtn);
+        clothingCard.append(clothForm);
+    }
     if (pc.clothing) {
         clothingCard.append(el('div', 'momentum-clothing-text', pc.clothing));
     } else {
@@ -366,21 +435,41 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         }
     }
 
-    // Equipment card (full width: Weapon, Armor, Accessory)
+    // Equipment card (full width: Weapon, Ranged, Armor, Accessory)
     const equipCard = el('div', 'momentum-status-box momentum-status-equip');
     const equipHead = el('div', 'momentum-equip-head');
     const targetAtk = memberAtkBonus(equipTarget);
+    const targetRng = memberRangedBonus(equipTarget);
     const targetDef = memberDefBonus(equipTarget);
     const targetSummary = [
         targetAtk ? `+${targetAtk} ATK` : '',
+        targetRng ? `+${targetRng} RNG` : '',
         targetDef ? `+${targetDef} DEF (-${Math.round(targetDef * DEF_MITIGATION_PER_POINT * 100)}%)` : '',
     ]
         .filter(Boolean)
         .join(' · ');
-    equipHead.append(
-        el('div', 'momentum-status-caption', '▸ EQUIPMENT'),
-        ...(targetSummary ? [el('span', 'momentum-equip-totals', targetSummary)] : []),
-    );
+    const equipRight = el('div', 'momentum-equip-head-right');
+    if (targetSummary) equipRight.append(el('span', 'momentum-equip-totals', targetSummary));
+    if (onFix) {
+        const addGearToggle = button(
+            ui.addGearOpen ? 'Cancel' : '+ Add Gear',
+            'momentum-gear-btn',
+            () => {
+                ui.addGearOpen = !ui.addGearOpen;
+                ui.focusKey = ui.addGearOpen ? 'add-gear-name' : 'toggle-add-gear';
+                refreshHud();
+            },
+            {
+                disabled: !canChangeGear,
+                title: canChangeGear
+                    ? `Add & equip starter or custom gear on ${equipTarget.name}`
+                    : 'Cannot swap equipment during incoming defense or while a reply is generating',
+            },
+        );
+        addGearToggle.dataset.momentumKey = 'toggle-add-gear';
+        equipRight.append(addGearToggle);
+    }
+    equipHead.append(el('div', 'momentum-status-caption', '▸ EQUIPMENT'), equipRight);
     equipCard.append(equipHead);
     if (state.party.length > 1) {
         const tabs = el('div', 'momentum-equip-tabs');
@@ -396,6 +485,88 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             tabs.append(tab);
         }
         equipCard.append(tabs);
+    }
+    if (ui.addGearOpen && onFix && canChangeGear) {
+        const activeSlot = EQUIP_SLOTS.includes(ui.addGearSlot) ? ui.addGearSlot : 'weapon';
+        ui.addGearSlot = activeSlot;
+        const activeTier = ui.addGearTier === 'auto' || EQUIP_TIERS.includes(ui.addGearTier) ? ui.addGearTier : 'auto';
+        ui.addGearTier = activeTier;
+        const gearForm = el('div', 'momentum-quick-add');
+        const slotSel = el('select', 'text_pole momentum-quick-select');
+        slotSel.setAttribute('aria-label', 'Equipment slot');
+        slotSel.dataset.momentumKey = 'add-gear-slot';
+        for (const slot of EQUIP_SLOTS) {
+            slotSel.append(makeOption(slot, `${SLOT_ICONS[slot]} ${SLOT_LABELS[slot]}`, slot === activeSlot));
+        }
+        slotSel.value = activeSlot;
+        slotSel.addEventListener('change', () => {
+            ui.addGearSlot = slotSel.value;
+        });
+
+        const gearInput = el('input', 'text_pole momentum-quick-input');
+        gearInput.type = 'text';
+        gearInput.maxLength = 80;
+        gearInput.placeholder = 'Gear name (e.g. Iron Sword, Longbow, Leather Coat)';
+        gearInput.value = ui.addGearName ?? '';
+        gearInput.dataset.momentumKey = 'add-gear-name';
+        gearInput.addEventListener('input', () => {
+            ui.addGearName = gearInput.value;
+        });
+
+        const tierSel = el('select', 'text_pole momentum-quick-select');
+        tierSel.setAttribute('aria-label', 'Gear tier');
+        tierSel.dataset.momentumKey = 'add-gear-tier';
+        tierSel.append(makeOption('auto', 'Auto tier', activeTier === 'auto'));
+        for (const tier of EQUIP_TIERS) {
+            tierSel.append(
+                makeOption(tier, tier[0].toUpperCase() + tier.slice(1), tier === activeTier),
+            );
+        }
+        tierSel.value = activeTier;
+        tierSel.addEventListener('change', () => {
+            ui.addGearTier = tierSel.value;
+        });
+
+        const submitGear = () => {
+            const raw = String(gearInput.value ?? '').trim();
+            if (!raw) {
+                gearInput.focus?.();
+                return;
+            }
+            const chosenSlot = EQUIP_SLOTS.includes(slotSel.value) ? slotSel.value : ui.addGearSlot;
+            const chosenTier = tierSel.value || ui.addGearTier;
+            const parsed = parseFixCommand(`equip ${equipTarget.name}: ${raw}`);
+            const fix = parsed
+                ? {
+                      ...parsed,
+                      slot: parsed.slot || chosenSlot,
+                      ...(chosenTier && chosenTier !== 'auto' && !parsed.tier ? { tier: chosenTier } : {}),
+                  }
+                : {
+                      op: 'equip',
+                      target: equipTarget.name,
+                      item: raw,
+                      slot: chosenSlot,
+                      ...(chosenTier && chosenTier !== 'auto' ? { tier: chosenTier } : {}),
+                  };
+            ui.addGearName = '';
+            ui.addGearOpen = false;
+            onFix(fix);
+        };
+        gearInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitGear();
+            }
+        });
+        const equipNowBtn = button(
+            equipTarget === pc ? 'Equip' : `Equip → ${equipTarget.name}`,
+            'momentum-gear-btn',
+            submitGear,
+        );
+        equipNowBtn.dataset.momentumKey = 'submit-add-gear';
+        gearForm.append(slotSel, gearInput, tierSel, equipNowBtn);
+        equipCard.append(gearForm);
     }
     const eq = ensureEquipment(equipTarget);
     const slotList = el('div', 'momentum-equip-slots');
@@ -428,6 +599,26 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             }
         } else {
             row.append(el('span', 'momentum-muted', 'Empty'));
+            if (onFix) {
+                const slotAddBtn = button(
+                    '+ Add',
+                    'momentum-gear-btn',
+                    () => {
+                        ui.addGearOpen = true;
+                        ui.addGearSlot = slot;
+                        ui.focusKey = 'add-gear-name';
+                        refreshHud();
+                    },
+                    {
+                        disabled: !canChangeGear,
+                        title: canChangeGear
+                            ? `Equip a ${SLOT_LABELS[slot].toLowerCase()} on ${equipTarget.name}`
+                            : 'Cannot swap equipment during incoming defense or while a reply is generating',
+                    },
+                );
+                slotAddBtn.dataset.momentumKey = `quick-slot:${slot}`;
+                row.append(slotAddBtn);
+            }
         }
         slotList.append(row);
     }
@@ -435,7 +626,101 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
 
     // Inventory card (full width)
     const invCard = el('div', 'momentum-status-box momentum-status-items');
-    invCard.append(el('div', 'momentum-status-caption', '▸ INVENTORY'));
+    const invHead = el('div', 'momentum-equip-head');
+    invHead.append(el('div', 'momentum-status-caption', '▸ INVENTORY'));
+    if (onFix) {
+        const addItemToggle = button(
+            ui.addItemOpen ? 'Cancel' : '+ Add Item',
+            'momentum-gear-btn',
+            () => {
+                ui.addItemOpen = !ui.addItemOpen;
+                ui.focusKey = ui.addItemOpen ? 'add-item-name' : 'toggle-add-item';
+                refreshHud();
+            },
+            {
+                disabled: !canChangeGear,
+                title: canChangeGear
+                    ? 'Add starter consumables, key items, or spare gear to inventory'
+                    : 'Cannot modify inventory while a reply is generating',
+            },
+        );
+        addItemToggle.dataset.momentumKey = 'toggle-add-item';
+        invHead.append(addItemToggle);
+    }
+    invCard.append(invHead);
+    if (ui.addItemOpen && onFix && canChangeGear) {
+        const itemForm = el('div', 'momentum-quick-add');
+        const itemInput = el('input', 'text_pole momentum-quick-input');
+        itemInput.type = 'text';
+        itemInput.maxLength = 80;
+        itemInput.placeholder = 'Item name (e.g. Healing Potion, Antidote, Rope)';
+        itemInput.value = ui.addItemName ?? '';
+        itemInput.dataset.momentumKey = 'add-item-name';
+        itemInput.addEventListener('input', () => {
+            ui.addItemName = itemInput.value;
+        });
+
+        const kindSel = el('select', 'text_pole momentum-quick-select');
+        kindSel.setAttribute('aria-label', 'Item type');
+        kindSel.dataset.momentumKey = 'add-item-kind';
+        const activeKind = ['auto', 'heal', 'cure', 'heal_cure'].includes(ui.addItemKind) ? ui.addItemKind : 'auto';
+        ui.addItemKind = activeKind;
+        for (const [val, label] of [
+            ['auto', 'Item / Gear'],
+            ['heal', 'Healing item'],
+            ['cure', 'Cure item'],
+            ['heal_cure', 'Heal + Cure'],
+        ]) {
+            kindSel.append(makeOption(val, label, val === activeKind));
+        }
+        kindSel.value = activeKind;
+        kindSel.addEventListener('change', () => {
+            ui.addItemKind = kindSel.value;
+        });
+
+        const qtyInput = el('input', 'text_pole momentum-quick-qty');
+        qtyInput.type = 'number';
+        qtyInput.min = '1';
+        qtyInput.max = '99';
+        qtyInput.value = String(Math.max(1, Math.min(99, Number(ui.addItemQty) || 1)));
+        qtyInput.setAttribute('aria-label', 'Quantity');
+        qtyInput.dataset.momentumKey = 'add-item-qty';
+        qtyInput.addEventListener('input', () => {
+            ui.addItemQty = Math.max(1, Math.min(99, Math.round(Number(qtyInput.value) || 1)));
+        });
+
+        const submitItem = () => {
+            const raw = String(itemInput.value ?? '').trim();
+            if (!raw) {
+                itemInput.focus?.();
+                return;
+            }
+            const kind = kindSel.value || ui.addItemKind;
+            const qty = Math.max(1, Math.min(99, Math.round(Number(qtyInput.value) || ui.addItemQty || 1)));
+            const parsed = parseFixCommand(`give ${raw}`);
+            const baseFix = parsed ?? { op: 'give', item: raw, qty: 1 };
+            const fix = {
+                ...baseFix,
+                qty: parsed && parsed.qty > 1 ? parsed.qty : qty,
+                ...(kind === 'heal' || kind === 'heal_cure' ? { heal: baseFix.heal || true } : {}),
+                ...(kind === 'cure' || kind === 'heal_cure' ? { cure: true } : {}),
+            };
+            ui.addItemName = '';
+            ui.addItemQty = 1;
+            ui.addItemOpen = false;
+            onFix(fix);
+        };
+        itemInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitItem();
+            }
+        });
+        const addNowBtn = button('Add', 'momentum-gear-btn', submitItem);
+        addNowBtn.dataset.momentumKey = 'submit-add-item';
+        itemForm.append(itemInput, kindSel, qtyInput, addNowBtn);
+        invCard.append(itemForm);
+    }
     if (!state.inventory.length) {
         invCard.append(el('div', 'momentum-muted', 'Empty'));
     } else {
@@ -739,9 +1024,16 @@ function playerMenu(state, actor, send) {
         }
         send(cmdText, autoSend);
     };
-    for (const name of ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK']) {
+    const rangedWeapon = ensureEquipment(actor).ranged;
+    const hasRanged = Boolean(rangedWeapon?.name);
+    if (!hasRanged && ui.menu === 'SHOOT') ui.menu = null;
+    const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
+    for (const name of menuOrder) {
         const btn = menuToggle(name);
-        if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
+        if (name === 'SHOOT') {
+            const statBit = formatGearStats(rangedWeapon);
+            btn.title = `Fire ${rangedWeapon.name}${statBit ? ` (${statBit})` : ''} — strikes at range and pierces GUARDED (×0.75)`;
+        } else if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
             btn.disabled = true;
             btn.title = 'Silenced — cannot use skills';
         } else if (name === 'TALK') {
@@ -781,6 +1073,25 @@ function playerMenu(state, actor, send) {
             text,
             optionButton(`FIGHT → ${selectedFoe}`, () =>
                 sendAndClear(('[FIGHT → ' + selectedFoe + '] ' + text.value).trim(), true),
+            ),
+        );
+    } else if (ui.menu === 'SHOOT' && hasRanged) {
+        const aimBar = el('div', 'momentum-aim-bar');
+        const statBit = formatGearStats(rangedWeapon);
+        aimBar.append(
+            el('span', 'momentum-option-title', 'Target'),
+            el('span', 'momentum-aim-pill', `🏹 ${selectedFoe}`),
+            el(
+                'span',
+                'momentum-aim-note',
+                `${rangedWeapon.name}${statBit ? ` (${statBit})` : ''} · pierces GUARDED (×0.75)${enemies.length > 1 ? ' · Click an enemy above to switch' : ''}`,
+            ),
+        );
+        sub.append(
+            aimBar,
+            text,
+            optionButton(`SHOOT (${rangedWeapon.name}) → ${selectedFoe}`, () =>
+                sendAndClear(('[SHOOT → ' + selectedFoe + '] ' + text.value).trim(), true),
             ),
         );
     } else if (ui.menu === 'DEFEND') {

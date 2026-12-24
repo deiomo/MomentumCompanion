@@ -261,12 +261,13 @@ function skippedAttackNotes(s, foes) {
 
 function outcomePreviewLine(outcome, actor) {
     if (!outcome) return null;
-    if (outcome.action === 'FIGHT') {
+    if (outcome.action === 'FIGHT' || outcome.action === 'SHOOT') {
         const kills = outcome.killsOn.join(' / ');
+        const blowLabel = outcome.ranged ? 'finishing shot' : 'finishing blow';
         if (outcome.endsFight) {
             return (
                 `OUTCOME PREVIEW: if verdict is ${kills}, ${outcome.target} is DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
-                `narrate ${actor.name}'s finishing blow and ${outcome.target}'s defeat, emit RPG_FIGHT, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). ` +
+                `narrate ${actor.name}'s ${blowLabel} and ${outcome.target}'s defeat, emit RPG_FIGHT, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). ` +
                 `Only if verdict is ${outcome.survivesOn.join(' or ')} does ${outcome.target} survive to attack.`
             );
         }
@@ -486,9 +487,15 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/armor/accessories add "slot":"weapon"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."}, RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
+    const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
+    if (!s.carried && !s.aftermath && !hasAnyLoadout && (!s.usesEngine || (messageIndex > 0 && messageIndex <= 3))) {
+        lines.push(
+            'STARTER LOADOUT: no starting gear or items are recorded yet — if Persona, Character Card, or the opening scene already establishes any weapon, ranged weapon, armor, accessory, carried items, money, outfit, or present party companion currently with the PC, register them once in this reply via RPG_GIVE (add "equip":true & "slot":"weapon"|"ranged"|"armor"|"accessory" for worn/wielded gear, or +"heal":true for healing items; for a companion\'s gear use RPG_EQUIP {"item":"...","slot":"...","target":"Companion"}), RPG_GOLD, RPG_CLOTHING, or RPG_JOIN (ignore past/lost backstory items not currently carried; skip if truly unarmed/empty-handed).',
+        );
+    }
     const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
@@ -507,7 +514,10 @@ function storyLines(
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
             'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).',
         );
-        if (drop) lines.push('one item is owed. name a plausible local consumable or piece of gear (weapon, armor, or accessory) and issue RPG_GIVE for it now.');
+        if (drop)
+            lines.push(
+                'one item is owed. name a plausible local consumable or piece of gear (weapon, ranged weapon, armor, or accessory) and issue RPG_GIVE for it now.',
+            );
         if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
         return lines;
     }
@@ -626,19 +636,30 @@ function statePrompt(
         const target = p.target || (foes.length === 1 ? foes[0].name : 'intended foe');
         const others = foes.filter((e) => e.name.toLowerCase() !== String(target).toLowerCase());
         const adapt = p.adaptation;
-        const fightRule =
-            adapt?.kind === 'dodge'
-                ? event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
-                  ` — ENEMY READ & DODGE (${adapt.streak} consecutive FIGHTs without SKILL): ${adapt.target} anticipates ${actor.name}'s repetitive basic attacks and dodges cleanly! Narrate ${adapt.target} reading and slipping the predictable strike, and keep "verdict":"miss" (using a SKILL breaks their read).`
-                : event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
-                  ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent. Interpret unmarked attempts as FIGHT flavour.' +
-                  (adapt?.kind === 'guard'
-                      ? ` ENEMY READ & GUARD (${adapt.streak} consecutive FIGHTs without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the blow lands (halving basic FIGHT damage until shattered by a SKILL strike or counter) — show ${adapt.target} bracing into guard against the telegraphed swing.`
-                      : p.adaptRoll?.hit
-                        ? ` ENEMY READ (${p.adaptRoll.streak} consecutive FIGHTs without SKILL): an able target reads ${actor.name}'s repetitive basic attacks (${p.adaptRoll.preferGuard ? 'bracing into GUARDED' : 'dodging cleanly — set "verdict":"miss"'}).`
-                        : '');
+        const makeStrikeRule = (isRanged) => {
+            const rangedNote = isRanged
+                ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against distant, perched, flying, or guarded foes (pierces GUARDED at ×0.75 instead of ×0.5).`
+                : '';
+            if (adapt?.kind === 'dodge') {
+                return (
+                    event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
+                    ` — ENEMY READ & DODGE (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} anticipates ${actor.name}'s repetitive basic attacks and dodges cleanly! Narrate ${adapt.target} reading and slipping the predictable ${isRanged ? 'shot' : 'strike'}, and keep "verdict":"miss" (using a SKILL breaks their read).`
+                );
+            }
+            return (
+                event('FIGHT', { actor: actor.name, target, verdict: 'hit' }) +
+                ' — choose miss, glancing, hit (ordinary default) or critical. Use the intended foe. Add "lethal":true only for explicit deadly intent.' +
+                (isRanged ? rangedNote : ' Interpret unmarked attempts as FIGHT flavour.') +
+                (adapt?.kind === 'guard'
+                    ? ` ENEMY READ & GUARD (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the ${isRanged ? 'shot' : 'blow'} lands (${isRanged ? 'ranged shots pierce GUARDED at ×0.75; shatter GUARDED with a SKILL strike or counter' : 'halving basic FIGHT damage until shattered by a SKILL strike or counter'}) — show ${adapt.target} bracing into guard.`
+                    : p.adaptRoll?.hit
+                      ? ` ENEMY READ (${p.adaptRoll.streak} consecutive basic attacks without SKILL): an able target reads ${actor.name}'s repetitive basic attacks (${p.adaptRoll.preferGuard ? 'bracing into GUARDED' : 'dodging cleanly — set "verdict":"miss"'}).`
+                      : '')
+            );
+        };
         const rules = {
-            FIGHT: fightRule,
+            FIGHT: makeStrikeRule(false),
+            SHOOT: makeStrikeRule(true),
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
             DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
             TALK:
@@ -678,9 +699,9 @@ function statePrompt(
         let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
         if (surrenderNote) {
             attackLead = `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `;
-        } else if (outcome?.action === 'FIGHT' && outcome.endsFight) {
+        } else if ((outcome?.action === 'FIGHT' || outcome?.action === 'SHOOT') && outcome.endsFight) {
             attackLead = `ONLY if verdict is ${outcome.survivesOn.join(' or ')} (if verdict is ${outcome.killsOn.join(' / ')}, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move from `;
-        } else if (outcome?.action === 'FIGHT') {
+        } else if (outcome?.action === 'FIGHT' || outcome?.action === 'SHOOT') {
             attackLead = `after RPG_FIGHT (excluding ${outcome.target} if verdict is ${outcome.killsOn.join(' / ')}), telegraph one incoming move per remaining active attacker from `;
         } else if (outcome?.action === 'SKILL' && (outcome.endsOnClean || outcome.endsOnPartial)) {
             attackLead = 'ONLY if active foes survive after RPG_SKILL (if your verdict defeats all remaining foes, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move per surviving active attacker from ';

@@ -210,6 +210,7 @@ export function computeEngine(upTo) {
         enemyTraits: settings.enemyTraits !== false,
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw, { maxCompanions }),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
+        initialFixes: context.chatMetadata?.momentum_fixes ?? null,
         upTo,
         tagCache,
         cache: replayCache,
@@ -473,14 +474,21 @@ export function refreshEngine() {
     return latest.state.usesEngine ? fxStateFromEngine(latest.state) : null;
 }
 
-/** Records a manual correction on the last message, then saves the chat. */
+/** Records a manual correction on the last message (or chat metadata before the first message), then saves. */
 async function addFix(fix) {
     const context = getContext();
     const message = context.chat?.[context.chat.length - 1];
-    if (!message) throw new Error('Start a chat first.');
-    message.extra ??= {};
-    message.extra.momentum_fixes = [...(message.extra.momentum_fixes ?? []), fix];
-    await context.saveChat();
+    if (message) {
+        message.extra ??= {};
+        message.extra.momentum_fixes = [...(message.extra.momentum_fixes ?? []), fix];
+        await context.saveChat();
+    } else if (hasChat() && context.chatMetadata) {
+        context.chatMetadata.momentum_fixes = [...(context.chatMetadata.momentum_fixes ?? []), fix];
+        if (typeof context.saveMetadata === 'function') await context.saveMetadata();
+        else context.saveMetadataDebounced?.();
+    } else {
+        throw new Error('Start a chat first.');
+    }
     refreshEngine();
 }
 
@@ -582,10 +590,10 @@ const USAGE = [
     '/momentum hp <name> <n>, /momentum maxhp <name> <n>: set HP (party member or enemy)',
     '/momentum lv [name] <n>: set LV (PC, companion, or enemy)',
     '/momentum gold <n>',
-    '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
+    '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|ranged|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
     '/momentum take <item> [x<qty>]',
-    '/momentum equip [name:] <item> [weapon|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
-    '/momentum unequip [name:] <weapon|armor|accessory|all|item>',
+    '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
+    '/momentum unequip [name:] <weapon|ranged|armor|accessory|all|item>',
     '/momentum join <name> [lv <n>] [maxhp], /momentum leave <name>',
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',

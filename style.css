@@ -2082,6 +2082,50 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     white-space: nowrap;
 }
 
+.momentum-equip-head-right {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.momentum-quick-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    border: 1px dashed var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 5px);
+    background: var(--hud-chip-bg, color-mix(in srgb, currentColor 3%, transparent));
+}
+
+.momentum-quick-add .momentum-quick-input {
+    flex: 1 1 140px;
+    min-width: 110px;
+    padding: 2px 6px !important;
+    font-size: 0.86em !important;
+    height: auto !important;
+}
+
+.momentum-quick-add .momentum-quick-select {
+    flex: 0 1 auto;
+    width: auto !important;
+    padding: 2px 6px !important;
+    font-size: 0.84em !important;
+    height: auto !important;
+}
+
+.momentum-quick-add .momentum-quick-qty {
+    flex: 0 0 3.8em;
+    width: 3.8em !important;
+    padding: 2px 4px !important;
+    font-size: 0.84em !important;
+    height: auto !important;
+    text-align: center;
+}
+
 .momentum-clothing-text,
 .momentum-clothing-ally {
     font-size: 0.88em;

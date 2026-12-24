@@ -49,7 +49,7 @@ export function change(member, delta, events, { raw = false } = {}) {
 export function command(text) {
     const trimmed = String(text ?? '').trim();
     const head = trimmed.match(
-        /^\[(FIGHT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?=\s*(?:→|->|\])|$)/i,
+        /^\[(FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?: (Quick|Strong|Ultimate))?(?=\s*(?:→|->|\])|$)/i,
     );
     if (!head) return null;
     const [, action, tier] = head;

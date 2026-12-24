@@ -10,9 +10,11 @@ import {
     memberAtkBonus,
     memberDefBonus,
     memberInflicts,
+    memberRangedBonus,
     parseFixCommand,
     previewOutcome,
     replayChat,
+    skillAttackMode,
     snapshotState,
 } from '../modules/engine/core.js';
 import * as M from '../modules/engine/momentum.js';
@@ -722,3 +724,483 @@ test('3,000-message multi-scenario equipment stress simulation preserves gear in
     assert.deepEqual(cached.events, uncached.events);
     assert.ok(previewChecks > 50);
 });
+
+test('ranged weapon slot: auto-classification, non-stacking melee/ranged ATK & inflicts, SHOOT GUARDED pierce, SKILL mode detection, HUD SHOOT button, and carry-over', () => {
+    const g = play();
+    const pc = g.state.party[0];
+
+    // 1. Auto-classification into ranged vs weapon, plus explicit slot and slash command
+    g.send(
+        tag('GIVE', { item: 'Iron Sword', atk: 4, inflict: 'BLEEDING', equip: true }) +
+            tag('GIVE', { item: 'Flame Longbow', atk: 3, inflict: 'BURNING', equip: true }) +
+            tag('GIVE', { item: 'Power Ring', slot: 'accessory', atk: 1, equip: true }) +
+            tag('GIVE', { item: 'Flintlock Pistol', tier: 'uncommon' }),
+    );
+    assert.equal(pc.equipment.weapon?.name, 'Iron Sword');
+    assert.equal(pc.equipment.ranged?.name, 'Flame Longbow');
+    assert.equal(pc.equipment.ranged?.slot, 'ranged');
+    assert.equal(pc.equipment.accessory?.name, 'Power Ring');
+    const pistol = g.state.inventory.find((i) => i.name === 'Flintlock Pistol');
+    assert.equal(pistol?.slot, 'ranged', 'pistol auto-classifies as ranged slot');
+
+    // Non-stacking: melee uses weapon (4) + accessory (1) = 5; ranged uses ranged (3) + accessory (1) = 4
+    assert.equal(memberAtkBonus(pc), 5);
+    assert.equal(memberAtkBonus(pc, { mode: 'melee' }), 5);
+    assert.equal(memberRangedBonus(pc), 4);
+    assert.deepEqual(
+        memberInflicts(g.state, pc, { mode: 'melee' }).map((p) => p.status),
+        ['BLEEDING'],
+    );
+    assert.deepEqual(
+        memberInflicts(g.state, pc, { mode: 'ranged' }).map((p) => p.status),
+        ['BURNING'],
+    );
+
+    // SKILL attack mode chooses ranged on ranged keywords or weapon name, melee otherwise
+    assert.equal(skillAttackMode(pc, 'Fire a piercing arrow through the gap'), 'ranged');
+    assert.equal(skillAttackMode(pc, 'Loose a Flame Longbow volley'), 'ranged');
+    assert.equal(skillAttackMode(pc, 'Slash across the knee'), 'melee');
+
+    // /momentum equip & unequip parse ranged slot cleanly
+    const eqCmd = parseFixCommand('equip Sol: Flintlock Pistol ranged atk 4');
+    assert.equal(eqCmd.op, 'equip');
+    assert.equal(eqCmd.slot, 'ranged');
+    const uneqCmd = parseFixCommand('unequip Sol: ranged');
+    assert.equal(uneqCmd.op, 'unequip');
+    assert.equal(uneqCmd.slot, 'ranged');
+
+    // 2. SHOOT command: pierces GUARDED at ×0.75 instead of melee's ×0.5, accepts RPG_FIGHT or RPG_SHOOT, and matches previewOutcome
+    g.send(tag('ENCOUNTER', { enemies: [{ name: 'Shield Knight', guarded: true }] }));
+    const foe = activeEnemies(g.state)[0];
+    assert.ok(foe.statuses.GUARDED > 0);
+    const startHp = foe.hp;
+
+    g.send('[SHOOT → Shield Knight] Aim through the visor slit.', true);
+    assert.equal(g.state.combat.pending.action, 'SHOOT');
+    assert.equal(g.state.combat.pending.weapon, 'Flame Longbow');
+    const shootRoll = g.state.combat.pending.roll;
+    const shootPrompt = buildStatePrompt(g.state);
+    assert.match(shootPrompt, /Ranged shot using Flame Longbow/i);
+    assert.match(shootPrompt, /pierces GUARDED at ×0\.75/i);
+
+    const expectedShootDmg = Math.max(1, Math.round((shootRoll + R.fightPower(1, true) + 4) * 1 * R.RANGED_GUARDED_MULT));
+    const shootEvents = g.send(tag('FIGHT', { actor: 'Sol', target: 'Shield Knight', verdict: 'hit' }));
+    assert.equal(startHp - foe.hp, expectedShootDmg, 'SHOOT applies ranged ATK + ×0.75 GUARDED pierce');
+    assert.ok(shootEvents.some((e) => /shot Shield Knight with Flame Longbow/i.test(e.text)));
+    assert.ok(shootEvents.some((e) => /ranged gear \+4/.test(e.detail ?? '') && /ranged pierce/.test(e.detail ?? '')));
+
+    // Enemy turn + defense to start round 2, then verify RPG_SHOOT alias + lethal previewOutcome parity
+    g.send(tag('ATTACK', { attacker: 'Shield Knight', target: 'Sol', name: 'Bash' }));
+    g.send('Sidestep the shield', true);
+    g.send(tag('DEFEND', { results: [{ attacker: 'Shield Knight', target: 'Sol', verdict: 'clean', move: 'sidestep' }] }));
+    foe.hp = 2;
+    g.send('[SHOOT → Shield Knight]', true);
+    const preview = previewOutcome(g.state);
+    assert.equal(preview?.action, 'SHOOT');
+    assert.equal(preview?.endsFight, true);
+    assert.ok(preview?.killsOn.includes('hit'));
+    g.send(tag('SHOOT', { actor: 'Sol', target: 'Shield Knight', verdict: 'hit' }));
+    assert.equal(g.state.combat, null, 'RPG_SHOOT alias resolves lethal SHOOT and ends combat');
+
+    // 3. Invalid SHOOT when actor has no ranged weapon equipped
+    const g2 = play();
+    g2.send(tag('ENCOUNTER', { enemies: ['Goblin'] }));
+    const warnEv = g2.send('[SHOOT → Goblin]', true);
+    assert.equal(g2.state.combat.pending.invalid, true);
+    assert.ok(warnEv.some((e) => /no ranged weapon equipped/i.test(e.text)));
+
+    // 4. Carry-over preserves ranged slot
+    const snap = snapshotState(g.state);
+    assert.equal(snap.party[0].equipment.ranged?.name, 'Flame Longbow');
+    const carried = replayChat([], { pcName: 'Sol', carry: snap }).state;
+    assert.equal(carried.party[0].equipment.ranged?.name, 'Flame Longbow');
+    assert.equal(carried.party[0].equipment.weapon?.name, 'Iron Sword');
+
+    // 5. HUD shows SHOOT button only when ranged weapon is equipped and sends [SHOOT → Target]
+    const makeEl = (tagName) => {
+        const node = {
+            tagName: tagName.toUpperCase(),
+            id: '',
+            className: '',
+            textContent: '',
+            value: '',
+            disabled: false,
+            title: '',
+            type: '',
+            rows: 0,
+            maxLength: 0,
+            placeholder: '',
+            children: [],
+            parentNode: null,
+            dataset: {},
+            attrs: {},
+            listeners: {},
+            style: {},
+            classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+            setAttribute(k, v) {
+                this.attrs[k] = String(v);
+            },
+            getAttribute(k) {
+                return this.attrs[k] ?? null;
+            },
+            append(...kids) {
+                for (const k of kids) {
+                    if (k === null || k === undefined) continue;
+                    if (typeof k === 'object') k.parentNode = this;
+                    this.children.push(k);
+                }
+            },
+            replaceChildren(...kids) {
+                this.children = [];
+                this.append(...kids);
+            },
+            contains(other) {
+                if (other === this) return true;
+                return this.children.some((c) => typeof c === 'object' && c?.contains?.(other));
+            },
+            prepend(...kids) {
+                for (const k of kids.reverse()) {
+                    if (k === null || k === undefined) continue;
+                    if (typeof k === 'object') k.parentNode = this;
+                    this.children.unshift(k);
+                }
+            },
+            insertBefore(child, ref) {
+                if (child && typeof child === 'object') child.parentNode = this;
+                const idx = this.children.indexOf(ref);
+                if (idx >= 0) this.children.splice(idx, 0, child);
+                else this.children.push(child);
+            },
+            addEventListener(ev, fn) {
+                this.listeners[ev] = fn;
+            },
+            remove() {
+                if (this.parentNode) {
+                    const idx = this.parentNode.children.indexOf(this);
+                    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+                }
+            },
+            querySelector(sel) {
+                const wantClass = sel.startsWith('.') ? sel.slice(1) : null;
+                let hit = null;
+                walk(this, (n) => {
+                    if (hit || n === this) return;
+                    if (wantClass && String(n.className).split(/\s+/).includes(wantClass)) hit = n;
+                });
+                return hit;
+            },
+            querySelectorAll: () => [],
+            focus() {},
+        };
+        return node;
+    };
+    const walk = (root, fn) => {
+        if (!root || typeof root !== 'object') return;
+        fn(root);
+        for (const ch of root.children ?? []) walk(ch, fn);
+    };
+    const findById = (root, id) => {
+        let hit = null;
+        walk(root, (n) => {
+            if (!hit && n.id === id) hit = n;
+        });
+        return hit;
+    };
+    const nodeText = (n) =>
+        typeof n === 'string'
+            ? n
+            : `${n?.textContent ?? ''}${(n?.children ?? []).map(nodeText).join('')}`;
+    const allButtons = (root) => {
+        const list = [];
+        walk(root, (n) => {
+            if (n.tagName === 'BUTTON') list.push(n);
+        });
+        return list;
+    };
+    const body = makeEl('body');
+    const host = makeEl('div');
+    host.id = 'form_sheld';
+    body.append(host);
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const prevCss = globalThis.CSS;
+    const prevOpt = globalThis.Option;
+    globalThis.Option = function Option(text, value) {
+        return { text, value: value ?? text };
+    };
+    globalThis.CSS = { escape: (s) => String(s) };
+    globalThis.window = { innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.document = {
+        body,
+        activeElement: null,
+        createElement: makeEl,
+        getElementById: (id) => (id === 'form_sheld' ? host : findById(body, id)),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    try {
+        const sent = [];
+        const gHud = play();
+        gHud.send(tag('GIVE', { item: 'Crossbow', atk: 3, equip: true }));
+        gHud.send(tag('ENCOUNTER', { enemies: ['Harpy'] }));
+        const hudOpts = { enabled: true, collapsed: false, send: (cmd) => sent.push(cmd), onToggle: () => {} };
+        renderHud(gHud.state, hudOpts);
+        const hud = globalThis.document.getElementById('momentum-hud');
+        const shootToggle = allButtons(hud).find((b) => nodeText(b).trim() === 'SHOOT');
+        assert.ok(shootToggle, 'SHOOT button rendered when ranged weapon is equipped');
+        shootToggle.listeners.click?.();
+        const hud2 = globalThis.document.getElementById('momentum-hud');
+        const fireBtn = allButtons(hud2).find((b) => /SHOOT \(Crossbow\) → Harpy/.test(nodeText(b)));
+        assert.ok(fireBtn, 'SHOOT submenu displays equipped ranged weapon and target');
+        fireBtn.listeners.click?.();
+        assert.equal(sent[0], '[SHOOT → Harpy]');
+
+        // No SHOOT button when actor has no ranged weapon
+        const gMelee = play();
+        gMelee.send(tag('ENCOUNTER', { enemies: ['Slime'] }));
+        renderHud(gMelee.state, hudOpts);
+        const hudMelee = globalThis.document.getElementById('momentum-hud');
+        assert.equal(
+            allButtons(hudMelee).find((b) => nodeText(b).trim() === 'SHOOT'),
+            undefined,
+            'SHOOT button hidden when no ranged weapon is equipped',
+        );
+        removeHud();
+    } finally {
+        globalThis.document = prevDoc;
+        globalThis.window = prevWin;
+        globalThis.CSS = prevCss;
+        globalThis.Option = prevOpt;
+    }
+});
+
+test('starter loadout sync on Turn 1, Turn-0 initialFixes persistence, and Status panel quick-add UI for gear, items, and clothing', () => {
+    // 1. Fresh chat with empty gear/inventory emits STARTER LOADOUT on Turn 1 (and Turn 2 if only RPG_SCENE arrived), then stops
+    const g = play();
+    assert.match(buildStatePrompt(g.state, { messageIndex: 1 }), /STARTER LOADOUT:/);
+
+    g.send(tag('SCENE', { location: 'Guild Hall', zone: 'Safe' }));
+    assert.equal(g.state.usesEngine, true);
+    assert.match(
+        buildStatePrompt(g.state, { messageIndex: 3 }),
+        /STARTER LOADOUT:/,
+        'still prompts on Turn 2 if Turn 1 only tagged scene without gear/items',
+    );
+    assert.doesNotMatch(
+        buildStatePrompt(g.state, { messageIndex: 5 }),
+        /STARTER LOADOUT:/,
+        'stops nagging after opening turns if character is genuinely unarmed/empty-handed',
+    );
+
+    // Once starter gear or items are registered, STARTER LOADOUT immediately disappears
+    g.send(tag('GIVE', { item: 'Traveler Blade', slot: 'weapon', equip: true }));
+    assert.doesNotMatch(buildStatePrompt(g.state, { messageIndex: 1 }), /STARTER LOADOUT:/);
+
+    // Carried-over chats never trigger STARTER LOADOUT even if unarmed
+    const unarmedSnap = snapshotState(createState({ pcName: 'Sol' }));
+    const carriedUnarmed = replayChat([], { pcName: 'Sol', carry: unarmedSnap }).state;
+    assert.doesNotMatch(buildStatePrompt(carriedUnarmed, { messageIndex: 1 }), /STARTER LOADOUT:/);
+
+    // 2. Turn-0 initialFixes (for 0-message chats) + Status panel quick-add UI (+ Add Gear, + Add Item, + Set Clothing)
+    const makeEl = (tagName) => {
+        const node = {
+            tagName: tagName.toUpperCase(),
+            id: '',
+            className: '',
+            textContent: '',
+            value: '',
+            selected: false,
+            disabled: false,
+            title: '',
+            type: '',
+            min: '',
+            max: '',
+            maxLength: 0,
+            placeholder: '',
+            children: [],
+            parentNode: null,
+            dataset: {},
+            attrs: {},
+            listeners: {},
+            style: {},
+            classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+            setAttribute(k, v) {
+                this.attrs[k] = String(v);
+            },
+            getAttribute(k) {
+                return this.attrs[k] ?? null;
+            },
+            append(...kids) {
+                for (const k of kids) {
+                    if (k === null || k === undefined) continue;
+                    if (typeof k === 'object') k.parentNode = this;
+                    this.children.push(k);
+                }
+            },
+            replaceChildren(...kids) {
+                this.children = [];
+                this.append(...kids);
+            },
+            contains(other) {
+                if (other === this) return true;
+                return this.children.some((c) => typeof c === 'object' && c?.contains?.(other));
+            },
+            prepend(...kids) {
+                for (const k of kids.reverse()) {
+                    if (k === null || k === undefined) continue;
+                    if (typeof k === 'object') k.parentNode = this;
+                    this.children.unshift(k);
+                }
+            },
+            insertBefore(child, ref) {
+                if (child && typeof child === 'object') child.parentNode = this;
+                const idx = this.children.indexOf(ref);
+                if (idx >= 0) this.children.splice(idx, 0, child);
+                else this.children.push(child);
+            },
+            addEventListener(ev, fn) {
+                this.listeners[ev] = fn;
+            },
+            remove() {
+                if (this.parentNode) {
+                    const idx = this.parentNode.children.indexOf(this);
+                    if (idx >= 0) this.parentNode.children.splice(idx, 1);
+                }
+            },
+            querySelector(sel) {
+                const keyMatch = sel.match(/^\[data-momentum-key="([^"]+)"\]$/);
+                const wantClass = sel.startsWith('.') ? sel.slice(1) : null;
+                let hit = null;
+                const walk = (n) => {
+                    if (hit || !n || typeof n !== 'object') return;
+                    if (n !== this) {
+                        if (keyMatch && n.dataset?.momentumKey === keyMatch[1]) {
+                            hit = n;
+                            return;
+                        }
+                        if (wantClass && String(n.className).split(/\s+/).includes(wantClass)) {
+                            hit = n;
+                            return;
+                        }
+                    }
+                    for (const ch of n.children ?? []) walk(ch);
+                };
+                walk(this);
+                return hit;
+            },
+            querySelectorAll: () => [],
+            focus() {},
+        };
+        return node;
+    };
+    const findById = (root, id) => {
+        let hit = null;
+        const walk = (n) => {
+            if (hit || !n || typeof n !== 'object') return;
+            if (n.id === id) {
+                hit = n;
+                return;
+            }
+            for (const ch of n.children ?? []) walk(ch);
+        };
+        walk(root);
+        return hit;
+    };
+    const body = makeEl('body');
+    const host = makeEl('div');
+    host.id = 'form_sheld';
+    body.append(host);
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const prevCss = globalThis.CSS;
+    globalThis.CSS = { escape: (s) => String(s) };
+    globalThis.window = { innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.document = {
+        body,
+        activeElement: null,
+        createElement: makeEl,
+        getElementById: (id) => (id === 'form_sheld' ? host : findById(body, id)),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {},
+    };
+
+    try {
+        const initialFixes = [];
+        let turn0State = replayChat([], { pcName: 'Sol', initialFixes }).state;
+        const redraw = () =>
+            renderHud(turn0State, {
+                enabled: true,
+                collapsed: false,
+                send: () => {},
+                onToggle: () => {},
+                onFix: (f) => {
+                    initialFixes.push(f);
+                    turn0State = replayChat([], { pcName: 'Sol', initialFixes }).state;
+                    redraw();
+                },
+            });
+
+        redraw();
+        const hud = globalThis.document.getElementById('momentum-hud');
+        // Ensure Status panel is open
+        if (!hud.querySelector('[data-momentum-key="quick-slot:ranged"]')) {
+            hud.querySelector('[data-momentum-key="details"]').listeners.click();
+        }
+
+        // Click per-slot "+ Add" on Ranged slot -> pre-selects ranged, equip Uncommon Hunting Bow
+        hud.querySelector('[data-momentum-key="quick-slot:ranged"]').listeners.click();
+        const slotSel = hud.querySelector('[data-momentum-key="add-gear-slot"]');
+        assert.equal(slotSel.value, 'ranged');
+        const gearInput = hud.querySelector('[data-momentum-key="add-gear-name"]');
+        gearInput.value = 'Hunting Bow';
+        gearInput.listeners.input?.();
+        const tierSel = hud.querySelector('[data-momentum-key="add-gear-tier"]');
+        tierSel.value = 'uncommon';
+        tierSel.listeners.change?.();
+        hud.querySelector('[data-momentum-key="submit-add-gear"]').listeners.click();
+
+        assert.equal(turn0State.party[0].equipment.ranged?.name, 'Hunting Bow');
+        assert.equal(turn0State.party[0].equipment.ranged?.tier, 'uncommon');
+        assert.ok(turn0State.party[0].equipment.ranged?.atk >= 2);
+
+        // Add 2x Healing Potion via "+ Add Item" -> heal:true gives full itemHealCap (10 HP at LV 1, not 1 HP)
+        hud.querySelector('[data-momentum-key="toggle-add-item"]').listeners.click();
+        const itemInput = hud.querySelector('[data-momentum-key="add-item-name"]');
+        itemInput.value = 'Healing Potion';
+        itemInput.listeners.input?.();
+        const kindSel = hud.querySelector('[data-momentum-key="add-item-kind"]');
+        kindSel.value = 'heal';
+        kindSel.listeners.change?.();
+        const qtyInput = hud.querySelector('[data-momentum-key="add-item-qty"]');
+        qtyInput.value = '2';
+        qtyInput.listeners.input?.();
+        hud.querySelector('[data-momentum-key="submit-add-item"]').listeners.click();
+
+        const potion = turn0State.inventory.find((i) => i.name === 'Healing Potion');
+        assert.equal(potion?.qty, 2);
+        assert.equal(potion?.heal, 10, 'boolean heal:true resolves to half PC max HP (10), not 1');
+
+        // Set starter outfit via "+ Set" on Clothing
+        hud.querySelector('[data-momentum-key="toggle-edit-clothing"]').listeners.click();
+        const clothInput = hud.querySelector('[data-momentum-key="edit-clothing-input"]');
+        clothInput.value = 'Ranger cloak, leather boots';
+        clothInput.listeners.input?.();
+        hud.querySelector('[data-momentum-key="submit-edit-clothing"]').listeners.click();
+
+        assert.equal(turn0State.party[0].clothing, 'Ranger cloak, leather boots');
+        assert.equal(turn0State.usesEngine, true);
+        assert.doesNotMatch(buildStatePrompt(turn0State, { messageIndex: 1 }), /STARTER LOADOUT:/);
+
+        removeHud();
+    } finally {
+        globalThis.document = prevDoc;
+        globalThis.window = prevWin;
+        globalThis.CSS = prevCss;
+    }
+});
+
+

@@ -11,6 +11,7 @@ export const TAG_NAMES = [
     'ENCOUNTER',
     'OPTIONS',
     'FIGHT',
+    'SHOOT',
     'SKILL',
     'ITEM',
     'SURRENDER',
@@ -406,7 +407,7 @@ const isBoolFalse = (val) => val === false || /^(false|no|0)$/i.test(String(val 
 // ---------- state ----------
 
 function emptyEquipment() {
-    return { weapon: null, armor: null, accessory: null };
+    return { weapon: null, ranged: null, armor: null, accessory: null };
 }
 
 export function ensureEquipment(member) {
@@ -427,8 +428,49 @@ export function equippedItems(member) {
     return R.EQUIP_SLOTS.map((slot) => eq[slot]).filter((item) => item && typeof item === 'object' && item.name);
 }
 
-export function memberAtkBonus(member) {
-    return equippedItems(member).reduce((sum, item) => sum + Math.max(0, toInt(item.atk) ?? 0), 0);
+const RANGED_SKILL_RE =
+    /\b(shoot|shots?|fire|firing|snipe|sniping|volley|arrow|arrows|bolt|bolts|bullet|bullets|ricochet|aim|aiming|bow|longbow|shortbow|crossbow|gun|pistol|rifle|revolver|shotgun|carbine|musket|blaster|sling|slingshot|shuriken|kunai|chakram|javelin|boomerang|blowgun|throw|throwing|hurl|hurling|dart|darts|piercing\s+shot|headshot|quickdraw|fan\s+the\s+hammer)\b/i;
+
+function activeOffensiveItems(member, mode = 'melee') {
+    const eq = member?.equipment;
+    if (!eq || typeof eq !== 'object') return [];
+    const weaponItem = eq.weapon?.name ? eq.weapon : null;
+    const rangedItem = eq.ranged?.name ? eq.ranged : null;
+    let primary = null;
+    if (mode === 'ranged') {
+        primary = rangedItem;
+    } else if (mode === 'best') {
+        const wAtk = weaponItem ? Math.max(0, toInt(weaponItem.atk) ?? 0) : -1;
+        const rAtk = rangedItem ? Math.max(0, toInt(rangedItem.atk) ?? 0) : -1;
+        primary = rAtk > wAtk ? rangedItem : (weaponItem ?? rangedItem);
+    } else {
+        primary = weaponItem;
+    }
+    return [primary, eq.armor, eq.accessory].filter((item) => item && typeof item === 'object' && item.name);
+}
+
+/** Chooses 'ranged' vs 'melee' offensive gear for a SKILL based on equipped slots and skill text. */
+export function skillAttackMode(member, skillText = '') {
+    const eq = member?.equipment;
+    const hasRanged = Boolean(eq?.ranged?.name);
+    if (!hasRanged) return 'melee';
+    const hasMelee = Boolean(eq?.weapon?.name);
+    if (!hasMelee) return 'ranged';
+    const text = String(skillText ?? '');
+    if (RANGED_SKILL_RE.test(text)) return 'ranged';
+    const rangedName = cleanText(eq.ranged.name, 40).toLowerCase();
+    if (rangedName && text.toLowerCase().includes(rangedName)) return 'ranged';
+    return 'melee';
+}
+
+export function memberAtkBonus(member, { mode = 'melee' } = {}) {
+    return activeOffensiveItems(member, mode).reduce((sum, item) => sum + Math.max(0, toInt(item.atk) ?? 0), 0);
+}
+
+/** Total ranged ATK bonus when a ranged weapon is equipped (0 if no ranged weapon is equipped). */
+export function memberRangedBonus(member) {
+    if (!member?.equipment?.ranged?.name) return 0;
+    return memberAtkBonus(member, { mode: 'ranged' });
 }
 
 export function memberDefBonus(member) {
@@ -454,10 +496,10 @@ export function memberResistingGear(member, status) {
     return null;
 }
 
-export function memberInflicts(state, member) {
+export function memberInflicts(state, member, { mode = 'melee' } = {}) {
     const allowed = state?.nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
     const out = [];
-    for (const item of equippedItems(member)) {
+    for (const item of activeOffensiveItems(member, mode)) {
         if (!item.inflict || !allowed.includes(item.inflict) || item.inflict === 'GUARDED') continue;
         if (item.inflict === 'FEAR' && state?.combat && state.combat.cls !== 'NORMAL BATTLE') continue;
         out.push({ status: item.inflict, chance: clamp(toInt(item.chance) ?? 35, 1, 100), name: item.name });
@@ -690,6 +732,7 @@ export function snapshotState(state) {
                 clothing: member.clothing || '',
                 equipment: {
                     weapon: cloneGearItem(eq.weapon),
+                    ranged: cloneGearItem(eq.ranged),
                     armor: cloneGearItem(eq.armor),
                     accessory: cloneGearItem(eq.accessory),
                 },
@@ -1328,10 +1371,10 @@ function pickTarget(state, name, events, label) {
     return null;
 }
 
-function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDefense = false } = {}) {
+function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDefense = false, mode = 'melee' } = {}) {
     if (!target || target.state !== 'active' || target.hp <= 0) return;
     const othersWaiting = waitingMembers(state).some((m) => m !== actor);
-    for (const perk of memberInflicts(state, actor)) {
+    for (const perk of memberInflicts(state, actor, { mode })) {
         const effChance = clamp(Math.round(perk.chance * mult), 5, 95);
         if (rollInt(rng, 1, 100) > effChance) continue;
         const markFresh =
@@ -1352,13 +1395,13 @@ function tryWeaponInflict(state, actor, target, rng, events, mult = 1, { fromDef
     }
 }
 
-function calcFightDamage(state, actor, target, roll, verdict) {
+function calcFightDamage(state, actor, target, roll, verdict, { ranged = false } = {}) {
     const actorLv = getMemberLv(actor, state);
     const power = R.fightPower(actorLv, actor.pc);
-    const gearAtk = memberAtkBonus(actor);
+    const gearAtk = memberAtkBonus(actor, { mode: ranged ? 'ranged' : 'melee' });
     let damage = (roll + power + gearAtk) * R.FIGHT_VERDICTS[verdict];
     const why = [
-        `1d6 rolled ${roll} + attack ${power} (LV ${actorLv}${actor.pc ? '' : ', companion'})${gearAtk ? ` + gear +${gearAtk}` : ''}`,
+        `1d6 rolled ${roll} + attack ${power} (LV ${actorLv}${actor.pc ? '' : ', companion'})${gearAtk ? ` + ${ranged ? 'ranged ' : ''}gear +${gearAtk}` : ''}`,
         `${verdict} ${times(R.FIGHT_VERDICTS[verdict])}`,
     ];
     const mod = (on, label, factor) => {
@@ -1381,7 +1424,11 @@ function calcFightDamage(state, actor, target, roll, verdict) {
     mod(hasStatus(target, 'MARKED'), `${target.name} MARKED`, 1.25);
     mod(hasStatus(target, 'CORRODED'), `${target.name} CORRODED`, 1.35);
     mod(hasStatus(target, 'UNDRESSED'), `${target.name} UNDRESSED`, 1.25);
-    mod(hasStatus(target, 'GUARDED'), `${target.name} GUARDED`, 0.5);
+    mod(
+        hasStatus(target, 'GUARDED'),
+        ranged ? `${target.name} GUARDED (ranged pierce)` : `${target.name} GUARDED`,
+        ranged ? R.RANGED_GUARDED_MULT : 0.5,
+    );
     damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
 }
@@ -1487,7 +1534,8 @@ export function previewOutcome(state) {
     const actor = currentActor(state);
     if (!actor || !p || p.invalid || !p.roll) return null;
     const foes = activeEnemies(state);
-    if (p.action === 'FIGHT') {
+    if (p.action === 'FIGHT' || p.action === 'SHOOT') {
+        const ranged = p.action === 'SHOOT';
         const target =
             (p.target ? findEnemy(c, p.target, { activeOnly: true }) : null) ??
             (foes.length === 1 ? foes[0] : null);
@@ -1499,11 +1547,14 @@ export function previewOutcome(state) {
                 ? { ...target, statuses: { ...target.statuses, GUARDED: 1 } }
                 : target;
         const verdicts = ['glancing', 'hit', 'critical'];
-        const killsOn = verdicts.filter((v) => calcFightDamage(state, actor, simTarget, p.roll, v).damage >= target.hp);
+        const killsOn = verdicts.filter(
+            (v) => calcFightDamage(state, actor, simTarget, p.roll, v, { ranged }).damage >= target.hp,
+        );
         if (!killsOn.length) return null;
         const remaining = foes.filter((e) => e !== target);
         return {
-            action: 'FIGHT',
+            action: p.action,
+            ranged,
             target: target.name,
             killsOn,
             survivesOn: ['miss', ...verdicts.filter((v) => !killsOn.includes(v))],
@@ -1517,7 +1568,8 @@ export function previewOutcome(state) {
         const { enemy, all } = M.skillScope(state, p);
         if (!enemy && !all) return null;
         const targets = all ? foes : [enemy];
-        const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor);
+        const atkMode = skillAttackMode(actor, p.description);
+        const base = p.roll + R.fightPower(getMemberLv(actor, state), actor.pc) + memberAtkBonus(actor, { mode: atkMode });
         const strikeOpts = { state, skillText: p.description, tierIndex: p.tier };
         const killedAt = (strength) =>
             targets
@@ -1551,19 +1603,21 @@ function checkBloodiedFury(state, enemy, events) {
     say(events, 'bad', `${enemy.name} is bloodied and becomes ENRAGED (×1.25 attack)!`);
 }
 
-function doFight(state, data, rng, events) {
-    if (!canTakeTurn(state, 'FIGHT', events)) return;
+function doFight(state, data, rng, events, { ranged: forceRanged = false } = {}) {
+    if (!canTakeTurn(state, forceRanged ? 'SHOOT' : 'FIGHT', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
     const c = state.combat;
-    const target = pickTarget(state, data.target, events, 'FIGHT');
+    const ranged = Boolean(forceRanged || c.pending?.action === 'SHOOT' || isBoolTrue(data.ranged));
+    const rangedWeapon = ranged ? ensureEquipment(actor).ranged : null;
+    const target = pickTarget(state, data.target, events, ranged ? 'SHOOT' : 'FIGHT');
     if (target) {
         c.fightStreaks ??= {};
         const priorFights = c.fightStreaks[actor.name] ?? 0;
         c.fightStreaks[actor.name] = priorFights + 1;
 
         let adapt = null;
-        if (c.pending?.action === 'FIGHT' && c.pending.actor === actor.name) {
+        if ((c.pending?.action === 'FIGHT' || c.pending?.action === 'SHOOT') && c.pending.actor === actor.name) {
             adapt = c.pending.adaptRoll ? resolveFightAdaptation(state, target, c.pending.adaptRoll) : null;
         } else {
             const chance = R.fightStreakAdaptChance(priorFights);
@@ -1577,13 +1631,14 @@ function doFight(state, data, rng, events) {
             }
         }
 
+        const atkWord = ranged ? 'SHOOTs' : 'FIGHTs';
         if (adapt?.kind === 'dodge') {
             M.change(actor, M.gain.miss, events);
             say(
                 events,
                 'warn',
-                `${target.name} read ${actor.name}'s repeated FIGHTs (×${adapt.streak}) and dodged!`,
-                `${adapt.chance}% read chance after ${adapt.streak} consecutive FIGHTs without a SKILL — use a SKILL to break their read.`,
+                `${target.name} read ${actor.name}'s repeated ${atkWord} (×${adapt.streak}) and dodged!`,
+                `${adapt.chance}% read chance after ${adapt.streak} consecutive ${atkWord} without a SKILL — use a SKILL to break their read.`,
             );
             useTurn(state, actor, events);
             return;
@@ -1595,20 +1650,30 @@ function doFight(state, data, rng, events) {
             say(
                 events,
                 'warn',
-                `${target.name} read ${actor.name}'s repeated FIGHTs (×${adapt.streak}) and raised GUARDED!`,
-                `${adapt.chance}% read chance after ${adapt.streak} consecutive FIGHTs without a SKILL — shatter GUARDED with a SKILL strike or counter.`,
+                `${target.name} read ${actor.name}'s repeated ${atkWord} (×${adapt.streak}) and raised GUARDED!`,
+                `${adapt.chance}% read chance after ${adapt.streak} consecutive ${atkWord} without a SKILL — shatter GUARDED with a SKILL strike or counter.`,
             );
         }
 
         const verdict = R.normalizeVerdict(data.verdict, R.FIGHT_VERDICTS, 'hit');
         M.change(actor, M.gain[verdict], events);
-        const roll = c.pending?.action === 'FIGHT' && c.pending.roll ? c.pending.roll : rollInt(rng, 1, 6);
-        const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict);
+        const roll =
+            (c.pending?.action === 'FIGHT' || c.pending?.action === 'SHOOT') && c.pending.roll
+                ? c.pending.roll
+                : rollInt(rng, 1, 6);
+        const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict, { ranged });
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
         if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
 
         if (!damage) {
-            say(events, 'info', `${actor.name} missed ${target.name}.`, detail);
+            say(
+                events,
+                'info',
+                ranged && rangedWeapon
+                    ? `${actor.name} missed ${target.name} with ${rangedWeapon.name}.`
+                    : `${actor.name} missed ${target.name}.`,
+                detail,
+            );
         } else {
             tally(state, 'dealt', damage);
             target.hp = Math.max(0, target.hp - damage);
@@ -1616,7 +1681,9 @@ function doFight(state, data, rng, events) {
             say(
                 events,
                 'info',
-                `${actor.name} dealt ${damage} damage to ${target.name}${verdict === 'critical' ? ' (critical)' : ''}. HP ${target.hp}/${target.maxHp}.`,
+                ranged && rangedWeapon
+                    ? `${actor.name} shot ${target.name} with ${rangedWeapon.name} for ${damage} damage${verdict === 'critical' ? ' (critical)' : ''}. HP ${target.hp}/${target.maxHp}.`
+                    : `${actor.name} dealt ${damage} damage to ${target.name}${verdict === 'critical' ? ' (critical)' : ''}. HP ${target.hp}/${target.maxHp}.`,
                 detail,
             );
             if (target.hp === 0) {
@@ -1630,7 +1697,7 @@ function doFight(state, data, rng, events) {
             } else {
                 checkBloodiedFury(state, target, events);
                 const procMult = verdict === 'critical' ? 1.5 : verdict === 'glancing' ? 0.5 : 1;
-                tryWeaponInflict(state, actor, target, rng, events, procMult);
+                tryWeaponInflict(state, actor, target, rng, events, procMult, { mode: ranged ? 'ranged' : 'melee' });
             }
         }
     }
@@ -1676,7 +1743,17 @@ function reserve(state, text, index, events) {
     p.actor = a.name;
     const tier = M.tiers[p.tier];
     const foes = activeEnemies(state);
-    if (p.action === 'FIGHT' && p.target && !foes.some((e) => norm(e.name) === norm(p.target))) p.invalid = true;
+    if (p.action === 'SHOOT') {
+        const rangedWeapon = ensureEquipment(a).ranged;
+        if (!rangedWeapon?.name) {
+            p.invalid = true;
+            say(events, 'warn', `${a.name} has no ranged weapon equipped (equip one in Status or /momentum equip).`);
+            return;
+        }
+        p.weapon = rangedWeapon.name;
+    }
+    if ((p.action === 'FIGHT' || p.action === 'SHOOT') && p.target && !foes.some((e) => norm(e.name) === norm(p.target)))
+        p.invalid = true;
     if (p.action === 'SURRENDER') {
         if (hasStatus(a, 'SHAMED')) {
             p.invalid = true;
@@ -1710,10 +1787,10 @@ function reserve(state, text, index, events) {
         p.cost = tier.cost;
         M.change(a, -p.cost, events, { raw: true });
     }
-    if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SKILL')) {
+    if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT' || p.action === 'SKILL')) {
         p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
     }
-    if (!p.invalid && p.action === 'FIGHT') {
+    if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT')) {
         const priorFights = c.fightStreaks?.[a.name] ?? 0;
         const chance = R.fightStreakAdaptChance(priorFights);
         if (chance > 0) {
@@ -1745,7 +1822,7 @@ function strike(
     base,
     mult,
     events,
-    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0 } = {},
+    { rng = null, procMult = 1, fromDefense = false, skillText = '', tierIndex = 0, mode = 'melee' } = {},
 ) {
     if (!e || e.state !== 'active') return null;
     const wasGuarded = hasStatus(e, 'GUARDED');
@@ -1805,7 +1882,7 @@ function strike(
             say(events, 'good', `${e.name}'s GUARDED stance was shattered!`);
         }
         checkBloodiedFury(state, e, events);
-        if (rng) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense });
+        if (rng) tryWeaponInflict(state, a, e, rng, events, procMult, { fromDefense, mode });
     }
     return { hit: true, adapted, synergy, approach };
 }
@@ -1875,7 +1952,11 @@ function skill(state, data, rng, events) {
     useTurn(state, a, events);
     if (strength) {
         if (['damage', 'damageall', 'aoe'].includes(effect) && (enemy || all)) {
-            const base = (p?.roll ?? rollInt(rng, 1, 6)) + R.fightPower(getMemberLv(a, state), a.pc) + memberAtkBonus(a);
+            const atkMode = skillAttackMode(a, p.description);
+            const base =
+                (p?.roll ?? rollInt(rng, 1, 6)) +
+                R.fightPower(getMemberLv(a, state), a.pc) +
+                memberAtkBonus(a, { mode: atkMode });
             const explicitRiderRaw = cleanText(data.debuff ?? data.status, 24);
             const explicitRider = explicitRiderRaw
                 ? R.normalizeStatusName(explicitRiderRaw, { isEnemy: true, isBuff: false, nsfw: state.nsfw })
@@ -1907,6 +1988,7 @@ function skill(state, data, rng, events) {
                     procMult: strength * (all ? 0.75 : 1),
                     skillText: p.description,
                     tierIndex: p.tier,
+                    mode: atkMode,
                 });
                 if (!hitInfo?.hit) continue;
                 if (!hitInfo.adapted) anyUnadapted = true;
@@ -2467,10 +2549,12 @@ function doDefend(state, data, rng, events) {
                     state,
                     member,
                     findEnemy(combat, attack.attacker),
-                    rollInt(rng, 1, 6) + R.fightPower(getMemberLv(member, state), member.pc) + memberAtkBonus(member),
+                    rollInt(rng, 1, 6) +
+                        R.fightPower(getMemberLv(member, state), member.pc) +
+                        memberAtkBonus(member, { mode: 'best' }),
                     counterMult,
                     events,
-                    { rng, procMult: 1, fromDefense: true },
+                    { rng, procMult: 1, fromDefense: true, mode: 'best' },
                 );
             }
             if (member.hp === 0) {
@@ -2799,6 +2883,7 @@ export function itemHealCap(state) {
 
 const SLOT_ALIASES = {
     weapon: 'weapon',
+    melee: 'weapon',
     mainhand: 'weapon',
     blade: 'weapon',
     sword: 'weapon',
@@ -2808,11 +2893,6 @@ const SLOT_ALIASES = {
     spear: 'weapon',
     lance: 'weapon',
     halberd: 'weapon',
-    bow: 'weapon',
-    crossbow: 'weapon',
-    gun: 'weapon',
-    pistol: 'weapon',
-    rifle: 'weapon',
     staff: 'weapon',
     wand: 'weapon',
     mace: 'weapon',
@@ -2823,6 +2903,37 @@ const SLOT_ALIASES = {
     whip: 'weapon',
     gauntlet: 'weapon',
     claws: 'weapon',
+    ranged: 'ranged',
+    range: 'ranged',
+    rangedweapon: 'ranged',
+    sidearm: 'ranged',
+    firearm: 'ranged',
+    bow: 'ranged',
+    longbow: 'ranged',
+    shortbow: 'ranged',
+    crossbow: 'ranged',
+    gun: 'ranged',
+    handgun: 'ranged',
+    pistol: 'ranged',
+    revolver: 'ranged',
+    rifle: 'ranged',
+    shotgun: 'ranged',
+    carbine: 'ranged',
+    musket: 'ranged',
+    arquebus: 'ranged',
+    smg: 'ranged',
+    sniper: 'ranged',
+    blaster: 'ranged',
+    cannon: 'ranged',
+    sling: 'ranged',
+    slingshot: 'ranged',
+    blowgun: 'ranged',
+    shuriken: 'ranged',
+    kunai: 'ranged',
+    chakram: 'ranged',
+    javelin: 'ranged',
+    boomerang: 'ranged',
+    throwing: 'ranged',
     armor: 'armor',
     armour: 'armor',
     chest: 'armor',
@@ -2902,15 +3013,17 @@ const TIER_ALIASES = {
     '4': 'epic',
 };
 
+const RANGED_NAME_RE =
+    /(longbow|shortbow|crossbow|bow|gun|handgun|pistol|revolver|rifle|shotgun|carbine|musket|arquebus|smg|sniper|blaster|cannon|sidearm|firearm|slingshot|sling|blowgun|shuriken|kunai|chakram|javelin|boomerang|throwing\s+(?:knives|knife|daggers|dagger|axes|axe|stars|star|darts|dart))\b/i;
 const WEAPON_NAME_RE =
-    /(sword|blade|brand|dagger|knife|axe|spear|lance|halberd|bow|gun|pistol|rifle|staff|wand|mace|hammer|club|katana|scythe|whip|rapier|saber|sabre|claymore|flail|trident|glaive|claws|knuckles|baton|fang)\b/i;
+    /(sword|blade|brand|dagger|knife|axe|spear|lance|halberd|staff|wand|mace|hammer|club|katana|scythe|whip|rapier|saber|sabre|claymore|flail|trident|glaive|claws|knuckles|baton|fang)\b/i;
 const ARMOR_NAME_RE =
     /(armor|armour|plate|mail|cuirass|brigandine|vest|coat|jacket|robe|tunic|shield|buckler|aegis|helm|helmet|greaves|hauberk)\b/i;
 const ACCESSORY_NAME_RE =
     /(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
 
 const GEAR_NOUN_RE = new RegExp(
-    `(${WEAPON_NAME_RE.source}|${ARMOR_NAME_RE.source}|${ACCESSORY_NAME_RE.source})`,
+    `(${RANGED_NAME_RE.source}|${WEAPON_NAME_RE.source}|${ARMOR_NAME_RE.source}|${ACCESSORY_NAME_RE.source})`,
     'i',
 );
 const ITEM_ADJ_RE =
@@ -2935,6 +3048,8 @@ function extractGearTagName(data) {
     if (primary) return { name: primary, inferredSlot: data.slot };
     const w = cleanText(pickSlotString(data.weapon), 40);
     if (w) return { name: w, inferredSlot: data.slot ?? 'weapon' };
+    const rg = cleanText(pickSlotString(data.ranged), 40);
+    if (rg) return { name: rg, inferredSlot: data.slot ?? 'ranged' };
     const a = cleanText(pickSlotString(data.armor), 40);
     if (a) return { name: a, inferredSlot: data.slot ?? 'armor' };
     const acc = cleanText(pickSlotString(data.accessory), 40);
@@ -2980,6 +3095,7 @@ function resolveGearSlot(data, name, { forceGear = false } = {}) {
         .toLowerCase()
         .replace(/[^a-z]/g, '');
     if (rawSlot && Object.hasOwn(SLOT_ALIASES, rawSlot)) return SLOT_ALIASES[rawSlot];
+    if (isBoolTrue(data.ranged)) return 'ranged';
     if (isBoolTrue(data.weapon)) return 'weapon';
     if (isBoolTrue(data.armor)) return 'armor';
     if (isBoolTrue(data.accessory)) return 'accessory';
@@ -2987,6 +3103,7 @@ function resolveGearSlot(data, name, { forceGear = false } = {}) {
     const hasGearHints = forceGear || isTruthyEquipFlag(data.equip) || hasExplicitGearStats(data);
     if (!hasGearHints) return null;
 
+    if (RANGED_NAME_RE.test(name)) return 'ranged';
     if (WEAPON_NAME_RE.test(name)) return 'weapon';
     if (ARMOR_NAME_RE.test(name)) return 'armor';
     if (ACCESSORY_NAME_RE.test(name)) return 'accessory';
@@ -3051,7 +3168,7 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
 
     const maxAtk = uncapped
         ? 50
-        : slot === 'weapon'
+        : slot === 'weapon' || slot === 'ranged'
           ? 6 + lvScale
           : slot === 'accessory'
             ? 3 + Math.floor(lvScale / 2)
@@ -3067,7 +3184,7 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
     const statusRolls = ['BLEEDING', 'EXPOSED', 'OFF-BALANCE', 'BURNING', 'CHILLED', 'POISONED', 'CORRODED'];
     const resistRolls = ['BLEEDING', 'BURNING', 'POISONED', 'CHILLED', 'RATTLED', 'BLINDED', 'SUNDERED', 'SILENCED'];
 
-    if (!inflict && slot === 'weapon') {
+    if (!inflict && (slot === 'weapon' || slot === 'ranged')) {
         inflict = inferInflictFromName(name, tier, state.nsfw);
         if (!inflict && (tier === 'rare' || tier === 'epic') && rng() < (tier === 'epic' ? 0.65 : 0.35)) {
             inflict = statusRolls[Math.floor(rng() * statusRolls.length)];
@@ -3086,7 +3203,7 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
 
     let atk = rawAtk;
     let def = rawDef;
-    if (slot === 'weapon') {
+    if (slot === 'weapon' || slot === 'ranged') {
         if (atk === null) atk = rollInt(rng, ranges.weaponAtk[0], ranges.weaponAtk[1]) + lvScale;
         if (def === null) def = 0;
         if (atk <= 0 && def <= 0 && !inflict) atk = 1;
@@ -3190,7 +3307,11 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
         if (gear) {
             item = gear;
         } else {
-            let heal = clamp(toInt(data.heal) ?? (wantsHeal ? itemHealCap(state) : 0), 0, 999);
+            const explicitHeal =
+                typeof data.heal === 'boolean' || /^(true|false|yes|no)$/i.test(String(data.heal ?? '').trim())
+                    ? null
+                    : toInt(data.heal);
+            let heal = clamp(explicitHeal && explicitHeal > 0 ? explicitHeal : wantsHeal ? itemHealCap(state) : 0, 0, 999);
             const cap = itemHealCap(state);
             if (!uncapped && heal > cap) {
                 say(events, 'warn', `${name} would heal ${heal}; items heal at most ${cap} (half the PC's max HP).`);
@@ -3832,6 +3953,7 @@ const HANDLERS = {
     OPTIONS: (s, d) => setOptions(s, d),
     ENV: (s, d) => setEnv(s, d),
     FIGHT: (s, d, rng, ev) => doFight(s, d, rng, ev),
+    SHOOT: (s, d, rng, ev) => doFight(s, d, rng, ev, { ranged: true }),
     SKILL: skill,
     GUARD: guard,
     FLEE: flee,
@@ -4050,7 +4172,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
-            if (['SKILL', 'SURRENDER', 'FIGHT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK'].includes(name)) {
+            if (['SKILL', 'SURRENDER', 'FIGHT', 'SHOOT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK'].includes(name)) {
                 if (!phase && name === 'ITEM') {
                     const savedCombat = state.combat;
                     state.combat = null;
@@ -4062,16 +4184,19 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doItem(state, data, events);
                     return;
                 }
-                if (!phase && state.combat && name === 'FIGHT' && !acted) {
+                if (!phase && state.combat && (name === 'FIGHT' || name === 'SHOOT') && !acted) {
                     const a = currentActor(state);
                     if (a) {
                         acted = true;
-                        doFight(state, { ...data, actor: data.actor || a.name }, rng, events);
+                        doFight(state, { ...data, actor: data.actor || a.name }, rng, events, {
+                            ranged: name === 'SHOOT',
+                        });
                     }
                     return;
                 }
                 const a = currentActor(state);
                 const expectedName = pending?.action === 'DEFEND' ? 'GUARD' : pending?.action;
+                const shootMatch = expectedName === 'SHOOT' && (name === 'FIGHT' || name === 'SHOOT');
                 const freeformSkip = Boolean(
                     pending?.freeform && expectedName === 'FIGHT' && (name === 'SKIP' || name === 'TALK'),
                 );
@@ -4081,11 +4206,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     !pending ||
                     pending.invalid ||
                     (name === 'SKILL' && !normalizeSkillVerdict(data.verdict)) ||
-                    (name !== expectedName && !freeformSkip)
+                    (name !== expectedName && !shootMatch && !freeformSkip)
                 )
                     return;
                 acted = true;
-                HANDLERS[name](
+                HANDLERS[shootMatch ? 'SHOOT' : name](
                     state,
                     {
                         ...data,
@@ -4214,7 +4339,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
             if (phase === 'player' && state.combat.phase === 'player' && !acted && pending && !pending.invalid) {
                 const a = currentActor(state);
-                if (a && pending.action === 'FIGHT') {
+                if (a && (pending.action === 'FIGHT' || pending.action === 'SHOOT')) {
                     acted = true;
                     state.usesEngine = true;
                     if (pending.freeform && joinedThisReply) {
@@ -4229,6 +4354,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             },
                             makeRng(hashString(`${index}|auto-fight`)),
                             events,
+                            { ranged: pending.action === 'SHOOT' },
                         );
                     }
                     flushDeferredGear();
@@ -4303,7 +4429,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
     }
 
     const fixes = message.extra?.momentum_fixes;
-    if (Array.isArray(fixes)) {
+    if (Array.isArray(fixes) && fixes.length) {
+        state.usesEngine = true;
         fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${index}|fix|${n}`)), events));
         settle(state, makeRng(hashString(`${index}|fixsettle`)), events);
     }
@@ -4452,6 +4579,7 @@ export function replayChat(chat, options = {}) {
         maxCompanions,
         encounters,
         carry,
+        initialFixes,
     } = options;
     return replayMessages(chat, last, {
         cache: options.cache,
@@ -4467,6 +4595,7 @@ export function replayChat(chat, options = {}) {
             maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
+            initialFixes: Array.isArray(initialFixes) && initialFixes.length ? initialFixes : null,
         },
         metadata(message) {
             const extra = message?.extra;
@@ -4483,6 +4612,12 @@ export function replayChat(chat, options = {}) {
         create() {
             const state = createState(options);
             if (carry) applyCarry(state, carry);
+            if (Array.isArray(initialFixes) && initialFixes.length) {
+                const initEv = [];
+                state.usesEngine = true;
+                initialFixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`init|fix|${n}`)), initEv));
+                settle(state, makeRng(hashString('init|fixsettle')), initEv);
+            }
             return { state, events: new Map(), battle: new Map() };
         },
         // Old event lists are immutable. Only the state and the two maps change as we play.
