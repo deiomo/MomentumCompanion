@@ -598,6 +598,49 @@ test('Battle HUD displays clickable ADAPTED: <APPROACH> chip on adapted smart en
     }
 });
 
+test('SKILL submenu renders clickable Arena (ENV) chips that prefill the skill draft', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const state = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes: '<!-- RPG_ENCOUNTER {"enemies":["Raider"]} --><!-- RPG_ENV {"objects":["Oil barrel"],"bystanders":["Innkeeper"],"factors":["Wet floor"]} -->',
+                },
+            ],
+            { pcName: 'Sol' },
+        ).state;
+        state.party[0].momentum = 50;
+        const sent = [];
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (cmd) => sent.push(cmd),
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+        hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        const envBtns = hud.findAll((n) => n.classList?.contains('momentum-env-option'));
+        assert.deepEqual(
+            envBtns.map((b) => b.textContent.trim()),
+            ['Oil barrel', 'Innkeeper', 'Wet floor'],
+        );
+        envBtns[0].click();
+        const draft = hud.querySelector('.momentum-draft-input');
+        assert.equal(draft.value, 'Use Oil barrel to ');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+
 
 
 

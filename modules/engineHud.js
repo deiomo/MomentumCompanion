@@ -1268,6 +1268,32 @@ function playerMenu(state, actor, send) {
                     ),
                 ),
             );
+        const envEntries = [
+            ...(combat.env?.objects ?? []),
+            ...(combat.env?.bystanders ?? []),
+            ...(combat.env?.factors ?? []),
+        ].filter((entry) => typeof entry === 'string' && entry.trim());
+        if (envEntries.length)
+            sub.append(
+                optionRow(
+                    'Arena (ENV)',
+                    envEntries.map((entry) =>
+                        optionButton(
+                            entry,
+                            () => {
+                                const cur = text.value.trim();
+                                text.value = cur ? `${cur} (${entry}) ` : `Use ${entry} to `;
+                                syncDraft();
+                                text.focus();
+                            },
+                            {
+                                className: 'momentum-env-option',
+                                title: `Use "${entry}" in your SKILL (creative arena plays earn a Momentum refund + bonus status)`,
+                            },
+                        ),
+                    ),
+                ),
+            );
         if (actor.recent.length)
             sub.append(
                 optionRow(
