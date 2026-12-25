@@ -247,40 +247,62 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
     const repeatPrompt = buildStatePrompt(s, { playerMessage: 'I sidestep left again!' });
     assert.match(repeatPrompt, /Habit check: REPEATED tactic matching "sidestep left" \(round 1\) — judge strictly and set "varied":false\./);
 
-    // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> consistent dodge defense (never penalized unless countered!)
+    // Rewording the same physical direction/move ("I throw myself off toward my left side to evade") is ALSO caught as a disguised repeat!
+    const disguisedLeft = buildStatePrompt(s, { playerMessage: 'I throw myself off toward my left side to evade' });
+    assert.match(
+        disguisedLeft,
+        /Habit check: REPEATED tactic matching "sidestep left" \(round 1, same move\/direction disguised in new wording\) — penalize predictable habits strictly/,
+    );
+
+    // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> recycled dodge habit penalized!
     user('roll aside');
     send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'glancing', move: 'roll aside', varied: false }] }));
     user('[DEFEND]');
     send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Overhead Cleave' }));
 
-    const familyRepeat = analyzeDefenseHabits(s.combat, { targetNames: ['Sol'], playerMessage: 'I duck and evade under the blade', isDefense: true });
-    assert.match(
-        familyRepeat,
-        /Habit check: consistent dodge defense \(2 of last 2 defenses\) — DO NOT penalize logical\/realistic dodge/,
-    );
+    const familyRepeat = analyzeDefenseHabits(s.combat, { targetNames: ['Sol'], playerMessage: 'I weave and evade away from the blade', isDefense: true });
+    assert.match(familyRepeat, /Habit check: recycled dodge habit \(2 of last 2 defenses\) — penalize predictable habits/);
 
     // Switching to an environmental counter or shield block -> fresh approach eligible for varied:true
     const freshPrompt = buildStatePrompt(s, { playerMessage: 'I kick the brazier into his shins to trip his lunge' });
     assert.match(freshPrompt, /Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective\./);
 
-    // Firefight realism: 3 consecutive rounds of taking cover with DIFFERENT player descriptions keep full "clean" (0 dmg)
+    // Engine also auto-downgrades reworded non-cover dodges when the AI normalizes both to the same move ("dive left")
+    const rewordedDodge = play({ pcName: 'Sol' });
+    rewordedDodge.send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Duelist'] }));
+    rewordedDodge.user('[SKIP]');
+    rewordedDodge.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Slash' }));
+    rewordedDodge.user('I dive to the left');
+    rewordedDodge.send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'clean', move: 'dive left', varied: true }] }));
+    assert.equal(rewordedDodge.state.party[0].hp, 20);
+    rewordedDodge.user('[SKIP]');
+    rewordedDodge.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Slash' }));
+    rewordedDodge.user('I leap off toward my left side');
+    rewordedDodge.send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'clean', move: 'dive left', varied: false }] }));
+    assert.ok(rewordedDodge.state.party[0].hp < 20, 'reworded "dive left" was tightened from clean to glancing');
+
+    // Firefight realism: 3 consecutive rounds of taking cover against un-flanked gunfire keep full "clean" (0 dmg)
     // even when the AI summarizes every RPG_DEFEND row with the identical short label "move":"duck behind cover"!
     const gunfight = play({ pcName: 'Aiko' });
     gunfight.send(
         tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Rifleman'] }) +
             tag('ENV', { objects: ['Overturned desk', 'Concrete half-wall', 'Steel pillar'], factors: ['Corridor'] }),
     );
+    let roundIdx = 0;
     for (const coverText of [
         'I dive behind the overturned desk as his rifle snaps up',
         'I drop flat behind the concrete half-wall to stay out of the burst',
         'I shift behind the steel pillar and tuck my shoulders in',
     ]) {
+        roundIdx++;
         gunfight.user('[SKIP]');
         gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
         gunfight.user(coverText);
         const defPrompt = buildStatePrompt(gunfight.state, { playerMessage: coverText });
         assert.doesNotMatch(defPrompt, /Habit check: REPEATED tactic/, `distinct cover "${coverText}" must not be flagged REPEATED`);
-        assert.match(defPrompt, /Never penalize logical, realistic defenses/);
+        if (roundIdx === 3) {
+            assert.match(defPrompt, /Habit check: realistic cover in firefight.*DO NOT penalize logical hard cover/);
+        }
         gunfight.send(
             tag('DEFEND', {
                 results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck behind cover', varied: false }],
@@ -289,18 +311,14 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
         assert.equal(gunfight.state.party[0].hp, 20, 'colliding AI move summary "duck behind cover" never downgraded clean cover defense');
     }
 
-    // Literal word-for-word copy-pasted player defense ("I duck" -> "I duck") STILL downgrades clean -> glancing
+    // Once the Rifleman counters cover with a Frag Grenade (or literal copy-paste), repeating static cover IS tightened!
     gunfight.user('[SKIP]');
-    gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
-    gunfight.user('I duck');
-    gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck', varied: false }] }));
-    assert.equal(gunfight.state.party[0].hp, 20);
-
-    gunfight.user('[SKIP]');
-    gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
-    gunfight.user('I duck');
-    gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck', varied: false }] }));
-    assert.ok(gunfight.state.party[0].hp < 20, 'literal word-for-word copy-paste "I duck" still downgraded clean to glancing');
+    gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Frag Grenade' }));
+    gunfight.user('I stay tucked behind the steel pillar');
+    const nadePrompt = buildStatePrompt(gunfight.state, { playerMessage: 'I stay tucked behind the steel pillar' });
+    assert.match(nadePrompt, /Habit check: recycled cover habit/, 'explosive/flank removes the firefight static-cover exemption');
+    gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck behind cover', varied: false }] }));
+    assert.ok(gunfight.state.party[0].hp < 20, 'static cover against a Frag Grenade lost exemption and tightened');
 });
 
 test('4. Bare choice number expansion and parenthetical Director override detection & gating work in code', (t) => {

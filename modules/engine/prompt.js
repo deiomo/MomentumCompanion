@@ -36,6 +36,7 @@ import {
     hasTacticalSkillIntent,
     hasWetArena,
     isBacklineEnemyName,
+    isRangedEnemyAttack,
     teamSkillMultiplier,
     canBuildResolve,
 } from './rules.js';
@@ -434,11 +435,11 @@ function battleProseLengthBlock(
 
 
 const HABIT_FAMILIES = [
-    ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip)\b/i],
+    ['item', /\b(potion|drink|salve|herb|tonic|item|elixir|bandage|medkit)\b/i],
+    ['counter', /\b(counter|trip|kick|throw(?!\s+(?:my|your|him|her|them|it|one)self\b)|sand|bash|shove|yank|sweep|slam|riposte|disarm|hook)\b/i],
+    ['cover', /\b(cover|pillar|column|crate|table|desk|door|wall|tree|rock|boulder|hide|behind|barrier|barricade|corner|ledge|trench|bunker)\b/i],
     ['block', /\b(block|blocking|parry|parrying|guard|brace|shield|buckler|deflect|catch|absorb|ward)\b/i],
-    ['cover', /\b(cover|pillar|crate|table|wall|tree|rock|hide|behind|barrier|corner|ledge)\b/i],
-    ['counter', /\b(counter|trip|kick|throw|sand|bash|shove|yank|sweep|slam|riposte|disarm|hook)\b/i],
-    ['item', /\b(potion|drink|salve|herb|tonic|item|elixir|bandage)\b/i],
+    ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip|throw\s+(?:my|your|him|her|them|it|one)self)\b/i],
 ];
 
 function classifyMoveFamily(text) {
@@ -507,11 +508,38 @@ function contentWords(text, { dropGenericVerbs = false } = {}) {
     return specific.length ? specific : words;
 }
 
+const MOVE_TELL_PATTERNS = [
+    ['dir:left', /\b(left|leftward|port)\b/i],
+    ['dir:right', /\b(right|rightward|starboard)\b/i],
+    ['dir:back', /\b(back|backward|backwards|backstep|retreat)\b/i],
+    ['plane:low', /\b(duck|ducking|crouch|crouching|drop\s+low|get\s+low|under\s+(?:the|his|her|their|its)|slide\s+under|limbo)\b/i],
+    ['plane:high', /\b(jump|jumping|leap\s+over|vault\s+over|hop\s+over|flip\s+over)\b/i],
+    ['trick:debris', /\b(sand|dirt|dust|ash|gravel|mud)\b/i],
+    ['trick:sweep', /\b(trip|leg\s+sweep|sweep\s+(?:his|her|their|the)\s+leg)\b/i],
+];
+
+const COVER_COUNTER_ATTACK_RE =
+    /\b(flank|breach|grenade|frag|explos|flashbang|smoke|gas|molotov|flush|rush|charge|tackle|grappl)\b/i;
+
+function extractMoveTells(text, family) {
+    const raw = String(text ?? '');
+    const tells = [];
+    for (const [key, re] of MOVE_TELL_PATTERNS) {
+        if (key === 'plane:low' && family === 'cover') continue;
+        if (re.test(raw)) tells.push(key);
+    }
+    return tells;
+}
+
 /**
  * Summarizes recent defensive moves in plain English (instead of raw JSON) and, during defense,
- * distinguishes literal word-for-word repetition from logical grounded styles (like taking cover in a firefight).
+ * catches reworded repetitive tells (e.g. diving left twice in different words) while exempting
+ * logical hard cover against un-flanked ranged firefights.
  */
-export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage = '', isDefense = false } = {}) {
+export function analyzeDefenseHabits(
+    combat,
+    { targetNames = null, playerMessage = '', isDefense = false, attacks = null } = {},
+) {
     const all = combat?.defenses ?? [];
     if (!all.length) return null;
     const list = targetNames?.length
@@ -542,7 +570,7 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
     let line = `Recent defenses: ${memberSummaries.join(' | ')}.`;
     if (!isDefense) {
         if (!ordinary(combat.cls) || combat.cls === 'MINI-BOSS') {
-            line += ' Foes may flank cover or bait literal repeated tells.';
+            line += ' Foes may bait repeated habits or flank static cover.';
         }
         return line;
     }
@@ -553,12 +581,27 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
     const msgKey = nameKey(msg);
     const msgFamily = classifyMoveFamily(msg);
     const msgWords = contentWords(msg, { dropGenericVerbs: true });
+    const msgTells = extractMoveTells(msg, msgFamily);
     const lastThreeAll = recent.slice(-3);
+
+    const activeAttacks = Array.isArray(attacks) ? attacks : (combat?.attacks ?? []);
+    const damagingAttacks = activeAttacks.filter((a) => !a?.nonDamaging);
+    const isUnflankedRangedCover =
+        msgFamily === 'cover' &&
+        damagingAttacks.length > 0 &&
+        damagingAttacks.every(
+            (a) =>
+                Boolean(a.ranged || isRangedEnemyAttack(a.attacker ?? '', a.name ?? '')) &&
+                !COVER_COUNTER_ATTACK_RE.test(String(a.name ?? '')),
+        );
 
     const exactMatch = lastThreeAll.find((e) => {
         const refText = e.playerInput || e.move;
         const eKey = nameKey(refText);
-        if (eKey && msgKey && (eKey === msgKey || msgKey.includes(eKey))) return true;
+        const mKey = nameKey(e.move);
+        if ((eKey && msgKey && (eKey === msgKey || msgKey.includes(eKey))) || (mKey && msgKey && (mKey === msgKey || msgKey.includes(mKey)))) {
+            return true;
+        }
         const eWords = contentWords(refText, { dropGenericVerbs: true });
         if (!eWords.length || !msgWords.length) return false;
         const overlap = eWords.filter((w) => msgWords.includes(w)).length;
@@ -568,10 +611,28 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
     if (exactMatch) {
         return `${line} Habit check: REPEATED tactic matching "${exactMatch.move}" (round ${exactMatch.round}) — judge strictly and set "varied":false.`;
     }
+
+    const tellMatch =
+        !isUnflankedRangedCover && msgTells.length
+            ? lastThreeAll.find((e) => {
+                  const eFam = classifyMoveFamily(`${e.playerInput ?? ''} ${e.move ?? ''}`);
+                  if (msgFamily !== 'tactic' && eFam !== 'tactic' && eFam !== msgFamily) return false;
+                  const eTells = extractMoveTells(`${e.playerInput ?? ''} ${e.move ?? ''}`, eFam);
+                  return msgTells.some((t) => eTells.includes(t));
+              })
+            : null;
+
+    if (tellMatch) {
+        return `${line} Habit check: REPEATED tactic matching "${tellMatch.move}" (round ${tellMatch.round}, same move/direction disguised in new wording) — penalize predictable habits strictly and set "varied":false.`;
+    }
+
     const sameFamilyCount =
         msgFamily !== 'tactic' ? lastThreeAll.filter((e) => classifyMoveFamily(e.move) === msgFamily).length : 0;
     if (sameFamilyCount >= 2) {
-        return `${line} Habit check: consistent ${msgFamily} defense (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — DO NOT penalize logical/realistic ${msgFamily} (such as taking or holding cover in a firefight, or sound parries/dodges): grant full "clean" whenever it physically answers the incoming attack, and only downgrade if the enemy's move specifically flanks, breaches, or counters it (set "varied":false unless using a new prop, angle, or reversal).`;
+        if (isUnflankedRangedCover) {
+            return `${line} Habit check: realistic cover in firefight (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — DO NOT penalize logical hard cover against un-flanked gunfire/ranged fire: grant full "clean" whenever the cover blocks the firing line, and only downgrade if an enemy flanks, breaches, or lobs explosives (set "varied":false unless shifting to a new prop/angle).`;
+        }
+        return `${line} Habit check: recycled ${msgFamily} habit (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — penalize predictable habits disguised by new wording unless clearly adapted ("varied":false).`;
     }
     return `${line} Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective.`;
 }
@@ -1082,7 +1143,7 @@ function statePrompt(
             attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false,
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
-        const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true });
+        const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true, attacks: c.attacks });
         const synAlerts = [];
         for (const attack of c.attacks) {
             if (attack.nonDamaging) continue;
@@ -1159,7 +1220,7 @@ function statePrompt(
             `Choreograph the defense exchange across the active response length, then append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
                 tacticalDefNote +
-                ' Never penalize logical, realistic defenses (such as taking or shifting cover in a firefight, or sound parries/dodges) — grant clean whenever the defense physically answers the incoming attack, and only downgrade when the enemy move specifically flanks, breaches, overwhelms, or baits a literal repeated tell. Mark varied true only for fresh angles, props, or creative reversals. Stop before the next action.',
+                ' Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). The engine tightens repeated moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
         return lines.join('\n');
     }

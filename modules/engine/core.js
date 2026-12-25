@@ -5078,14 +5078,19 @@ function doDefend(state, data, rng, events) {
             const move = rawMove && !PLACEHOLDER_MOVE_RE.test(rawMove) ? norm(rawMove) : '';
             const curPlayerInput = norm(cleanText(data.playerInput, 240));
             const priorForMember = combat.defenses.filter((x) => x.name === member.name).slice(-3);
-            const repeated = Boolean(
-                move &&
-                    priorForMember.some(
-                        (x) =>
-                            norm(x.move) === move &&
-                            (!curPlayerInput || !x.playerInput || norm(x.playerInput) === curPlayerInput),
-                    ),
+            const isCoverMove = /\b(cover|behind|pillar|wall|desk|crate|barrier|door|corner|ledge|rock|tree|table)\b/i.test(
+                rawMove,
             );
+            const isFlankedOrExplosive =
+                /\b(flank|breach|grenade|frag|explos|flashbang|smoke|gas|molotov|flush|rush|charge|tackle|grappl)\b/i.test(
+                    attack.name ?? '',
+                );
+            const exemptLogicalCover =
+                isCoverMove &&
+                isRangedAtk &&
+                !isFlankedOrExplosive &&
+                Boolean(curPlayerInput && priorForMember.every((x) => !x.playerInput || norm(x.playerInput) !== curPlayerInput));
+            const repeated = Boolean(!exemptLogicalCover && move && priorForMember.some((x) => norm(x.move) === move));
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
             if (verdict === 'counter' && counterBlocked) verdict = 'clean';
