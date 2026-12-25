@@ -1797,6 +1797,12 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 .momentum-enemy .momentum-bar-fill {
     background: #e38377;
 }
+.momentum-enemy .momentum-bar-resolve .momentum-bar-fill {
+    background: linear-gradient(90deg, #eab308, #facc15);
+}
+.momentum-enemy .momentum-bar-resolve.is-full .momentum-bar-fill {
+    background: linear-gradient(90deg, #34d399, #facc15);
+}
 .momentum-power .momentum-bar-fill {
     background: #60aaec;
 }
@@ -2252,6 +2258,14 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     background: #ff4757;
 }
 
+#momentum-hud[data-skin="classic"] .momentum-enemy .momentum-bar-resolve .momentum-bar-fill {
+    background: #ffe14d;
+}
+
+#momentum-hud[data-skin="classic"] .momentum-enemy .momentum-bar-resolve.is-full .momentum-bar-fill {
+    background: #5eead4;
+}
+
 #momentum-hud[data-skin="classic"] .momentum-power {
     background: #182236;
     border-color: #675987;
@@ -2314,6 +2328,14 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 
 #momentum-hud[data-skin="duskfall"] .momentum-enemy .momentum-bar-fill {
     background: linear-gradient(90deg, #ec4899, #f43f5e);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy .momentum-bar-resolve .momentum-bar-fill {
+    background: linear-gradient(90deg, #a78bfa, #f2c96b);
+}
+
+#momentum-hud[data-skin="duskfall"] .momentum-enemy .momentum-bar-resolve.is-full .momentum-bar-fill {
+    background: linear-gradient(90deg, #46e2d0, #f2c96b);
 }
 
 #momentum-hud[data-skin="duskfall"] .momentum-power .momentum-bar-fill {

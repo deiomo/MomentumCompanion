@@ -19,6 +19,7 @@ export const TAG_NAMES = [
     'GUARD',
     'SKIP',
     'TALK',
+    'ACT',
     'ATTACK',
     'DEFEND',
     'END',
@@ -40,7 +41,7 @@ export const TAG_NAMES = [
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
 const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
-const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'FLEE', 'GUARD', 'REST', 'END']);
+const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'GUARD', 'REST', 'END']);
 const LINE_TAG =
     /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
@@ -1086,16 +1087,17 @@ function countCommandTeamActors(state, playerMessage) {
     if (!actor || !playerMessage) return 1;
     const { rest: stripped } = M.extractPosPrefix(playerMessage);
     const cmd = M.command(playerMessage) ?? inferFreeformCommand(state, actor, stripped);
-    if (cmd?.action !== 'SKILL' || !Array.isArray(cmd.team) || !cmd.team.length) return 1;
+    if ((cmd?.action !== 'SKILL' && cmd?.action !== 'TALK') || !Array.isArray(cmd.team) || !cmd.team.length) return 1;
+    const isTalk = cmd.action === 'TALK';
     if (cmd.team.length === 1 && cmd.team[0] === '*') {
-        const partners = eligibleTeamPartners(state, actor);
+        const partners = isTalk ? eligibleTalkPartners(state, actor) : eligibleTeamPartners(state, actor);
         return partners.length ? 1 + partners.length : 1;
     }
     const waiting = waitingMembers(state);
     const picked = new Set([actor]);
     for (const rawName of cmd.team) {
         const m = findMember(state, rawName);
-        if (!m || !waiting.includes(m) || hasStatus(m, 'SILENCED')) return 1;
+        if (!m || !waiting.includes(m) || (!isTalk && hasStatus(m, 'SILENCED'))) return 1;
         picked.add(m);
     }
     return picked.size >= 2 ? picked.size : 1;
@@ -1112,7 +1114,7 @@ export function previewTurn(state, playerMessage = '') {
     if (pending?.action === 'FLEE' && pending.success) return { fleeSuccess: true, attacksDue: false };
     const waiting = waitingMembers(state).length;
     const teamSize = pending
-        ? pending.action === 'SKILL' && Array.isArray(pending.team) && pending.team.length >= 2
+        ? (pending.action === 'SKILL' || pending.action === 'TALK') && Array.isArray(pending.team) && pending.team.length >= 2
             ? pending.team.length
             : 1
         : countCommandTeamActors(state, playerMessage);
@@ -1147,6 +1149,12 @@ export function waitingMembers(state) {
 export function eligibleTeamPartners(state, actor = currentActor(state)) {
     if (!actor) return [];
     return waitingMembers(state).filter((m) => m !== actor && !hasStatus(m, 'SILENCED'));
+}
+
+/** Ready allies who still have a turn this round, able to join `actor` in a combined Team TALK/ACT (0 Momentum cost). */
+export function eligibleTalkPartners(state, actor = currentActor(state)) {
+    if (!actor) return [];
+    return waitingMembers(state).filter((m) => m !== actor);
 }
 
 function hasStatus(entity, status) {
@@ -1457,19 +1465,27 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                   : null;
         let foePos = resolveRawEnemyPos(entry);
         if (foePos === 'far' && !batchHasEnemyFront) foePos = 'near';
+        const noResolve =
+            state.combat.surrender === false ||
+            state.combat.cls === 'CLIMAX BATTLE' ||
+            isBoolFalse(entry?.surrender) ||
+            (R.isTrapHazardName(name) && state.combat.surrender !== true && !isBoolTrue(entry?.surrender));
         const foeLine =
-            R.isTrapHazardName(name) && state.combat.surrender !== true
+            noResolve
                 ? 0
-                : M.surrenderLine(state.combat.cls, state.combat.surrender);
+                : M.surrenderLine(state.combat.cls, isBoolTrue(entry?.surrender) ? true : state.combat.surrender);
+        const initResolve = noResolve ? 0 : clamp(toInt(entry?.resolve) ?? 0, 0, 100);
         const foeObj = {
             name,
             level: foeLv,
             hp: maxHp,
             maxHp,
             line: foeLine,
+            resolve: initResolve,
             statuses: {},
             pos: foePos,
             state: 'active',
+            ...(noResolve ? { noResolve: true } : {}),
             ...(isArmored ? { armored: true } : {}),
             ...(isCleave ? { cleave: true } : {}),
             ...(explicitMindless !== null ? { mindless: explicitMindless } : {}),
@@ -2023,16 +2039,19 @@ const RECRUIT_INTENT_RE =
     /\b(join\s+(me|us|my\s+party|our\s+party|the\s+party|my\s+side|our\s+side|my\s+team|our\s+team|in)|team\s+up|fight\s+(with|alongside|beside|for)\s+(me|us)|help\s+(me|us)(\s+fight)?|come\s+with\s+(me|us)|ally\s+with|recruit|switch\s+sides|be\s+my\s+companion|on\s+(my|our)\s+side)\b/i;
 
 const SPEECH_OR_WAIT_RE =
-    /\b(i\s+(ask|tell|say|shout|yell|call\s+out|talk|speak|plead|beg|convince|persuade|negotiate|offer|invite|motion|gesture|wave|wait|hesitate|step\s+back|lower\s+my\s+weapon|hold\s+my\s+fire)|^(ask|tell|say|talk|speak|call\s+out|shout|convince|persuade|invite|wait|hold\s+on|do\s+nothing|pass\s+turn)\b)/i;
+    /\b((?:i|we)\s+(ask|tell|say|shout|yell|call\s+out|talk|speak|plead|beg|convince|persuade|negotiate|offer|invite|motion|gesture|wave|wait|hesitate|step\s+back|lower\s+(?:my|our)\s+weapons?|sheathe\s+(?:my|our)\s+\w+|hold\s+(?:my|our)\s+fire)|^(ask|tell|say|talk|speak|call\s+out|shout|convince|persuade|invite|wait|hold\s+on|do\s+nothing|pass\s+turn)\b)/i;
+
+const FREEFORM_ACT_APPEAL_RE =
+    /^check[!.\s]*$|\b(?:(?:check|inspect|examine|observe|study|appraise|size\s+up|assess)\s+(?:the|that|this|him|her|it|them|my|our|[A-Z][\w'-]*)|(?:try\s+to\s+)?(?:calm|soothe|comfort|console|reassure|pacify|placate|appease|befriend|tame|pet|forgive|apologize(?:\s+to)?|reason\s+with|appeal\s+to|plead\s+with|negotiate\s+with|bargain\s+with|sympathize\s+with|empathize\s+with|flatter|compliment|flirt\s+with|joke\s+with|tell\s+a\s+joke|bow\s+(?:respectfully\s+|deeply\s+)?to|salute|kneel\s+before|hug|embrace|offer\s+(?:peace|a\s+truce|food|rations?|gold|money|coins?|help|aid)|bribe|talk\s+(?:him|her|them|it|the\s+[\w-]+|[A-Z][\w'-]*)\s+down|de-?escalate))\b/i;
 
 /**
- * True when an unmarked player message during combat is pure dialogue, recruitment, or waiting
- * rather than an unmarked FIGHT attack.
+ * True when an unmarked player message during combat is pure dialogue, non-violent ACT / check,
+ * recruitment, or waiting rather than an unmarked FIGHT attack.
  */
 export function isNonAttackFreeform(text) {
     const raw = String(text ?? '').trim();
     if (!raw || DIRECT_STRIKE_VERB_RE.test(raw)) return false;
-    if (RECRUIT_INTENT_RE.test(raw) || SPEECH_OR_WAIT_RE.test(raw)) return true;
+    if (RECRUIT_INTENT_RE.test(raw) || SPEECH_OR_WAIT_RE.test(raw) || FREEFORM_ACT_APPEAL_RE.test(raw)) return true;
     // Pure quoted speech with no outside strike narration: e.g. "Come join us, Mira!"
     if (/^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i.test(raw)) return true;
     return false;
@@ -3044,7 +3063,8 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     const multiSubset =
         !isGenericAll && matchedFoes.length >= 2 && matchedFoes.length < foes.length ? matchedFoes : null;
     const multiAll = matchedFoes.length >= 2 && matchedFoes.length === foes.length;
-    const isMultiTarget = matchedFoes.length >= 2 && !isNonAttackFreeform(raw);
+    const isNonAttack = isNonAttackFreeform(raw);
+    const isMultiTarget = matchedFoes.length >= 2 && !isNonAttack;
     const isSupport = FREEFORM_SUPPORT_SKILL_RE.test(raw);
     const isPartySupport = isSupport && FREEFORM_PARTY_SUPPORT_RE.test(raw);
     const isMagic = FREEFORM_MAGIC_SKILL_RE.test(raw);
@@ -3063,6 +3083,43 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
                 description: cleanText(fullRaw, 240),
             };
         }
+    }
+
+    // Non-violent TALK/ACT (checks, appeals, calming/reasoning, and 0-Momentum combined Team TALK/ACTs)
+    // routes to TALK rather than spending Momentum on a SKILL when no spell, support heal/buff, AoE, trick, or arena smash was invoked.
+    if (isNonAttack && !isAoE && !isSupport && !isMagic && !isEnvSkill && !isTrick) {
+        const talkPartners = eligibleTalkPartners(state, actor);
+        const namedTalkPartners = talkPartners.filter((ally) => allyMatchesText(state, ally, msgWords));
+        const speakingToAlly =
+            namedTalkPartners.length > 0 &&
+            !FREEFORM_TEAM_COMBO_RE.test(raw) &&
+            namedTalkPartners.some((ally) => {
+                const firstWord = wordKeys(ally.name)[0] ?? '';
+                const pat = [escapeRegExp(ally.name), firstWord.length >= 3 ? escapeRegExp(firstWord) : '']
+                    .filter(Boolean)
+                    .join('|');
+                return pat ? new RegExp(`\\b(?:to|at|toward|towards|ask|tell)\\s+(?:${pat})\\b`, 'i').test(raw) : false;
+            });
+        const hasTalkTeam =
+            !RECRUIT_INTENT_RE.test(raw) &&
+            !speakingToAlly &&
+            ((namedTalkPartners.length > 0 &&
+                (FREEFORM_TEAM_COMBO_RE.test(raw) || /\b(?:with|and)\b/i.test(raw))) ||
+                (talkPartners.length > 0 &&
+                    /\b(?:all\s+of\s+us|everyone\s+(?:talks?|speaks?|pleads?|bows?|acts?)\s+together|team\s+(?:talk|act))\b/i.test(
+                        raw,
+                    )));
+        const talkTeam = hasTalkTeam ? [actor, ...(namedTalkPartners.length ? namedTalkPartners : talkPartners)] : [];
+        const isActAppeal = FREEFORM_ACT_APPEAL_RE.test(raw);
+        const actTarget = namedFoe ?? (isActAppeal && foes.length === 1 ? foes[0] : null);
+        return {
+            action: 'TALK',
+            ...(actTarget ? { target: actTarget.name } : {}),
+            ...(isActAppeal && !actTarget && foes.length > 1 ? { targetFlexible: true } : {}),
+            ...(talkTeam.length >= 2 ? { team: talkTeam.map((m) => m.name) } : {}),
+            ...(isActAppeal ? { isActCommand: true } : {}),
+            description: cleanText(fullRaw, 240),
+        };
     }
 
     if (teamMembers.length >= 2 || isAoE || isMultiTarget || isSupport || isMagic || isEnvSkill || isTrick) {
@@ -3175,7 +3232,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     }
 
     // 7. Non-attack dialogue / waiting ("I ask why they're attacking us", "Wait and hold my fire")
-    if (isNonAttackFreeform(raw)) {
+    if (isNonAttack) {
         return {
             action: 'TALK',
             ...(namedFoe ? { target: namedFoe.name } : {}),
@@ -3206,7 +3263,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 }
 
 const MALFORMED_BRACKET_CMD_RE =
-    /(?:^|[\s\]])\[(?:TEAM\s+SKILL|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK|FLEE|DEMAND\s+SURRENDER|SKIP)\b/i;
+    /(?:^|[\s\]])\[(?:TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND\s+SURRENDER|SKIP)\b/i;
 
 function reserve(state, text, index, events) {
     const c = state.combat,
@@ -3283,6 +3340,50 @@ function reserve(state, text, index, events) {
         const matchedFoe = p.target ? findEnemy(c, p.target, { activeOnly: true }) : null;
         if (c.locked || !matchedFoe || !M.canDemand(matchedFoe)) p.invalid = true;
         else p.target = matchedFoe.name;
+    }
+    if (p.action === 'TALK') {
+        if (p.target) {
+            const matchedFoe = findEnemy(c, p.target, { activeOnly: true });
+            if (matchedFoe) p.target = matchedFoe.name;
+        }
+        if (Array.isArray(p.team) && p.team.length) {
+            const teamMembers = [a];
+            if (p.team.length === 1 && p.team[0] === '*') {
+                teamMembers.push(...eligibleTalkPartners(state, a));
+                if (teamMembers.length < 2) {
+                    p.invalid = true;
+                    say(events, 'warn', 'No ready teammates can join a Team TALK/ACT right now.');
+                    return;
+                }
+            } else {
+                for (const rawName of p.team) {
+                    const member = findMember(state, rawName);
+                    if (!member) {
+                        p.invalid = true;
+                        say(events, 'warn', `Unknown party member "${cleanQueryName(rawName, 40) || '?'}" in Team TALK/ACT.`);
+                        return;
+                    }
+                    if (member === a || teamMembers.includes(member)) continue;
+                    if (member.downed) {
+                        p.invalid = true;
+                        say(events, 'warn', `${member.name} is DOWNED and cannot join a Team TALK/ACT.`);
+                        return;
+                    }
+                    if (c.acted.includes(member.name)) {
+                        p.invalid = true;
+                        say(events, 'warn', `${member.name} already acted this round and cannot join a Team TALK/ACT.`);
+                        return;
+                    }
+                    teamMembers.push(member);
+                }
+                if (teamMembers.length < 2) {
+                    p.invalid = true;
+                    say(events, 'warn', 'Select at least one ready teammate to combine a Team TALK/ACT.');
+                    return;
+                }
+            }
+            p.team = teamMembers.map((m) => m.name);
+        }
     }
     if (p.action === 'ITEM') {
         const foundItem = p.description ? findItem(state, p.description) : null;
@@ -3851,16 +3952,36 @@ function skill(state, data, rng, events) {
             return;
         }
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
+            const beforeRes = enemy.resolve ?? 0;
             if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
             else {
-                const gain = Math.round(t.line * teamMult * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
-                enemy.line = Math.min(100, enemy.line + gain);
+                if (enemy.line > 0 || M.ordinary(c.cls)) {
+                    const gain = Math.round(t.line * teamMult * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
+                    enemy.line = Math.min(100, enemy.line + gain);
+                }
+                if (R.canBuildResolve(c, enemy)) {
+                    const socialBoost =
+                        hasStatus(enemy, 'TEASED') ||
+                        hasStatus(enemy, 'CHARMED') ||
+                        hasStatus(enemy, 'FLUSTERED') ||
+                        hasStatus(enemy, 'LUST-DRUNK') ||
+                        hasStatus(enemy, 'ENTHRALLED')
+                            ? 1.5
+                            : 1;
+                    const resGain = Math.round((t.resolve ?? t.line) * teamMult * strength * socialBoost);
+                    enemy.resolve = clamp(beforeRes + resGain, 0, 100);
+                }
             }
+            const lineBit = enemy.line > 0 ? ` · surrender line ${enemy.line}%` : '';
+            const resBit = R.canBuildResolve(c, enemy) ? ` · Resolve ${enemy.resolve ?? 0}%` : '';
             say(
                 events,
                 'good',
-                enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' · surrender line ' + enemy.line + '%'),
+                enemy.name + (enemy.state === 'yielded' ? ' yielded.' : `${lineBit}${resBit}`),
             );
+            if (enemy.state === 'active' && (enemy.resolve ?? 0) >= 100 && beforeRes < 100) {
+                say(events, 'good', `${enemy.name}'s resolve broke (100%) — DEMAND SURRENDER unlocked!`);
+            }
             if (v === 'clean' && !isRepeated && (aiCreative || Boolean(arenaHook))) awardCreativeRefund();
             return;
         }
@@ -3999,13 +4120,221 @@ function doSkip(state, data, events) {
     useTurn(state, actor, events);
 }
 
-function doTalk(state, data, events) {
+function resolveCap(cls, verdict, teamSize) {
+    const cap = R.RESOLVE_CAPS[cls]?.[verdict];
+    if (cap === null || cap === undefined) return null;
+    return teamSize >= 2 ? Math.min(100, Math.round(cap * R.teamResolveCapMultiplier(teamSize))) : cap;
+}
+
+function resolveStatusBonus(actor, target, team, isTeam) {
+    let other = 1;
+    if (hasStatus(actor, 'RATTLED') || hasStatus(actor, 'SHAMED')) other *= 0.75;
+    if (
+        hasStatus(target, 'FLUSTERED') ||
+        hasStatus(target, 'CHARMED') ||
+        hasStatus(target, 'TEASED') ||
+        hasStatus(target, 'LUST-DRUNK') ||
+        hasStatus(target, 'ENTHRALLED')
+    ) {
+        other *= 1.5;
+    }
+    if (
+        hasStatus(target, 'TIRED') ||
+        hasStatus(target, 'WEAKENED') ||
+        hasStatus(target, 'OFF-BALANCE') ||
+        hasStatus(target, 'DISTRACTED') ||
+        hasStatus(target, 'CONFUSED')
+    ) {
+        other *= 1.25;
+    }
+    if (hasStatus(target, 'GUARDED')) other *= isTeam ? R.TEAM_SKILL_GUARDED_MULT : 0.5;
+    const limit = (value) => Math.min(value, R.MAX_RESOLVE_STATUS_BONUS);
+    const inspired = team.some((m) => hasStatus(m, 'INSPIRED'));
+    return { without: limit(other), with: limit(other * (inspired ? 1.5 : 1)), inspired };
+}
+
+function resolveStatusNames(actor, target, isTeam, usedInspired) {
+    const socialHit = ['FLUSTERED', 'CHARMED', 'TEASED', 'LUST-DRUNK', 'ENTHRALLED'].find((s) => hasStatus(target, s));
+    const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED'].find((s) => hasStatus(target, s));
+    const speakerDebuff = ['RATTLED', 'SHAMED'].find((s) => hasStatus(actor, s));
+    const names = [
+        speakerDebuff && `${speakerDebuff} ×0.75`,
+        socialHit && `${socialHit} ×1.5`,
+        softHit && `${softHit} ×1.25`,
+        hasStatus(target, 'GUARDED') && `GUARDED ${times(isTeam ? R.TEAM_SKILL_GUARDED_MULT : 0.5)}`,
+        usedInspired && 'INSPIRED ×1.5',
+    ].filter(Boolean);
+    return names.length ? ` (${names.join(', ')}; at most ×${R.MAX_RESOLVE_STATUS_BONUS})` : '';
+}
+
+function resolvePendingTalkTeam(state, p, actor, data, events) {
+    const combat = state.combat;
+    if (p?.action === 'TALK' && Array.isArray(p.team) && p.team.length >= 2) {
+        const resolved = [];
+        for (const name of p.team) {
+            const m = findMember(state, name);
+            if (m && !m.downed && !combat.acted.includes(m.name) && !resolved.includes(m)) resolved.push(m);
+        }
+        if (resolved.length >= 2) return resolved.includes(actor) ? resolved : [actor, ...resolved];
+    }
+    if ((!p || p.freeform) && Array.isArray(data?.team) && data.team.length >= 2) {
+        const members = data.team.map((n) => findMember(state, n));
+        const unique = [...new Set(members.filter(Boolean))];
+        const problem = members.some((m) => !m)
+            ? 'an unknown member'
+            : unique.some((m) => m.downed)
+              ? 'a DOWNED member'
+              : unique.some((m) => combat.acted.includes(m.name))
+                ? 'someone who already acted'
+                : null;
+        if (problem || unique.length < 2) {
+            say(
+                events,
+                'warn',
+                `Team TALK/ACT needs every member ready (it included ${problem ?? 'only one member'}); counted as ${actor.name}'s solo TALK/ACT.`,
+            );
+        } else {
+            return unique.includes(actor) ? unique : [actor, ...unique];
+        }
+    }
+    return [actor];
+}
+
+const CHECK_ACT_RE = /^check\b|^(?:inspect|examine|appraise|observe|study|size\s+up|assess|scan)\b/i;
+
+function doTalk(state, data, rng, events) {
     if (!canTakeTurn(state, 'TALK', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
-    const who = cleanQueryName(data?.target, 40);
-    say(events, 'info', who ? `${actor.name} spoke to ${who}.` : `${actor.name} spoke.`);
-    useTurn(state, actor, events);
+    const combat = state.combat;
+    const p = combat?.pending;
+    const team = resolvePendingTalkTeam(state, p, actor, data, events);
+    const isTeam = team.length >= 2;
+    const whoLabel = isTeam ? team.map((m) => m.name).join(' + ') : actor.name;
+
+    const lockedTarget = p?.action === 'TALK' && !p.freeform && p.target ? p.target : '';
+    const rawWho = cleanQueryName(lockedTarget || data?.target || p?.target, 40);
+    const who = PLACEHOLDER_TARGET_RE.test(rawWho) ? '' : rawWho;
+    const rawActText = cleanText(data?.act ?? data?.action ?? p?.description, 80);
+    const explicitVerdict = data?.verdict !== undefined ? R.normalizeResolveVerdict(data.verdict, null) : null;
+    const hasActTagPayload = explicitVerdict !== null || Boolean(data?.act ?? data?.action);
+    const wantsResolveEval = hasActTagPayload || Boolean(data?.forgivingFallback);
+
+    const active = activeEnemies(state);
+    const targetEnemy = who
+        ? findEnemy(combat, who, { activeOnly: true })
+        : wantsResolveEval && active.length === 1
+          ? active[0]
+          : null;
+
+    if (!targetEnemy || !wantsResolveEval) {
+        say(events, 'info', who ? `${whoLabel} spoke to ${who}.` : `${whoLabel} spoke.`);
+        team.forEach((m) => useTurn(state, m, events));
+        return;
+    }
+
+    const actName = rawActText || 'Talk/Act';
+    const isCheckAct = explicitVerdict === 'check' || (!explicitVerdict && CHECK_ACT_RE.test(actName));
+    let verdict = isCheckAct ? 'check' : explicitVerdict;
+    if (!verdict) {
+        if (hasActTagPayload && data?.verdict !== undefined) {
+            say(events, 'warn', `TALK/ACT "${actName}" had an unknown verdict; counted as minor.`);
+        }
+        verdict = 'minor';
+    }
+
+    combat.lastTargets ??= {};
+    for (const m of team) combat.lastTargets[m.name] = targetEnemy.name;
+
+    const dice = typeof rng === 'function' ? rng : makeRng(0);
+    const pcLv = getLv(state);
+    const foeLv = targetEnemy.level ?? pcLv;
+
+    if (verdict === 'check') {
+        const resSummary = R.canBuildResolve(combat, targetEnemy)
+            ? `Resolve ${targetEnemy.resolve ?? 0}%`
+            : 'Resolve locked';
+        const lineSummary = targetEnemy.line > 0 ? ` · Surrender ≤${targetEnemy.line}% HP` : '';
+        say(
+            events,
+            'info',
+            `${whoLabel} checked ${targetEnemy.name} (LV ${foeLv} · HP ${targetEnemy.hp}/${targetEnemy.maxHp} · ${resSummary}${lineSummary}).`,
+        );
+        const momGain = R.RESOLVE_MOMENTUM_GAIN.check;
+        if (momGain > 0) team.forEach((m) => M.change(m, momGain, events));
+        team.forEach((m) => useTurn(state, m, events));
+        return;
+    }
+
+    if (!R.canBuildResolve(combat, targetEnemy) && verdict !== 'hostile') {
+        const reason =
+            combat.cls === 'CLIMAX BATTLE'
+                ? 'Resolve is locked in a CLIMAX BATTLE.'
+                : `${targetEnemy.name} cannot be swayed non-violently in this fight.`;
+        say(events, 'info', `${whoLabel}: ${actName} → ${reason}`);
+        team.forEach((m) => useTurn(state, m, events));
+        return;
+    }
+
+    const [lo, hi] = R.RESOLVE_VERDICTS[verdict];
+    let gain = rollInt(dice, lo, hi);
+    const why = [`${verdict} rolls ${lo}–${hi}%: ${gain}`];
+    combat.actHistory ??= {};
+    const actKeyWords = wordKeys(actName).slice(0, 6).join(' ') || norm(actName);
+    const histKey = `${norm(targetEnemy.name)}|${actKeyWords}`;
+    const repeats = combat.actHistory[histKey] ?? 0;
+    combat.actHistory[histKey] = repeats + 1;
+
+    let capped = false;
+    if (gain > 0) {
+        const cap = resolveCap(combat.cls, verdict, team.length);
+        if (cap === null && isTeam) {
+            const tMult = R.teamSkillMultiplier(team.length);
+            gain = Math.round(gain * tMult);
+            why.push(`Team (${team.length}) ${times(tMult)}`);
+        } else if (cap !== null && gain > cap) {
+            gain = cap;
+            capped = true;
+            why.push(`${combat.cls}${isTeam ? ' Team' : ''} cap ${cap}%`);
+        }
+        if (repeats) {
+            const decay = 0.5 ** repeats;
+            why.push(`repeated ${repeats}× ${times(decay)}`);
+            gain *= decay;
+        }
+        if (hasStatus(targetEnemy, 'ENRAGED') && verdict === 'minor') {
+            gain = 0;
+            why.push('ENRAGED ignores minor appeals');
+        }
+        const bonus = resolveStatusBonus(actor, targetEnemy, team, isTeam);
+        const plain = Math.round(gain * bonus.without);
+        const boosted = Math.round(gain * bonus.with);
+        if (bonus.inspired && boosted > plain) team.forEach((m) => useUp(m, 'INSPIRED'));
+        const usedMult = boosted > plain ? bonus.with : bonus.without;
+        if (gain && usedMult !== 1) {
+            why.push(`statuses ${times(usedMult)}${resolveStatusNames(actor, targetEnemy, isTeam, boosted > plain)}`);
+        }
+        gain = boosted;
+    }
+
+    const before = targetEnemy.resolve ?? 0;
+    targetEnemy.resolve = clamp(before + gain, 0, 100);
+    const sign = gain >= 0 ? '+' : '';
+    const note = [capped ? `${combat.cls}${isTeam ? ' Team' : ''} cap` : '', repeats ? 'repeated appeal, weaker' : '']
+        .filter(Boolean)
+        .join('; ');
+    say(
+        events,
+        gain < 0 ? 'bad' : gain > 0 ? 'good' : 'info',
+        `${isTeam ? `[TEAM · ${whoLabel}] ` : `${whoLabel}: `}${actName} → ${targetEnemy.name} Resolve ${sign}${gain}%${note ? ` (${note})` : ''} (${before}% → ${targetEnemy.resolve}%).`,
+        `${why.join(' · ')} → ${sign}${gain}%`,
+    );
+    const momGain = R.RESOLVE_MOMENTUM_GAIN[verdict] ?? 0;
+    if (momGain > 0) team.forEach((m) => M.change(m, momGain, events));
+    if (targetEnemy.resolve >= 100 && before < 100 && !combat.locked) {
+        say(events, 'good', `${targetEnemy.name}'s resolve broke (100%) — DEMAND SURRENDER unlocked!`);
+    }
+    team.forEach((m) => useTurn(state, m, events));
 }
 
 const PLACEHOLDER_ATTACKER_RE = /^(foe|foe name|enemy|enemy name|attacker)$/i;
@@ -5686,10 +6015,12 @@ export function parseFixCommand(input) {
     const op = (words.shift() ?? '').toLowerCase();
     switch (op) {
         case 'hp':
-        case 'maxhp': {
+        case 'maxhp':
+        case 'momentum':
+        case 'resolve': {
             const { name, value } = splitNameNumber(words);
             if (value === null) return null;
-            return { op, target: name || 'PC', value };
+            return { op, target: name || (op === 'resolve' ? '' : 'PC'), value };
         }
         case 'lv':
         case 'level': {
@@ -5818,6 +6149,16 @@ function applyFix(state, fix, rng, events) {
             say(events, 'fix', `${target.name} Momentum set to ${target.momentum}/100.`);
             break;
         }
+        case 'resolve': {
+            const value = toInt(fix.value);
+            if (!state.combat || value === null) break;
+            const foes = activeEnemies(state);
+            const target = fix.target ? findEnemy(state.combat, fix.target, { activeOnly: true }) : foes[0] ?? null;
+            if (!target) break;
+            target.resolve = clamp(value, 0, 100);
+            say(events, 'fix', `${target.name} Resolve set to ${target.resolve}%.`);
+            break;
+        }
         case 'lv': {
             const rawVal = toInt(fix.value);
             const target = findCombatant(state, fix.target ?? 'PC');
@@ -5923,7 +6264,8 @@ const HANDLERS = {
     SURRENDER: demand,
     ITEM: (s, d, rng, ev) => doItem(s, d, ev),
     SKIP: (s, d, rng, ev) => doSkip(s, d, ev),
-    TALK: (s, d, rng, ev) => doTalk(s, d, ev),
+    TALK: (s, d, rng, ev) => doTalk(s, d, rng, ev),
+    ACT: (s, d, rng, ev) => doTalk(s, d, rng, ev),
     ATTACK: (s, d, rng, ev) => doAttack(s, d, rng, ev),
     DEFEND: (s, d, rng, ev) => doDefend(s, d, rng, ev),
 
@@ -5993,14 +6335,21 @@ function settle(state, rng, events) {
         const waiting = waitingMembers(state);
         const actorNow = currentActor(state);
         const teamBroken =
-            pend.action === 'SKILL' &&
-            ((actorNow && hasStatus(actorNow, 'SILENCED')) ||
-                (Array.isArray(pend.team) &&
-                    pend.team.length >= 2 &&
-                    pend.team.some((name) => {
-                        const m = findMember(state, name);
-                        return !m || !waiting.includes(m) || hasStatus(m, 'SILENCED');
-                    })));
+            (pend.action === 'SKILL' &&
+                ((actorNow && hasStatus(actorNow, 'SILENCED')) ||
+                    (Array.isArray(pend.team) &&
+                        pend.team.length >= 2 &&
+                        pend.team.some((name) => {
+                            const m = findMember(state, name);
+                            return !m || !waiting.includes(m) || hasStatus(m, 'SILENCED');
+                        })))) ||
+            (pend.action === 'TALK' &&
+                Array.isArray(pend.team) &&
+                pend.team.length >= 2 &&
+                pend.team.some((name) => {
+                    const m = findMember(state, name);
+                    return !m || !waiting.includes(m);
+                }));
         if (state.combat.phase !== 'player' || actorNow?.name !== pend.actor || teamBroken) {
             refundPendingSkill(state, pend, events);
             delete state.combat.pending;
@@ -6110,23 +6459,6 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 'The item that dropped in the last battle was never given. Add one with /momentum give <item> [heal <n>].',
             );
         }
-        // These commands require no judgment. Never let a missing or altered echo change them.
-        const actorNow = currentActor(state);
-        if (
-            phase === 'player' &&
-            actorNow &&
-            !pending?.invalid &&
-            ['DEFEND', 'FLEE', 'ITEM', 'SKIP', 'TALK'].includes(pending?.action)
-        ) {
-            const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
-            HANDLERS[name](
-                state,
-                { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk) },
-                makeRng(index),
-                events,
-            );
-            acted = true;
-        }
         let defended = false;
         let joinedThisReply = false;
         const hasAttackTag = found.some((t) => t.name === 'ATTACK' && t.data);
@@ -6146,6 +6478,64 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const k = norm(cleanEntityName(m[1], 40));
                 if (k) pendingJoinKeys.add(k);
             }
+        }
+        // These commands require no judgment (or resolve TALK/ACT upfront using any RPG_TALK/RPG_ACT verdict tag before attacks).
+        const actorNow = currentActor(state);
+        if (
+            phase === 'player' &&
+            actorNow &&
+            !pending?.invalid &&
+            ['DEFEND', 'FLEE', 'ITEM', 'SKIP', 'TALK'].includes(pending?.action)
+        ) {
+            if (pending.action === 'TALK') {
+                const talkTagIdx = found.findIndex((t) => (t.name === 'TALK' || t.name === 'ACT') && t.data);
+                if (talkTagIdx >= 0) {
+                    const talkTag = found[talkTagIdx];
+                    const tRng = makeRng(hashString(`${index}|${talkTagIdx}|${talkTag.raw}`));
+                    HANDLERS.TALK(
+                        state,
+                        {
+                            ...talkTag.data,
+                            actor: actorNow.name,
+                            target:
+                                pending.target && !pending.targetFlexible
+                                    ? pending.target
+                                    : talkTag.data.target || pending.target,
+                        },
+                        tRng,
+                        events,
+                    );
+                } else {
+                    const forgivingFallback = Boolean(
+                        state.forgiving &&
+                            !pendingJoinKeys.size &&
+                            hasVisibleCombatProse(message.mes) &&
+                            (pending.isActCommand ||
+                                (pending.target && findEnemy(state.combat, pending.target, { activeOnly: true }))),
+                    );
+                    HANDLERS.TALK(
+                        state,
+                        {
+                            actor: actorNow.name,
+                            target: pending.target,
+                            act: pending.description,
+                            team: pending.team,
+                            forgivingFallback,
+                        },
+                        makeRng(index),
+                        events,
+                    );
+                }
+            } else {
+                const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
+                HANDLERS[name](
+                    state,
+                    { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk) },
+                    makeRng(index),
+                    events,
+                );
+            }
+            acted = true;
         }
         const awaitsJoin = (targetName) => {
             const cleaned = cleanEntityName(targetName, 40);
@@ -6178,7 +6568,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
-            if (['SKILL', 'SURRENDER', 'FIGHT', 'SHOOT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK'].includes(name)) {
+            if (['SKILL', 'SURRENDER', 'FIGHT', 'SHOOT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK', 'ACT'].includes(name)) {
                 if (!phase && name === 'ITEM') {
                     const savedCombat = state.combat;
                     state.combat = null;
@@ -6204,7 +6594,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const expectedName = pending?.action === 'DEFEND' ? 'GUARD' : pending?.action;
                 const shootMatch = expectedName === 'SHOOT' && (name === 'FIGHT' || name === 'SHOOT');
                 const freeformSkip = Boolean(
-                    pending?.freeform && (expectedName === 'FIGHT' || expectedName === 'SHOOT') && (name === 'SKIP' || name === 'TALK'),
+                    pending?.freeform &&
+                        (expectedName === 'FIGHT' || expectedName === 'SHOOT') &&
+                        (name === 'SKIP' || name === 'TALK' || name === 'ACT'),
                 );
                 if (!acted && a && pending && !pending.invalid && pending.freeform) {
                     // Stubborn cheap-model safeguard: pre-reserved freeform SKILL answered with RPG_FIGHT / RPG_SHOOT.

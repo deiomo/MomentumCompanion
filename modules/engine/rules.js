@@ -583,21 +583,21 @@ const STATUS_INFO = {
     STUNNED: 'Skips the attack.',
     EXPOSED: 'Takes ×1.5 damage.',
     WEAKENED: 'Deals ×0.6 damage.',
-    INSPIRED: 'Next FIGHT deals ×1.5 damage.',
-    TIRED: 'Deals ×0.75 damage.',
-    GUARDED: 'Receives half damage (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, or UNDRESSED.',
-    FLUSTERED: 'Deals ×0.85 damage (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
-    CHARMED: 'Deals ×0.85 damage.',
-    ENRAGED: 'Deals ×1.25 damage.',
-    RATTLED: 'FIGHT damage ×0.75.',
+    INSPIRED: 'Next FIGHT deals ×1.5 damage, or next TALK/ACT gains ×1.5 Resolve (used up).',
+    TIRED: 'Deals ×0.75 damage and TALK/ACT gains ×1.25 Resolve.',
+    GUARDED: 'Receives half damage and ×0.5 Resolve from solo TALK/ACT (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, or UNDRESSED.',
+    FLUSTERED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
+    CHARMED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve.',
+    ENRAGED: 'Deals ×1.25 damage and ignores minor TALK/ACT appeals.',
+    RATTLED: 'FIGHT damage and TALK/ACT Resolve ×0.75.',
     EXHAUSTED: 'FIGHT damage ×0.75 (lingers after being DOWNED until cured or rested).',
     BRACED: 'The next hit taken deals ×0.5. Used up by that hit.',
     FOCUSED: 'Wider defense timing: the AI judges clean and counter defenses more generously.',
-    'OFF-BALANCE': 'Takes ×1.25 FIGHT damage, and its next attack is clumsier.',
-    DISTRACTED: 'Its attack deals ×0.85 and is simpler (no follow-up, feint or hazard).',
+    'OFF-BALANCE': 'Takes ×1.25 FIGHT damage, ×1.25 Resolve from TALK/ACT, and its next attack is clumsier.',
+    DISTRACTED: 'Its attack deals ×0.85 and is simpler (no follow-up, feint or hazard), and TALK/ACT gains ×1.25 Resolve.',
     FEAR: "Skips its attack. Doesn't work on MINI-BOSS or stronger enemies.",
     REGENERATING: 'Restores 10% max HP at the start of each round.',
-    SURGING: 'Doubles Momentum gained from attacks and defenses.',
+    SURGING: 'Doubles Momentum gained from attacks, TALK/ACT, and defenses.',
     RIPOSTE: 'Counter damage ×1.5; a clean defense automatically triggers a counter-strike (used up).',
     TAUNTING: 'Draws single-target enemy attacks and takes ×0.75 damage.',
     CONCEALED: 'Avoids single-target attacks while allies stand; next attack deals ×1.5 (used up).',
@@ -613,12 +613,12 @@ const STATUS_INFO = {
     APHRODISIAC: `Takes ${TICK_DAMAGE[0]}–${TICK_DAMAGE[1]} pleasure damage and loses ${APHRODISIAC_MOMENTUM_DRAIN} Momentum each round.`,
     HYPNOTIZED: 'FIGHT damage ×0.5 and cannot counter-attack during defense.',
     EDGED: 'Momentum is capped at 75 (blocks Ultimate skills).',
-    SHAMED: 'FIGHT damage ×0.75 and cannot DEMAND SURRENDER.',
+    SHAMED: 'FIGHT damage and TALK/ACT Resolve ×0.75, and cannot DEMAND SURRENDER.',
     SENSITIVE: 'Glancing defenses take ×0.85 damage instead of ×0.65.',
-    'LUST-DRUNK': 'Deals ×1.2 reckless pleasure damage, but raises surrender line by +15%.',
-    TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills ×1.5 stronger.',
+    'LUST-DRUNK': 'Deals ×1.2 reckless pleasure damage, raises surrender line by +15%, and TALK/ACT gains ×1.5 Resolve.',
+    TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills and TALK/ACT Resolve ×1.5 stronger.',
     SATISFIED: 'Deals ×0.5 damage and cannot use multi-target ALL attacks.',
-    ENTHRALLED: 'Skips attacking in NORMAL and MINI-BOSS fights (deals ×0.75 in BOSS/CLIMAX).',
+    ENTHRALLED: 'Skips attacking in NORMAL and MINI-BOSS fights (deals ×0.75 in BOSS/CLIMAX) and TALK/ACT gains ×1.5 Resolve.',
     UNDRESSED: 'Drops GUARDED, takes ×1.25 damage, and deals ×0.8 attack damage.',
 };
 
@@ -1183,4 +1183,101 @@ export function teamSkillMultiplier(teamSize) {
     if (n === 3) return 1.35;
     return 1.5;
 }
+
+// ---------- Non-Violent TALK/ACT & Enemy Resolve (0–100%) ----------
+
+/** Resolve % rolled per TALK/ACT verdict against an active enemy. Reaching 100% unlocks DEMAND SURRENDER at any HP. */
+export const RESOLVE_VERDICTS = {
+    check: [0, 0],
+    ineffective: [0, 0],
+    minor: [5, 15],
+    meaningful: [20, 40],
+    breakthrough: [50, 100],
+    hostile: [-20, -5],
+};
+
+/** Momentum awarded to each acting member on an enemy-targeted TALK/ACT verdict. */
+export const RESOLVE_MOMENTUM_GAIN = {
+    check: 5,
+    ineffective: 0,
+    minor: 10,
+    meaningful: 15,
+    breakthrough: 20,
+    hostile: 0,
+};
+
+/**
+ * Highest Resolve % a single solo TALK/ACT can add before status bonuses, by battle class and verdict.
+ * `null` = uncapped. Combined Team TALK/ACT multiplies non-zero caps by `teamResolveCapMultiplier(teamSize)`.
+ */
+export const RESOLVE_CAPS = {
+    'NORMAL BATTLE': { minor: null, meaningful: null, breakthrough: null },
+    'MINI-BOSS': { minor: 10, meaningful: 25, breakthrough: 50 },
+    BOSS: { minor: 5, meaningful: 10, breakthrough: 15 },
+    'CLIMAX BATTLE': { minor: 0, meaningful: 0, breakthrough: 0 },
+};
+
+/** Combined positive status multiplier cap on TALK/ACT Resolve gain. */
+export const MAX_RESOLVE_STATUS_BONUS = 2;
+
+export function teamResolveCapMultiplier(teamSize) {
+    const n = Math.floor(Number(teamSize) || 1);
+    if (n <= 1) return 1;
+    if (n === 2) return 2;
+    return 2.5;
+}
+
+export function normalizeResolveVerdict(value, fallback = null) {
+    const key = String(value ?? '')
+        .toLowerCase()
+        .replace(/[^a-z]/g, '');
+    if (!key) return fallback;
+    if (Object.hasOwn(RESOLVE_VERDICTS, key)) return key;
+    const aliases = {
+        inspect: 'check',
+        examine: 'check',
+        scan: 'check',
+        appraise: 'check',
+        study: 'check',
+        none: 'ineffective',
+        fail: 'ineffective',
+        failed: 'ineffective',
+        fizzle: 'ineffective',
+        ignored: 'ineffective',
+        miss: 'ineffective',
+        small: 'minor',
+        slight: 'minor',
+        glancing: 'minor',
+        partial: 'minor',
+        weak: 'minor',
+        solid: 'meaningful',
+        good: 'meaningful',
+        clean: 'meaningful',
+        hit: 'meaningful',
+        effective: 'meaningful',
+        moderate: 'meaningful',
+        critical: 'breakthrough',
+        crit: 'breakthrough',
+        major: 'breakthrough',
+        great: 'breakthrough',
+        decisive: 'breakthrough',
+        strong: 'breakthrough',
+        backfire: 'hostile',
+        anger: 'hostile',
+        provoke: 'hostile',
+        offend: 'hostile',
+        enrage: 'hostile',
+    };
+    return aliases[key] ?? fallback;
+}
+
+/** True when an enemy can be swayed non-violently via TALK/ACT Resolve in this encounter. */
+export function canBuildResolve(combat, enemy) {
+    if (!combat || !enemy || enemy.state !== 'active') return false;
+    if (combat.locked || combat.surrender === false || combat.cls === 'CLIMAX BATTLE') return false;
+    if (enemy.noResolve) return false;
+    if (isTrapHazardName(enemy.name) && combat.surrender !== true) return false;
+    return true;
+}
+
 

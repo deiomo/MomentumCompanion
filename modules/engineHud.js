@@ -2,8 +2,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, canMoveToPosition, currentActor, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
-import { DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamSkillMultiplier } from './engine/rules.js';
+import { activeEnemies, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
+import { canBuildResolve, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
 import { notifyHudCutout } from './visualFx.js';
 
@@ -26,6 +26,7 @@ const ui = {
     skillTarget: null,
     skillTier: null,
     teamPartners: [],
+    talkPartners: [],
     talkTarget: null,
     stagedPos: null,
     draftText: '',
@@ -937,19 +938,30 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
     if (!isActive) head.append(el('span', '', enemy.state));
     else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
         head.append(
-            button('DEMAND SURRENDER', 'momentum-demand', () => {
-                const actorNow = currentActor(state);
-                const actorPos = actorNow?.pos ?? 'near';
-                let cmd = '[DEMAND SURRENDER → ' + enemy.name + ']';
-                if (!lastArgs?.onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
-                    cmd = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmd}`;
-                }
-                ui.draftText = '';
-                ui.skillTier = null;
-                ui.teamPartners = [];
-                ui.stagedPos = null;
-                send(cmd, true);
-            }),
+            button(
+                'DEMAND SURRENDER',
+                'momentum-demand',
+                () => {
+                    const actorNow = currentActor(state);
+                    const actorPos = actorNow?.pos ?? 'near';
+                    let cmd = '[DEMAND SURRENDER → ' + enemy.name + ']';
+                    if (!lastArgs?.onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
+                        cmd = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmd}`;
+                    }
+                    ui.draftText = '';
+                    ui.skillTier = null;
+                    ui.teamPartners = [];
+                    ui.talkPartners = [];
+                    ui.stagedPos = null;
+                    send(cmd, true);
+                },
+                {
+                    title:
+                        (enemy.resolve ?? 0) >= 100
+                            ? `${enemy.name}'s Resolve reached 100% — demand peaceful surrender!`
+                            : `${enemy.name} is at or below ${enemy.line}% HP — demand surrender!`,
+                },
+            ),
         );
     row.append(head);
     const hp = el('div', 'momentum-stat-row');
@@ -964,6 +976,22 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         marker.style.left = enemy.line + '%';
         marker.title = 'Surrender at ' + enemy.line + '% HP';
         hp.querySelector('.momentum-bar').append(marker);
+    }
+    const resVal = enemy.resolve ?? 0;
+    const showResolve = isActive && (resVal > 0 || (ui.menu === 'TALK' && canBuildResolve(state.combat, enemy)));
+    if (showResolve) {
+        const resRow = el('div', 'momentum-stat-row momentum-resolve-row');
+        const resBar = bar(resVal, 100, `momentum-bar-resolve${resVal >= 100 ? ' is-full' : ''}`);
+        resBar.title =
+            resVal >= 100
+                ? 'Resolve 100% — DEMAND SURRENDER unlocked!'
+                : `Resolve ${resVal}% — fill to 100% via TALK/ACT or Persuade SKILL to unlock DEMAND SURRENDER at any HP`;
+        resRow.append(
+            el('span', 'momentum-stat-label', 'RES'),
+            resBar,
+            el('span', 'momentum-num', `${resVal}%`),
+        );
+        row.append(resRow);
     }
     const status = statusChips(enemy, true);
     if (status) row.append(status);
@@ -1006,8 +1034,8 @@ function optionRow(title, buttons) {
     return row;
 }
 
-function menuToggle(name) {
-    const node = commandButton(name, '', (event) => {
+function menuToggle(name, displayLabel = name) {
+    const node = commandButton(displayLabel, '', (event) => {
         const next = ui.menu === name ? null : name;
         if (next !== ui.menu) {
             ui.draftText = '';
@@ -1018,6 +1046,7 @@ function menuToggle(name) {
         ui.focusKey = ui.menu && (event?.detail === 0 || ui.viaKeyboard) ? 'opt:0' : `cmd:${name}`;
         refreshHud();
     });
+    node.dataset.momentumKey = `cmd:${name}`;
     if (ui.menu === name) node.classList.add('is-selected');
     node.setAttribute('aria-pressed', String(ui.menu === name));
     return node;
@@ -1138,6 +1167,7 @@ function playerMenu(state, actor, send, onFix = null) {
             ui.draftText = '';
             ui.skillTier = null;
             ui.teamPartners = [];
+            ui.talkPartners = [];
             ui.stagedPos = null;
         }
         send(out, autoSend);
@@ -1147,7 +1177,7 @@ function playerMenu(state, actor, send, onFix = null) {
     if (!hasRanged && ui.menu === 'SHOOT') ui.menu = null;
     const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
     for (const name of menuOrder) {
-        const btn = menuToggle(name);
+        const btn = menuToggle(name, name === 'TALK' ? 'TALK/ACT' : name);
         if (name === 'FIGHT' && boundInFar) {
             btn.disabled = true;
             btn.title = 'BOUND in backline (FAR) — cannot rush into melee (use SHOOT, SKILL, ITEM, or DEFEND)';
@@ -1158,7 +1188,7 @@ function playerMenu(state, actor, send, onFix = null) {
             btn.disabled = true;
             btn.title = 'Silenced — cannot use skills';
         } else if (name === 'TALK') {
-            btn.title = 'Speak, negotiate, taunt, or ask someone to join the party (no attack)';
+            btn.title = 'Speak, inspect (Check), perform non-violent ACTs to build enemy Resolve (100% unlocks DEMAND SURRENDER), or recruit allies';
         }
         row.append(btn);
     }
@@ -1241,6 +1271,47 @@ function playerMenu(state, actor, send, onFix = null) {
                   ? selectedFoe
                   : currentTalkKey.replace(/^(npc|ally):/, '');
 
+        const readyTalkPartners = eligibleTalkPartners(state, actor);
+        const readyTalkSet = new Set(readyTalkPartners.map((m) => m.name));
+        ui.talkPartners = ui.talkPartners.filter((n) => readyTalkSet.has(n));
+        const selectedTalkPartners = readyTalkPartners.filter((m) => ui.talkPartners.includes(m.name));
+        const talkTeamMembers = [actor, ...selectedTalkPartners];
+        const isTeamTalk = talkTeamMembers.length >= 2;
+        const talkTeamNames = talkTeamMembers.map((m) => m.name);
+
+        const otherPartyMembers = state.party.filter((m) => m !== actor);
+        const talkPartnerChips = otherPartyMembers.map((m) => {
+            const canJoin = readyTalkSet.has(m.name);
+            const selected = canJoin && ui.talkPartners.includes(m.name);
+            const unavailableNote = m.downed ? 'down' : combat.acted.includes(m.name) ? 'acted' : '';
+            const label = canJoin ? `${selected ? '✓' : '+'} ${m.name}` : `${m.name} (${unavailableNote})`;
+            const chip = button(
+                label,
+                `momentum-chip${selected ? ' is-selected' : ''}`,
+                () => {
+                    syncDraft();
+                    if (ui.talkPartners.includes(m.name)) {
+                        ui.talkPartners = ui.talkPartners.filter((n) => n !== m.name);
+                    } else {
+                        ui.talkPartners = [...ui.talkPartners, m.name];
+                    }
+                    ui.focusKey = `tkteam:${m.name}`;
+                    refreshHud();
+                },
+                {
+                    disabled: !canJoin,
+                    title: canJoin
+                        ? `Combine Team TALK/ACT with ${m.name} (0 Momentum · raises MINI-BOSS/BOSS Resolve caps ×${teamResolveCapMultiplier(2)} · uses ${m.name}'s turn)`
+                        : m.downed
+                          ? `${m.name} is DOWNED and cannot join a Team TALK/ACT`
+                          : `${m.name} already used their turn this round`,
+                },
+            );
+            chip.setAttribute('aria-pressed', String(selected));
+            chip.dataset.momentumKey = `tkteam:${m.name}`;
+            return chip;
+        });
+
         const makeTalkChip = (key, label, title = '') => {
             const active = currentTalkKey === key;
             const chip = button(
@@ -1266,24 +1337,51 @@ function playerMenu(state, actor, send, onFix = null) {
                       makeTalkChip(
                           enemyKey,
                           `▸ ${selectedFoe}`,
-                          enemies.length > 1 ? 'Click any enemy card above to switch enemy' : `Speak to ${selectedFoe}`,
+                          enemies.length > 1
+                              ? 'Click any enemy card above to switch enemy'
+                              : `Speak or ACT toward ${selectedFoe} to build Resolve`,
                       ),
                   ]
                 : []),
             ...companionNames.map((a) => makeTalkChip(`ally:${a}`, a)),
         ];
-        text.placeholder = 'What you say or ask (recruit an ally, negotiate, taunt…)';
-        const prefix = () => (resolvedWho ? '[TALK → ' + resolvedWho + ']' : '[TALK]');
+        text.placeholder = isTeamTalk
+            ? `Describe ${talkTeamNames.join(' + ')}'s combined appeal or non-violent action (uses each member's turn)`
+            : 'What you say or do (build enemy Resolve, inspect, negotiate, recruit an ally…)';
+        const prefix = () => {
+            if (isTeamTalk) {
+                const whoPart = resolvedWho ? ` → ${resolvedWho}` : '';
+                return `[TEAM TALK/ACT (${talkTeamNames.join(' + ')})${whoPart}]`;
+            }
+            return resolvedWho ? `[TALK/ACT → ${resolvedWho}]` : '[TALK/ACT]';
+        };
+        const submitLabel = isTeamTalk
+            ? `Team Talk/Act (${talkTeamNames.join(' + ')})${resolvedWho ? ` → ${resolvedWho}` : ''}`
+            : resolvedWho
+              ? `Talk/Act → ${resolvedWho}`
+              : 'Talk/Act';
         sub.append(
-            optionRow('Speak to', talkChips),
+            optionRow('Speak / Act', talkChips),
+            ...(talkPartnerChips.length ? [optionRow('Combine', talkPartnerChips)] : []),
             text,
-            optionButton(resolvedWho ? `Talk → ${resolvedWho}` : 'Talk', () => {
+            optionButton(submitLabel, () => {
                 if (text.value.trim()) sendAndClear(prefix() + ' ' + text.value.trim(), true);
                 else text.focus();
             }),
             optionButton('Chat box…', () => sendAndClear(prefix() + ' ' + text.value, false), {
-                title: 'Prefill [TALK] in the main chat box to type a longer message',
+                title: 'Prefill [TALK/ACT] in the main chat box to type a longer message',
             }),
+            ...(selectedFoe
+                ? [
+                      optionButton(
+                          `Check → ${selectedFoe}`,
+                          () => sendAndClear(`[TALK/ACT → ${selectedFoe}] Check`, true),
+                          {
+                              title: `Inspect ${selectedFoe} to read motives, traits, and openings (+5 Momentum)`,
+                          },
+                      ),
+                  ]
+                : []),
         );
     } else if (ui.menu === 'ITEM') {
         const items = state.inventory.filter((i) => !i.slot).map((i) => i.name);
@@ -1797,6 +1895,7 @@ export function renderHud(
         ui.skillTarget = null;
         ui.skillTier = null;
         ui.teamPartners = [];
+        ui.talkPartners = [];
         ui.talkTarget = null;
         ui.stagedPos = null;
         ui.draftText = '';
@@ -1813,6 +1912,7 @@ export function renderHud(
         ui.skillTarget = null;
         ui.skillTier = null;
         ui.teamPartners = [];
+        ui.talkPartners = [];
         ui.talkTarget = null;
         ui.stagedPos = null;
         ui.draftText = '';

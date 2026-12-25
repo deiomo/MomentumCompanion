@@ -31,6 +31,7 @@ import {
     hasTacticalSkillIntent,
     isBacklineEnemyName,
     teamSkillMultiplier,
+    canBuildResolve,
 } from './rules.js';
 import { buildPlanPrefill } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -317,11 +318,13 @@ const brief = (m, s = null) => {
     const baseLv = s?.level ?? 1;
     const lv = m.line !== undefined ? (m.level ?? baseLv) : getMemberLv(m, s);
     const pos = s?.combat && !m.downed && m.pos && m.pos !== 'near' ? POS_LABELS[m.pos] : '';
+    const res = m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
     return [
         m.name,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
         pos ? `[${pos}]` : '',
         m.downed ? 'down' : m.hp + '/' + m.maxHp,
+        res,
         m.momentum != null ? 'M ' + m.momentum : '',
         m.guard ? 'guarded' : '',
         m.armored && m.statuses?.GUARDED > 0 ? '[Armored]' : '',
@@ -366,8 +369,8 @@ function skillRules(s, actor, p) {
     }
     if (persuade) options.push('persuade or intimidate — ' +
         (p.tier === 2
-            ? 'clean secures a yield (if no foes remain, battle ends immediately — omit RPG_ATTACK), partial raises the surrender line'
-            : 'raise the surrender line'));
+            ? 'clean secures a yield (if no foes remain, battle ends immediately — omit RPG_ATTACK), partial raises the surrender line and Resolve'
+            : 'raise Resolve and the surrender line'));
     if (escape) options.push('escape — clean only, the party leaves (battle ends immediately — omit RPG_ATTACK)');
     const defaultEffect =
         enemy || all || multi
@@ -717,7 +720,9 @@ function statePrompt(
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
         const isTeamSkill = p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2;
-        const actingNamesList = isTeamSkill ? p.team : [actor.name];
+        const isTeamTalk = p.action === 'TALK' && Array.isArray(p.team) && p.team.length >= 2;
+        const isTeamAction = isTeamSkill || isTeamTalk;
+        const actingNamesList = isTeamAction ? p.team : [actor.name];
         const moveCues = actingNamesList
             .map((who) => {
                 const movedTo = c.moved?.[who];
@@ -730,8 +735,8 @@ function statePrompt(
             .filter(Boolean);
         const moveCue = moveCues.length ? ` ${moveCues.join('; ')} — weave that reposition into the prose.` : '';
         lines.push(
-            isTeamSkill
-                ? `Resolve ${p.team.join(' + ')}'s combined TEAM SKILL now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
+            isTeamAction
+                ? `Resolve ${p.team.join(' + ')}'s combined TEAM ${isTeamSkill ? 'SKILL' : 'TALK/ACT'} now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
                 : 'Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue,
         );
         const hasLockedTarget = Boolean((p.target && !p.targetFlexible) || foes.length === 1);
@@ -780,14 +785,26 @@ function statePrompt(
                       : '')
             );
         };
+        const talkWhoLabel = isTeamTalk ? p.team.join(' + ') : actor.name;
+        const explicitTalkFoe =
+            p.target && !p.targetFlexible
+                ? foes.find((e) => e.name.toLowerCase() === String(p.target).toLowerCase()) ?? null
+                : null;
+        const isTalkToNonEnemy = Boolean(p.target && !p.targetFlexible && !explicitTalkFoe);
+        const talkFoeExample = explicitTalkFoe?.name ?? foes[0]?.name ?? 'Foe';
+        const talkActLabel = String(p.description ?? '').trim().slice(0, 48) || 'Appeal';
+        const talkResolveClause = !isTalkToNonEnemy && foes.length
+            ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: /^check\b/i.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe) ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight` : ''}.`
+            : '';
         const rules = {
             FIGHT: makeStrikeRule(false),
             SHOOT: makeStrikeRule(true),
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
             DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
             TALK:
-                `Non-attack / dialogue turn${p.target ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${actor.name} is speaking or interacting rather than attacking (do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). ` +
-                `Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS","turns":1}.`,
+                `Non-attack / dialogue turn${p.target && !p.targetFlexible ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${talkWhoLabel} ${isTeamTalk ? 'are' : 'is'} speaking or acting non-violently rather than attacking (do NOT narrate ${talkWhoLabel} attacking and do NOT emit RPG_FIGHT).` +
+                talkResolveClause +
+                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS","turns":1}.`,
             SKIP: p.talk
                 ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
                 : 'Wait. Emit RPG_SKIP {}.',
@@ -795,6 +812,9 @@ function statePrompt(
             SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
                 ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', ') +
                 (p.targetFlexible ? ' (set "enemy" to the addressed eligible foe)' : '') +
+                ((targetObj?.resolve ?? 0) >= 100
+                    ? ` (${target}'s Resolve reached 100% through non-violent appeal — default to "verdict":"yields" unless an extraordinary story reason forces refusal)`
+                    : '') +
                 (others.length === 0
                     ? `. if ${target} yields, they leave combat immediately and the battle is over — stop after RPG_SURRENDER (no attacks, defense, or next turn).`
                     : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
@@ -803,7 +823,7 @@ function statePrompt(
         const previewLine = outcomePreviewLine(outcome, actor);
         if (previewLine) lines.push(previewLine);
         if (p.success) return lines.join('\n');
-        const actingNames = new Set(isTeamSkill ? p.team : [actor.name]);
+        const actingNames = new Set(isTeamAction ? p.team : [actor.name]);
         const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
         if (next) return lines.concat(
             (endsBattle

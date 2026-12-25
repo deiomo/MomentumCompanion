@@ -1,5 +1,6 @@
 // The player's command is the only source of tier, cost and intended target.
 import { nameKey } from './text.js';
+import { canBuildResolve } from './rules.js';
 
 const PC_TARGET_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 
@@ -30,14 +31,16 @@ export function skillScope(state, pending) {
         all: /^all( enemies| foes)?$/i.test(target),
         party: /^(party|all allies|whole party)$/i.test(target),
         isTeam,
-        persuade: Boolean(!multi && enemy?.line && !combat.locked && (tier < 2 || ordinary(combat.cls))),
+        persuade: Boolean(
+            !multi && enemy && (enemy.line || canBuildResolve(combat, enemy)) && !combat.locked && (tier < 2 || ordinary(combat.cls)),
+        ),
         escape: !combat.locked && (tier === 2 || (tier === 1 && ordinary(combat.cls))),
     };
 }
 export const tiers = [
-    { name: 'Quick', cost: 25, damage: 1.5, heal: 0.25, party: 0, line: 15 },
-    { name: 'Strong', cost: 50, damage: 2.5, heal: 0.5, party: 0.25, line: 30 },
-    { name: 'Ultimate', cost: 100, damage: 4, heal: 1, party: 0.5, line: 100 },
+    { name: 'Quick', cost: 25, damage: 1.5, heal: 0.25, party: 0, line: 15, resolve: 20 },
+    { name: 'Strong', cost: 50, damage: 2.5, heal: 0.5, party: 0.25, line: 30, resolve: 40 },
+    { name: 'Ultimate', cost: 100, damage: 4, heal: 1, party: 0.5, line: 100, resolve: 100 },
 ];
 export const awards = { 'NORMAL BATTLE': 10, 'MINI-BOSS': 25, BOSS: 60, 'CLIMAX BATTLE': 100 };
 export const gain = { miss: 5, glancing: 10, hit: 15, critical: 20, full: -10, clean: 15, counter: 20 };
@@ -45,7 +48,8 @@ export const affordable = (actor, level, tier) => actor.momentum >= tier.cost &&
 export const ordinary = (cls) => ['NORMAL BATTLE', 'MINI-BOSS'].includes(cls);
 export const surrenderLine = (cls, flag) =>
     flag === false ? 0 : cls === 'NORMAL BATTLE' ? 25 : cls === 'MINI-BOSS' || flag === true ? 20 : 0;
-export const canDemand = (e) => e.state === 'active' && e.hp * 100 <= e.line * e.maxHp;
+export const canDemand = (e) =>
+    Boolean(e && e.state === 'active' && (((e.resolve ?? 0) >= 100 && !e.noResolve) || e.hp * 100 <= e.line * e.maxHp));
 export const canFlee = (c) => !c.locked && ordinary(c.cls);
 export function change(member, delta, events, { raw = false } = {}) {
     if (!member) return;
@@ -131,7 +135,7 @@ function parseTeamList(rawTeam) {
     if (cur.trim()) items.push(cur.trim());
     return items;
 }
-function splitTeamAndTarget(inside) {
+function splitTeamAndTarget(inside, { allowOptionalTarget = false } = {}) {
     if (inside.startsWith('(')) {
         let pDepth = 0;
         let closeIdx = -1;
@@ -143,26 +147,39 @@ function splitTeamAndTarget(inside) {
             }
         }
         if (closeIdx < 0) return null;
+        const afterParen = inside.slice(closeIdx + 1).trim();
+        if (!afterParen && allowOptionalTarget) {
+            return { rawTeam: inside.slice(0, closeIdx + 1), rawTarget: undefined };
+        }
         const tail = inside.slice(closeIdx + 1).match(/^\s*(?:→|->)\s*([\s\S]+)$/);
         if (!tail) return null;
         return { rawTeam: inside.slice(0, closeIdx + 1), rawTarget: tail[1].trim() };
     }
     if (inside.startsWith('+')) {
         const m = inside.match(/^(\+[\s\S]+?)\s*(?:→|->)\s*([\s\S]+)$/);
-        if (!m) return null;
-        return { rawTeam: m[1], rawTarget: m[2].trim() };
+        if (m) return { rawTeam: m[1], rawTarget: m[2].trim() };
+        if (allowOptionalTarget) return { rawTeam: inside, rawTarget: undefined };
     }
     return null;
 }
 export function command(text) {
     const { pos, rest: trimmed } = extractPosPrefix(text);
     const head = trimmed.match(
-        /^\[(TEAM\s+SKILL|FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK|FLEE|DEMAND SURRENDER|SKIP)(?:\s+(Quick|Strong|Ultimate))?(?=\s*(?:\(|\+|→|->|\])|$)/i,
+        /^\[(TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND SURRENDER|SKIP)(?:\s+(Quick|Strong|Ultimate))?(?=\s*(?:\(|\+|→|->|\])|$)/i,
     );
     if (!head) return null;
     const [, rawAction, tier] = head;
-    const isTeamKeyword = /^team\s+skill$/i.test(rawAction);
-    const normAction = isTeamKeyword ? 'SKILL' : rawAction.toUpperCase().replace('DEMAND ', '');
+    const upperAction = rawAction.toUpperCase().replace(/\s+/g, ' ');
+    const isTeamSkillKeyword = upperAction === 'TEAM SKILL';
+    const isTeamTalkKeyword = /^TEAM (?:TALK ?\/ ?ACT|TALK|ACT)$/.test(upperAction);
+    const isTeamKeyword = isTeamSkillKeyword || isTeamTalkKeyword;
+    const isTalkLike = isTeamTalkKeyword || /^(?:TALK ?\/ ?ACT|TALK|ACT)$/.test(upperAction);
+    const isActCommand = /ACT/.test(upperAction);
+    const normAction = isTeamSkillKeyword
+        ? 'SKILL'
+        : isTalkLike
+          ? 'TALK'
+          : upperAction.replace('DEMAND ', '');
     const rest = trimmed.slice(head[0].length);
     let depth = 1;
     let closeAt = -1;
@@ -183,8 +200,8 @@ export function command(text) {
         if (directArrow) {
             target = directArrow[1].trim();
             if (isTeamKeyword) team = ['*'];
-        } else if (normAction === 'SKILL') {
-            const split = splitTeamAndTarget(inside);
+        } else if (normAction === 'SKILL' || normAction === 'TALK') {
+            const split = splitTeamAndTarget(inside, { allowOptionalTarget: normAction === 'TALK' });
             if (!split) return null;
             const parsedTeam = parseTeamList(split.rawTeam);
             if (!parsedTeam.length) return null;
@@ -193,6 +210,8 @@ export function command(text) {
         } else {
             return null;
         }
+    } else if (isTeamTalkKeyword) {
+        team = ['*'];
     }
     const description = rest.slice(closeAt + 1).trim().slice(0, 600);
     return {
@@ -201,6 +220,7 @@ export function command(text) {
         target,
         description,
         ...(team ? { team } : {}),
+        ...(isActCommand ? { isActCommand: true } : {}),
         ...(pos ? { pos } : {}),
     };
 }

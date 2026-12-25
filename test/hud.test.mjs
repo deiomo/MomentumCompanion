@@ -278,34 +278,70 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
         });
         const hud = doc.getElementById('momentum-hud');
         const talkBtn = hud.querySelector('[data-momentum-key="cmd:TALK"]');
-        assert.ok(talkBtn, 'TALK button renders in player turn menu');
+        assert.ok(talkBtn, 'TALK/ACT button renders in player turn menu');
+        assert.equal(talkBtn.textContent, 'TALK/ACT');
         talkBtn.click();
 
-        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'TALK submenu uses clickable chips instead of dropdown');
+        // Opening TALK/ACT reveals the RES (Resolve) bar on swayable active enemies
+        assert.ok(hud.querySelector('.momentum-bar-resolve'), 'Opening TALK/ACT displays enemy Resolve bar');
+
+        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'TALK/ACT submenu uses clickable chips instead of dropdown');
         const chipKeys = hud
             .findAll((n) => typeof n.dataset?.momentumKey === 'string' && n.dataset.momentumKey.startsWith('talk:'))
             .map((n) => n.dataset.momentumKey);
         assert.deepEqual(
             chipKeys,
             ['talk:Anyone', 'talk:npc:Mira', 'talk:enemy:Bandit', 'talk:ally:Rin'],
-            'Speak to lists Anyone, bystanders, targeted enemy, and companions',
+            'Speak / Act lists Anyone, bystanders, targeted enemy, and companions',
         );
 
         hud.querySelector('[data-momentum-key="talk:npc:Mira"]').click();
         let textarea = hud.querySelector('.momentum-draft-input');
-        assert.ok(textarea, 'TALK submenu renders draft textarea');
+        assert.ok(textarea, 'TALK/ACT submenu renders draft textarea');
         textarea.value = 'Join our party!';
         let opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(opts[0].textContent, 'Talk → Mira');
-        opts[0].click(); // Talk -> Mira
-        assert.deepEqual(sent[0], { txt: '[TALK → Mira] Join our party!', auto: true });
+        assert.equal(opts[0].textContent, 'Talk/Act → Mira');
+        opts[0].click();
+        assert.deepEqual(sent[0], { txt: '[TALK/ACT → Mira] Join our party!', auto: true });
 
         hud.querySelector('[data-momentum-key="talk:Anyone"]').click();
         textarea = hud.querySelector('.momentum-draft-input');
         textarea.value = 'Hold your fire!';
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         opts[1].click(); // Chat box...
-        assert.deepEqual(sent[1], { txt: '[TALK] Hold your fire!', auto: false });
+        assert.deepEqual(sent[1], { txt: '[TALK/ACT] Hold your fire!', auto: false });
+
+        // 1-click Check -> Bandit button
+        opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(opts[2].textContent, 'Check → Bandit');
+        opts[2].click();
+        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Bandit] Check', auto: true });
+
+        // Combine Team TALK/ACT with Rin
+        hud.querySelector('[data-momentum-key="talk:enemy:Bandit"]').click();
+        hud.querySelector('[data-momentum-key="tkteam:Rin"]').click();
+        textarea = hud.querySelector('.momentum-draft-input');
+        textarea.value = 'Lower our weapons together and appeal for peace!';
+        opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(opts[0].textContent, 'Team Talk/Act (Sol + Rin) → Bandit');
+        opts[0].click();
+        assert.deepEqual(sent[3], {
+            txt: '[TEAM TALK/ACT (Sol + Rin) → Bandit] Lower our weapons together and appeal for peace!',
+            auto: true,
+        });
+
+        // At 100% Resolve and FULL HP, DEMAND SURRENDER unlocks on the enemy card!
+        state.combat.enemies[0].resolve = 100;
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (txt, auto) => sent.push({ txt, auto }),
+            onToggle: () => {},
+        });
+        const demandBtn = hud.querySelector('.momentum-demand');
+        assert.ok(demandBtn, '100% Resolve unlocks DEMAND SURRENDER button even at full HP');
+        demandBtn.click();
+        assert.deepEqual(sent[4], { txt: '[DEMAND SURRENDER → Bandit]', auto: true });
     } finally {
         removeHud();
         delete globalThis.document;
@@ -393,9 +429,9 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         hud.querySelector('.momentum-draft-input').value = 'Drop your staff!';
         hud.querySelector('[data-momentum-key="target:Shaman"]').click();
         const talkOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(talkOpts[0].textContent, 'Talk → Shaman');
+        assert.equal(talkOpts[0].textContent, 'Talk/Act → Shaman');
         talkOpts[0].click();
-        assert.deepEqual(sent[2], { txt: '[TALK → Shaman] Drop your staff!', auto: true });
+        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Shaman] Drop your staff!', auto: true });
     } finally {
         removeHud();
         delete globalThis.document;

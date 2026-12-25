@@ -957,3 +957,181 @@ test('Melee from own COVER deals reduced damage (×0.8) and moves the attacker t
     assert.ok(cover.events.some((e) => /breaking COVER ×0\.8/.test(e.detail ?? '')));
     assert.ok(!near.events.some((e) => /breaking COVER/.test(e.detail ?? '')));
 });
+
+test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat decay, statuses, forgiving fallback, and 0-damage non-violent victory', () => {
+    // 1. Command syntax aliases: [TALK/ACT], [ACT], [TALK], [TEAM TALK/ACT], [TEAM ACT]
+    assert.equal(command('[TALK/ACT → Bandit] Calm down!')?.action, 'TALK');
+    assert.equal(command('[TALK/ACT → Bandit] Calm down!')?.isActCommand, true);
+    assert.equal(command('[ACT → Bandit] Check')?.action, 'TALK');
+    assert.deepEqual(command('[TEAM TALK/ACT (Kai + Mira) → Warlord] Appeal together')?.team, ['Kai', 'Mira']);
+    assert.deepEqual(command('[TEAM ACT → Warlord] Bow in unison')?.team, ['*']);
+
+    // 2. Full 0-damage non-violent victory using ONLY the chat box (no HUD buttons) + Team TALK/ACT turn consumption
+    const g = chatSession({ forgiving: true });
+    g.ai(
+        tag('JOIN', { name: 'Mira', level: 1 }) +
+            tag('ENCOUNTER', {
+                ambush: false,
+                enemies: [{ name: ' Stray Knight ', maxhp: 120, hp: 120 }],
+            }),
+    );
+    const fullHp = g.state.combat.enemies[0].hp;
+
+    // Kai checks the knight via chat box -> 0 damage, +5 Momentum, 0% Resolve
+    let ev = g.user('I check the Stray Knight and study his stance');
+    assert.equal(g.state.combat.pending?.action, 'TALK');
+    assert.equal(g.state.combat.pending?.target, 'Stray Knight');
+    ev = g.ai(
+        'The Stray Knight grips a notched family sword, fighting only out of desperation.\n' +
+            tag('TALK', { actor: 'Kai', target: 'Stray Knight', act: 'Check stance', verdict: 'check' }),
+    );
+    assert.equal(g.state.combat.enemies[0].hp, fullHp);
+    assert.equal(g.state.combat.enemies[0].resolve, 0);
+    assert.equal(g.state.party[0].momentum, 5, 'Check awards +5 Momentum');
+    assert.equal(currentActor(g.state)?.name, 'Mira');
+
+    // Mira makes a meaningful appeal; repeat decay test on next round
+    g.user('I lower my weapon and reason with the Stray Knight');
+    assert.equal(g.state.combat.pending?.action, 'TALK');
+    g.ai(
+        tag('TALK', { actor: 'Mira', target: 'Stray Knight', act: 'Reason calmly', verdict: 'meaningful' }) +
+            tag('STATUS', { target: 'Stray Knight', status: 'FLUSTERED', turns: 2 }) +
+            tag('ATTACK', { attacker: 'Stray Knight', target: 'Kai', name: 'Hesitant Pommel Tap' }),
+    );
+    const resAfterR1 = g.state.combat.enemies[0].resolve;
+    assert.ok(resAfterR1 >= 20 && resAfterR1 <= 40, `Expected 20-40% Resolve, got ${resAfterR1}`);
+    assert.equal(g.state.party[1].momentum, 15, 'Meaningful TALK/ACT awards +15 Momentum');
+
+    // Defend without dealing counter damage
+    g.user('I step aside cleanly without striking back');
+    g.ai(tag('DEFEND', { results: [{ attacker: 'Stray Knight', target: 'Kai', verdict: 'clean', move: 'step aside' }] }));
+    assert.equal(g.state.combat.round, 2);
+
+    // Round 2: Kai + Mira combine a freeform Team TALK/ACT! Both spend their turn (0 Momentum cost), FLUSTERED x1.5 + Team x1.2 pushes Resolve to 100%
+    g.user('Mira and I kneel and offer our rations to comfort the Stray Knight together');
+    assert.equal(g.state.combat.pending?.action, 'TALK');
+    assert.deepEqual(g.state.combat.pending?.team, ['Kai', 'Mira'], 'Freeform Team TALK/ACT detected');
+    const teamPrompt = g.prompt();
+    assert.match(teamPrompt, /TEAM TALK\/ACT/);
+    assert.doesNotMatch(teamPrompt, /MERCY|UNDERTALE|VOHD_|RPG_SKILL/i);
+    ev = g.ai(
+        'Both Kai and Mira kneel in unison, holding out warm rations.\n' +
+            tag('TALK', {
+                actor: 'Kai',
+                team: ['Kai', 'Mira'],
+                target: 'Stray Knight',
+                act: 'Offer rations together',
+                verdict: 'breakthrough',
+            }) +
+            tag('ATTACK', { attacker: 'Stray Knight', target: 'Kai', name: 'Trembling Feint' }),
+    );
+    assert.equal(g.state.combat.phase, 'defense', 'Both Kai and Mira consumed their turns in Team TALK/ACT');
+    assert.equal(g.state.combat.enemies[0].resolve, 100, 'Breakthrough + Team + FLUSTERED reached 100% Resolve');
+    assert.ok(ev.some((e) => /resolve broke \(100%\) — DEMAND SURRENDER unlocked/.test(e.text ?? '')));
+    assert.equal(g.state.combat.enemies[0].hp, fullHp, 'Enemy is still at 100% full HP');
+
+    // Defend Round 2, then peacefully demand surrender at 100% HP via pure chat box!
+    g.user('Sidestep');
+    g.ai(tag('DEFEND', { results: [{ attacker: 'Stray Knight', target: 'Kai', verdict: 'clean', move: 'sidestep' }] }));
+    g.user('Drop your sword and surrender now — you do not need to fight!');
+    assert.equal(g.state.combat.pending?.action, 'SURRENDER', '100% Resolve unlocks chat-box DEMAND SURRENDER at full HP');
+    assert.match(g.prompt(), /Resolve reached 100%/);
+    g.ai(tag('SURRENDER', { enemy: 'Stray Knight', verdict: 'yields' }));
+    assert.equal(g.state.combat, null, 'Battle ended peacefully');
+    assert.equal(g.state.aftermath?.outcome, 'victory');
+    assert.equal(g.state.aftermath?.recap?.dealt, 0, 'Zero damage dealt in peaceful victory');
+    assert.deepEqual(g.state.aftermath?.recap?.yielded, ['Stray Knight']);
+
+    // 3. BOSS caps, Team cap doubling, ENRAGED minor immunity, INSPIRED consumption, repeat decay, hostile drain, and CLIMAX lock
+    const bossChat = [];
+    const runBoss = () => replayChat(bossChat, { pcName: 'Kai' });
+    bossChat.push({
+        is_user: false,
+        mes:
+            tag('JOIN', { name: 'Mira', level: 3 }) +
+            tag('ENCOUNTER', {
+                class: 'BOSS',
+                ambush: false,
+                enemies: [{ name: 'Iron Warden', maxhp: 200, hp: 200 }],
+            }),
+    });
+    // Solo breakthrough on BOSS is capped at 15%
+    bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Appeal to his oath' });
+    bossChat.push({
+        is_user: false,
+        mes: tag('TALK', { actor: 'Kai', target: 'Iron Warden', act: 'Appeal to oath', verdict: 'breakthrough' }),
+    });
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 15, 'Solo BOSS breakthrough capped at 15%');
+
+    // Repeating exact same appeal on Mira's turn is halved (15 * 0.5 -> 8%)
+    bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Appeal to his oath' });
+    bossChat.push({
+        is_user: false,
+        mes:
+            tag('TALK', { actor: 'Mira', target: 'Iron Warden', act: 'Appeal to oath', verdict: 'breakthrough' }) +
+            tag('ATTACK', { attacker: 'Iron Warden', target: 'Kai', name: 'Halberd Sweep' }),
+    });
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 23, 'Repeated BOSS appeal decayed by x0.5 (15 -> +8)');
+    bossChat.push({ is_user: true, mes: 'Parry' });
+    bossChat.push({
+        is_user: false,
+        mes: tag('DEFEND', { results: [{ attacker: 'Iron Warden', target: 'Kai', verdict: 'clean', move: 'parry' }] }),
+    });
+
+    // Round 2: 2-person Team TALK/ACT on BOSS doubles breakthrough cap from 15% to 30% (23 + 30 = 53%)
+    bossChat.push({ is_user: true, mes: '[TEAM TALK/ACT (Kai + Mira) → Iron Warden] Show the royal seal together' });
+    bossChat.push({
+        is_user: false,
+        mes:
+            tag('ACT', {
+                actor: 'Kai',
+                team: ['Kai', 'Mira'],
+                target: 'Iron Warden',
+                act: 'Show royal seal',
+                verdict: 'breakthrough',
+            }) + tag('ATTACK', { attacker: 'Iron Warden', target: 'Kai', name: 'Pommel Check' }),
+    });
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 53, '2-member Team TALK/ACT doubled BOSS cap to +30%');
+    bossChat.push({ is_user: true, mes: 'Duck' });
+    bossChat.push({
+        is_user: false,
+        mes:
+            tag('DEFEND', { results: [{ attacker: 'Iron Warden', target: 'Kai', verdict: 'clean', move: 'duck' }] }) +
+            tag('STATUS', { target: 'Iron Warden', status: 'ENRAGED', turns: 2 }) +
+            tag('STATUS', { target: 'Mira', status: 'INSPIRED', turns: 2 }),
+    });
+
+    // ENRAGED ignores minor appeals (+0%), while hostile drains Resolve
+    bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Weak small talk' });
+    bossChat.push({
+        is_user: false,
+        mes: tag('TALK', { actor: 'Kai', target: 'Iron Warden', act: 'Small talk', verdict: 'minor' }),
+    });
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 53, 'ENRAGED ignored minor appeal');
+
+    // Mira has INSPIRED: meaningful on BOSS (cap 10%) * 1.5 INSPIRED = +15% -> 68%, and consumes INSPIRED!
+    bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Invoke his fallen comrades' });
+    bossChat.push({
+        is_user: false,
+        mes:
+            tag('TALK', { actor: 'Mira', target: 'Iron Warden', act: 'Invoke comrades', verdict: 'meaningful' }) +
+            tag('ATTACK', { attacker: 'Iron Warden', target: 'Mira', name: 'Slash' }),
+    });
+    const afterInspired = runBoss().state;
+    assert.equal(afterInspired.combat.enemies[0].resolve, 68, 'INSPIRED multiplied capped BOSS meaningful 10% -> +15%');
+    assert.ok(!afterInspired.party[1].statuses.INSPIRED, 'INSPIRED was consumed when it boosted Resolve');
+
+    // Forgiving tagless cheap-model fallback + CLIMAX lock
+    const fg = chatSession({ forgiving: true });
+    fg.ai(tag('ENCOUNTER', { ambush: false, enemies: ['Bandit'] }));
+    fg.user('I try to calm the Bandit down');
+    fg.ai('The Bandit hesitates slightly at Kai’s calm words.'); // zero RPG tags emitted!
+    assert.ok(fg.state.combat.enemies[0].resolve >= 5, 'Forgiving mode advanced Resolve even when cheap model omitted RPG_TALK');
+
+    const climax = chatSession();
+    climax.ai(tag('ENCOUNTER', { class: 'CLIMAX BATTLE', ambush: false, enemies: ['World Eater'] }));
+    climax.chat.push({ is_user: true, mes: '[TALK/ACT → World Eater] Please stop!' });
+    climax.ai(tag('TALK', { actor: 'Kai', target: 'World Eater', act: 'Plead', verdict: 'breakthrough' }));
+    assert.equal(climax.state.combat.enemies[0].resolve, 0, 'Resolve stays locked at 0% in CLIMAX BATTLE');
+});
+
