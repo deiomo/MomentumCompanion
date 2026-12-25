@@ -50,7 +50,10 @@ export const surrenderLine = (cls, flag) =>
     flag === false ? 0 : cls === 'NORMAL BATTLE' ? 25 : cls === 'MINI-BOSS' || flag === true ? 20 : 0;
 export const canDemand = (e) =>
     Boolean(e && e.state === 'active' && (((e.resolve ?? 0) >= 100 && !e.noResolve) || e.hp * 100 <= e.line * e.maxHp));
-export const canFlee = (c) => !c.locked && ordinary(c.cls);
+export const canFlee = (c, actor = null) =>
+    !c.locked &&
+    ordinary(c.cls) &&
+    !(actor?.statuses?.BOUND > 0 || actor?.statuses?.SUPPRESSED > 0 || actor?.statuses?.MOUNTED > 0);
 export function change(member, delta, events, { raw = false } = {}) {
     if (!member) return;
     let amount = delta;

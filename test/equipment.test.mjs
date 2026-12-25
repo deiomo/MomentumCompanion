@@ -37,7 +37,7 @@ function play(opts = {}) {
 test('hybrid gear assignment: AI stats clamp to balance limits, omitted stats roll deterministically, and locked stats persist', () => {
     const { state, send } = play();
 
-    // 1. AI gives explicit stats exceeding caps -> clamped cleanly at LV 1 (weapon maxAtk = 6, armor maxDef = 5)
+    // 1. AI gives explicit stats exceeding caps -> clamped cleanly at LV 1 (weapon maxAtk = 10, armor maxDef = 5)
     send(
         tag('GIVE', {
             item: 'Overpowered Blade',
@@ -58,7 +58,7 @@ test('hybrid gear assignment: AI stats clamp to balance limits, omitted stats ro
     const plate = state.inventory.find((i) => i.name === 'Fortress Plate');
     assert.ok(blade && plate);
     assert.equal(blade.slot, 'weapon');
-    assert.equal(blade.atk, 6);
+    assert.equal(blade.atk, 10);
     assert.equal(blade.inflict, 'BURNING');
     assert.equal(blade.chance, 75);
     assert.equal(blade.consumable, false);
@@ -1168,6 +1168,21 @@ test('starter loadout sync on Turn 1, Turn-0 initialFixes persistence, and Statu
         assert.equal(turn0State.party[0].equipment.ranged?.tier, 'uncommon');
         assert.ok(turn0State.party[0].equipment.ranged?.atk >= 2);
 
+        // Optional custom +ATK override in "+ Add Gear" sets exact weapon ATK (up to LV cap 10)
+        hud.querySelector('[data-momentum-key="quick-slot:weapon"]').listeners.click();
+        const customGearInput = hud.querySelector('[data-momentum-key="add-gear-name"]');
+        customGearInput.value = 'Sawed-Off Shotgun';
+        customGearInput.listeners.input?.();
+        const customSlotSel = hud.querySelector('[data-momentum-key="add-gear-slot"]');
+        customSlotSel.value = 'ranged';
+        customSlotSel.listeners.change?.();
+        const customStatInput = hud.querySelector('[data-momentum-key="add-gear-stat"]');
+        customStatInput.value = '7';
+        customStatInput.listeners.input?.();
+        hud.querySelector('[data-momentum-key="submit-add-gear"]').listeners.click();
+        assert.equal(turn0State.party[0].equipment.ranged?.name, 'Sawed-Off Shotgun');
+        assert.equal(turn0State.party[0].equipment.ranged?.atk, 7);
+
         // Add 2x Healing Potion via "+ Add Item" -> heal:true gives full itemHealCap (10 HP at LV 1, not 1 HP)
         hud.querySelector('[data-momentum-key="toggle-add-item"]').listeners.click();
         const itemInput = hud.querySelector('[data-momentum-key="add-item-name"]');
@@ -1372,3 +1387,72 @@ test('NEAR, FAR, and COVER positioning: 2v3 clash zone, free moves, FIGHT vs SHO
     assert.deepEqual(parseFixCommand('pos Mira: back'), { op: 'pos', target: 'Mira', pos: 'far' });
     assert.deepEqual(parseFixCommand('pos cover'), { op: 'pos', target: 'PC', pos: 'cover' });
 });
+
+test('weapon caliber & weight scaling: shotguns/rifles/2H out-damage pistols and knives, bare RPG_GIVE auto-slots guns while ignoring magazines/shells, and higher ATK caps hold', () => {
+    const { state, send } = play();
+
+    // Bare RPG_GIVE (no slot, no atk) auto-slots unambiguous firearms & blades while keeping magazines/shells/keys non-gear
+    send(
+        tag('GIVE', { item: 'Pocket Knife', qty: 1 }) +
+            tag('GIVE', { item: 'Makarov PM', qty: 1 }) +
+            tag('GIVE', { item: 'Glock 19', qty: 1 }) +
+            tag('GIVE', { item: 'Glock 19 Magazine', qty: 2 }) +
+            tag('GIVE', { item: 'Pump Shotgun', qty: 1 }) +
+            tag('GIVE', { item: 'Shotgun Shells', qty: 6 }) +
+            tag('GIVE', { item: 'Remington 870', qty: 1 }) +
+            tag('GIVE', { item: 'Assault Rifle', qty: 1 }) +
+            tag('GIVE', { item: 'Iron Greatsword', qty: 1 }) +
+            tag('GIVE', { item: 'Anti-Materiel Sniper', qty: 1 }),
+    );
+
+    const findInv = (name) => state.inventory.find((i) => i.name === name);
+    const knife = findInv('Pocket Knife');
+    const makarov = findInv('Makarov PM');
+    const glock = findInv('Glock 19');
+    const mag = findInv('Glock 19 Magazine');
+    const shotgun = findInv('Pump Shotgun');
+    const shells = findInv('Shotgun Shells');
+    const remington = findInv('Remington 870');
+    const rifle = findInv('Assault Rifle');
+    const greatsword = findInv('Iron Greatsword');
+    const sniper = findInv('Anti-Materiel Sniper');
+
+    // Magazines and shells stay plain inventory items (never accidentally slotted as ranged weapons)
+    assert.equal(mag?.slot, undefined, 'Glock 19 Magazine stays non-gear');
+    assert.equal(shells?.slot, undefined, 'Shotgun Shells stay non-gear');
+
+    // Firearms and melee weapons auto-slot cleanly even when AI omits "slot"
+    assert.equal(knife?.slot, 'weapon');
+    assert.equal(makarov?.slot, 'ranged');
+    assert.equal(glock?.slot, 'ranged');
+    assert.equal(shotgun?.slot, 'ranged');
+    assert.equal(remington?.slot, 'ranged');
+    assert.equal(rifle?.slot, 'ranged');
+    assert.equal(greatsword?.slot, 'weapon');
+    assert.equal(sniper?.slot, 'ranged');
+
+    // Physical weapon class hierarchy at LV 1 Common:
+    // Light knife (1..2) <= Pistol (2..3) < Shotgun / Rifle / Greatsword (4..5) < Anti-Materiel Sniper (6..7)
+    assert.ok(knife.atk >= 1 && knife.atk <= 2, `knife atk=${knife.atk} expected 1..2`);
+    assert.ok(makarov.atk >= 2 && makarov.atk <= 3, `makarov atk=${makarov.atk} expected 2..3`);
+    assert.ok(glock.atk >= 2 && glock.atk <= 3, `glock atk=${glock.atk} expected 2..3`);
+    assert.ok(shotgun.atk >= 4 && shotgun.atk <= 5, `shotgun atk=${shotgun.atk} expected 4..5`);
+    assert.ok(remington.atk >= 4 && remington.atk <= 5, `remington atk=${remington.atk} expected 4..5`);
+    assert.ok(rifle.atk >= 4 && rifle.atk <= 5, `rifle atk=${rifle.atk} expected 4..5`);
+    assert.ok(greatsword.atk >= 4 && greatsword.atk <= 5, `greatsword atk=${greatsword.atk} expected 4..5`);
+    assert.ok(sniper.atk >= 6 && sniper.atk <= 7, `sniper atk=${sniper.atk} expected 6..7`);
+
+    assert.ok(shotgun.atk > glock.atk && shotgun.atk > makarov.atk, 'Pump Shotgun always out-damages common pistols');
+    assert.ok(sniper.atk > shotgun.atk, 'Anti-Materiel Sniper out-damages common shotgun');
+
+    // Tactical / Spec-Ops adjectives bump modern tier naturally, and explicit high ATK (up to 10 at LV 1) is preserved
+    send(
+        tag('GIVE', { item: 'Tactical Shotgun', equip: true }) +
+            tag('GIVE', { item: 'Heavy Breacher Shotgun', slot: 'ranged', atk: 8 }),
+    );
+    assert.equal(state.party[0].equipment.ranged?.name, 'Tactical Shotgun');
+    assert.equal(state.party[0].equipment.ranged?.tier, 'uncommon');
+    assert.ok(state.party[0].equipment.ranged?.atk >= 5 && state.party[0].equipment.ranged?.atk <= 6);
+    assert.equal(findInv('Heavy Breacher Shotgun')?.atk, 8, 'LV 1 explicit +8 ATK shotgun is no longer clamped down to +6');
+});
+

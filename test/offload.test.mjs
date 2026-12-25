@@ -848,7 +848,7 @@ test('11. Creative SKILL bonuses, dual-effect status riders, 5/10/20 Momentum re
     g.user('dodge aside');
     g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'sidestep' }] }));
 
-    // 2. Concise 6-word creative tactic: "I magnetize his sword toward his armor." -> damage + DISARMED->WEAKENED rider + +5M Quick refund (even under SURGING, refund stays raw +5)
+    // 2. Concise 6-word creative tactic: "I magnetize his sword toward his armor." -> damage + DISARMED rider + +5M Quick refund (even under SURGING, refund stays raw +5)
     g.state.party[0].statuses.SURGING = 2;
     g.state.party[0].momentum = 25;
     g.user('[SKILL Quick → Iron Duelist] I magnetize his sword toward his armor.');
@@ -864,14 +864,14 @@ test('11. Creative SKILL bonuses, dual-effect status riders, 5/10/20 Momentum re
             creative: true,
         }) + tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Pommel Jab' }),
     );
-    assert.equal(duelist.statuses.WEAKENED, 1, 'DISARMED normalized to WEAKENED secondary rider on damage skill');
+    assert.equal(duelist.statuses.DISARMED, 1, 'DISARMED applied as 1-turn secondary rider on creative damage skill');
     assert.equal(g.state.party[0].momentum, 5, 'Quick creative skill refunded raw +5 Momentum (not doubled by SURGING)');
     delete g.state.party[0].statuses.SURGING;
     g.user('parry');
     g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'parry' }] }));
 
     // 3. Repeating the exact same creative skill next round is vetoed (0 refund, no rider refresh)
-    delete duelist.statuses.WEAKENED;
+    delete duelist.statuses.DISARMED;
     g.state.party[0].momentum = 25;
     g.user('[SKILL Quick → Iron Duelist] I magnetize his sword toward his armor.');
     g.send(
@@ -879,7 +879,7 @@ test('11. Creative SKILL bonuses, dual-effect status riders, 5/10/20 Momentum re
             tag('ATTACK', { attacker: 'Iron Duelist', target: 'Sol', name: 'Thrust' }),
     );
     assert.equal(g.state.party[0].momentum, 0, 'repeated skill gets no creative refund');
-    assert.equal(duelist.statuses.WEAKENED, undefined, 'repeated skill gets no creative rider');
+    assert.equal(duelist.statuses.DISARMED, undefined, 'repeated skill gets no creative rider');
     g.user('duck');
     g.send(tag('DEFEND', { results: [{ attacker: 'Iron Duelist', target: 'Sol', verdict: 'clean', move: 'duck' }] }));
 

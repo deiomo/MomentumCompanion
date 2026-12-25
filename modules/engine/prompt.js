@@ -21,6 +21,7 @@ import {
     ENEMY_STATUSES,
     NSFW_ENEMY_STATUSES,
     PARTY_BUFFS,
+    NSFW_PARTY_BUFFS,
     EQUIP_SLOTS,
     ADAPTED_SKILL_MULT,
     CREATIVE_SKILL_REFUNDS,
@@ -77,15 +78,21 @@ const PARTY_STATUS_CUES = {
     SHIELDED: 'warded (takes half damage)',
     TAUNTING: 'drawing single-target enemy focus',
     CONCEALED: 'hidden while allies stand; next strike ambushes',
+    OVERWATCH: 'lined up — next ranged shot/skill hits harder and pierces cover/guard',
+    WARDED: 'status ward active (blocks next incoming debuff)',
     RATTLED: 'shaken — tighter defense timing',
     EXHAUSTED: 'fatigued — strained strikes',
     BLINDED: 'vision impaired — narrow precision',
     SILENCED: 'cannot use SKILL commands',
     SUNDERED: 'guard cracked — vulnerable to heavy hits',
     CHILLED: 'numbed — re-applying CHILLED freezes into BOUND',
+    DISARMED: 'weapon knocked loose — cannot SHOOT or use weapon ATK bonus',
+    SUPPRESSED: 'pinned down by fire — cannot reposition/flee; rushing into melee is weakened',
+    CONCUSSED: 'ears ringing — cannot counter-attack on defense',
     BURNING: 'on fire (round-start burn)',
     POISONED: 'poisoned (round-start venom)',
     BLEEDING: 'bleeding (round-start bleed; stopped by healing items)',
+    ALLURING: 'alluring poise — boosts persuasion/Resolve; clean/counter defense teases attacker',
     AROUSED: 'flushed — re-applying escalates to ON-THE-EDGE',
     'ON-THE-EDGE': 'overwhelmed — judge defenses strictly',
     STRIPPED: 'clothing compromised and exposed',
@@ -94,6 +101,8 @@ const PARTY_STATUS_CUES = {
     EDGED: 'denied release (Momentum capped at 75)',
     SHAMED: 'humiliated — cannot demand surrender',
     SENSITIVE: 'hypersensitive — glancing hits land harder',
+    MOUNTED: 'pinned at close range — cannot dodge, reposition, or flee (counter breaks free)',
+    SUBMISSIVE: 'pliable — softened strikes and heavier glancing pleasure hits',
 };
 
 const ENEMY_STATUS_CUES = {
@@ -109,12 +118,17 @@ const ENEMY_STATUS_CUES = {
     MARKED: 'marked — grants bonus Momentum when struck',
     PROVOKED: 'provoked into focusing its provoker',
     CHILLED: 'chilled — re-applying freezes solid into STUNNED',
+    DISARMED: 'disarmed — weakened attacks and easier persuasion/surrender',
+    SUPPRESSED: 'suppressed — pinned to weaker single-target attacks (no ALL sweeps)',
+    SHOCKED: 'jolted — armor guard dropped; re-applying overloads into STUNNED',
     FLUSTERED: 'flustered — easier to sway',
     CHARMED: 'charmed — hesitant attacks and easier persuasion',
     TIRED: 'winded — slower, weaker swings',
     ENRAGED: 'enraged — swings harder and leaves clearer openings to bait or counter',
     'LUST-DRUNK': 'lust-drunk — reckless pleasure swings and easier surrender',
-    TEASED: 'teased — more susceptible to seductive persuasion',
+    TEASED: 'teased — re-applying escalates to OVERSTIMULATED; more susceptible to seductive persuasion',
+    OVERSTIMULATED: 'overstimulated — trembling weaker swings, wide open to pleasure & surrender',
+    SMITTEN: 'smitten — fixated on one target (no ALL sweeps) and easier to sway',
     SATISFIED: 'sated — sluggish single-target attacks only',
     ENTHRALLED: 'enthralled by desire',
     UNDRESSED: 'undressed and off-guard',
@@ -679,9 +693,10 @@ function skillRules(s, actor, p) {
     }
     if (ally || (party && (tier.party || isTeam))) options.push(party ? 'heal — whole party' : 'heal — one member');
     if (ally || (party && isTeam)) {
+        const buffPool = s.nsfw ? [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS] : PARTY_BUFFS;
         options.push(
             (party ? 'buff — whole standing party, add "buff" from ' : 'buff — add "buff" from ') +
-                PARTY_BUFFS.map((x) => x.toLowerCase()).join(', '),
+                buffPool.map((x) => x.toLowerCase()).join(', '),
         );
     }
     if (enemy && !multi) {
@@ -872,7 +887,7 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N, "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine assign & lock them; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
     const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
@@ -1294,19 +1309,30 @@ function statePrompt(
                     foeObj.statuses?.PROVOKED > 0 && foeObj.provokedBy && standing.includes(foeObj.provokedBy)
                         ? foeObj.provokedBy
                         : null;
+                const smittenTarget =
+                    foeObj.statuses?.SMITTEN > 0 && foeObj.smittenBy && standing.includes(foeObj.smittenBy)
+                        ? foeObj.smittenBy
+                        : null;
                 const canSweep =
                     foeObj.cleave &&
                     standing.length > 1 &&
                     !(foeObj.statuses?.SLOWED > 0) &&
+                    !(foeObj.statuses?.SUPPRESSED > 0) &&
                     !(foeObj.statuses?.SATISFIED > 0) &&
+                    !(foeObj.statuses?.SMITTEN > 0) &&
                     !provoker &&
-                    !taunter;
+                    !taunter &&
+                    !smittenTarget;
                 const rangedFoe = isBacklineEnemyName(foeObj.name) || foeObj.pos === 'far';
                 const pool = !rangedFoe && frontStanding.length ? frontStanding : standing;
                 const prefilledTarget =
                     canSweep
                         ? 'ALL'
-                        : provoker || taunter || pool[idx % Math.max(1, pool.length)] || s.party[0].name;
+                        : provoker ||
+                          taunter ||
+                          smittenTarget ||
+                          pool[idx % Math.max(1, pool.length)] ||
+                          s.party[0].name;
                 return event('ATTACK', {
                     attacker: foeObj.name,
                     name: canSweep ? 'Sweep' : rangedFoe ? 'Shot' : 'Strike',

@@ -88,6 +88,7 @@ export const FIGHT_VERDICTS = { miss: 0, glancing: 0.5, hit: 1, critical: 1.5 };
 /** Damage multiplier for each defense verdict. */
 export const DEFENSE_VERDICTS = { full: 1, glancing: 0.65, clean: 0, counter: 0 };
 export const SENSITIVE_GLANCING_MULT = 0.85;
+export const SUBMISSIVE_GLANCING_MULT = 0.8;
 export const AMBUSH_CHANCE = 0.3;
 export const ENEMY_TRAIT_CHANCE = 0.3;
 
@@ -117,7 +118,10 @@ export const PARTY_BUFFS = [
     'RIPOSTE',
     'TAUNTING',
     'CONCEALED',
+    'OVERWATCH',
+    'WARDED',
 ];
+export const NSFW_PARTY_BUFFS = ['ALLURING'];
 export const PARTY_DEBUFFS = [
     'BOUND',
     'RATTLED',
@@ -129,6 +133,9 @@ export const PARTY_DEBUFFS = [
     'CHILLED',
     'SUNDERED',
     'SILENCED',
+    'DISARMED',
+    'SUPPRESSED',
+    'CONCUSSED',
 ];
 export const NSFW_PARTY_DEBUFFS = [
     'AROUSED',
@@ -139,6 +146,8 @@ export const NSFW_PARTY_DEBUFFS = [
     'EDGED',
     'SHAMED',
     'SENSITIVE',
+    'MOUNTED',
+    'SUBMISSIVE',
 ];
 export const ENEMY_STATUSES = [
     'STUNNED',
@@ -163,6 +172,9 @@ export const ENEMY_STATUSES = [
     'CORRODED',
     'SLOWED',
     'CHILLED',
+    'DISARMED',
+    'SUPPRESSED',
+    'SHOCKED',
 ];
 export const NSFW_ENEMY_STATUSES = [
     'LUST-DRUNK',
@@ -170,6 +182,8 @@ export const NSFW_ENEMY_STATUSES = [
     'SATISFIED',
     'ENTHRALLED',
     'UNDRESSED',
+    'OVERSTIMULATED',
+    'SMITTEN',
 ];
 export const TICK_STATUSES = ['BURNING', 'POISONED', 'APHRODISIAC'];
 export const TICK_DAMAGE = [2, 4];
@@ -387,7 +401,6 @@ const STATUS_SYNONYMS = {
     MARK: 'MARKED',
     TARGETED: 'MARKED',
     HUNTED: 'MARKED',
-    'LOCKED-ON': 'MARKED',
     SILENCE: 'SILENCED',
     MUTED: 'SILENCED',
     GAGGED: 'SILENCED',
@@ -396,12 +409,14 @@ const STATUS_SYNONYMS = {
     FURY: 'ENRAGED',
     CHARM: 'CHARMED',
     BEWITCHED: 'CHARMED',
-    SMITTEN: 'CHARMED',
     SHIELD: 'SHIELDED',
-    WARD: 'SHIELDED',
-    WARDED: 'SHIELDED',
     BARRIER: 'SHIELDED',
     PROTECTED: 'SHIELDED',
+    WARD: 'WARDED',
+    'STATUS-WARD': 'WARDED',
+    AEGIS: 'WARDED',
+    DEADEYE: 'OVERWATCH',
+    'SNIPER-STANCE': 'OVERWATCH',
     EMPOWER: 'EMPOWERED',
     STRENGTHENED: 'EMPOWERED',
     BOOSTED: 'EMPOWERED',
@@ -429,16 +444,17 @@ const STATUS_SYNONYMS = {
     ONTHEEDGE: 'ON-THE-EDGE',
     BRINK: 'ON-THE-EDGE',
     SENSITIZED: 'SENSITIVE',
-    OVERSTIMULATED: 'SENSITIVE',
     HUMILIATED: 'SHAMED',
     ASHAMED: 'SHAMED',
     DRUGGED: 'APHRODISIAC',
     PHEROMONES: 'APHRODISIAC',
+    ALLURE: 'ALLURING',
+    SEDUCTIVE: 'ALLURING',
 };
 
 /**
  * Maps near-miss or synonym status names from smaller models onto canonical Momentum status names,
- * adapting role-specific equivalents (e.g. enemy `CORRODED` vs party `SUNDERED`, enemy `STUNNED` vs party `BOUND`).
+ * adapting role-specific equivalents (e.g. enemy `CORRODED` vs party `SUNDERED`, enemy `SHOCKED` vs party `CONCUSSED`).
  */
 export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw = false } = {}) {
     const cleaned = String(raw ?? '')
@@ -450,14 +466,30 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
         .replace(/^-|-$/g, '');
     if (!cleaned) return '';
 
+    const partyBuffPool = nsfw ? [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS] : PARTY_BUFFS;
     const enemyPool = nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
     const partyDebuffPool = nsfw ? [...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS] : PARTY_DEBUFFS;
 
-    if (isBuff && PARTY_BUFFS.includes(cleaned)) return cleaned;
-    if (isEnemy && enemyPool.includes(cleaned)) return cleaned;
-    if (!isEnemy && !isBuff && (partyDebuffPool.includes(cleaned) || PARTY_BUFFS.includes(cleaned))) return cleaned;
+    if (isBuff && partyBuffPool.includes(cleaned)) return cleaned;
+    if (isEnemy && !isBuff && enemyPool.includes(cleaned)) return cleaned;
+    if (!isEnemy && !isBuff && (partyDebuffPool.includes(cleaned) || partyBuffPool.includes(cleaned))) return cleaned;
 
     // Context-aware synonyms
+    if (['LOCKED-ON', 'LOCK-ON', 'OVERWATCH', 'DEADEYE', 'SNIPING'].includes(cleaned)) {
+        return isBuff || !isEnemy ? 'OVERWATCH' : 'MARKED';
+    }
+    if (['DISARM', 'DISARMED', 'WEAPONLESS', 'UNARMED'].includes(cleaned)) {
+        return 'DISARMED';
+    }
+    if (['SHOCK', 'SHOCKED', 'ELECTROCUTED', 'JOLTED', 'TASED', 'ZAPPED', 'CONCUSS', 'CONCUSSED', 'SHELLSHOCKED', 'RINGING'].includes(cleaned)) {
+        return isEnemy ? 'SHOCKED' : 'CONCUSSED';
+    }
+    if (nsfw && !isEnemy && ['MOUNT', 'MOUNTED', 'GRAPPLING', 'STRADDLED', 'PINNED-DOWN'].includes(cleaned)) {
+        return 'MOUNTED';
+    }
+    if (['SUPPRESS', 'SUPPRESSED', 'PINNED', 'PINNED-DOWN', 'COVER-PINNED'].includes(cleaned)) {
+        return 'SUPPRESSED';
+    }
     if (['FREEZE', 'FROZEN', 'PARALYZED', 'STUN', 'STUNNED', 'DAZED', 'KO'].includes(cleaned)) {
         return isEnemy ? 'STUNNED' : 'BOUND';
     }
@@ -479,7 +511,7 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
     if (['VULNERABLE', 'OPEN', 'EXPOSE', 'EXPOSED'].includes(cleaned)) {
         return isEnemy ? 'EXPOSED' : 'SUNDERED';
     }
-    if (['WEAK', 'WEAKEN', 'WEAKENED', 'CRIPPLED', 'DEBILITATED', 'DISARM', 'DISARMED', 'MAGNETIZED', 'JAMMED'].includes(cleaned)) {
+    if (['WEAK', 'WEAKEN', 'WEAKENED', 'CRIPPLED', 'DEBILITATED', 'MAGNETIZED', 'JAMMED'].includes(cleaned)) {
         return isEnemy ? 'WEAKENED' : 'EXHAUSTED';
     }
     if (['TIRED', 'FATIGUED', 'WINDED', 'DRAINED', 'EXHAUST', 'EXHAUSTED'].includes(cleaned)) {
@@ -499,6 +531,18 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
         return isEnemy ? 'FLUSTERED' : nsfw ? 'SHAMED' : 'RATTLED';
     }
     if (nsfw) {
+        if (['ALLURE', 'ALLURING', 'SEDUCTIVE', 'ENTICE', 'ENTICING'].includes(cleaned)) {
+            return isBuff || !isEnemy ? 'ALLURING' : 'TEASED';
+        }
+        if (['OVERSTIMULATE', 'OVERSTIMULATED', 'ON-THE-BRINK', 'OVERLOADED'].includes(cleaned)) {
+            return isEnemy ? 'OVERSTIMULATED' : 'ON-THE-EDGE';
+        }
+        if (['SMITTEN', 'OBSESSED', 'INFATUATED', 'BESOTTED'].includes(cleaned)) {
+            return isEnemy ? 'SMITTEN' : 'SUBMISSIVE';
+        }
+        if (['SUBMIT', 'SUBMISSIVE', 'OBEDIENT', 'DOCILE', 'PLIANT'].includes(cleaned)) {
+            return isEnemy ? 'SATISFIED' : 'SUBMISSIVE';
+        }
         if (['HORNY', 'LUST', 'LUSTFUL', 'AROUSED', 'TURNED-ON'].includes(cleaned)) {
             return isEnemy ? 'LUST-DRUNK' : 'AROUSED';
         }
@@ -514,10 +558,15 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
         if (['SATED', 'SPENT', 'SATISFIED', 'CLIMAXED'].includes(cleaned)) {
             return isEnemy ? 'SATISFIED' : 'EXHAUSTED';
         }
+    } else if (cleaned === 'SMITTEN') {
+        return isEnemy ? 'CHARMED' : 'RATTLED';
     }
 
     const mapped = STATUS_SYNONYMS[cleaned] ?? cleaned;
-    if (!nsfw && (NSFW_PARTY_DEBUFFS.includes(mapped) || NSFW_ENEMY_STATUSES.includes(mapped))) {
+    if (
+        !nsfw &&
+        (NSFW_PARTY_BUFFS.includes(mapped) || NSFW_PARTY_DEBUFFS.includes(mapped) || NSFW_ENEMY_STATUSES.includes(mapped))
+    ) {
         return '';
     }
     return mapped;
@@ -530,6 +579,9 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
 export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary = true } = {}) {
     const cue = String(text ?? '');
     if (isBuff) {
+        if (nsfw && /\b(allur|seduc|sultry|entic|flaunt|glamour)/i.test(cue)) return 'ALLURING';
+        if (/\b(overwatch|lock(?:ed)?[- ]on|deadeye|snipe|crosshair|scope)/i.test(cue)) return 'OVERWATCH';
+        if (/\b(status\s+ward|warded|purify|aegis|immun)/i.test(cue)) return 'WARDED';
         if (/\b(stealth|hide|hidden|shadow|cloak|vanish|camouflag|ambush|conceal)/i.test(cue)) return 'CONCEALED';
         if (/\b(taunt|draw|challenge|aggro|intercept|bodyguard)/i.test(cue)) return 'TAUNTING';
         if (/\b(riposte|parry|counter)/i.test(cue)) return 'RIPOSTE';
@@ -537,25 +589,32 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
         if (/\b(surge|charge|haste|tempo|momentum|overdrive)/i.test(cue)) return 'SURGING';
         if (/\b(focus|aim|sight|breathe|steady|read|analyze)/i.test(cue)) return 'FOCUSED';
         if (/\b(brace|bunker|hunker|crouch|cover)/i.test(cue)) return 'BRACED';
-        if (/\b(shield|ward|barrier|aegis|dome|guard|protect)/i.test(cue)) return 'SHIELDED';
+        if (/\b(shield|ward|barrier|dome|guard|protect)/i.test(cue)) return 'SHIELDED';
         if (/\b(inspire|cheer|rally|song|bolster)/i.test(cue)) return 'INSPIRED';
         return 'EMPOWERED';
     }
     if (nsfw) {
+        if (/\b(overstimulat|brink|overload\s+pleasure)/i.test(cue)) return 'OVERSTIMULATED';
+        if (/\b(smitten|obsess|infatuat|devot)/i.test(cue)) return 'SMITTEN';
         if (/\b(strip|tear|rip|unbutton|undress|disrobe|tug)/i.test(cue)) return 'UNDRESSED';
         if (/\b(mesmer|hypno|trance|gaze|siren|stare)/i.test(cue)) return 'ENTHRALLED';
         if (/\b(satisf|climax|finish|release|milk)/i.test(cue)) return 'SATISFIED';
         if (/\b(teas|flaunt|wink|sway|beckon|tempt)/i.test(cue)) return 'TEASED';
         if (/\b(kiss|caress|fondl|grop|lick|seduc|lust|pleasur)/i.test(cue)) return 'LUST-DRUNK';
     }
-    if (/\b(disarm|magnetiz|jam\b|jamm)/i.test(cue)) return 'WEAKENED';
+    if (/\b(disarm|knock\s+(?:his|her|its|their|the)?\s*(?:gun|pistol|rifle|weapon|blade|sword)|shoot\s+(?:the\s+)?(?:gun|weapon))/i.test(cue))
+        return 'DISARMED';
+    if (/\b(suppress|pin(?:ning)?\s+fire|cover(?:ing)?\s+fire|barrage|keep\s+(?:his|her|their)\s+head\s+down)/i.test(cue))
+        return 'SUPPRESSED';
+    if (/\b(shock|lightning|volt|taser|electro|jolt)\b/i.test(cue)) return 'SHOCKED';
+    if (/\b(magnetiz|jam\b|jamm)/i.test(cue)) return 'WEAKENED';
     if (/\b(acid|corrod|rust|melt|sunder|crack|shatter|breach|(break|strip|pierce|crush)\s+(his|her|their|its|the)?\s*armor)/i.test(cue))
         return 'CORRODED';
     if (/\b(fire|flam|burn|ember|scorch|ignite|torch|blaz)/i.test(cue)) return 'BURNING';
     if (/\b(poison|venom|toxic|blight|miasma|dart)/i.test(cue)) return 'POISONED';
     if (/\b(bleed|gash|rend|lacerat|artery|hemorrhag)/i.test(cue)) return 'BLEEDING';
     if (/\b(frost|ice\b|icy|chill|cold|rime|snow|freez)/i.test(cue)) return 'CHILLED';
-    if (/\b(stun|concuss|daze|knockout|thunder|shock|bash|slam)/i.test(cue)) return 'STUNNED';
+    if (/\b(stun|concuss|daze|knockout|thunder|bash|slam)/i.test(cue)) return 'STUNNED';
     if (/\b(blind|sand|dust|smoke|flash|flare|ink|mud|eyes)/i.test(cue)) return 'BLINDED';
     if (/\b(bind|bound|net\b|chain|rope|vine|snare|pin\b|web|grappl|root)/i.test(cue)) return 'BOUND';
     if (/\b(slow|hamstring|hobbl|leg|ankle|tendon|mire)/i.test(cue)) return 'SLOWED';
@@ -585,7 +644,7 @@ const STATUS_INFO = {
     WEAKENED: 'Deals ×0.6 damage.',
     INSPIRED: 'Next FIGHT deals ×1.5 damage, or next TALK/ACT gains ×1.5 Resolve (used up).',
     TIRED: 'Deals ×0.75 damage and TALK/ACT gains ×1.25 Resolve.',
-    GUARDED: 'Receives half damage and ×0.5 Resolve from solo TALK/ACT (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, or UNDRESSED.',
+    GUARDED: 'Receives half damage and ×0.5 Resolve from solo TALK/ACT (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, DISARMED, SHOCKED, or UNDRESSED.',
     FLUSTERED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
     CHARMED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve.',
     ENRAGED: 'Deals ×1.25 damage and ignores minor TALK/ACT appeals.',
@@ -601,12 +660,17 @@ const STATUS_INFO = {
     RIPOSTE: 'Counter damage ×1.5; a clean defense automatically triggers a counter-strike (used up).',
     TAUNTING: 'Draws single-target enemy attacks and takes ×0.75 damage.',
     CONCEALED: 'Avoids single-target attacks while allies stand; next attack deals ×1.5 (used up).',
+    OVERWATCH: 'Next SHOOT or ranged SKILL deals ×1.5 damage and ignores enemy COVER and GUARDED mitigation (used up).',
+    WARDED: 'Blocks and consumes the next incoming debuff or status effect.',
     SUNDERED: 'Takes ×1.35 damage from incoming attacks.',
     SILENCED: 'Cannot use SKILL commands until it wears off.',
+    CONCUSSED: 'Loses 10 Momentum when hit and cannot counter-attack during defense.',
+    SHOCKED: 'Drops GUARDED and takes ×1.25 damage. Re-applying overloads into STUNNED.',
     MARKED: 'Takes ×1.25 damage and grants +10 bonus Momentum when hit or countered.',
     PROVOKED: 'Forced to target the provoker with single-target attacks and drops GUARDED.',
     CORRODED: 'Drops GUARDED and takes ×1.35 damage.',
     SLOWED: 'Cannot use multi-target ALL sweeps; single-target attacks only.',
+    ALLURING: 'Boosts TALK/ACT Resolve and persuade skills by ×1.5; clean or counter defenses against single-target attacks inflict TEASED.',
     AROUSED: 'Takes ×1.25 pleasure damage and gains +5 bonus Momentum. Re-applying upgrades to ON-THE-EDGE.',
     'ON-THE-EDGE': 'Takes ×1.5 pleasure damage; defenses are judged strictly.',
     STRIPPED: 'Clothing compromised: takes ×1.25 pleasure damage.',
@@ -615,8 +679,12 @@ const STATUS_INFO = {
     EDGED: 'Momentum is capped at 75 (blocks Ultimate skills).',
     SHAMED: 'FIGHT damage and TALK/ACT Resolve ×0.75, and cannot DEMAND SURRENDER.',
     SENSITIVE: 'Glancing defenses take ×0.85 damage instead of ×0.65.',
+    MOUNTED: 'Pinned at close range (NEAR): takes ×1.35 pleasure damage and cannot reposition, DODGE, or FLEE (broken by a counter).',
+    SUBMISSIVE: 'FIGHT/SHOOT and SKILL damage ×0.6, TALK/ACT Resolve ×0.75, and glancing defenses take ×0.8 damage.',
     'LUST-DRUNK': 'Deals ×1.2 reckless pleasure damage, raises surrender line by +15%, and TALK/ACT gains ×1.5 Resolve.',
-    TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills and TALK/ACT Resolve ×1.5 stronger.',
+    TEASED: 'Raises surrender line by +10% and makes persuade/intimidate skills and TALK/ACT Resolve ×1.5 stronger. Re-applying escalates to OVERSTIMULATED.',
+    OVERSTIMULATED: 'Takes ×1.5 pleasure damage, deals ×0.75 shaky attacks, raises surrender line by +20%, and boosts TALK/ACT Resolve & persuade skills by ×1.5.',
+    SMITTEN: 'Fixated on one party member (single-target only, ×0.75 attack damage) and takes ×1.75 TALK/ACT Resolve from them.',
     SATISFIED: 'Deals ×0.5 damage and cannot use multi-target ALL attacks.',
     ENTHRALLED: 'Skips attacking in NORMAL and MINI-BOSS fights (deals ×0.75 in BOSS/CLIMAX) and TALK/ACT gains ×1.5 Resolve.',
     UNDRESSED: 'Drops GUARDED, takes ×1.25 damage, and deals ×0.8 attack damage.',
@@ -629,6 +697,14 @@ export function statusInfo(status, isEnemy = false) {
         return isEnemy
             ? "Takes ×1.15 FIGHT damage, and can't dodge, flee or charge."
             : "Can't move: only BLOCK, ITEM or an ally's help work as defenses.";
+    if (name === 'DISARMED')
+        return isEnemy
+            ? 'Weapon lost: drops GUARDED, deals ×0.5 damage, raises surrender line by +15%, and TALK/ACT gains ×1.5 Resolve.'
+            : 'Weapon knocked loose: disables equipped weapon +ATK bonus and blocks SHOOT until it wears off.';
+    if (name === 'SUPPRESSED')
+        return isEnemy
+            ? 'Pinned under fire: deals ×0.7 attack damage and cannot use multi-target ALL sweeps.'
+            : 'Pinned down: cannot reposition or FLEE, and rushing into melee FIGHT deals ×0.6 (SHOOT, DEFEND, ITEM, and TALK/ACT work normally).';
     if (name === 'BLEEDING')
         return `Takes 10% max HP damage at the start of each round${isEnemy ? ' (never below 1 HP)' : ' (cured by healing items)'}.`;
     if (name === 'BLINDED')
@@ -663,10 +739,10 @@ export const DEF_MITIGATION_PER_POINT = 0.06;
 export const MAX_TOTAL_DEF = 7;
 
 export const GEAR_TIER_RANGES = {
-    common: { weaponAtk: [1, 2], armorDef: [1, 2], accStat: [1, 1], chance: 30 },
-    uncommon: { weaponAtk: [2, 3], armorDef: [2, 3], accStat: [1, 2], chance: 35 },
-    rare: { weaponAtk: [3, 4], armorDef: [3, 4], accStat: [2, 2], chance: 45 },
-    epic: { weaponAtk: [4, 6], armorDef: [4, 5], accStat: [2, 3], chance: 55 },
+    common: { weaponAtk: [2, 3], armorDef: [1, 2], accStat: [1, 1], chance: 30 },
+    uncommon: { weaponAtk: [3, 4], armorDef: [2, 3], accStat: [1, 2], chance: 35 },
+    rare: { weaponAtk: [4, 6], armorDef: [3, 4], accStat: [2, 2], chance: 45 },
+    epic: { weaponAtk: [6, 8], armorDef: [4, 5], accStat: [2, 3], chance: 55 },
 };
 
 /** Compact stat summary for an equipment item (used in prompts, HUD, and carry-over). */
@@ -1200,15 +1276,18 @@ const NON_DAMAGING_KINDS = new Set([
 ]);
 
 function inferNonDamagingStatus(name, explicitStatus, nsfw = false) {
-    const cleanExp = String(explicitStatus ?? '')
-        .trim()
-        .toUpperCase();
-    if (cleanExp && (PARTY_DEBUFF_SET.has(cleanExp) || (nsfw && NSFW_PARTY_STATUS_SET.has(cleanExp)))) {
+    const cleanExp = normalizeStatusName(explicitStatus, { isEnemy: false, isBuff: false, nsfw });
+    if (cleanExp && (PARTY_DEBUFFS.includes(cleanExp) || (nsfw && NSFW_PARTY_DEBUFFS.includes(cleanExp)))) {
         return cleanExp;
     }
     const s = String(name ?? '');
     if (nsfw && /\b(hypno|mesmer|trance|pendulum|siren|spiral)\b/i.test(s)) return 'HYPNOTIZED';
+    if (nsfw && /\b(mount|straddl|pin(?:ned)?\s+down)\b/i.test(s)) return 'MOUNTED';
+    if (nsfw && /\b(heel\b|obey|submit|dominat)\b/i.test(s)) return 'SUBMISSIVE';
+    if (/\b(stun\s+grenade|concuss|sonic)\b/i.test(s)) return 'CONCUSSED';
     if (/\b(flash\s*bang|smoke|tear\s+gas|chaff|sand|dirt|ash|dust|blinding)\b/i.test(s)) return 'BLINDED';
+    if (/\b(suppress|pin(?:ning)?)\b/i.test(s)) return 'SUPPRESSED';
+    if (/\b(disarm)\b/i.test(s)) return 'DISARMED';
     if (/\b(net\b|bola|web\s+snare|entangl|restrain|shackl)\b/i.test(s)) return 'BOUND';
     if (/\b(sleep|drows|slumber|gas|spore)\b/i.test(s)) return 'EXHAUSTED';
     if (/\b(silenc|gag|mute)\b/i.test(s)) return 'SILENCED';

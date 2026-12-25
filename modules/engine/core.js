@@ -473,6 +473,9 @@ const RANGED_SKILL_RE =
 function activeOffensiveItems(member, mode = 'melee') {
     const eq = member?.equipment;
     if (!eq || typeof eq !== 'object') return [];
+    if (member?.statuses?.DISARMED > 0) {
+        return [eq.armor, eq.accessory].filter((item) => item && typeof item === 'object' && item.name);
+    }
     const weaponItem = eq.weapon?.name ? eq.weapon : null;
     const rangedItem = eq.ranged?.name ? eq.ranged : null;
     let primary = null;
@@ -586,6 +589,12 @@ export function canMoveToPosition(state, member, rawPos) {
     if (cur === pos) return { ok: true, reason: 'Current position' };
     if (hasStatus(member, 'BOUND')) {
         return { ok: false, reason: `${member.name} is BOUND and pinned in place` };
+    }
+    if (hasStatus(member, 'SUPPRESSED')) {
+        return { ok: false, reason: `${member.name} is SUPPRESSED under fire and pinned in place` };
+    }
+    if (hasStatus(member, 'MOUNTED')) {
+        return { ok: false, reason: `${member.name} is MOUNTED and pinned in place` };
     }
     if (pos === 'cover' && !R.hasCoverProps(state.combat.env)) {
         return { ok: false, reason: 'No arena objects available for cover' };
@@ -834,7 +843,7 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
     const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
     if (!qty) return null;
     const status = cleanText(raw.status, 20).toUpperCase();
-    const buffStatus = R.PARTY_BUFFS.includes(status) ? status : null;
+    const buffStatus = [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS].includes(status) ? status : null;
     const heal = int(raw.heal, 0, 999, 0);
     const cure = isBoolTrue(raw.cure);
     return {
@@ -1208,6 +1217,7 @@ function giveStatus(state, entity, status, turns) {
 function useUp(entity, status) {
     if (entity?.statuses) delete entity.statuses[status];
     if (status === 'PROVOKED' && entity && 'provokedBy' in entity) delete entity.provokedBy;
+    if (status === 'SMITTEN' && entity && 'smittenBy' in entity) delete entity.smittenBy;
 }
 
 /**
@@ -1216,12 +1226,22 @@ function useUp(entity, status) {
  */
 function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, markFresh = true } = {}) {
     const isEnemy = entity.line !== undefined;
-    if (!state?.nsfw && (R.NSFW_PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_ENEMY_STATUSES.includes(rawStatus))) {
-        rawStatus = isEnemy ? 'FLUSTERED' : 'RATTLED';
+    if (
+        !state?.nsfw &&
+        (R.NSFW_PARTY_BUFFS.includes(rawStatus) ||
+            R.NSFW_PARTY_DEBUFFS.includes(rawStatus) ||
+            R.NSFW_ENEMY_STATUSES.includes(rawStatus))
+    ) {
+        rawStatus = R.NSFW_PARTY_BUFFS.includes(rawStatus) ? 'INSPIRED' : isEnemy ? 'FLUSTERED' : 'RATTLED';
     }
+    const isPartyDebuff = !isEnemy && (R.PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_PARTY_DEBUFFS.includes(rawStatus));
     if (!isEnemy) {
         const directWard = memberResistingGear(entity, rawStatus);
         if (directWard) return { status: rawStatus, escalatedFrom: null, blockedBy: directWard.name };
+        if (isPartyDebuff && hasStatus(entity, 'WARDED')) {
+            useUp(entity, 'WARDED');
+            return { status: rawStatus, escalatedFrom: null, blockedBy: 'WARDED barrier' };
+        }
     }
     let status = rawStatus;
     let escalatedFrom = null;
@@ -1231,9 +1251,15 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     } else if (status === 'CHILLED' && hasStatus(entity, 'CHILLED')) {
         status = isEnemy ? 'STUNNED' : 'BOUND';
         escalatedFrom = 'CHILLED';
-    } else if (status === 'FLUSTERED' && isEnemy && state.nsfw && hasStatus(entity, 'FLUSTERED')) {
+    } else if (status === 'SHOCKED' && isEnemy && hasStatus(entity, 'SHOCKED')) {
+        status = 'STUNNED';
+        escalatedFrom = 'SHOCKED';
+    } else if (status === 'FLUSTERED' && isEnemy && state?.nsfw && hasStatus(entity, 'FLUSTERED')) {
         status = 'LUST-DRUNK';
         escalatedFrom = 'FLUSTERED';
+    } else if (status === 'TEASED' && isEnemy && state?.nsfw && hasStatus(entity, 'TEASED')) {
+        status = 'OVERSTIMULATED';
+        escalatedFrom = 'TEASED';
     }
     if (!isEnemy && escalatedFrom) {
         const escalatedWard = memberResistingGear(entity, status);
@@ -1243,13 +1269,26 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     if (markFresh) giveStatus(state, entity, status, turns);
     else entity.statuses[status] = turns;
     if (isEnemy) {
-        if (['CORRODED', 'PROVOKED', 'UNDRESSED'].includes(status)) useUp(entity, 'GUARDED');
+        if (['CORRODED', 'PROVOKED', 'DISARMED', 'SHOCKED', 'UNDRESSED'].includes(status)) useUp(entity, 'GUARDED');
         if (status === 'PROVOKED' && actor?.name) entity.provokedBy = actor.name;
-        if ((status === 'LUST-DRUNK' || status === 'TEASED') && !state.combat?.locked && entity.line > 0) {
-            entity.line = Math.min(100, entity.line + (status === 'LUST-DRUNK' ? 15 : 10));
+        if (status === 'SMITTEN' && actor?.name) entity.smittenBy = actor.name;
+        if (
+            ['LUST-DRUNK', 'TEASED', 'OVERSTIMULATED', 'DISARMED', 'SMITTEN'].includes(status) &&
+            !state.combat?.locked &&
+            entity.line > 0
+        ) {
+            const lineBonus =
+                status === 'OVERSTIMULATED'
+                    ? 20
+                    : status === 'LUST-DRUNK' || status === 'DISARMED'
+                      ? 15
+                      : 10;
+            entity.line = Math.min(100, entity.line + lineBonus);
         }
-    } else if (status === 'EDGED' && entity.momentum > 75) {
-        entity.momentum = 75;
+    } else {
+        if (status === 'EDGED' && entity.momentum > 75) entity.momentum = 75;
+        if (status === 'CONCUSSED' && entity.momentum > 0) entity.momentum = Math.max(0, entity.momentum - 10);
+        if (status === 'MOUNTED') entity.pos = 'near';
     }
     return { status, escalatedFrom, blockedBy: null };
 }
@@ -1693,22 +1732,28 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
     };
     const actorPos = actor.pos ?? 'near';
     const targetPos = target.pos ?? 'near';
+    const overwatchActive = ranged && damage > 0 && hasStatus(actor, 'OVERWATCH');
     if (damage > 0 && hasStatus(actor, 'INSPIRED')) mod(true, 'INSPIRED', 1.5);
     if (damage > 0 && hasStatus(actor, 'CONCEALED')) mod(true, 'CONCEALED', 1.5);
+    if (overwatchActive) mod(true, 'OVERWATCH', 1.5);
     mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
     mod(hasStatus(target, 'EXPOSED'), 'EXPOSED', 1.5);
     mod(hasStatus(actor, 'RATTLED'), 'RATTLED', 0.75);
     mod(hasStatus(actor, 'EXHAUSTED'), 'EXHAUSTED', 0.75);
     mod(hasStatus(actor, 'BLINDED'), 'BLINDED', 0.6);
+    mod(!ranged && hasStatus(actor, 'SUPPRESSED'), 'SUPPRESSED (melee rush)', 0.6);
     mod(hasStatus(actor, 'HYPNOTIZED'), 'HYPNOTIZED', 0.5);
     mod(hasStatus(actor, 'SHAMED'), 'SHAMED', 0.75);
+    mod(hasStatus(actor, 'SUBMISSIVE'), 'SUBMISSIVE', 0.6);
     mod(hasStatus(target, 'OFF-BALANCE'), `${target.name} OFF-BALANCE`, 1.25);
     mod(hasStatus(target, 'BOUND'), `${target.name} BOUND`, 1.15);
     mod(hasStatus(target, 'MARKED'), `${target.name} MARKED`, 1.25);
+    mod(hasStatus(target, 'SHOCKED'), `${target.name} SHOCKED`, 1.25);
     mod(hasStatus(target, 'CORRODED'), `${target.name} CORRODED`, 1.35);
     mod(hasStatus(target, 'UNDRESSED'), `${target.name} UNDRESSED`, 1.25);
+    mod(hasStatus(target, 'OVERSTIMULATED'), `${target.name} OVERSTIMULATED`, 1.5);
     mod(
-        hasStatus(target, 'GUARDED'),
+        !overwatchActive && hasStatus(target, 'GUARDED'),
         ranged ? `${target.name} GUARDED (ranged pierce)` : `${target.name} GUARDED`,
         ranged ? R.RANGED_GUARDED_MULT : 0.5,
     );
@@ -1718,7 +1763,7 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
     } else {
         mod(isShooterCrowded(state, actor), 'crowded melee', R.SHOOT_CROWDED_MULT);
         mod(actorPos === 'far', 'FAR vantage', R.SHOOT_FAR_MULT);
-        mod(targetPos === 'cover', `${target.name} COVER`, R.SHOOT_VS_COVER_MULT);
+        mod(!overwatchActive && targetPos === 'cover', `${target.name} COVER`, R.SHOOT_VS_COVER_MULT);
     }
     damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
     return { damage, detail: `${why.join(' · ')} → ${damage}` };
@@ -1770,24 +1815,36 @@ function calcSkillStrike(
                   skillText,
               })
             : null;
-    const coverMitigated = !fromDefense && !isAoE && !team && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
+    const overwatchRanged = !fromDefense && mode === 'ranged' && participants.some((m) => m.statuses.OVERWATCH);
+    const coverMitigated =
+        !overwatchRanged && !fromDefense && !isAoE && !team && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
     const breaksCover = !fromDefense && !isAoE && !team && mode === 'melee' && (actor.pos ?? 'near') === 'cover';
     const blindedMult = participants.every((m) => m.statuses.BLINDED)
         ? 0.6
         : participants.some((m) => m.statuses.BLINDED)
           ? 0.8
           : 1;
-    const guardedMult = target.statuses.GUARDED ? (team ? R.TEAM_SKILL_GUARDED_MULT : 0.5) : 1;
+    const submissiveMult = participants.every((m) => m.statuses.SUBMISSIVE)
+        ? 0.6
+        : participants.some((m) => m.statuses.SUBMISSIVE)
+          ? 0.8
+          : 1;
+    const guardedMult =
+        !overwatchRanged && target.statuses.GUARDED ? (team ? R.TEAM_SKILL_GUARDED_MULT : 0.5) : 1;
     const scale =
         mult *
         teamMult *
         (participants.some((m) => m.statuses.EMPOWERED) ? 1.5 : 1) *
         (participants.some((m) => m.statuses.CONCEALED) ? 1.5 : 1) *
+        (overwatchRanged ? 1.5 : 1) *
         blindedMult *
+        submissiveMult *
         (target.statuses.EXPOSED ? 1.5 : 1) *
         (target.statuses.MARKED ? 1.25 : 1) *
+        (target.statuses.SHOCKED ? 1.25 : 1) *
         (target.statuses.CORRODED ? 1.35 : 1) *
         (target.statuses.UNDRESSED ? 1.25 : 1) *
+        (target.statuses.OVERSTIMULATED ? 1.5 : 1) *
         guardedMult *
         (coverMitigated ? R.SKILL_RANGED_VS_COVER_MULT : 1) *
         (breaksCover ? R.SKILL_MELEE_FROM_COVER_MULT : 1) *
@@ -2123,8 +2180,12 @@ export function previewDefenseBreakdown(state) {
             if (!member || member.downed) continue;
             const calcForVerdict = (verdict) => {
                 const defMult =
-                    verdict === 'glancing' && hasStatus(member, 'SENSITIVE')
-                        ? R.SENSITIVE_GLANCING_MULT
+                    verdict === 'glancing'
+                        ? hasStatus(member, 'SENSITIVE')
+                            ? R.SENSITIVE_GLANCING_MULT
+                            : hasStatus(member, 'SUBMISSIVE')
+                              ? R.SUBMISSIVE_GLANCING_MULT
+                              : R.DEFENSE_VERDICTS.glancing
                         : R.DEFENSE_VERDICTS[verdict];
                 let damage = hit.damage * defMult;
                 const memberPos = member.pos ?? 'near';
@@ -2149,6 +2210,7 @@ export function previewDefenseBreakdown(state) {
                 if (damage > 0 && hasStatus(member, 'AROUSED')) damage *= 1.25;
                 if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) damage *= 1.5;
                 if (damage > 0 && hasStatus(member, 'STRIPPED')) damage *= 1.25;
+                if (damage > 0 && hasStatus(member, 'MOUNTED')) damage *= 1.35;
                 const rawSyn =
                     damage > 0
                         ? R.detectEnemyAttackSynergy({
@@ -2227,9 +2289,10 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
             }
         }
 
+        const posPinned = hasStatus(actor, 'BOUND') || hasStatus(actor, 'SUPPRESSED') || hasStatus(actor, 'MOUNTED');
         const atkWord = ranged ? 'SHOOTs' : 'FIGHTs';
         if (adapt?.kind === 'dodge') {
-            if (!ranged && (actor.pos ?? 'near') !== 'near' && !hasStatus(actor, 'BOUND')) {
+            if (!ranged && (actor.pos ?? 'near') !== 'near' && !posPinned) {
                 const prevPos = actor.pos;
                 actor.pos = 'near';
                 say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
@@ -2245,7 +2308,7 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
             return;
         }
 
-        if (adapt?.kind === 'guard' && !hasStatus(target, 'GUARDED')) {
+        if (adapt?.kind === 'guard' && !hasStatus(target, 'GUARDED') && !(ranged && hasStatus(actor, 'OVERWATCH'))) {
             const othersWaiting = waitingMembers(state).some((m) => m !== actor);
             applyStatusEffect(state, target, 'GUARDED', 1, { actor, markFresh: !othersWaiting });
             say(
@@ -2263,13 +2326,14 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                 ? c.pending.roll
                 : rollInt(rng, 1, 6);
         const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict, { ranged });
-        if (!ranged && (actor.pos ?? 'near') !== 'near' && !hasStatus(actor, 'BOUND')) {
+        if (!ranged && (actor.pos ?? 'near') !== 'near' && !posPinned) {
             const prevPos = actor.pos;
             actor.pos = 'near';
             say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
         }
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
         if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
+        if (ranged && damage > 0 && hasStatus(actor, 'OVERWATCH')) useUp(actor, 'OVERWATCH');
 
         if (!damage) {
             say(
@@ -3285,7 +3349,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 
     // 2. Escape / Flee ("I turn and run away!", "flee the battle")
     if (!hasStrike && FREEFORM_FLEE_RE.test(raw)) {
-        if (M.canFlee(c)) return { action: 'FLEE' };
+        if (M.canFlee(c, actor)) return { action: 'FLEE' };
         const escapeTierNeeded = M.ordinary(c.cls) ? 1 : 2;
         if (!c.locked && maxAffordableSkillTier(state, [actor]) >= escapeTierNeeded) {
             return {
@@ -3659,6 +3723,15 @@ function reserve(state, text, index, events) {
             say(events, 'warn', `${a.name} has no ranged weapon equipped (equip one in Status or /momentum equip).`);
             return;
         }
+        if (hasStatus(a, 'DISARMED')) {
+            p.invalid = true;
+            say(
+                events,
+                'warn',
+                `${a.name} is DISARMED and cannot use SHOOT until they recover their weapon — use FIGHT, SKILL, ITEM, or DEFEND.`,
+            );
+            return;
+        }
         p.weapon = rangedWeapon.name;
     }
     if (p.action === 'FIGHT' || p.action === 'SHOOT') {
@@ -3852,7 +3925,7 @@ function reserve(state, text, index, events) {
     }
     if (p.action === 'FLEE') {
         p.roll = rollInt(makeRng(hashString(index + '|flee|' + c.seed)), 1, 6);
-        p.success = M.canFlee(c) && p.roll >= (c.cls === 'MINI-BOSS' ? 5 : 4);
+        p.success = M.canFlee(c, a) && p.roll >= (c.cls === 'MINI-BOSS' ? 5 : 4);
     }
 }
 
@@ -3913,7 +3986,9 @@ function strike(
         if (e.hp > 0 && synergy.status) {
             const markFresh =
                 waitingMembers(state).length === 0 &&
-                ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(synergy.status);
+                ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'DISARMED', 'SHOCKED', 'UNDRESSED', 'OVERSTIMULATED'].includes(
+                    synergy.status,
+                );
             const { status: synStatus } = applyStatusEffect(state, e, synergy.status, synergy.turns, {
                 actor: a,
                 markFresh,
@@ -4025,13 +4100,14 @@ function skill(state, data, rng, events) {
         for (const m of teamMembers) c.lastTargets[m.name] = enemy.name;
     }
     const isSplit = Boolean(all || multi);
+    const allowedBuffs = state.nsfw ? [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS] : R.PARTY_BUFFS;
     const rawStatusField = cleanText(data.buff ?? data.debuff ?? data.status, 24);
     let effect = norm(data.effect);
     if (!effect || effect === 'effect') {
         const buffProbe = R.normalizeStatusName(rawStatusField, { isEnemy: false, isBuff: true, nsfw: state.nsfw });
         if (data.buff && (ally || (party && isTeam))) effect = 'buff';
         else if ((data.debuff || data.status) && enemy && !multi) effect = 'status';
-        else if (buffProbe && (ally || (party && isTeam)) && R.PARTY_BUFFS.includes(buffProbe))
+        else if (buffProbe && (ally || (party && isTeam)) && allowedBuffs.includes(buffProbe))
             effect = 'buff';
         else if (all || multi) effect = 'damageall';
         else if (enemy) effect = 'damage';
@@ -4156,8 +4232,17 @@ function skill(state, data, rng, events) {
                         ? 1
                         : Math.min(R.MAX_STATUS_TURNS, (v === 'clean' && p.tier >= 1 ? 2 : 1) + (isTeam ? 1 : 0));
                     const markFresh =
-                        ['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(riderStatus) &&
-                        waitingMembers(state).length === 0;
+                        [
+                            'EXPOSED',
+                            'OFF-BALANCE',
+                            'BOUND',
+                            'MARKED',
+                            'CORRODED',
+                            'DISARMED',
+                            'SHOCKED',
+                            'UNDRESSED',
+                            'OVERSTIMULATED',
+                        ].includes(riderStatus) && waitingMembers(state).length === 0;
                     const { status: appliedRider, escalatedFrom } = applyStatusEffect(state, e, riderStatus, riderTurns, {
                         actor: a,
                         markFresh,
@@ -4176,7 +4261,8 @@ function skill(state, data, rng, events) {
             }
             for (const m of teamMembers) {
                 const mMode = skillAttackMode(m, p.description);
-                if (mMode === 'melee' && !isSplit && (m.pos ?? 'near') !== 'near' && !hasStatus(m, 'BOUND')) {
+                const mPinned = hasStatus(m, 'BOUND') || hasStatus(m, 'SUPPRESSED') || hasStatus(m, 'MOUNTED');
+                if (mMode === 'melee' && !isSplit && (m.pos ?? 'near') !== 'near' && !mPinned) {
                     m.pos = 'near';
                 }
             }
@@ -4194,6 +4280,7 @@ function skill(state, data, rng, events) {
             }
             for (const m of teamMembers) {
                 if (hasStatus(m, 'CONCEALED')) useUp(m, 'CONCEALED');
+                if (atkMode === 'ranged' && hasStatus(m, 'OVERWATCH')) useUp(m, 'OVERWATCH');
             }
             if (crossfireBonus > 0) {
                 for (const m of teamMembers) M.change(m, crossfireBonus, events, { raw: true });
@@ -4231,7 +4318,7 @@ function skill(state, data, rng, events) {
         }
         const valid =
             isBuff
-                ? R.PARTY_BUFFS.includes(rawStatus)
+                ? allowedBuffs.includes(rawStatus)
                 : (effect === 'debuff' || effect === 'status') &&
                   allowedEnemy.includes(rawStatus) &&
                   (rawStatus !== 'FEAR' || c.cls === 'NORMAL BATTLE');
@@ -4239,8 +4326,9 @@ function skill(state, data, rng, events) {
             const effTurns = Math.min(R.MAX_STATUS_TURNS, turns);
             for (const m of state.party.filter((member) => !member.downed)) {
                 const markFresh =
-                    ['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
-                    c.acted.includes(m.name);
+                    ['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'ALLURING'].includes(
+                        rawStatus,
+                    ) && c.acted.includes(m.name);
                 const { status, escalatedFrom } = applyStatusEffect(state, m, rawStatus, effTurns, {
                     actor: a,
                     markFresh,
@@ -4263,9 +4351,21 @@ function skill(state, data, rng, events) {
             const effTurns = adapted ? 1 : Math.min(R.MAX_STATUS_TURNS, turns + bonusTurn);
             // Offensive effects tick after the beneficiary's next opportunity to use them.
             const markFresh =
-                (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED'].includes(rawStatus) &&
+                (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'ALLURING'].includes(
+                    rawStatus,
+                ) &&
                     (target === a || c.acted.includes(target.name))) ||
-                (['EXPOSED', 'OFF-BALANCE', 'BOUND', 'MARKED', 'CORRODED', 'UNDRESSED'].includes(rawStatus) &&
+                ([
+                    'EXPOSED',
+                    'OFF-BALANCE',
+                    'BOUND',
+                    'MARKED',
+                    'CORRODED',
+                    'DISARMED',
+                    'SHOCKED',
+                    'UNDRESSED',
+                    'OVERSTIMULATED',
+                ].includes(rawStatus) &&
                     waitingMembers(state).length === 0);
             const { status, escalatedFrom } = applyStatusEffect(state, target, rawStatus, effTurns, {
                 actor: a,
@@ -4291,15 +4391,28 @@ function skill(state, data, rng, events) {
         }
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
             const beforeRes = enemy.resolve ?? 0;
+            const alluringBoost = teamMembers.some((m) => hasStatus(m, 'ALLURING'));
             if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
             else {
                 if (enemy.line > 0 || M.ordinary(c.cls)) {
-                    const gain = Math.round(t.line * teamMult * strength * (hasStatus(enemy, 'TEASED') ? 1.5 : 1));
+                    const lineMult =
+                        alluringBoost ||
+                        hasStatus(enemy, 'TEASED') ||
+                        hasStatus(enemy, 'OVERSTIMULATED') ||
+                        hasStatus(enemy, 'DISARMED') ||
+                        hasStatus(enemy, 'SMITTEN')
+                            ? 1.5
+                            : 1;
+                    const gain = Math.round(t.line * teamMult * strength * lineMult);
                     enemy.line = Math.min(100, enemy.line + gain);
                 }
                 if (R.canBuildResolve(c, enemy)) {
                     const socialBoost =
+                        alluringBoost ||
                         hasStatus(enemy, 'TEASED') ||
+                        hasStatus(enemy, 'OVERSTIMULATED') ||
+                        hasStatus(enemy, 'SMITTEN') ||
+                        hasStatus(enemy, 'DISARMED') ||
                         hasStatus(enemy, 'CHARMED') ||
                         hasStatus(enemy, 'FLUSTERED') ||
                         hasStatus(enemy, 'LUST-DRUNK') ||
@@ -4437,7 +4550,8 @@ function doItem(state, data, events) {
                 delete target.wasDowned;
                 parts.push('statuses cured');
             }
-            if (item.status && R.PARTY_BUFFS.includes(item.status)) {
+            const allowedItemBuffs = state.nsfw ? [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS] : R.PARTY_BUFFS;
+            if (item.status && allowedItemBuffs.includes(item.status)) {
                 giveStatus(state, target, item.status, 1);
                 parts.push(`${target.name} is ${item.status}`);
             }
@@ -4466,11 +4580,16 @@ function resolveCap(cls, verdict, teamSize) {
 
 function resolveStatusBonus(actor, target, team, isTeam) {
     let other = 1;
-    if (hasStatus(actor, 'RATTLED') || hasStatus(actor, 'SHAMED')) other *= 0.75;
-    if (
+    if (hasStatus(actor, 'RATTLED') || hasStatus(actor, 'SHAMED') || hasStatus(actor, 'SUBMISSIVE')) other *= 0.75;
+    if (team.some((m) => hasStatus(m, 'ALLURING'))) other *= 1.5;
+    if (hasStatus(target, 'SMITTEN')) {
+        other *= target.smittenBy && team.some((m) => m.name === target.smittenBy) ? 1.75 : 1.5;
+    } else if (
         hasStatus(target, 'FLUSTERED') ||
         hasStatus(target, 'CHARMED') ||
+        hasStatus(target, 'DISARMED') ||
         hasStatus(target, 'TEASED') ||
+        hasStatus(target, 'OVERSTIMULATED') ||
         hasStatus(target, 'LUST-DRUNK') ||
         hasStatus(target, 'ENTHRALLED')
     ) {
@@ -4491,12 +4610,21 @@ function resolveStatusBonus(actor, target, team, isTeam) {
     return { without: limit(other), with: limit(other * (inspired ? 1.5 : 1)), inspired };
 }
 
-function resolveStatusNames(actor, target, isTeam, usedInspired) {
-    const socialHit = ['FLUSTERED', 'CHARMED', 'TEASED', 'LUST-DRUNK', 'ENTHRALLED'].find((s) => hasStatus(target, s));
+function resolveStatusNames(actor, target, isTeam, usedInspired, team = [actor]) {
+    const smittenDirect =
+        hasStatus(target, 'SMITTEN') && target.smittenBy && team.some((m) => m.name === target.smittenBy);
+    const socialHit = hasStatus(target, 'SMITTEN')
+        ? null
+        : ['FLUSTERED', 'CHARMED', 'DISARMED', 'TEASED', 'OVERSTIMULATED', 'LUST-DRUNK', 'ENTHRALLED'].find((s) =>
+              hasStatus(target, s),
+          );
     const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED'].find((s) => hasStatus(target, s));
-    const speakerDebuff = ['RATTLED', 'SHAMED'].find((s) => hasStatus(actor, s));
+    const speakerDebuff = ['RATTLED', 'SHAMED', 'SUBMISSIVE'].find((s) => hasStatus(actor, s));
+    const hasAlluring = team.some((m) => hasStatus(m, 'ALLURING'));
     const names = [
         speakerDebuff && `${speakerDebuff} ×0.75`,
+        hasAlluring && 'ALLURING ×1.5',
+        hasStatus(target, 'SMITTEN') && `SMITTEN ×${smittenDirect ? '1.75' : '1.5'}`,
         socialHit && `${socialHit} ×1.5`,
         softHit && `${softHit} ×1.25`,
         hasStatus(target, 'GUARDED') && `GUARDED ${times(isTeam ? R.TEAM_SKILL_GUARDED_MULT : 0.5)}`,
@@ -4650,7 +4778,7 @@ function doTalk(state, data, rng, events) {
         if (bonus.inspired && boosted > plain) team.forEach((m) => useUp(m, 'INSPIRED'));
         const usedMult = boosted > plain ? bonus.with : bonus.without;
         if (gain && usedMult !== 1) {
-            why.push(`statuses ${times(usedMult)}${resolveStatusNames(actor, targetEnemy, isTeam, boosted > plain)}`);
+            why.push(`statuses ${times(usedMult)}${resolveStatusNames(actor, targetEnemy, isTeam, boosted > plain, team)}`);
         }
         gain = boosted;
     }
@@ -4715,8 +4843,14 @@ function doAttack(state, data, rng, events) {
     }
     const rangedAttack = !moveInfo.nonDamaging && R.isRangedEnemyAttack(attacker.name, name);
     const skipRedirect = moveInfo.nonDamaging && (moveInfo.kind === 'alarm' || moveInfo.kind === 'buff');
+    const noSweep =
+        hasStatus(attacker, 'SLOWED') ||
+        hasStatus(attacker, 'SUPPRESSED') ||
+        hasStatus(attacker, 'SATISFIED') ||
+        hasStatus(attacker, 'SMITTEN');
     const forcedSingle =
         moveInfo.nonDamaging ||
+        noSweep ||
         (hasStatus(attacker, 'PROVOKED') &&
             attacker.provokedBy &&
             standing.some((m) => m.name === attacker.provokedBy)) ||
@@ -4727,23 +4861,28 @@ function doAttack(state, data, rng, events) {
     const rawTarget = data.target ?? data.targets ?? defaultTarget;
     const names = Array.isArray(rawTarget) ? rawTarget : [rawTarget];
     const requestedAll = names.some((n) => String(n).trim().toUpperCase() === 'ALL');
-    const all = requestedAll && !hasStatus(attacker, 'SLOWED') && !hasStatus(attacker, 'SATISFIED');
+    const all = requestedAll && !noSweep;
     let targets = all ? standing : names.map((n) => findMember(state, n)).filter(Boolean);
     targets = [...new Set(targets)].filter((m) => !m.downed);
     if (!targets.length) targets = [defaultFrontliner ?? standing[0]].filter(Boolean);
     if (!targets.length) return;
-    if (!all && targets.length > 1 && (hasStatus(attacker, 'SLOWED') || hasStatus(attacker, 'SATISFIED'))) {
+    if (!all && targets.length > 1 && noSweep) {
         targets = targets.slice(0, 1);
     }
-    // Single-target redirection: PROVOKED > TAUNTING > CONCEALED avoidance (skipped on enemy alarms/self-buffs).
+    // Single-target redirection: PROVOKED > TAUNTING > SMITTEN > CONCEALED avoidance (skipped on enemy alarms/self-buffs).
     if (!all && targets.length === 1 && !skipRedirect) {
         const provoker =
             hasStatus(attacker, 'PROVOKED') && attacker.provokedBy
                 ? standing.find((m) => m.name === attacker.provokedBy)
                 : null;
         const taunter = standing.find((m) => hasStatus(m, 'TAUNTING'));
+        const beloved =
+            hasStatus(attacker, 'SMITTEN') && attacker.smittenBy
+                ? standing.find((m) => m.name === attacker.smittenBy)
+                : null;
         if (provoker) targets = [provoker];
         else if (taunter) targets = [taunter];
+        else if (beloved) targets = [beloved];
         else if (hasStatus(targets[0], 'CONCEALED')) {
             const visible =
                 (!rangedAttack ? standing.find((m) => !hasStatus(m, 'CONCEALED') && (m.pos ?? 'near') !== 'far') : null) ??
@@ -4789,8 +4928,10 @@ function doAttack(state, data, rng, events) {
             why.push(`${status} ${times(factor)}`);
         }
     };
+    mod('DISARMED', 0.5);
     mod('WEAKENED', 0.6);
     mod('BLINDED', 0.7);
+    mod('SUPPRESSED', 0.7);
     mod('CHILLED', 0.85);
     mod('CHARMED', 0.85);
     mod('FLUSTERED', 0.85);
@@ -4799,6 +4940,8 @@ function doAttack(state, data, rng, events) {
     if (!attacker.armored) mod('GUARDED', 0.5);
     mod('DISTRACTED', 0.85);
     mod('LUST-DRUNK', 1.2);
+    mod('OVERSTIMULATED', 0.75);
+    mod('SMITTEN', 0.75);
     mod('SATISFIED', 0.5);
     mod('UNDRESSED', 0.8);
     if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
@@ -4841,11 +4984,16 @@ function inferEnemyHitStatus(state, attack) {
         if (/\b(mock|taunt|jeer|humiliat|sham|expos|collar|leash|kneel|beg\b|crowd)/i.test(cue)) return 'SHAMED';
         if (/\b(caress|fondl|strok|lick|tongue|grop|grind|thrust|hump|tentacl|succub|incub|seduc|pleasur|lust|embrac|rub\b|rubb)/i.test(cue))
             return 'AROUSED';
+        if (/\b(mount|straddl|pin(?:ned)?\s+down|hold\s+down|wrestl)/i.test(cue)) return 'MOUNTED';
+        if (/\b(heel\b|obey|submit|dominat|master|mistress)/i.test(cue)) return 'SUBMISSIVE';
     }
+    if (/\b(disarm|knock\s+(?:gun|pistol|rifle|weapon|blade)|strip\s+weapon)/i.test(cue)) return 'DISARMED';
     if (/\b(fire|flam|burn|scorch|ember|blaz|infern|magma|pyro|torch|breath)/i.test(cue)) return 'BURNING';
     if (/\b(poison|venom|toxic|acid|sting|stung|fang|spider|viper|serpent|plague|blight|dart|spit)/i.test(cue))
         return 'POISONED';
     if (/\b(frost|ice\b|icy|chill|freez|frozen|blizzard|rime|glaci|cryo|snow|cold|wraith)/i.test(cue)) return 'CHILLED';
+    if (/\b(shock|lightning|volt|taser|stun\s+baton|electro|thunder|concuss|grenade|explos|sonic)/i.test(cue))
+        return 'CONCUSSED';
     if (/\b(claw|slash|cut\b|cutt|slic|bleed|bite|biting|rend|gore|cleav|blade|sword|dagger|knife|knives|spear|arrow|bolt|thorn|spik|talon)/i.test(cue))
         return 'BLEEDING';
     if (/\b(blind|flash|sand|dust|smok|ink\b|mud\b|dazzl|flar|shadow|dark)/i.test(cue)) return 'BLINDED';
@@ -4853,6 +5001,8 @@ function inferEnemyHitStatus(state, attack) {
         return 'SILENCED';
     if (/\b(bind|bound|web\b|webb|net\b|nett|vine|chain|rope|grappl|pin\b|pinn|snar|root|grab|coil|constrict|shackl)/i.test(cue))
         return 'BOUND';
+    if (/\b(shot\b|shoot|gun|pistol|rifle|carbine|smg|shotgun|buckshot|barrage|volley|suppress|pinning|crossfire|burst|turret)/i.test(cue))
+        return 'SUPPRESSED';
     if (/\b(smash|slam|crush|hammer|maul|mace|club|stomp|charg|ram\b|ramm|shatter|sunder|crack|heavy|boulder)/i.test(cue))
         return 'SUNDERED';
     if (/\b(drain|sap\b|sapp|exhaust|leech|wither|fatigu|weary|siphon)/i.test(cue)) return 'EXHAUSTED';
@@ -4905,12 +5055,31 @@ function doDefend(state, data, rng, events) {
                     .slice(-3)
                     .some((x) => norm(x.move) === move);
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
-            if (verdict === 'counter' && hasStatus(member, 'HYPNOTIZED')) verdict = 'clean';
+            const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
+            if (verdict === 'counter' && counterBlocked) verdict = 'clean';
             M.change(
                 member,
                 M.gain[verdict] + (verdict !== 'full' && !repeated && move && result?.varied === true ? 5 : 0),
                 events,
             );
+            const triggerAlluringTease = () => {
+                if (!state.nsfw || isSweep || !hasStatus(member, 'ALLURING') || (verdict !== 'clean' && verdict !== 'counter')) {
+                    return;
+                }
+                const foe = findEnemy(combat, attack.attacker);
+                if (!foe || foe.state !== 'active' || foe.hp <= 0) return;
+                const { status: teasedSt, escalatedFrom } = applyStatusEffect(state, foe, 'TEASED', 2, {
+                    actor: member,
+                    markFresh: true,
+                });
+                say(
+                    events,
+                    'good',
+                    escalatedFrom
+                        ? `${member.name}'s ALLURING poise left ${foe.name} ${escalatedFrom} → ${teasedSt} (2 turns)!`
+                        : `${member.name}'s ALLURING poise left ${foe.name} ${teasedSt} (2 turns)!`,
+                );
+            };
             if (attack.nonDamaging) {
                 const tacLabel = {
                     full: 'uninterrupted (action succeeded, no direct damage)',
@@ -4972,7 +5141,12 @@ function doDefend(state, data, rng, events) {
                         }
                     }
                 }
-                const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
+                if (verdict === 'counter' && hasStatus(member, 'MOUNTED')) {
+                    useUp(member, 'MOUNTED');
+                    say(events, 'good', `${member.name} broke free of MOUNTED!`);
+                }
+                triggerAlluringTease();
+                const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !counterBlocked;
                 if (verdict === 'counter' || riposteClean) {
                     const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
                     if (riposteClean) useUp(member, 'RIPOSTE');
@@ -4990,12 +5164,24 @@ function doDefend(state, data, rng, events) {
                 }
                 continue;
             }
+            const glancingLabel =
+                verdict === 'glancing'
+                    ? hasStatus(member, 'SENSITIVE')
+                        ? ' (SENSITIVE)'
+                        : hasStatus(member, 'SUBMISSIVE')
+                          ? ' (SUBMISSIVE)'
+                          : ''
+                    : '';
             const defMult =
-                verdict === 'glancing' && hasStatus(member, 'SENSITIVE')
-                    ? R.SENSITIVE_GLANCING_MULT
+                verdict === 'glancing'
+                    ? hasStatus(member, 'SENSITIVE')
+                        ? R.SENSITIVE_GLANCING_MULT
+                        : hasStatus(member, 'SUBMISSIVE')
+                          ? R.SUBMISSIVE_GLANCING_MULT
+                          : R.DEFENSE_VERDICTS.glancing
                     : R.DEFENSE_VERDICTS[verdict];
             let damage = hit.damage * defMult;
-            const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${verdict === 'glancing' && hasStatus(member, 'SENSITIVE') ? ' (SENSITIVE)' : ''}`];
+            const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${glancingLabel}`];
             const memberPos = member.pos ?? 'near';
             if (damage > 0 && memberPos === 'cover') {
                 const coverMult = isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
@@ -5051,6 +5237,10 @@ function doDefend(state, data, rng, events) {
                 damage *= 1.25;
                 why.push('STRIPPED ×1.25');
             }
+            if (damage > 0 && hasStatus(member, 'MOUNTED')) {
+                damage *= 1.35;
+                why.push('MOUNTED ×1.35');
+            }
             const rawEnemySyn =
                 damage > 0
                     ? R.detectEnemyAttackSynergy({
@@ -5100,20 +5290,24 @@ function doDefend(state, data, rng, events) {
                     );
                 } else if (enemySyn?.status) {
                     const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
-                    const { status: appliedSyn, escalatedFrom } = applyStatusEffect(
+                    const { status: appliedSyn, escalatedFrom, blockedBy } = applyStatusEffect(
                         state,
                         member,
                         enemySyn.status,
                         synTurns,
                         { markFresh: true },
                     );
-                    say(
-                        events,
-                        'bad',
-                        escalatedFrom
-                            ? `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name}: ${escalatedFrom} escalated to ${appliedSyn} (${synTurns} turn${synTurns > 1 ? 's' : ''})!`
-                            : `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name} (${times(enemySyn.mult)} damage + ${appliedSyn} for ${synTurns} turn${synTurns > 1 ? 's' : ''})!`,
-                    );
+                    if (blockedBy) {
+                        say(events, 'good', `${member.name}'s ${blockedBy} protected against ${appliedSyn}!`);
+                    } else {
+                        say(
+                            events,
+                            'bad',
+                            escalatedFrom
+                                ? `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name}: ${escalatedFrom} escalated to ${appliedSyn} (${synTurns} turn${synTurns > 1 ? 's' : ''})!`
+                                : `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name} (${times(enemySyn.mult)} damage + ${appliedSyn} for ${synTurns} turn${synTurns > 1 ? 's' : ''})!`,
+                        );
+                    }
                 } else {
                     const hitStatus = inferEnemyHitStatus(state, attack);
                     const statusTurns = verdict === 'full' ? 2 : 1;
@@ -5137,7 +5331,12 @@ function doDefend(state, data, rng, events) {
                     }
                 }
             }
-            const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
+            if (verdict === 'counter' && hasStatus(member, 'MOUNTED')) {
+                useUp(member, 'MOUNTED');
+                say(events, 'good', `${member.name} broke free of MOUNTED!`);
+            }
+            triggerAlluringTease();
+            const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !counterBlocked;
             if (verdict === 'counter' || riposteClean) {
                 const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
                 if (riposteClean) useUp(member, 'RIPOSTE');
@@ -5456,7 +5655,12 @@ function doStatus(state, data, events) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
     }
-    const actor = data.actor ? findMember(state, data.actor) : currentActor(state);
+    const lastActedName = state.combat?.acted?.length ? state.combat.acted[state.combat.acted.length - 1] : null;
+    const actor = data.actor
+        ? findMember(state, data.actor)
+        : (state.combat?.pending?.actor ? findMember(state, state.combat.pending.actor) : null) ??
+          (lastActedName ? findMember(state, lastActedName) : null) ??
+          currentActor(state);
     const { status, escalatedFrom, blockedBy } = applyStatusEffect(state, target, rawStatus, turns, {
         actor,
         markFresh: true,
@@ -5614,20 +5818,57 @@ const TIER_ALIASES = {
 };
 
 const RANGED_NAME_RE =
-    /(longbow|shortbow|crossbow|bow|gun|handgun|pistol|revolver|rifle|shotgun|carbine|musket|arquebus|smg|sniper|blaster|cannon|sidearm|firearm|slingshot|sling|blowgun|shuriken|kunai|chakram|javelin|boomerang|throwing\s+(?:knives|knife|daggers|dagger|axes|axe|stars|star|darts|dart))\b/i;
+    /\b(longbow|shortbow|greatbow|warbow|crossbow|arbalest|bow|gun|handgun|pistol|revolver|magnum|derringer|rifle|shotgun|scattergun|blunderbuss|carbine|musket|arquebus|smg|submachine|sniper|anti-materiel|antimateriel|railgun|gauss|minigun|gatling|lmg|machine\s+gun|flamethrower|grenade\s+launcher|rocket\s+launcher|rpg-?7|bazooka|blaster|cannon|sidearm|firearm|glock|makarov|beretta|luger|walther|tokarev|colt|remington|mossberg|spas(?:-?12)?|benelli|saiga|winchester|mosin|garand|dragunov|barrett|deagle|desert\s+eagle|ak-?47|ak-?74|akm|ar-?15|m4a1|m16|mp5|mp7|p90|uzi|mac-?10|slingshot|sling|blowgun|shuriken|kunai|chakram|javelin|boomerang|throwing\s+(?:knives|knife|daggers|dagger|axes|axe|stars|star|darts|dart))\b/i;
 const WEAPON_NAME_RE =
-    /(sword|blade|brand|dagger|knife|axe|spear|lance|halberd|staff|wand|mace|hammer|club|katana|scythe|whip|rapier|saber|sabre|claymore|flail|trident|glaive|claws|knuckles|baton|fang)\b/i;
+    /\b(greatsword|claymore|zweihander|odachi|nodachi|katana|sword|blade|brand|machete|dagger|stiletto|dirk|shiv|switchblade|pocketknife|knife|greataxe|battleaxe|hatchet|tomahawk|axe|pike|spear|lance|halberd|glaive|poleaxe|bardiche|staff|quarterstaff|wand|warhammer|sledgehammer|maul|mace|hammer|crowbar|club|scythe|chainsaw|whip|crop|rapier|saber|sabre|scimitar|cutlass|flail|trident|claws|knuckles|baton|tonfa|taser|stun\s+baton|fang)\b/i;
 const ARMOR_NAME_RE =
-    /(armor|armour|plate|mail|cuirass|brigandine|vest|coat|jacket|robe|tunic|shield|buckler|aegis|helm|helmet|greaves|hauberk)\b/i;
+    /\b(armor|armour|plate|mail|cuirass|brigandine|kevlar|flak|ballistic\s+vest|vest|coat|jacket|robe|tunic|shield|buckler|aegis|helm|helmet|greaves|hauberk)\b/i;
 const ACCESSORY_NAME_RE =
-    /(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
+    /\b(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
+
+/** Non-weapon ammo, magazines, holsters, parts, or broken scraps that mention a firearm/weapon noun in their name. */
+const NON_GEAR_ITEM_RE =
+    /\b(ammo|ammunition|magazines?|mags?|clips?|shells?|rounds?|bullets?|cartridges?|arrows?|bolts?|quivers?|pellets?|slugs?|canisters?|fuel|cells?|batter(?:y|ies)|holsters?|scabbards?|sheaths?|parts?|pieces?|scraps?|shards?|fragments?|hilt|pommel|casing|powder|manual|schematic|blueprint|license|permit|cleaning|oil|kit|toy|broken|ruined)\b/i;
+
+/**
+ * Physical weapon caliber / weight class modifier applied when rolling omitted weapon ATK:
+ *   +4 = heavy ordnance / sniper / anti-materiel / railgun / cannon / LMG / launcher (common +6..7)
+ *   +2 = heavy 2H / shotgun / rifle / carbine / magnum / revolver / crossbow / longbow (common +4..5)
+ *    0 = standard sidearm / pistol / SMG / 1H sword / axe / spear / shortbow (common +2..3)
+ *   -1 = light / holdout knife / dagger / baton / wand / whip / thrown / slingshot (common +1..2)
+ */
+function inferWeaponWeightBonus(name) {
+    if (
+        /\b(sniper|anti-materiel|antimateriel|barrett|50-?cal|\.50\s*cal|awp|dragunov|svd|railgun|gauss|cannon|minigun|gatling|lmg|machine\s+gun|m249|m60|rpk|pkm|grenade\s+launcher|rocket\s+launcher|rpg-?7|bazooka|missile|flamethrower|heavy\s+flamer|anti-tank|antitank)\b/i.test(
+            name,
+        ) &&
+        !/\bhand\s+cannon\b/i.test(name)
+    ) {
+        return 4;
+    }
+    if (
+        /\b(shotgun|scattergun|buckshot|blunderbuss|remington|mossberg|spas(?:-?12)?|benelli|saiga|double-barrel|sawed-off|sawn-off|coach\s+gun|revolver|magnum|\.357|\.44|deagle|desert\s+eagle|hand\s+cannon|rifle|carbine|marksman|dmr|ak-?47|ak-?74|akm|ar-?15|m4a1|\bm4\b|m16|scar|fal|galil|famas|aug|sks|mosin|garand|kar98|winchester|lever-action|bolt-action|musket|arquebus|crossbow|arbalest|longbow|greatbow|warbow|compound\s+bow|plasma|laser|pulse|greatsword|claymore|zweihander|bastard\s+sword|katana|odachi|nodachi|greataxe|battleaxe|executioner|warhammer|maul|sledgehammer|halberd|glaive|poleaxe|bardiche|pike|lance|scythe|chainsaw)\b/i.test(
+            name,
+        )
+    ) {
+        return 2;
+    }
+    if (
+        /\b(dagger|stiletto|dirk|shiv|switchblade|pocketknife|knife|scalpel|knuckles|claws|wand|baton|tonfa|taser|whip|crop|cane|derringer|holdout|slingshot|sling|blowgun|shuriken|kunai|dart|throwing)\b/i.test(
+            name,
+        )
+    ) {
+        return -1;
+    }
+    return 0;
+}
 
 const GEAR_NOUN_RE = new RegExp(
     `(${RANGED_NAME_RE.source}|${WEAPON_NAME_RE.source}|${ARMOR_NAME_RE.source}|${ACCESSORY_NAME_RE.source})`,
     'i',
 );
 const ITEM_ADJ_RE =
-    /^(leather|plate|chain|scale|iron|steel|bronze|copper|silver|gold|golden|mithril|mythril|adamant|adamantine|dragon|dragonscale|bone|wood|wooden|cloth|silk|linen|padded|studded|quilted|heavy|light|medium|power|combat|body|battle|mage|arcane|holy|dark|shadow|royal|knight|scrap|chitin|fur|hide|secret|ancient|improvised|magic|cursed|blessed|enchanted|masterwork|fine|sturdy|reinforced|common|uncommon|rare|epic|legendary|mythic)$/i;
+    /^(leather|plate|chain|scale|iron|steel|bronze|copper|silver|gold|golden|mithril|mythril|adamant|adamantine|dragon|dragonscale|bone|wood|wooden|cloth|silk|linen|padded|studded|quilted|heavy|light|medium|power|combat|tactical|military|kevlar|ballistic|custom|body|battle|mage|arcane|holy|dark|shadow|royal|knight|scrap|chitin|fur|hide|secret|ancient|improvised|magic|cursed|blessed|enchanted|masterwork|fine|sturdy|reinforced|common|uncommon|rare|epic|legendary|mythic)$/i;
 
 function isTruthyEquipFlag(val) {
     if (val === true) return true;
@@ -5691,22 +5932,32 @@ function hasExplicitGearStats(data) {
 }
 
 function resolveGearSlot(data, name, { forceGear = false } = {}) {
+    if (!forceGear && (data.slot === null || isBoolTrue(data.consumable))) return null;
     const rawSlot = cleanText(data.slot ?? data.type ?? data.kind, 24)
         .toLowerCase()
         .replace(/[^a-z]/g, '');
+    if (!forceGear && (rawSlot === 'none' || rawSlot === 'item' || rawSlot === 'consumable')) return null;
     if (rawSlot && Object.hasOwn(SLOT_ALIASES, rawSlot)) return SLOT_ALIASES[rawSlot];
     if (isBoolTrue(data.ranged)) return 'ranged';
     if (isBoolTrue(data.weapon)) return 'weapon';
     if (isBoolTrue(data.armor)) return 'armor';
     if (isBoolTrue(data.accessory)) return 'accessory';
 
-    const hasGearHints = forceGear || isTruthyEquipFlag(data.equip) || hasExplicitGearStats(data);
+    const isUnambiguousWeapon =
+        !NON_GEAR_ITEM_RE.test(name) && (RANGED_NAME_RE.test(name) || WEAPON_NAME_RE.test(name));
+    const hasGearHints = forceGear || isTruthyEquipFlag(data.equip) || hasExplicitGearStats(data) || isUnambiguousWeapon;
     if (!hasGearHints) return null;
 
-    if (RANGED_NAME_RE.test(name)) return 'ranged';
-    if (WEAPON_NAME_RE.test(name)) return 'weapon';
+    if (!NON_GEAR_ITEM_RE.test(name)) {
+        if (RANGED_NAME_RE.test(name)) return 'ranged';
+        if (WEAPON_NAME_RE.test(name)) return 'weapon';
+    } else if (!forceGear && !isTruthyEquipFlag(data.equip) && !hasExplicitGearStats(data)) {
+        return null;
+    }
     if (ARMOR_NAME_RE.test(name)) return 'armor';
     if (ACCESSORY_NAME_RE.test(name)) return 'accessory';
+    if (RANGED_NAME_RE.test(name)) return 'ranged';
+    if (WEAPON_NAME_RE.test(name)) return 'weapon';
     if ((toInt(data.atk ?? data.attack) ?? 0) > 0 || parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit))
         return 'weapon';
     if ((toInt(data.def ?? data.defense) ?? 0) > 0) return 'armor';
@@ -5719,21 +5970,33 @@ function resolveGearTier(data, name, dropTier = null) {
         .replace(/[^a-z0-9]/g, '');
     if (raw && Object.hasOwn(TIER_ALIASES, raw)) return TIER_ALIASES[raw];
     if (dropTier && R.EQUIP_TIERS.includes(dropTier)) return dropTier;
-    if (/\b(legendary|mythic|divine|supreme|artifact|dragon)/i.test(name)) return 'epic';
-    if (/\b(rare|masterwork|enchanted|blessed|cursed|arcane|runed)/i.test(name)) return 'rare';
-    if (/\b(fine|steel|sturdy|reinforced|silver|tempered)/i.test(name)) return 'uncommon';
+    if (/\b(legendary|mythic|divine|supreme|artifact|dragon|omega|quantum)\b/i.test(name)) return 'epic';
+    if (
+        /\b(rare|masterwork|master-crafted|enchanted|blessed|cursed|arcane|runed|spec-ops|prototype|experimental|armor-piercing|high-caliber|titanium)\b/i.test(
+            name,
+        )
+    ) {
+        return 'rare';
+    }
+    if (
+        /\b(fine|steel|sturdy|reinforced|silver|tempered|tactical|military|custom|precision|hardened|composite|kevlar|ballistic)\b/i.test(
+            name,
+        )
+    ) {
+        return 'uncommon';
+    }
     return 'common';
 }
 
 function inferInflictFromName(name, tier, nsfw) {
-    if (/\b(flame|fire|fiery|ember|blaz|scorch|infern|magma|pyro|sun)/i.test(name)) return 'BURNING';
+    if (/\b(flame|fire|fiery|ember|blaz|scorch|infern|magma|pyro|sun|incendiar)/i.test(name)) return 'BURNING';
     if (/\b(poison|venom|toxic|viper|blight|plague)/i.test(name)) return 'POISONED';
     if (/\b(frost|ice|icy|chill|rime|glaci|cryo|winter|snow)/i.test(name)) return 'CHILLED';
-    if (/\b(bleed|blood|serrat|barb|razor|thorn|jagged|crimson)/i.test(name)) return 'BLEEDING';
+    if (/\b(bleed|blood|serrat|barb|razor|thorn|jagged|crimson|hollow-?point)/i.test(name)) return 'BLEEDING';
     if (/\b(corrod|acid|rust|caustic)/i.test(name)) return 'CORRODED';
     if (/\b(flash|blind|shadow|smoke|dusk)/i.test(name)) return 'BLINDED';
-    if (/\b(stun|thunder|shock|lightning|storm)/i.test(name))
-        return tier === 'rare' || tier === 'epic' ? 'STUNNED' : 'OFF-BALANCE';
+    if (/\b(stun|thunder|shock|taser|volt|voltaic|electr|lightning|storm)/i.test(name))
+        return tier === 'rare' || tier === 'epic' ? 'STUNNED' : 'SHOCKED';
     if (nsfw && /\b(lust|succub|aphrodis|pheromon|vibrat|tentacle|pleasur|siren)/i.test(name))
         return tier === 'rare' || tier === 'epic' ? 'LUST-DRUNK' : 'TEASED';
     return null;
@@ -5744,17 +6007,19 @@ function inferResistFromName(name, nsfw) {
     if (/\b(fire|flame|dragon|salamander|ash|ember|magma)/i.test(name)) out.push('BURNING');
     if (/\b(antivenom|antidote|poison|venom|serpent|plague|purity)/i.test(name)) out.push('POISONED');
     if (/\b(frost|fur|warm|thermal|winter|ice|hearth)/i.test(name)) out.push('CHILLED');
-    if (/\b(coagul|staunch|iron|steel|plate|mail|kevlar)/i.test(name)) out.push('BLEEDING');
+    if (/\b(coagul|staunch|iron|steel|plate|mail|kevlar|ballistic)/i.test(name)) out.push('BLEEDING');
     if (/\b(clarity|mind|silver|focus|will|steadfast|courage)/i.test(name)) out.push('RATTLED');
     if (/\b(goggles|visor|clear|sight|lens)/i.test(name)) out.push('BLINDED');
     if (/\b(vocal|song|bard|voice|bell)/i.test(name)) out.push('SILENCED');
+    if (/\b(rubber|insulat|ground|faraday|storm)/i.test(name)) out.push('CONCUSSED');
     if (nsfw && /\b(chast|modest|pure|ward|sanct)/i.test(name)) out.push('STRIPPED', 'AROUSED');
     return [...new Set(out)].slice(0, 2);
 }
 
 /**
  * Builds and clamps initial weapon/armor/accessory stats. Uses AI-supplied values when given
- * (clamped to level/slot balance limits) and deterministically rolls missing values via rng.
+ * (clamped to level/slot balance limits) and deterministically rolls missing values via rng,
+ * scaling weapon rolls by both rarity tier and physical weapon caliber/weight class.
  */
 function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null, ownerLv = null } = {}) {
     const name = cleanItemName(data.item ?? data.name, 40);
@@ -5770,10 +6035,10 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
     const maxAtk = uncapped
         ? 50
         : slot === 'weapon' || slot === 'ranged'
-          ? 6 + lvScale
+          ? 10 + lvScale * 2
           : slot === 'accessory'
-            ? 3 + Math.floor(lvScale / 2)
-            : 2 + Math.floor(lvScale / 2);
+            ? 4 + lvScale
+            : 3 + Math.floor(lvScale / 2);
     const maxDef = uncapped ? R.MAX_TOTAL_DEF : slot === 'armor' ? 5 : slot === 'accessory' ? 3 : 2;
 
     let inflict = parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit);
@@ -5782,8 +6047,8 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
     const rawAtk = toInt(data.atk ?? data.attack);
     const rawDef = toInt(data.def ?? data.defense);
 
-    const statusRolls = ['BLEEDING', 'EXPOSED', 'OFF-BALANCE', 'BURNING', 'CHILLED', 'POISONED', 'CORRODED'];
-    const resistRolls = ['BLEEDING', 'BURNING', 'POISONED', 'CHILLED', 'RATTLED', 'BLINDED', 'SUNDERED', 'SILENCED'];
+    const statusRolls = ['BLEEDING', 'EXPOSED', 'OFF-BALANCE', 'BURNING', 'CHILLED', 'POISONED', 'CORRODED', 'SHOCKED'];
+    const resistRolls = ['BLEEDING', 'BURNING', 'POISONED', 'CHILLED', 'RATTLED', 'BLINDED', 'SUNDERED', 'SILENCED', 'CONCUSSED'];
 
     if (!inflict && (slot === 'weapon' || slot === 'ranged')) {
         inflict = inferInflictFromName(name, tier, state.nsfw);
@@ -5805,7 +6070,12 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
     let atk = rawAtk;
     let def = rawDef;
     if (slot === 'weapon' || slot === 'ranged') {
-        if (atk === null) atk = rollInt(rng, ranges.weaponAtk[0], ranges.weaponAtk[1]) + lvScale;
+        if (atk === null) {
+            const weightBonus = inferWeaponWeightBonus(name);
+            const lo = Math.max(1, ranges.weaponAtk[0] + weightBonus);
+            const hi = Math.max(lo, ranges.weaponAtk[1] + weightBonus);
+            atk = rollInt(rng, lo, hi) + lvScale;
+        }
         if (def === null) def = 0;
         if (atk <= 0 && def <= 0 && !inflict) atk = 1;
     } else if (slot === 'armor') {
@@ -5920,7 +6190,8 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
                 heal = cap;
             }
             const status = cleanText(data.status, 20).toUpperCase();
-            const buffStatus = R.PARTY_BUFFS.includes(status) ? status : null;
+            const allowedGiveBuffs = state.nsfw ? [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS] : R.PARTY_BUFFS;
+            const buffStatus = allowedGiveBuffs.includes(status) ? status : null;
             item = {
                 name,
                 qty: 0,
@@ -6271,8 +6542,9 @@ function doPosition(state, data, events) {
     }
     const cur = target.pos ?? 'near';
     if (cur === pos) return true;
-    if (hasStatus(target, 'BOUND')) {
-        say(events, 'warn', `${target.name} is BOUND and cannot reposition.`);
+    const pinStatus = ['BOUND', 'SUPPRESSED', 'MOUNTED'].find((st) => hasStatus(target, st));
+    if (pinStatus) {
+        say(events, 'warn', `${target.name} is ${pinStatus} and cannot reposition.`);
         return false;
     }
     if (pos === 'cover' && !R.hasCoverProps(state.combat.env)) {
@@ -7208,7 +7480,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             pending.action = 'FLEE';
                             pending.roll = rollInt(makeRng(hashString(index + '|flee|' + state.combat.seed)), 1, 6);
                             pending.success =
-                                M.canFlee(state.combat) &&
+                                M.canFlee(state.combat, a) &&
                                 pending.roll >= (state.combat.cls === 'MINI-BOSS' ? 5 : 4);
                             acted = true;
                             flee(state, data, rng, events);

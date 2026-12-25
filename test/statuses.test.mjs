@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMessage, createState, currentActor, previewOutcome, canAttack } from '../modules/engine/core.js';
+import {
+    applyMessage,
+    createState,
+    currentActor,
+    previewOutcome,
+    previewDamageBreakdown,
+    previewDefenseBreakdown,
+    canAttack,
+    canMoveToPosition,
+} from '../modules/engine/core.js';
+import { canFlee } from '../modules/engine/momentum.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import {
     PARTY_BUFFS,
+    NSFW_PARTY_BUFFS,
     PARTY_DEBUFFS,
     NSFW_PARTY_DEBUFFS,
     ENEMY_STATUSES,
@@ -25,7 +36,7 @@ function startFight({ nsfw = false, cls = 'NORMAL BATTLE', enemies = ['Guard'], 
 }
 
 test('all Normal and NSFW statuses have non-fallback HUD descriptions', () => {
-    for (const st of [...PARTY_BUFFS, ...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS]) {
+    for (const st of [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS, ...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS]) {
         assert.notEqual(statusInfo(st, false), 'A story status: the AI decides what it does.', `missing party info for ${st}`);
     }
     for (const st of [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES]) {
@@ -35,35 +46,73 @@ test('all Normal and NSFW statuses have non-fallback HUD descriptions', () => {
 
 test('SFW vs NSFW gating hides NSFW statuses when nsfw is false and unlocks them when nsfw is true', () => {
     const sfw = startFight({ nsfw: false });
-    sfw.send(tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) + tag('STATUS', { target: 'Guard', status: 'TEASED', turns: 2 }));
-    assert.equal(sfw.s.party[0].statuses.AROUSED, undefined, 'SFW mode ignores NSFW party status');
+    sfw.send(
+        tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'ALLURING', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'MOUNTED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }) +
+        tag('STATUS', { target: 'Guard', status: 'TEASED', turns: 2 }) +
+        tag('STATUS', { target: 'Guard', status: 'OVERSTIMULATED', turns: 2 }) +
+        tag('STATUS', { target: 'Guard', status: 'SMITTEN', turns: 2 }),
+    );
+    assert.equal(sfw.s.party[0].statuses.AROUSED, undefined, 'SFW mode ignores NSFW party debuff');
+    assert.equal(sfw.s.party[0].statuses.ALLURING, undefined, 'SFW mode ignores NSFW party buff');
+    assert.equal(sfw.s.party[0].statuses.MOUNTED, undefined, 'SFW mode ignores MOUNTED');
+    assert.equal(sfw.s.party[0].statuses.SUBMISSIVE, undefined, 'SFW mode ignores SUBMISSIVE');
     assert.equal(sfw.s.combat.enemies[0].statuses.TEASED, undefined, 'SFW mode ignores NSFW enemy status');
+    assert.equal(sfw.s.combat.enemies[0].statuses.OVERSTIMULATED, undefined, 'SFW mode ignores OVERSTIMULATED');
+    assert.equal(sfw.s.combat.enemies[0].statuses.SMITTEN, undefined, 'SFW mode ignores SMITTEN');
 
     sfw.s.party[0].momentum = 25;
     sfw.user('[SKILL Quick → Guard] Tease');
     const sfwPrompt = buildStatePrompt(sfw.s);
-    assert.doesNotMatch(sfwPrompt, /LUST-DRUNK|TEASED|ENTHRALLED|SATISFIED|UNDRESSED/);
-    assert.match(sfwPrompt, /CORRODED|MARKED|PROVOKED|CHILLED/);
+    assert.doesNotMatch(sfwPrompt, /LUST-DRUNK|TEASED|OVERSTIMULATED|SMITTEN|ENTHRALLED|SATISFIED|UNDRESSED|alluring/i);
+    assert.match(sfwPrompt, /CORRODED|MARKED|PROVOKED|CHILLED|DISARMED|SUPPRESSED|SHOCKED/);
+
+    sfw.s.combat.pending = null;
+    sfw.s.party[0].momentum = 25;
+    sfw.user('[SKILL Quick → Kai] Poise');
+    const sfwAllyPrompt = buildStatePrompt(sfw.s);
+    assert.doesNotMatch(sfwAllyPrompt, /\balluring\b/i, 'SFW ally buff pool never offers alluring');
+    assert.match(sfwAllyPrompt, /\boverwatch\b.*\bwarded\b/i);
 
     const nsfw = startFight({ nsfw: true });
     nsfw.s.party[0].momentum = 25;
     nsfw.user('[SKILL Quick → Guard] Tease');
     const nsfwPrompt = buildStatePrompt(nsfw.s);
-    assert.match(nsfwPrompt, /LUST-DRUNK.*TEASED.*SATISFIED.*ENTHRALLED.*UNDRESSED/);
+    assert.match(nsfwPrompt, /LUST-DRUNK.*TEASED.*SATISFIED.*ENTHRALLED.*UNDRESSED.*OVERSTIMULATED.*SMITTEN/);
+
+    nsfw.s.combat.pending = null;
+    nsfw.s.party[0].momentum = 25;
+    nsfw.user('[SKILL Quick → Kai] Poise');
+    const nsfwAllyPrompt = buildStatePrompt(nsfw.s);
+    assert.match(nsfwAllyPrompt, /\balluring\b/i, 'NSFW ally buff pool unlocks alluring');
 });
 
-test('2-step escalations: CHILLED -> STUNNED/BOUND, AROUSED -> ON-THE-EDGE, FLUSTERED -> LUST-DRUNK (NSFW only)', () => {
-    // CHILLED escalates to STUNNED on enemy and BOUND on party
-    const { s, send } = startFight({ nsfw: false });
-    send(tag('STATUS', { target: 'Guard', status: 'CHILLED', turns: 2 }) + tag('STATUS', { target: 'Kai', status: 'CHILLED', turns: 2 }));
+test('2-step escalations: CHILLED -> STUNNED/BOUND, SHOCKED -> STUNNED, AROUSED -> ON-THE-EDGE, FLUSTERED -> LUST-DRUNK, TEASED -> OVERSTIMULATED', () => {
+    // CHILLED escalates to STUNNED on enemy and BOUND on party; SHOCKED escalates to STUNNED on enemy
+    const { s, send } = startFight({ nsfw: false, enemies: ['Guard', 'Drone'] });
+    send(
+        tag('STATUS', { target: 'Guard', status: 'CHILLED', turns: 2 }) +
+        tag('STATUS', { target: 'Drone', status: 'SHOCKED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'CHILLED', turns: 2 }),
+    );
     assert.equal(s.combat.enemies[0].statuses.CHILLED, 2);
+    assert.equal(s.combat.enemies[1].statuses.SHOCKED, 2);
     assert.equal(s.party[0].statuses.CHILLED, 2);
-    const ev = send(tag('STATUS', { target: 'Guard', status: 'CHILLED', turns: 2 }) + tag('STATUS', { target: 'Kai', status: 'CHILLED', turns: 2 }));
+    const ev = send(
+        tag('STATUS', { target: 'Guard', status: 'CHILLED', turns: 2 }) +
+        tag('STATUS', { target: 'Drone', status: 'SHOCKED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'CHILLED', turns: 2 }),
+    );
     assert.equal(s.combat.enemies[0].statuses.CHILLED, undefined);
     assert.equal(s.combat.enemies[0].statuses.STUNNED, 2);
+    assert.equal(s.combat.enemies[1].statuses.SHOCKED, undefined);
+    assert.equal(s.combat.enemies[1].statuses.STUNNED, 2);
     assert.equal(s.party[0].statuses.CHILLED, undefined);
     assert.equal(s.party[0].statuses.BOUND, 2);
     assert.ok(ev.some((e) => /CHILLED escalated to STUNNED/.test(e.text)));
+    assert.ok(ev.some((e) => /SHOCKED escalated to STUNNED/.test(e.text)));
     assert.ok(ev.some((e) => /CHILLED escalated to BOUND/.test(e.text)));
 
     // FLUSTERED does NOT escalate to LUST-DRUNK in SFW mode
@@ -72,16 +121,29 @@ test('2-step escalations: CHILLED -> STUNNED/BOUND, AROUSED -> ON-THE-EDGE, FLUS
     assert.equal(s.combat.enemies[0].statuses.FLUSTERED, 2);
     assert.equal(s.combat.enemies[0].statuses['LUST-DRUNK'], undefined);
 
-    // In NSFW mode: AROUSED -> ON-THE-EDGE and FLUSTERED -> LUST-DRUNK (with +15% surrender line)
-    const lewd = startFight({ nsfw: true });
+    // In NSFW mode: AROUSED -> ON-THE-EDGE, FLUSTERED -> LUST-DRUNK (+15%), TEASED -> OVERSTIMULATED (+10% then +20%)
+    const lewd = startFight({ nsfw: true, enemies: ['Guard', 'Siren'] });
     const baseLine = lewd.s.combat.enemies[0].line;
-    lewd.send(tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) + tag('STATUS', { target: 'Guard', status: 'FLUSTERED', turns: 2 }));
-    lewd.send(tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) + tag('STATUS', { target: 'Guard', status: 'FLUSTERED', turns: 2 }));
+    const sirenBaseLine = lewd.s.combat.enemies[1].line;
+    lewd.send(
+        tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) +
+        tag('STATUS', { target: 'Guard', status: 'FLUSTERED', turns: 2 }) +
+        tag('STATUS', { target: 'Siren', status: 'TEASED', turns: 2 }),
+    );
+    assert.equal(lewd.s.combat.enemies[1].line, sirenBaseLine + 10);
+    lewd.send(
+        tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) +
+        tag('STATUS', { target: 'Guard', status: 'FLUSTERED', turns: 2 }) +
+        tag('STATUS', { target: 'Siren', status: 'TEASED', turns: 2 }),
+    );
     assert.equal(lewd.s.party[0].statuses.AROUSED, undefined);
     assert.equal(lewd.s.party[0].statuses['ON-THE-EDGE'], 2);
     assert.equal(lewd.s.combat.enemies[0].statuses.FLUSTERED, undefined);
     assert.equal(lewd.s.combat.enemies[0].statuses['LUST-DRUNK'], 2);
     assert.equal(lewd.s.combat.enemies[0].line, baseLine + 15);
+    assert.equal(lewd.s.combat.enemies[1].statuses.TEASED, undefined);
+    assert.equal(lewd.s.combat.enemies[1].statuses.OVERSTIMULATED, 2);
+    assert.equal(lewd.s.combat.enemies[1].line, sirenBaseLine + 30);
 });
 
 test('Normal party buffs: REGENERATING, SURGING, RIPOSTE, TAUNTING, CONCEALED', () => {
@@ -120,9 +182,126 @@ test('Normal party buffs: REGENERATING, SURGING, RIPOSTE, TAUNTING, CONCEALED', 
     assert.equal(kai.hp, 12, 'REGENERATING healed 10% of 20 maxHp (+2 HP) at start of round 2');
 });
 
+test('New SFW tactical statuses: OVERWATCH, WARDED, DISARMED, SUPPRESSED, CONCUSSED, and SHOCKED', () => {
+    const { s, send, user } = startFight({
+        allies: ['Rin'],
+        enemies: [{ name: 'Sniper', pos: 'cover' }, { name: 'Heavy', pos: 'near' }],
+    });
+    send(tag('ENV', { objects: ['Concrete barrier'], factors: [] }));
+    const [kai, rin] = s.party;
+    const [sniper, heavy] = s.combat.enemies;
+    sniper.hp = 40;
+    sniper.maxHp = 40;
+    heavy.hp = 50;
+    heavy.maxHp = 50;
+
+    // Equip Kai with both melee and ranged weapons
+    send(tag('GIVE', { item: 'Combat Knife', slot: 'weapon', atk: 2 }) + tag('EQUIP', { actor: 'Kai', item: 'Combat Knife' }));
+    send(tag('GIVE', { item: 'Service Pistol', slot: 'ranged', atk: 3 }) + tag('EQUIP', { actor: 'Kai', item: 'Service Pistol' }));
+    send(tag('STATUS', { target: 'Sniper', status: 'GUARDED', turns: 2 }));
+
+    // OVERWATCH boosts SHOOT x1.5, pierces COVER and GUARDED completely, matches previewDamageBreakdown, and is consumed
+    send(
+        tag('POS', { target: 'Kai', pos: 'far' }) +
+        tag('STATUS', { target: 'Kai', status: 'OVERWATCH', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'WARDED', turns: 2 }),
+    );
+    user('[SHOOT → Sniper] Deadeye shot');
+    const breakdown = previewDamageBreakdown(s);
+    assert.ok(breakdown && breakdown.action === 'SHOOT');
+    const expectedHit = breakdown.targets[0].outcomes.find((o) => o.verdict === 'hit').damage;
+    const pistolAtk = kai.equipment.ranged.atk;
+    const basePlusGear = s.combat.pending.roll + 1 + pistolAtk;
+    assert.equal(
+        expectedHit,
+        Math.max(1, Math.round(basePlusGear * 1.1 * 1.5)),
+        'OVERWATCH x1.5 (in FAR x1.1) ignored COVER (x0.65) and GUARDED (x0.75)',
+    );
+    send(tag('FIGHT', { actor: 'Kai', target: 'Sniper', verdict: 'hit' }));
+    assert.equal(sniper.hp, 40 - expectedHit, 'actual SHOOT damage matched previewDamageBreakdown with OVERWATCH');
+    assert.equal(kai.statuses.OVERWATCH, undefined, 'OVERWATCH consumed after ranged shot');
+
+    // WARDED blocks and consumes the next incoming party debuff
+    const wardEv = send(tag('STATUS', { target: 'Kai', status: 'POISONED', turns: 2 }));
+    assert.equal(kai.statuses.POISONED, undefined, 'WARDED blocked incoming POISONED');
+    assert.equal(kai.statuses.WARDED, undefined, 'WARDED consumed on block');
+    assert.ok(wardEv.some((e) => /WARDED barrier protected against POISONED/.test(e.text)));
+
+    // Enemy SHOCKED strips GUARDED and boosts incoming damage by x1.25; Enemy DISARMED strips GUARDED, halves attack, raises line +15%, boosts Resolve x1.5
+    send(tag('STATUS', { target: 'Heavy', status: 'GUARDED', turns: 2 }));
+    assert.equal(heavy.statuses.GUARDED, 2);
+    send(tag('STATUS', { target: 'Heavy', status: 'SHOCKED', turns: 2 }));
+    assert.equal(heavy.statuses.GUARDED, undefined, 'SHOCKED stripped GUARDED');
+    const sniperBaseLine = sniper.line;
+    send(tag('STATUS', { target: 'Sniper', status: 'GUARDED', turns: 2 }));
+    send(tag('STATUS', { target: 'Sniper', status: 'DISARMED', turns: 2 }));
+    assert.equal(sniper.statuses.GUARDED, undefined, 'DISARMED stripped GUARDED');
+    assert.equal(sniper.line, sniperBaseLine + 15, 'DISARMED raised surrender line by +15%');
+
+    // Rin is still waiting on round 1 -> TALK/ACT against DISARMED Sniper gains x1.5 Resolve
+    user('[Rin TALK/ACT → Sniper] Kick his rifle over the rail');
+    send(
+        tag('TALK', { actor: 'Rin', target: 'Sniper', act: 'Kick rifle away', verdict: 'solid' }) +
+        tag('ATTACK', { attacker: 'Sniper', target: 'Kai', name: 'Desperate Swing' }) +
+        tag('ATTACK', { attacker: 'Heavy', target: 'ALL', name: 'Suppressing Burst' }),
+    );
+    assert.ok((sniper.resolve ?? 0) >= 35, 'DISARMED boosted solid TALK/ACT Resolve gain');
+    // DISARMED halves Sniper's attack damage (base 30% of 20 = 6 -> x0.5 = 3)
+    assert.equal(s.combat.attacks[0].hits[0].damage, 3, 'DISARMED halved enemy attack damage from 6 to 3');
+
+    // Resolve defense to enter Round 2
+    user('Duck low');
+    send(
+        tag('DEFEND', {
+            results: [
+                { attacker: 'Sniper', target: 'Kai', verdict: 'clean', move: 'duck' },
+                { attacker: 'Heavy', target: 'Kai', verdict: 'clean', move: 'duck' },
+                { attacker: 'Heavy', target: 'Rin', verdict: 'clean', move: 'roll' },
+            ],
+        }),
+    );
+
+    // Party DISARMED blocks SHOOT and zeroes equipped weapon +ATK bonus on melee FIGHT
+    send(
+        tag('STATUS', { target: 'Kai', status: 'DISARMED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'SUPPRESSED', turns: 2 }) +
+        tag('STATUS', { target: 'Heavy', status: 'SUPPRESSED', turns: 2 }),
+    );
+    assert.equal(canMoveToPosition(s, kai, 'cover').ok, false, 'SUPPRESSED blocks Stance repositioning');
+    assert.equal(canFlee(s.combat, kai), false, 'SUPPRESSED blocks FLEE for pinned actor');
+    assert.equal(canFlee(s.combat, rin), true, 'unpinned ally can still flee');
+
+    user('[Kai SHOOT → Sniper]');
+    assert.equal(s.combat.pending.invalid, true, 'DISARMED blocks SHOOT commands');
+
+    // Kai melee FIGHT while DISARMED (no +2 knife ATK) and SUPPRESSED (x0.6 melee) vs SHOCKED Heavy (x1.25)
+    user('[Kai FIGHT → Heavy] Shoulder check');
+    const supBreak = previewDamageBreakdown(s);
+    const supHit = supBreak.targets[0].outcomes.find((o) => o.verdict === 'hit').damage;
+    const rawRollOnly = s.combat.pending.roll + 1; // LV1 attack 1, Combat Knife +2 disabled by DISARMED!
+    assert.equal(supHit, Math.max(1, Math.round(rawRollOnly * 0.6 * 1.25)), 'DISARMED removed +2 weapon ATK, SUPPRESSED x0.6, SHOCKED x1.25');
+    send(tag('FIGHT', { actor: 'Kai', target: 'Heavy', verdict: 'hit' }));
+
+    // CONCUSSED drains -10 Momentum on application and blocks counter-attacks on defense; Enemy SUPPRESSED blocks ALL sweeps & cuts damage x0.7
+    kai.momentum = 35;
+    send(tag('STATUS', { target: 'Kai', status: 'CONCUSSED', turns: 2 }));
+    assert.equal(kai.momentum, 25, 'CONCUSSED drained 10 Momentum immediately');
+
+    user('[Rin SKIP]');
+    send(tag('SKIP', { actor: 'Rin' }) + tag('ATTACK', { attacker: 'Heavy', target: 'ALL', name: 'Sweep' }));
+    assert.equal(s.combat.attacks[0].hits.length, 1, 'enemy SUPPRESSED downgraded ALL sweep to single-target');
+    assert.equal(s.combat.attacks[0].hits[0].damage, Math.max(1, Math.round(6 * 0.7)), 'enemy SUPPRESSED reduced attack damage x0.7');
+    const attackedMember = s.party.find((m) => m.name === s.combat.attacks[0].hits[0].name);
+    if (attackedMember !== kai) send(tag('STATUS', { target: attackedMember.name, status: 'CONCUSSED', turns: 2 }));
+    const heavyHpBefore = heavy.hp;
+    user('Counter!');
+    send(tag('DEFEND', { results: [{ attacker: 'Heavy', target: attackedMember.name, verdict: 'counter', move: 'parry' }] }));
+    assert.equal(heavy.hp, heavyHpBefore, 'CONCUSSED downgraded counter defense to clean (no counter damage)');
+});
+
 test('Normal debuffs & enemy statuses: BLEEDING, SILENCED, SUNDERED, MARKED, CORRODED, SLOWED, PROVOKED', () => {
     const { s, send, user } = startFight({ allies: ['Rin'], enemies: ['Knight'] });
-    const [kai, rin] = s.party;
+    const [kai] = s.party;
     const knight = s.combat.enemies[0];
     knight.hp = 60;
     knight.maxHp = 60;
@@ -190,7 +369,6 @@ test('NSFW statuses: EDGED 75M cap, SHAMED blocks surrender, HYPNOTIZED blocks c
     foe.hp = 30;
     user('[SKIP]');
     send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Succubus', target: 'Kai', name: 'Seduce' }));
-    const rawDmg = s.combat.attacks[0].hits[0].damage;
     const foeHpBefore = foe.hp;
     user('Counter!');
     send(tag('DEFEND', { results: [{ attacker: 'Succubus', target: 'Kai', verdict: 'counter', move: 'resist' }] }));
@@ -213,15 +391,92 @@ test('NSFW statuses: EDGED 75M cap, SHAMED blocks surrender, HYPNOTIZED blocks c
     assert.equal(foe.line, lineBefore + 10 + Math.round(15 * 1.5), 'TEASED boosted Quick persuade from +15 to +23');
 });
 
+test('New NSFW statuses: ALLURING, MOUNTED, SUBMISSIVE, OVERSTIMULATED, and SMITTEN', () => {
+    const { s, send, user } = startFight({ nsfw: true, allies: ['Rin'], enemies: ['Incubus'] });
+    send(tag('ENV', { objects: ['Velvet Pillar'], factors: [] }));
+    const [kai, rin] = s.party;
+    const foe = s.combat.enemies[0];
+    foe.hp = 60;
+    foe.maxHp = 60;
+
+    // Put Kai in COVER, then apply MOUNTED -> forces NEAR, locks Stance & FLEE
+    send(tag('POS', { target: 'Kai', pos: 'cover' }));
+    assert.equal(kai.pos, 'cover');
+    send(tag('STATUS', { target: 'Kai', status: 'MOUNTED', turns: 2 }) + tag('STATUS', { target: 'Rin', status: 'ALLURING', turns: 2 }));
+    assert.equal(kai.pos, 'near', 'MOUNTED pulled target out of COVER into NEAR');
+    assert.equal(canMoveToPosition(s, kai, 'cover').ok, false, 'MOUNTED blocks repositioning');
+    assert.equal(canFlee(s.combat, kai), false, 'MOUNTED blocks FLEE');
+
+    // Kai acts first with SUBMISSIVE -> weakens outgoing FIGHT x0.6
+    send(tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    user('[Kai FIGHT → Incubus] Weak push');
+    const subBreak = previewDamageBreakdown(s);
+    const subHit = subBreak.targets[0].outcomes.find((o) => o.verdict === 'hit').damage;
+    const subBase = s.combat.pending.roll + 1;
+    assert.equal(subHit, Math.max(1, Math.round(subBase * 0.6)), 'SUBMISSIVE weakened outgoing FIGHT to x0.6');
+    send(tag('FIGHT', { actor: 'Kai', target: 'Incubus', verdict: 'hit' }));
+
+    // Now it's Rin's turn: apply SMITTEN on Incubus from Rin -> fixates single-target attacks on Rin, blocks ALL sweeps, x0.75 attack, +10% line
+    const line0 = foe.line;
+    user('[Rin TALK/ACT → Incubus] Blow a teasing kiss');
+    // Incubus attempts ALL sweep, but SMITTEN forces single-target focus on smittenBy (Rin) with x0.75 damage!
+    send(
+        tag('TALK', { actor: 'Rin', target: 'Incubus', act: 'Blow kiss', verdict: 'solid' }) +
+        tag('STATUS', { target: 'Incubus', status: 'SMITTEN', turns: 2 }) +
+        tag('ATTACK', { attacker: 'Incubus', target: 'ALL', name: 'Sweeping Embrace' }),
+    );
+    assert.equal(foe.line, line0 + 10, 'SMITTEN raised surrender line +10%');
+    assert.equal(foe.smittenBy, 'Rin');
+    assert.equal(s.combat.attacks[0].hits.length, 1, 'SMITTEN blocked ALL sweep');
+    assert.equal(s.combat.attacks[0].hits[0].name, 'Rin', 'SMITTEN redirected single-target focus onto smittenBy (Rin)');
+    assert.equal(s.combat.attacks[0].hits[0].damage, 4, 'SMITTEN reduced attack damage x0.75 (from 6 down to 4)');
+
+    // Rin has ALLURING and gets a clean defense -> automatically inflicts TEASED on Incubus!
+    user('Slip aside gracefully');
+    send(tag('DEFEND', { results: [{ attacker: 'Incubus', target: 'Rin', verdict: 'clean', move: 'graceful sidestep' }] }));
+    assert.equal(foe.statuses.TEASED, 2, 'ALLURING clean defense automatically inflicted TEASED on attacker');
+
+    // Round 2: Re-applying TEASED escalates Incubus to OVERSTIMULATED (x1.5 damage taken, x0.75 attack);
+    // Kai takes glancing hit while MOUNTED (x1.35) + SUBMISSIVE (glancing x0.8), then counter breaks MOUNTED!
+    send(tag('STATUS', { target: 'Incubus', status: 'TEASED', turns: 2 }));
+    assert.equal(foe.statuses.OVERSTIMULATED, 2, 'second TEASED escalated to OVERSTIMULATED');
+    delete foe.statuses.SMITTEN;
+    foe.smittenBy = null;
+    send(tag('STATUS', { target: 'Kai', status: 'MOUNTED', turns: 2 }) + tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    user('[Kai SKIP]');
+    send(tag('SKIP', { actor: 'Kai' }));
+    user('[Rin SKIP]');
+    send(tag('SKIP', { actor: 'Rin' }) + tag('ATTACK', { attacker: 'Incubus', target: 'Kai', name: 'Pinning Grind' }));
+    const defPreview = previewDefenseBreakdown(s);
+    assert.equal(defPreview.length, 1);
+    const expectedGlancing = defPreview[0].glancing.damage;
+    const hpBefore = kai.hp;
+    user('Struggle');
+    send(tag('DEFEND', { results: [{ attacker: 'Incubus', target: 'Kai', verdict: 'glancing', move: 'twist' }] }));
+    assert.equal(hpBefore - kai.hp, expectedGlancing, 'MOUNTED x1.35 + SUBMISSIVE x0.8 glancing matched previewDefenseBreakdown');
+    assert.ok(kai.statuses.MOUNTED > 0, 'glancing defense did not break MOUNTED');
+
+    // Next attack: counter defense breaks MOUNTED immediately!
+    send(tag('STATUS', { target: 'Kai', status: 'MOUNTED', turns: 2 }));
+    user('[Kai SKIP]');
+    send(tag('SKIP', { actor: 'Kai' }));
+    user('[Rin SKIP]');
+    send(tag('SKIP', { actor: 'Rin' }) + tag('ATTACK', { attacker: 'Incubus', target: 'Kai', name: 'Lunge' }));
+    user('Throw him off and counter!');
+    send(tag('DEFEND', { results: [{ attacker: 'Incubus', target: 'Kai', verdict: 'counter', move: 'hip throw' }] }));
+    assert.equal(kai.statuses.MOUNTED, undefined, 'counter defense immediately broke MOUNTED');
+});
+
 test('previewOutcome matches new offensive/defensive status multipliers exactly', () => {
     const { s, send, user } = startFight({ nsfw: true, enemies: ['Target'] });
     const foe = s.combat.enemies[0];
     send(
         tag('STATUS', { target: 'Kai', status: 'CONCEALED', turns: 2 }) +
         tag('STATUS', { target: 'Target', status: 'CORRODED', turns: 2 }) +
+        tag('STATUS', { target: 'Target', status: 'OVERSTIMULATED', turns: 2 }) +
         tag('STATUS', { target: 'Target', status: 'UNDRESSED', turns: 2 }),
     );
-    foe.hp = 12;
+    foe.hp = 16;
     user('[FIGHT → Target] Ambush');
     const out = previewOutcome(s);
     assert.ok(out && out.endsFight, 'previewOutcome sees lethal boosted damage');
@@ -229,15 +484,64 @@ test('previewOutcome matches new offensive/defensive status multipliers exactly'
     assert.equal(s.combat, null, 'actual FIGHT matched previewOutcome endsFight');
 });
 
-test('Momentum RPG preset documents both Normal statuses and NSFW DoL statuses cleanly', (t) => {
-    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
-    const st = preset.prompts.find((p) => p.identifier === 'momentum-statuses')?.content ?? '';
-    const dol = preset.prompts.find((p) => p.identifier === 'momentum-dol')?.content ?? '';
-    for (const key of ['REGENERATING', 'SURGING', 'RIPOSTE', 'TAUNTING', 'CONCEALED', 'BLEEDING', 'BLINDED', 'CHILLED', 'SUNDERED', 'SILENCED', 'MARKED', 'PROVOKED', 'CORRODED', 'SLOWED']) {
-        assert.ok(st.includes(key), `momentum-statuses missing ${key}`);
-    }
-    for (const key of ['AROUSED', 'ON-THE-EDGE', 'STRIPPED', 'APHRODISIAC', 'HYPNOTIZED', 'EDGED', 'SHAMED', 'SENSITIVE', 'LUST-DRUNK', 'TEASED', 'SATISFIED', 'ENTHRALLED', 'UNDRESSED']) {
-        assert.ok(dol.includes(key), `momentum-dol missing ${key}`);
-        assert.ok(!st.includes(key), `SFW momentum-statuses should not leak NSFW status ${key}`);
+test('Momentum RPG presets document all Normal statuses and NSFW DoL statuses cleanly without cross-leakage', (t) => {
+    const unlimited = loadPreset('Momentum RPG Unlimited.json');
+    const simple = loadPreset('Momentum RPG (Simple).json');
+    if (!unlimited && !simple) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
+    for (const [label, pObj] of [
+        ['Unlimited', unlimited],
+        ['Simple', simple],
+    ]) {
+        if (!pObj) continue;
+        const st = pObj.prompts.find((p) => p.identifier === 'momentum-statuses')?.content ?? '';
+        const dol = pObj.prompts.find((p) => p.identifier === 'momentum-dol')?.content ?? '';
+        for (const key of [
+            'REGENERATING',
+            'SURGING',
+            'RIPOSTE',
+            'TAUNTING',
+            'CONCEALED',
+            'OVERWATCH',
+            'WARDED',
+            'BLEEDING',
+            'BLINDED',
+            'CHILLED',
+            'SUNDERED',
+            'SILENCED',
+            'DISARMED',
+            'SUPPRESSED',
+            'CONCUSSED',
+            'SHOCKED',
+            'MARKED',
+            'PROVOKED',
+            'CORRODED',
+            'SLOWED',
+        ]) {
+            assert.ok(st.includes(key), `${label} momentum-statuses missing ${key}`);
+        }
+        for (const key of [
+            'ALLURING',
+            'AROUSED',
+            'ON-THE-EDGE',
+            'STRIPPED',
+            'MOUNTED',
+            'SUBMISSIVE',
+            'APHRODISIAC',
+            'HYPNOTIZED',
+            'EDGED',
+            'SHAMED',
+            'SENSITIVE',
+            'LUST-DRUNK',
+            'TEASED',
+            'OVERSTIMULATED',
+            'SMITTEN',
+            'SATISFIED',
+            'ENTHRALLED',
+            'UNDRESSED',
+        ]) {
+            assert.ok(dol.includes(key), `${label} momentum-dol missing ${key}`);
+            assert.ok(!st.includes(key), `${label} SFW momentum-statuses should not leak NSFW status ${key}`);
+        }
     }
 });
+

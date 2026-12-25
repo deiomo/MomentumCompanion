@@ -610,14 +610,29 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             slotSel.append(makeOption(slot, `${SLOT_ICONS[slot]} ${SLOT_LABELS[slot]}`, slot === activeSlot));
         }
         slotSel.value = activeSlot;
+        const slotUsesDef = (slot) => slot === 'armor';
+        const statInput = el('input', 'text_pole momentum-quick-qty');
+        statInput.type = 'number';
+        statInput.min = '0';
+        statInput.max = '50';
+        statInput.placeholder = slotUsesDef(activeSlot) ? 'Auto DEF' : 'Auto ATK';
+        statInput.title = 'Optional custom +ATK (weapons/ranged/accessories) or +DEF (armor); leave blank to auto-scale by weapon class & tier';
+        statInput.setAttribute('aria-label', 'Custom gear stat bonus');
+        statInput.value = ui.addGearStat ?? '';
+        statInput.dataset.momentumKey = 'add-gear-stat';
+        statInput.addEventListener('input', () => {
+            ui.addGearStat = statInput.value;
+        });
+
         slotSel.addEventListener('change', () => {
             ui.addGearSlot = slotSel.value;
+            statInput.placeholder = slotUsesDef(slotSel.value) ? 'Auto DEF' : 'Auto ATK';
         });
 
         const gearInput = el('input', 'text_pole momentum-quick-input');
         gearInput.type = 'text';
         gearInput.maxLength = 80;
-        gearInput.placeholder = 'Gear name (e.g. Iron Sword, Longbow, Leather Coat)';
+        gearInput.placeholder = 'Gear name (e.g. Pump Shotgun, Iron Sword, Leather Coat)';
         gearInput.value = ui.addGearName ?? '';
         gearInput.dataset.momentumKey = 'add-gear-name';
         gearInput.addEventListener('input', () => {
@@ -646,12 +661,24 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             }
             const chosenSlot = EQUIP_SLOTS.includes(slotSel.value) ? slotSel.value : ui.addGearSlot;
             const chosenTier = tierSel.value || ui.addGearTier;
+            const rawStatStr = String(statInput.value ?? '').trim();
+            const customStat =
+                rawStatStr !== '' && Number.isFinite(Number(rawStatStr))
+                    ? Math.max(0, Math.min(50, Math.round(Number(rawStatStr))))
+                    : null;
+            const statOverride =
+                customStat !== null
+                    ? slotUsesDef(chosenSlot)
+                        ? { def: customStat }
+                        : { atk: customStat }
+                    : {};
             const parsed = parseFixCommand(`equip ${equipTarget.name}: ${raw}`);
             const fix = parsed
                 ? {
                       ...parsed,
                       slot: parsed.slot || chosenSlot,
                       ...(chosenTier && chosenTier !== 'auto' && !parsed.tier ? { tier: chosenTier } : {}),
+                      ...statOverride,
                   }
                 : {
                       op: 'equip',
@@ -659,12 +686,20 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
                       item: raw,
                       slot: chosenSlot,
                       ...(chosenTier && chosenTier !== 'auto' ? { tier: chosenTier } : {}),
+                      ...statOverride,
                   };
             ui.addGearName = '';
+            ui.addGearStat = '';
             ui.addGearOpen = false;
             onFix(fix);
         };
         gearInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitGear();
+            }
+        });
+        statInput.addEventListener('keydown', (ev) => {
             if (ev.key === 'Enter') {
                 ev.preventDefault?.();
                 submitGear();
@@ -676,7 +711,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             submitGear,
         );
         equipNowBtn.dataset.momentumKey = 'submit-add-gear';
-        gearForm.append(slotSel, gearInput, tierSel, equipNowBtn);
+        gearForm.append(slotSel, gearInput, tierSel, statInput, equipNowBtn);
         equipCard.append(gearForm);
     }
     const eq = ensureEquipment(equipTarget);
@@ -1257,7 +1292,8 @@ function playerMenu(state, actor, send, onFix = null) {
     };
     const rangedWeapon = ensureEquipment(actor).ranged;
     const hasRanged = Boolean(rangedWeapon?.name);
-    if (!hasRanged && ui.menu === 'SHOOT') ui.menu = null;
+    const disarmed = Boolean(actor.statuses?.DISARMED > 0);
+    if ((!hasRanged || disarmed) && ui.menu === 'SHOOT') ui.menu = null;
     const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
     for (const name of menuOrder) {
         const toneCls = name === 'FIGHT' || name === 'SHOOT' ? 'is-foe-cmd' : name === 'ITEM' || name === 'DEFEND' ? 'is-ally-cmd' : '';
@@ -1267,8 +1303,13 @@ function playerMenu(state, actor, send, onFix = null) {
             btn.disabled = true;
             btn.title = 'BOUND in backline (FAR) — cannot rush into melee (use SHOOT, SKILL, ITEM, or DEFEND)';
         } else if (name === 'SHOOT') {
-            const statBit = formatGearStats(rangedWeapon);
-            btn.title = `Fire ${rangedWeapon.name}${statBit ? ` (${statBit})` : ''} — strikes at range and pierces GUARDED (×0.75)`;
+            if (disarmed) {
+                btn.disabled = true;
+                btn.title = 'DISARMED — weapon knocked loose (cannot SHOOT; use FIGHT, SKILL, ITEM, or DEFEND)';
+            } else {
+                const statBit = formatGearStats(rangedWeapon);
+                btn.title = `Fire ${rangedWeapon.name}${statBit ? ` (${statBit})` : ''} — strikes at range and pierces GUARDED (×0.75)`;
+            }
         } else if (name === 'SKILL' && actor.statuses?.SILENCED > 0) {
             btn.disabled = true;
             btn.title = 'Silenced — cannot use skills';
@@ -1277,10 +1318,18 @@ function playerMenu(state, actor, send, onFix = null) {
         }
         row.append(btn);
     }
+    const pinnedFromFlee = Boolean(
+        actor.statuses?.BOUND > 0 || actor.statuses?.SUPPRESSED > 0 || actor.statuses?.MOUNTED > 0,
+    );
+    const canActorFlee = M.canFlee(combat, actor);
     row.append(
         commandButton('FLEE', '', () => sendAndClear(`[${actor.name} FLEE]`, true), {
-            disabled: !M.canFlee(combat),
-            title: M.canFlee(combat) ? 'Attempt escape' : 'Cannot flee this fight',
+            disabled: !canActorFlee,
+            title: canActorFlee
+                ? 'Attempt escape'
+                : pinnedFromFlee && M.canFlee(combat)
+                  ? 'Pinned / bound — cannot flee right now'
+                  : 'Cannot flee this fight',
         }),
     );
     box.append(turnBar, row);
