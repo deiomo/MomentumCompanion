@@ -3,6 +3,7 @@ import {
     currentActor,
     waitingMembers,
     canAttack,
+    hesitantSkipsAttack,
     wildAttack,
     previewOutcome,
     previewSurvival,
@@ -130,6 +131,7 @@ const ENEMY_STATUS_CUES = {
     SHOCKED: 'jolted — armor guard dropped; re-applying overloads into STUNNED',
     FLUSTERED: 'flustered — easier to sway',
     CHARMED: 'charmed — hesitant attacks and easier persuasion',
+    HESITANT: 'hesitant — wavering from your words, weakened swings and easier persuasion/surrender',
     TIRED: 'winded — slower, weaker swings',
     ENRAGED: 'enraged — swings harder and leaves clearer openings to bait or counter',
     'LUST-DRUNK': 'lust-drunk — reckless pleasure swings and easier surrender',
@@ -709,9 +711,26 @@ function skippedAttackNotes(s, foes) {
             .map((e) => e.name);
         if (enthralled.length)
             notes.push(`${enthralled.join(' and ')} ${enthralled.length > 1 ? 'are' : 'is'} ENTHRALLED and skips attacking this round.`);
+        const hesitant = foes
+            .filter(
+                (e) =>
+                    hesitantSkipsAttack(s, e) &&
+                    !(e.statuses?.STUNNED > 0) &&
+                    !(e.statuses?.FEAR > 0) &&
+                    !(e.statuses?.ENTHRALLED > 0),
+            )
+            .map((e) => e.name);
+        if (hesitant.length)
+            notes.push(`${hesitant.join(' and ')} ${hesitant.length > 1 ? 'are' : 'is'} HESITANT and skips attacking this round.`);
     }
     for (const e of foes) {
-        if (e.statuses?.STUNNED > 0 || e.statuses?.FEAR > 0 || (e.statuses?.ENTHRALLED > 0 && ordinary(s.combat?.cls))) continue;
+        if (
+            e.statuses?.STUNNED > 0 ||
+            e.statuses?.FEAR > 0 ||
+            (e.statuses?.ENTHRALLED > 0 && ordinary(s.combat?.cls)) ||
+            hesitantSkipsAttack(s, e)
+        )
+            continue;
         const wild = wildAttack(s, e);
         if (!wild || wild.kind === 'normal') continue;
         const what = { miss: 'misses everyone', self: 'hits itself', ally: `hits ${wild.target} instead` }[wild.kind];
@@ -1385,8 +1404,18 @@ function statePrompt(
         const isTalkToNonEnemy = Boolean(p.target && !p.targetFlexible && !explicitTalkFoe);
         const talkFoeExample = explicitTalkFoe?.name ?? foes[0]?.name ?? 'Foe';
         const talkActLabel = String(p.description ?? '').trim().slice(0, 48) || 'Appeal';
+        const talkHesitantNote =
+            explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe)
+                ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight`
+                : ordinary(c.cls)
+                  ? explicitTalkFoe && explicitTalkFoe.hesitantSkipRound === c.round - 1
+                      ? ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line; ${explicitTalkFoe.name} skipped last round so they steel through with a weakened attack unless Resolve reaches 100%, which skips their attack)`
+                      : ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line, and a swayable foe${explicitTalkFoe ? ` (${explicitTalkFoe.name})` : ' who did not skip last round'} wavers and SKIPS attacking this round — pause on their hesitation and omit RPG_ATTACK for them; on "ineffective", "minor", or "hostile" they still attack)`
+                  : c.cls === 'BOSS'
+                    ? ' — note: "meaningful" or "breakthrough" inflicts HESITANT (conflicted, weakened attack this round)'
+                    : '';
         const talkResolveClause = !isTalkToNonEnemy && foes.length
-            ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: /^check\b/i.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe) ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight` : ''}.`
+            ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: /^check\b/i.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${talkHesitantNote}.`
             : '';
         const rules = {
             FIGHT: makeStrikeRule(false),
@@ -1487,6 +1516,9 @@ function statePrompt(
             attackLead = 'ONLY if active foes survive after RPG_SKILL (if your verdict defeats all remaining foes, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move per surviving active attacker from ';
         } else if (outcome?.action === 'SKILL') {
             attackLead = 'after RPG_SKILL (excluding any foe defeated by damage), telegraph one incoming move per remaining active attacker from ';
+        } else if (p?.action === 'TALK' && ordinary(c.cls)) {
+            attackLead =
+                'after RPG_TALK (excluding any swayable foe made HESITANT to skip attacking by a "meaningful" or "breakthrough" verdict — if no active attacker remains able to strike, OMIT RPG_ATTACK and stop on their hesitation), telegraph one incoming move per remaining active attacker from ';
         }
         const standingMembers = s.party.filter((m) => !m.downed);
         const standing = standingMembers.map((m) => m.name);

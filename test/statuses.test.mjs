@@ -10,7 +10,7 @@ import {
     canAttack,
     canMoveToPosition,
 } from '../modules/engine/core.js';
-import { canFlee } from '../modules/engine/momentum.js';
+import { canDemand, canFlee } from '../modules/engine/momentum.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import {
     PARTY_BUFFS,
@@ -238,14 +238,14 @@ test('New SFW tactical statuses: OVERWATCH, WARDED, DISARMED, SUPPRESSED, CONCUS
     assert.equal(sniper.statuses.GUARDED, undefined, 'DISARMED stripped GUARDED');
     assert.equal(sniper.line, sniperBaseLine + 15, 'DISARMED raised surrender line by +15%');
 
-    // Rin is still waiting on round 1 -> TALK/ACT against DISARMED Sniper gains x1.5 Resolve
+    // Rin is still waiting on round 1 -> minor TALK/ACT against DISARMED Sniper gains x1.5 Resolve without skipping Sniper's attack
     user('[Rin TALK/ACT → Sniper] Kick his rifle over the rail');
     send(
-        tag('TALK', { actor: 'Rin', target: 'Sniper', act: 'Kick rifle away', verdict: 'solid' }) +
+        tag('TALK', { actor: 'Rin', target: 'Sniper', act: 'Kick rifle away', verdict: 'minor' }) +
         tag('ATTACK', { attacker: 'Sniper', target: 'Kai', name: 'Desperate Swing' }) +
         tag('ATTACK', { attacker: 'Heavy', target: 'ALL', name: 'Suppressing Burst' }),
     );
-    assert.ok((sniper.resolve ?? 0) >= 35, 'DISARMED boosted solid TALK/ACT Resolve gain');
+    assert.ok((sniper.resolve ?? 0) >= 8, 'DISARMED boosted minor TALK/ACT Resolve gain');
     // DISARMED halves Sniper's attack damage (base 30% of 20 = 6 -> x0.5 = 3)
     assert.equal(s.combat.attacks[0].hits[0].damage, 3, 'DISARMED halved enemy attack damage from 6 to 3');
 
@@ -425,7 +425,7 @@ test('New NSFW statuses: ALLURING, MOUNTED, SUBMISSIVE, OVERSTIMULATED, and SMIT
         tag('STATUS', { target: 'Incubus', status: 'SMITTEN', turns: 2 }) +
         tag('ATTACK', { attacker: 'Incubus', target: 'ALL', name: 'Sweeping Embrace' }),
     );
-    assert.equal(foe.line, line0 + 10, 'SMITTEN raised surrender line +10%');
+    assert.equal(foe.line, line0 + 25, 'solid TALK HESITANT (+15%) + SMITTEN (+10%) raised surrender line +25%, and SMITTEN pursuit cleared HESITANT skip');
     assert.equal(foe.smittenBy, 'Rin');
     assert.equal(s.combat.attacks[0].hits.length, 1, 'SMITTEN blocked ALL sweep');
     assert.equal(s.combat.attacks[0].hits[0].name, 'Rin', 'SMITTEN redirected single-target focus onto smittenBy (Rin)');
@@ -516,6 +516,7 @@ test('Momentum RPG presets document all Normal statuses and NSFW DoL statuses cl
             'PROVOKED',
             'CORRODED',
             'SLOWED',
+            'HESITANT',
         ]) {
             assert.ok(st.includes(key), `${label} momentum-statuses missing ${key}`);
         }
@@ -706,6 +707,89 @@ test('ENEMY TACTICS & COMBOS scanner covers arena hazards, party buff counterpla
     assert.match(nsfwTactics, /Kai can demand surrender soon → mock\/humiliate\/expose for SHAMED/);
     assert.match(nsfwTactics, /Kai has 90M \(Ultimate range!\) → deny\/edge for EDGED/);
 });
+
+test('HESITANT status: meaningful TALK/ACT skips attack before 100% Resolve, alternating-round grace x0.75, damage break, +15% surrender line, and BOSS/mindless rules', () => {
+    // 1. Solo MINI-BOSS: meaningful TALK/ACT at 0% -> 20-25% Resolve inflicts HESITANT, skips Round 1 attack,
+    //    Round 2 grace weakens attack x0.75 instead of chain-skipping, and Round 3 skips again!
+    const { s, send, user } = startFight({ cls: 'MINI-BOSS', enemies: ['Mercenary Captain'] });
+    const cap = s.combat.enemies[0];
+    const baseLine = cap.line; // 20%
+    user('[TALK/ACT → Mercenary Captain] Remind him of the civilians inside');
+    assert.match(buildStatePrompt(s), /"meaningful" or "breakthrough" inflicts HESITANT.*SKIPS attacking this round/);
+
+    const r1Ev = send(
+        tag('TALK', { actor: 'Kai', target: 'Mercenary Captain', act: 'Remind of civilians', verdict: 'meaningful' }) +
+            tag('ATTACK', { attacker: 'Mercenary Captain', target: 'Kai', name: 'Rifle Butt' }),
+    );
+    assert.ok(cap.resolve >= 20 && cap.resolve <= 25, `MINI-BOSS meaningful Resolve ${cap.resolve}% is well below 100%`);
+    assert.equal(cap.line, baseLine + 15, 'HESITANT raised surrender line by +15% (20% -> 35%)');
+    assert.equal(s.combat.round, 2, 'HESITANT skipped Mercenary Captain Round 1 attack and advanced to Round 2');
+    assert.equal(s.combat.phase, 'player');
+    assert.ok(r1Ev.some((e) => /Mercenary Captain hesitates and holds back from attacking/.test(e.text ?? '')));
+
+    // Early surrender check: at 35% HP and only ~25% Resolve, DEMAND SURRENDER is now unlocked!
+    cap.hp = Math.floor(cap.maxHp * 0.35);
+    assert.equal(canDemand(cap), true, '+15% surrender line unlocks DEMAND SURRENDER on wounded foe well before 100% Resolve');
+
+    // Round 2: consecutive meaningful TALK/ACT triggers alternating-round grace (does NOT skip; weakens attack x0.75: 40% of 20 = 8 -> 6)
+    user('[TALK/ACT → Mercenary Captain] Offer safe passage for his squad');
+    assert.match(buildStatePrompt(s), /skipped last round so they steel through with a weakened attack/);
+    send(
+        tag('TALK', { actor: 'Kai', target: 'Mercenary Captain', act: 'Offer safe passage', verdict: 'meaningful' }) +
+            tag('ATTACK', { attacker: 'Mercenary Captain', target: 'Kai', name: 'Conflicted Strike' }),
+    );
+    assert.equal(s.combat.phase, 'defense', 'Alternating-round grace prevented back-to-back 0-Momentum skip lock');
+    assert.equal(s.combat.attacks[0].hits[0].damage, 6, 'Grace-round HESITANT weakened MINI-BOSS attack x0.75 (8 -> 6)');
+
+    user('Step back behind cover');
+    send(tag('DEFEND', { results: [{ attacker: 'Mercenary Captain', target: 'Kai', verdict: 'clean', move: 'step back' }] }));
+    assert.equal(s.combat.round, 3);
+
+    // Round 3: grace window passed -> meaningful TALK/ACT skips Mercenary Captain's attack again!
+    user('[TALK/ACT → Mercenary Captain] Lower your weapon now');
+    send(tag('TALK', { actor: 'Kai', target: 'Mercenary Captain', act: 'Lower weapon', verdict: 'meaningful' }));
+    assert.equal(s.combat.round, 4, 'Round 3 meaningful TALK/ACT skipped enemy attack again after grace round');
+    assert.equal(s.combat.phase, 'player');
+
+    // 2. Multi-enemy + multi-ally: HESITANT crowd-controls Guard A while Guard B fights, AND attacking a HESITANT foe snaps them out of it!
+    const duo = startFight({ cls: 'NORMAL BATTLE', enemies: ['Guard A', 'Guard B'], allies: ['Rin'] });
+    const [guardA, guardB] = duo.s.combat.enemies;
+
+    duo.user('[Kai TALK/ACT → Guard A] You do not have to die for them');
+    duo.send(tag('TALK', { actor: 'Kai', target: 'Guard A', act: 'Appeal for life', verdict: 'meaningful' }));
+    assert.equal(guardA.statuses.HESITANT, 1);
+    assert.equal(canAttack(duo.s, guardA), false, 'HESITANT Guard A cannot attack while Rin decides her turn');
+
+    // When Rin queues her action (ending Player Phase), prompt tells AI Guard A is HESITANT and skips attacking!
+    duo.user('[Rin FIGHT → Guard A]');
+    assert.match(buildStatePrompt(duo.s), /Guard A is HESITANT and skips attacking this round/);
+
+    // Rin attacks Guard A instead of leaving him alone -> snaps Guard A out of HESITANT immediately!
+    const snapEv = duo.send(
+        tag('FIGHT', { actor: 'Rin', target: 'Guard A', verdict: 'glancing' }) +
+            tag('ATTACK', { attacker: 'Guard A', target: 'Rin', name: 'Baton Swing' }) +
+            tag('ATTACK', { attacker: 'Guard B', target: 'Kai', name: 'Pistol Shot' }),
+    );
+    assert.equal(guardA.statuses.HESITANT, undefined, 'Attacking Guard A snapped off HESITANT');
+    assert.ok(snapEv.some((e) => /Rin's attack snapped Guard A out of HESITANT/.test(e.text ?? '')));
+    assert.equal(duo.s.combat.attacks.length, 2, 'Both Guard A and Guard B attacked after Guard A was struck');
+    assert.equal(guardA.hesitantSkipRound, undefined, 'Broken HESITANT did not consume next-round skip eligibility');
+
+    // 3. BOSS resists turn-skip (x0.75 damage instead), and mindless/trap foes block HESITANT
+    const boss = startFight({ cls: 'BOSS', enemies: ['Warlord'] });
+    boss.user('[TALK/ACT → Warlord] Recall your brother');
+    boss.send(
+        tag('TALK', { actor: 'Kai', target: 'Warlord', act: 'Recall brother', verdict: 'breakthrough' }) +
+            tag('ATTACK', { attacker: 'Warlord', target: 'Kai', name: 'Greatsword Cleave' }),
+    );
+    assert.equal(boss.s.combat.phase, 'defense', 'BOSS never loses its turn to HESITANT');
+    assert.equal(boss.s.combat.attacks[0].hits[0].damage, 9, 'BOSS attack (60% of 20 = 12) weakened x0.75 -> 9');
+
+    const trap = startFight({ cls: 'NORMAL BATTLE', enemies: ['Spinning Blade Trap'] });
+    trap.send(tag('STATUS', { target: 'Spinning Blade Trap', status: 'WAVERING', turns: 1 }));
+    assert.equal(trap.s.combat.enemies[0].statuses.HESITANT, undefined, 'Unswayable hazard/trap cannot become HESITANT');
+});
+
 
 
 

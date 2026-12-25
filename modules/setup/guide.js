@@ -103,7 +103,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Resolve & Peaceful Surrender',
-                body: 'Effective TALK/ACT turns fill an intelligent enemy\'s Resolve bar (0–100%) and inflict social statuses (FLUSTERED, CHARMED, TIRED). Once Resolve breaks — or when a battered foe faces DEMAND SURRENDER (50+ M) — they yield peacefully for full rewards.',
+                body: 'Effective TALK/ACT turns fill an intelligent enemy\'s Resolve bar (0–100%), raise their surrender line, and can inflict HESITANT (making them waver and skip attacking that round in Normal/Mini-Boss fights, weakened ×0.75 on Bosses or consecutive-round grace; breaks if you attack them) alongside social statuses (FLUSTERED, CHARMED, TIRED). Once Resolve breaks — or when a battered/wavering foe faces DEMAND SURRENDER — they yield peacefully for full rewards.',
             },
         ],
     },

@@ -1223,6 +1223,17 @@ function hasStatus(entity, status) {
     return (entity?.statuses?.[status] ?? 0) > 0;
 }
 
+/** True when an enemy's active HESITANT status skips its attack this round (NORMAL/MINI-BOSS and not on consecutive-round skip grace). */
+export function hesitantSkipsAttack(state, enemy) {
+    return Boolean(
+        enemy &&
+            enemy.state === 'active' &&
+            hasStatus(enemy, 'HESITANT') &&
+            M.ordinary(state?.combat?.cls) &&
+            !enemy.hesitantWeakOnly,
+    );
+}
+
 /**
  * What a CONFUSED enemy's attack does this round, decided ahead so the AI can be told before it
  * writes the attacks: {kind: 'normal'|'miss'|'self'|'ally', target?}. null when not confused.
@@ -1235,7 +1246,8 @@ export function wildAttack(state, enemy) {
         enemy.state !== 'active' ||
         !hasStatus(enemy, 'CONFUSED') ||
         hasStatus(enemy, 'FEAR') ||
-        (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(combat.cls))
+        (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(combat.cls)) ||
+        hesitantSkipsAttack(state, enemy)
     )
         return null;
     const rng = makeRng(hashString(`${combat.seed ?? ''}|${combat.round}|${enemy.name}|confused`));
@@ -1256,6 +1268,7 @@ export function wildAttack(state, enemy) {
 export function canAttack(state, enemy) {
     if (!enemy || enemy.state !== 'active' || hasStatus(enemy, 'STUNNED') || hasStatus(enemy, 'FEAR')) return false;
     if (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(state?.combat?.cls)) return false;
+    if (hesitantSkipsAttack(state, enemy)) return false;
     return (wildAttack(state, enemy)?.kind ?? 'normal') === 'normal';
 }
 
@@ -1269,9 +1282,19 @@ function useUp(entity, status) {
     if (entity?.statuses) delete entity.statuses[status];
     if (status === 'PROVOKED' && entity && 'provokedBy' in entity) delete entity.provokedBy;
     if (status === 'SMITTEN' && entity && 'smittenBy' in entity) delete entity.smittenBy;
+    if (status === 'HESITANT' && entity && 'hesitantWeakOnly' in entity) delete entity.hesitantWeakOnly;
     if (status === 'MOUNTED' && entity && (entity.engagedWith || /^pinned\b/i.test(entity.spot ?? ''))) {
         delete entity.spot;
         delete entity.engagedWith;
+    }
+}
+
+/** Snaps a surviving enemy out of HESITANT immediately when struck by a damaging party attack. */
+function breakHesitantOnHit(enemy, actorLabel, events) {
+    if (!enemy || !hasStatus(enemy, 'HESITANT')) return;
+    useUp(enemy, 'HESITANT');
+    if (enemy.hp > 0 && enemy.state === 'active' && events) {
+        say(events, 'warn', `${actorLabel}'s attack snapped ${enemy.name} out of HESITANT!`);
     }
 }
 
@@ -1288,6 +1311,9 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
             R.NSFW_ENEMY_STATUSES.includes(rawStatus))
     ) {
         rawStatus = R.NSFW_PARTY_BUFFS.includes(rawStatus) ? 'INSPIRED' : isEnemy ? 'FLUSTERED' : 'RATTLED';
+    }
+    if (isEnemy && rawStatus === 'HESITANT' && !R.canBuildResolve(state?.combat, entity)) {
+        return { status: rawStatus, escalatedFrom: null, blockedBy: 'unswayable nature' };
     }
     const isPartyDebuff = !isEnemy && (R.PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_PARTY_DEBUFFS.includes(rawStatus));
     if (!isEnemy) {
@@ -1336,12 +1362,26 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
         useUp(entity, escalatedFrom);
         if (status === 'ON-THE-EDGE' && escalatedFrom === 'SUBMISSIVE') useUp(entity, 'AROUSED');
     }
+    const alreadyHadStatus = hasStatus(entity, status);
     if (markFresh) giveStatus(state, entity, status, turns);
     else entity.statuses[status] = turns;
     if (isEnemy) {
         if (['CORRODED', 'PROVOKED', 'DISARMED', 'SHOCKED', 'UNDRESSED'].includes(status)) useUp(entity, 'GUARDED');
+        if (['PROVOKED', 'ENRAGED', 'SMITTEN', 'LUST-DRUNK'].includes(status) && hasStatus(entity, 'HESITANT')) {
+            useUp(entity, 'HESITANT');
+        }
         if (status === 'PROVOKED' && actor?.name) entity.provokedBy = actor.name;
         if (status === 'SMITTEN' && actor?.name) entity.smittenBy = actor.name;
+        if (status === 'HESITANT') {
+            const onSkipGrace = Boolean(
+                state?.combat &&
+                    M.ordinary(state.combat.cls) &&
+                    entity.hesitantSkipRound === state.combat.round - 1 &&
+                    (entity.resolve ?? 0) < 100,
+            );
+            if (onSkipGrace) entity.hesitantWeakOnly = true;
+            else delete entity.hesitantWeakOnly;
+        }
         const escalatedMoraleBonus =
             escalatedFrom === 'SUPPRESSED' && status === 'WEAKENED'
                 ? 15
@@ -1350,7 +1390,8 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
                   : 0;
         if (
             (escalatedMoraleBonus > 0 ||
-                ['LUST-DRUNK', 'TEASED', 'OVERSTIMULATED', 'DISARMED', 'SMITTEN'].includes(status)) &&
+                ['LUST-DRUNK', 'TEASED', 'OVERSTIMULATED', 'DISARMED', 'SMITTEN'].includes(status) ||
+                (status === 'HESITANT' && !alreadyHadStatus)) &&
             !state.combat?.locked &&
             entity.line > 0
         ) {
@@ -1359,7 +1400,7 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
                     ? escalatedMoraleBonus
                     : status === 'OVERSTIMULATED'
                       ? 20
-                      : status === 'LUST-DRUNK' || status === 'DISARMED'
+                      : status === 'LUST-DRUNK' || status === 'DISARMED' || status === 'HESITANT'
                         ? 15
                         : 10;
             entity.line = Math.min(100, entity.line + lineBonus);
@@ -2016,6 +2057,7 @@ function canEnemyAdaptFight(state, foe) {
     if (!foe || foe.state !== 'active') return false;
     if (hasStatus(foe, 'STUNNED') || hasStatus(foe, 'FEAR') || hasStatus(foe, 'CONFUSED')) return false;
     if (M.ordinary(state.combat?.cls) && hasStatus(foe, 'ENTHRALLED')) return false;
+    if (hesitantSkipsAttack(state, foe)) return false;
     return true;
 }
 
@@ -2545,7 +2587,9 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                 }
                 clearCombatSpot(target);
                 clearEngagementWith(state, target.name);
+                useUp(target, 'HESITANT');
             } else {
+                breakHesitantOnHit(target, actor.name, events);
                 if (!ranged) {
                     if (!posPinned) setEngagementSpot(actor, target.name, 'clashing with');
                     const prevTargetPos = target.pos ?? 'near';
@@ -2779,6 +2823,7 @@ const ENEMY_STATUS_CUE_MAP = [
     ['undressed', 'UNDRESSED'],
     ['restrained', 'RESTRAINED'],
     ['enthralled', 'ENTHRALLED'],
+    ['hesitant', 'HESITANT'],
 ];
 
 const ALLY_STATUS_CUE_MAP = [
@@ -4198,6 +4243,7 @@ function strike(
         actorLabel + ' dealt ' + amount + ' to ' + e.name + (e.hp ? '' : ' · defeated'),
         detailNotes.join(' · '),
     );
+    if (amount > 0) breakHesitantOnHit(e, actorLabel, events);
     if (synergy) {
         if (synergy.consumeStatus && hasStatus(e, synergy.consumeStatus)) {
             useUp(e, synergy.consumeStatus);
@@ -4839,7 +4885,8 @@ function resolveStatusBonus(actor, target, team, isTeam) {
         hasStatus(target, 'WEAKENED') ||
         hasStatus(target, 'OFF-BALANCE') ||
         hasStatus(target, 'DISTRACTED') ||
-        hasStatus(target, 'CONFUSED')
+        hasStatus(target, 'CONFUSED') ||
+        hasStatus(target, 'HESITANT')
     ) {
         other *= 1.25;
     }
@@ -4857,7 +4904,9 @@ function resolveStatusNames(actor, target, isTeam, usedInspired, team = [actor])
         : ['FLUSTERED', 'CHARMED', 'DISARMED', 'TEASED', 'OVERSTIMULATED', 'LUST-DRUNK', 'ENTHRALLED'].find((s) =>
               hasStatus(target, s),
           );
-    const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED'].find((s) => hasStatus(target, s));
+    const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED', 'HESITANT'].find((s) =>
+        hasStatus(target, s),
+    );
     const speakerDebuff = ['RATTLED', 'SHAMED', 'SUBMISSIVE'].find((s) => hasStatus(actor, s));
     const hasAlluring = team.some((m) => hasStatus(m, 'ALLURING'));
     const names = [
@@ -5039,6 +5088,34 @@ function doTalk(state, data, rng, events) {
     if (targetEnemy.resolve >= 100 && before < 100 && !combat.locked) {
         say(events, 'good', `${targetEnemy.name}'s resolve broke (100%) — DEMAND SURRENDER unlocked!`);
     }
+    if (verdict === 'hostile' && hasStatus(targetEnemy, 'HESITANT')) {
+        useUp(targetEnemy, 'HESITANT');
+        say(events, 'warn', `${targetEnemy.name} shook off HESITANT!`);
+    } else if (
+        gain > 0 &&
+        (verdict === 'meaningful' || verdict === 'breakthrough' || targetEnemy.resolve >= 100) &&
+        R.canBuildResolve(combat, targetEnemy)
+    ) {
+        const prevLine = targetEnemy.line;
+        const { blockedBy } = applyStatusEffect(state, targetEnemy, 'HESITANT', 1, {
+            actor,
+            markFresh: false,
+        });
+        if (!blockedBy) {
+            const lineNote = targetEnemy.line > prevLine ? ` (surrender ≤${targetEnemy.line}% HP)` : '';
+            if (hesitantSkipsAttack(state, targetEnemy)) {
+                say(events, 'good', `${targetEnemy.name} is HESITANT — wavers and skips attacking this round${lineNote}!`);
+            } else if (M.ordinary(combat.cls) && targetEnemy.hesitantWeakOnly) {
+                say(
+                    events,
+                    'good',
+                    `${targetEnemy.name} is HESITANT (steeled after hesitating last round — attack weakened ×0.75 instead of skipping)${lineNote}!`,
+                );
+            } else {
+                say(events, 'good', `${targetEnemy.name} is HESITANT (attack weakened ×0.75)${lineNote}!`);
+            }
+        }
+    }
     team.forEach((m) => useTurn(state, m, events));
 }
 
@@ -5186,6 +5263,7 @@ function doAttack(state, data, rng, events) {
     mod('SATISFIED', 0.5);
     mod('UNDRESSED', 0.8);
     if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
+    if (!hesitantSkipsAttack(state, attacker)) mod('HESITANT', 0.75);
 
     const hits = targets.map((member) => {
         // Based on max HP before LV bonuses, so the HP that LV adds is real protection.
@@ -5748,12 +5826,14 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         if (!hasStatus(entity, status)) continue;
         if (isEnemy ? entity.state !== 'active' : entity.downed) continue;
         const damage = rollInt(rng, ...R.TICK_DAMAGE);
-        if (state) tally(state, isEnemy ? 'dealt' : 'taken', damage);
+        const before = entity.hp;
         entity.hp = Math.max(isEnemy ? 1 : 0, entity.hp - damage);
+        const dealt = before - entity.hp;
+        if (state && dealt) tally(state, isEnemy ? 'dealt' : 'taken', dealt);
         say(
             events,
             'bad',
-            `${entity.name} took ${damage} from ${status}. HP ${entity.hp}/${entity.maxHp}.`,
+            `${entity.name} took ${dealt} from ${status}. HP ${entity.hp}/${entity.maxHp}.`,
             `${status} deals ${R.TICK_DAMAGE[0]}–${R.TICK_DAMAGE[1]} at the start of each round${isEnemy ? ' (never below 1 HP for enemies)' : ''}`,
         );
         if (!isEnemy && status === 'APHRODISIAC' && entity.momentum > 0) {
@@ -5782,6 +5862,14 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
 
 function startNextRound(state, rng, events) {
     const combat = state.combat;
+    const endedRound = combat.round;
+    if (M.ordinary(combat.cls)) {
+        for (const enemy of combat.enemies) {
+            if (hesitantSkipsAttack(state, enemy)) {
+                enemy.hesitantSkipRound = endedRound;
+            }
+        }
+    }
     combat.round += 1;
     combat.options = null;
     combat.acted = [];
@@ -5958,7 +6046,7 @@ function doStatus(state, data, events) {
           currentActor(state);
     const { status, escalatedFrom, blockedBy } = applyStatusEffect(state, target, rawStatus, turns, {
         actor,
-        markFresh: true,
+        markFresh: !(isEnemy && rawStatus === 'HESITANT' && state.combat?.phase === 'player'),
     });
     if (blockedBy) {
         say(events, 'good', `${target.name}'s ${blockedBy} protected against ${status}!`);
@@ -7705,7 +7793,9 @@ function settle(state, rng, events) {
         )
     ) {
         const hadExplicitSkip = Boolean(state.combat.skippedAttackers?.length);
-        const allAfraid = !hadExplicitSkip && activeEnemies(state).every((enemy) => hasStatus(enemy, 'FEAR'));
+        const active = activeEnemies(state);
+        const allAfraid = !hadExplicitSkip && active.every((enemy) => hasStatus(enemy, 'FEAR'));
+        const allHesitant = !hadExplicitSkip && !allAfraid && active.every((enemy) => hesitantSkipsAttack(state, enemy));
         say(
             events,
             'info',
@@ -7713,7 +7803,11 @@ function settle(state, rng, events) {
                 ? 'No incoming attack to defend this round — next round.'
                 : allAfraid
                   ? 'Every enemy is too afraid to attack. Next round.'
-                  : 'No enemy can attack this round. Next round.',
+                  : allHesitant
+                    ? active.length === 1
+                        ? `${active[0].name} hesitates and holds back from attacking. Next round.`
+                        : 'Every enemy hesitates and holds back from attacking. Next round.'
+                    : 'No enemy can attack this round. Next round.',
         );
         startNextRound(state, rng, events);
         checkPartyWipe();

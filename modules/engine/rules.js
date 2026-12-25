@@ -175,6 +175,7 @@ export const ENEMY_STATUSES = [
     'DISARMED',
     'SUPPRESSED',
     'SHOCKED',
+    'HESITANT',
 ];
 export const NSFW_ENEMY_STATUSES = [
     'LUST-DRUNK',
@@ -530,6 +531,9 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
     if (['FLUSTER', 'FLUSTERED', 'BLUSHING', 'EMBARRASSED'].includes(cleaned)) {
         return isEnemy ? 'FLUSTERED' : nsfw ? 'SHAMED' : 'RATTLED';
     }
+    if (['HESITANT', 'HESITATE', 'HESITATING', 'WAVER', 'WAVERING', 'CONFLICTED', 'DOUBTFUL', 'DOUBTING', 'SECOND-THOUGHTS', 'RELUCTANT'].includes(cleaned)) {
+        return isEnemy ? 'HESITANT' : 'RATTLED';
+    }
     if (nsfw) {
         if (['ALLURE', 'ALLURING', 'SEDUCTIVE', 'ENTICE', 'ENTICING'].includes(cleaned)) {
             return isBuff || !isEnemy ? 'ALLURING' : 'TEASED';
@@ -625,6 +629,7 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
     if (/\b(trip|sweep|stagger|shove|push|kick|collapse|topple|chandelier|ceiling|rubble|off-balance|unbalanc)/i.test(cue))
         return 'OFF-BALANCE';
     if (/\b(feint|distract|decoy|divert|bluff)/i.test(cue)) return 'DISTRACTED';
+    if (/\b(hesitat|waver|second[- ]thoughts|doubt|reluctan)/i.test(cue)) return 'HESITANT';
     if (/\b(charm|wink|flirt|smile|sweet)/i.test(cue)) return 'CHARMED';
     if (/\b(fluster|blush|embarrass)/i.test(cue)) return 'FLUSTERED';
     if (/\b(tire|exhaust|sap\b|drain|winded|wear)/i.test(cue)) return 'TIRED';
@@ -647,6 +652,8 @@ const STATUS_INFO = {
     GUARDED: 'Receives half damage and ×0.5 Resolve from solo TALK/ACT (non-armored stances also deal half damage); cracked by SKILL hits, counters, CORRODED, PROVOKED, DISARMED, SHOCKED, or UNDRESSED.',
     FLUSTERED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve (in NSFW mode, re-applying upgrades to LUST-DRUNK).',
     CHARMED: 'Deals ×0.85 damage and TALK/ACT gains ×1.5 Resolve.',
+    HESITANT:
+        'Wavering from TALK/ACT: skips attacking in NORMAL and MINI-BOSS fights (cannot skip two rounds in a row; deals ×0.75 on grace rounds and in BOSS/CLIMAX), raises surrender line by +15%, and TALK/ACT gains ×1.25 Resolve. Snaps off if attacked.',
     ENRAGED: 'Deals ×1.25 damage and ignores minor TALK/ACT appeals.',
     RATTLED: 'FIGHT damage and TALK/ACT Resolve ×0.75.',
     EXHAUSTED: 'FIGHT damage ×0.75 (lingers after being DOWNED until cured or rested).',

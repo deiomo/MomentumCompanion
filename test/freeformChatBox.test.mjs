@@ -990,7 +990,7 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
     assert.equal(g.state.party[0].momentum, 5, 'Check awards +5 Momentum');
     assert.equal(currentActor(g.state)?.name, 'Mira');
 
-    // Mira makes a meaningful appeal; repeat decay test on next round
+    // Mira makes a meaningful appeal -> inflicts HESITANT, skipping Stray Knight's Round 1 attack and advancing to Round 2!
     g.user('I lower my weapon and reason with the Stray Knight');
     assert.equal(g.state.combat.pending?.action, 'TALK');
     g.ai(
@@ -1001,11 +1001,8 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
     const resAfterR1 = g.state.combat.enemies[0].resolve;
     assert.ok(resAfterR1 >= 20 && resAfterR1 <= 40, `Expected 20-40% Resolve, got ${resAfterR1}`);
     assert.equal(g.state.party[1].momentum, 15, 'Meaningful TALK/ACT awards +15 Momentum');
-
-    // Defend without dealing counter damage
-    g.user('I step aside cleanly without striking back');
-    g.ai(tag('DEFEND', { results: [{ attacker: 'Stray Knight', target: 'Kai', verdict: 'clean', move: 'step aside' }] }));
-    assert.equal(g.state.combat.round, 2);
+    assert.equal(g.state.combat.round, 2, 'HESITANT skipped Stray Knight attack and advanced straight to Round 2');
+    assert.equal(g.state.combat.phase, 'player');
 
     // Round 2: Kai + Mira combine a freeform Team TALK/ACT! Both spend their turn (0 Momentum cost), FLUSTERED x1.5 + Team x1.2 pushes Resolve to 100%
     g.user('Mira and I kneel and offer our rations to comfort the Stray Knight together');
@@ -1025,14 +1022,13 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
             }) +
             tag('ATTACK', { attacker: 'Stray Knight', target: 'Kai', name: 'Trembling Feint' }),
     );
-    assert.equal(g.state.combat.phase, 'defense', 'Both Kai and Mira consumed their turns in Team TALK/ACT');
     assert.equal(g.state.combat.enemies[0].resolve, 100, 'Breakthrough + Team + FLUSTERED reached 100% Resolve');
     assert.ok(ev.some((e) => /resolve broke \(100%\) — DEMAND SURRENDER unlocked/.test(e.text ?? '')));
+    assert.equal(g.state.combat.round, 3, '100% Resolve HESITANT bypassed grace cooldown and skipped Round 2 attack too');
+    assert.equal(g.state.combat.phase, 'player');
     assert.equal(g.state.combat.enemies[0].hp, fullHp, 'Enemy is still at 100% full HP');
 
-    // Defend Round 2, then peacefully demand surrender at 100% HP via pure chat box!
-    g.user('Sidestep');
-    g.ai(tag('DEFEND', { results: [{ attacker: 'Stray Knight', target: 'Kai', verdict: 'clean', move: 'sidestep' }] }));
+    // Now peacefully demand surrender at 100% HP via pure chat box!
     g.user('Drop your sword and surrender now — you do not need to fight!');
     assert.equal(g.state.combat.pending?.action, 'SURRENDER', '100% Resolve unlocks chat-box DEMAND SURRENDER at full HP');
     assert.match(g.prompt(), /Resolve reached 100%/);
@@ -1063,7 +1059,7 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
     });
     assert.equal(runBoss().state.combat.enemies[0].resolve, 15, 'Solo BOSS breakthrough capped at 15%');
 
-    // Repeating exact same appeal on Mira's turn is halved (15 * 0.5 -> 8%)
+    // Repeating exact same appeal on Mira's turn is halved (15 * 0.5) and boosted x1.25 by Kai's HESITANT (7.5 * 1.25 -> +9% = 24%)
     bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Appeal to his oath' });
     bossChat.push({
         is_user: false,
@@ -1071,14 +1067,14 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
             tag('TALK', { actor: 'Mira', target: 'Iron Warden', act: 'Appeal to oath', verdict: 'breakthrough' }) +
             tag('ATTACK', { attacker: 'Iron Warden', target: 'Kai', name: 'Halberd Sweep' }),
     });
-    assert.equal(runBoss().state.combat.enemies[0].resolve, 23, 'Repeated BOSS appeal decayed by x0.5 (15 -> +8)');
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 24, 'Repeated BOSS appeal decayed x0.5 and boosted x1.25 by HESITANT (15 -> +9 = 24)');
     bossChat.push({ is_user: true, mes: 'Parry' });
     bossChat.push({
         is_user: false,
         mes: tag('DEFEND', { results: [{ attacker: 'Iron Warden', target: 'Kai', verdict: 'clean', move: 'parry' }] }),
     });
 
-    // Round 2: 2-person Team TALK/ACT on BOSS doubles breakthrough cap from 15% to 30% (23 + 30 = 53%)
+    // Round 2: 2-person Team TALK/ACT on BOSS doubles breakthrough cap from 15% to 30% (24 + 30 = 54%)
     bossChat.push({ is_user: true, mes: '[TEAM TALK/ACT (Kai + Mira) → Iron Warden] Show the royal seal together' });
     bossChat.push({
         is_user: false,
@@ -1091,7 +1087,7 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
                 verdict: 'breakthrough',
             }) + tag('ATTACK', { attacker: 'Iron Warden', target: 'Kai', name: 'Pommel Check' }),
     });
-    assert.equal(runBoss().state.combat.enemies[0].resolve, 53, '2-member Team TALK/ACT doubled BOSS cap to +30%');
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 54, '2-member Team TALK/ACT doubled BOSS cap to +30%');
     bossChat.push({ is_user: true, mes: 'Duck' });
     bossChat.push({
         is_user: false,
@@ -1107,9 +1103,9 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
         is_user: false,
         mes: tag('TALK', { actor: 'Kai', target: 'Iron Warden', act: 'Small talk', verdict: 'minor' }),
     });
-    assert.equal(runBoss().state.combat.enemies[0].resolve, 53, 'ENRAGED ignored minor appeal');
+    assert.equal(runBoss().state.combat.enemies[0].resolve, 54, 'ENRAGED ignored minor appeal');
 
-    // Mira has INSPIRED: meaningful on BOSS (cap 10%) * 1.5 INSPIRED = +15% -> 68%, and consumes INSPIRED!
+    // Mira has INSPIRED: meaningful on BOSS (cap 10%) * 1.5 INSPIRED = +15% -> 69%, and consumes INSPIRED!
     bossChat.push({ is_user: true, mes: '[TALK/ACT → Iron Warden] Invoke his fallen comrades' });
     bossChat.push({
         is_user: false,
@@ -1118,7 +1114,7 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
             tag('ATTACK', { attacker: 'Iron Warden', target: 'Mira', name: 'Slash' }),
     });
     const afterInspired = runBoss().state;
-    assert.equal(afterInspired.combat.enemies[0].resolve, 68, 'INSPIRED multiplied capped BOSS meaningful 10% -> +15%');
+    assert.equal(afterInspired.combat.enemies[0].resolve, 69, 'INSPIRED multiplied capped BOSS meaningful 10% -> +15%');
     assert.ok(!afterInspired.party[1].statuses.INSPIRED, 'INSPIRED was consumed when it boosted Resolve');
 
     // Forgiving tagless cheap-model fallback + CLIMAX lock
