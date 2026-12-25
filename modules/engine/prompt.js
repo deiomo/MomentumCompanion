@@ -14,6 +14,7 @@ import {
     getMaxEnemies,
     getHordeThreshold,
     matchFreeformItem,
+    STALE_ACTIVITY_REPLIES,
 } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
@@ -1034,7 +1035,7 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting","captive":false} (when location, time, weather, Safe/Dangerous zone, primary activity, or captive state changes — pick "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; set "captive":true while imprisoned/detained/bound by foes and false when free), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time, weather, Safe/Dangerous zone, or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
     const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
@@ -1057,7 +1058,17 @@ function storyLines(
         : null;
     if (encScene?.captive || s.scene?.captive) {
         lines.push(
-            'CAPTIVE STATE ACTIVE: party is currently held captive (ordinary random encounters paused). Respect active restraints, cell/bounds, supervision, and any confiscated gear (emit RPG_UNEQUIP / RPG_TAKE only if captors actually strip items, and RPG_GIVE / RPG_EQUIP when recovered); allow negotiation, deception, compliance, resistance, escape attempts, or A-Life companion rescue; captors/guards may still start story-driven fights via RPG_ENCOUNTER {"random":false,...}; emit RPG_SCENE {"captive":false,"activity":"Exploring"} once the party escapes, is rescued, or is released.',
+            'CAPTIVE STATE ACTIVE: party is currently held captive (ordinary random encounters paused). Respect active restraints, cell/bounds, supervision, and any confiscated gear (emit RPG_UNEQUIP / RPG_TAKE only if captors actually strip items, and RPG_GIVE / RPG_EQUIP when recovered); allow negotiation, deception, compliance, resistance, escape attempts, or A-Life companion rescue; captors/guards may still start story-driven fights via RPG_ENCOUNTER {"random":false,...}; emit RPG_SCENE {"captive":false,"activity":"Exploring"} only once the party actually escapes, is rescued, or is released (omit "captive" from every other RPG_SCENE); no RPG_REST full heal while captive unless captors truly allow recovery.',
+        );
+    }
+    const staleActivity = s.scene?.activity;
+    if (
+        !s.scene?.captive &&
+        (staleActivity === 'Conversation' || staleActivity === 'Resting') &&
+        (s.sceneActivityAge ?? 0) >= STALE_ACTIVITY_REPLIES
+    ) {
+        lines.push(
+            `SCENE CHECK: activity has been "${staleActivity}" for ${s.sceneActivityAge} replies without an update. if the party has moved on (travelling, searching, leaving, sneaking), emit RPG_SCENE {"activity":"Exploring"} this reply; if the ${staleActivity === 'Resting' ? 'rest' : 'conversation'} truly continues, re-send RPG_SCENE {"activity":"${staleActivity}"} to confirm.`,
         );
     }
     if (s.aftermath) {

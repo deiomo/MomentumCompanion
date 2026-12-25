@@ -1833,33 +1833,41 @@ export function normalizeSceneZone(raw) {
     return '';
 }
 
+const SCENE_ACTIVITY_PATTERNS = [
+    [
+        'Conversation',
+        /\b(convers\w*|dialog\w*|talk(?:ing)?|chat(?:ting)?|social\w*|negotiat\w*|interrogat\w*|bond(?:ing)?|plan(?:ning)?|parley|council|debate|confess\w*|heart[- ]to[- ]heart)\b/i,
+    ],
+    [
+        'Resting',
+        /\b(rest(?:ing)?(?!\s+of\b)|camp(?:ing)?|sleep(?:ing)?|slumber\w*|nap(?:ping)?|eat(?:ing)?|meal|dine|dining|recover\w*|recuperat\w*|downtime|relax\w*|heal(?:ing)?\s+up)\b/i,
+    ],
+    [
+        'Exploring',
+        /\b(explor\w*|travel\w*|walk(?:ing)?|march\w*|roam\w*|investigat\w*|search\w*|scaveng\w*|patrol\w*|sneak\w*|infiltrat\w*|scout\w*|climb\w*|trek\w*|delv\w*|navigat\w*)\b/i,
+    ],
+];
+
+/**
+ * Free text → 'Exploring' | 'Conversation' | 'Resting' | ''. The activity named first wins
+ * ("Exploring while chatting" is Exploring, "Resting, planning tomorrow" is Resting), since
+ * the AI leads with the primary focus and tacks side activity on after it.
+ */
 export function normalizeSceneActivity(raw) {
     const s = String(raw ?? '').trim();
     if (!s) return '';
     // A copied option list ("Exploring / Conversation / Resting") picks nothing.
     if (/\b(?:exploring|conversation|resting)\s*[/|]\s*(?:exploring|conversation|resting)\b/i.test(s)) return '';
-    if (
-        /\b(convers\w*|dialog\w*|talk(?:ing)?|chat(?:ting)?|social\w*|negotiat\w*|interrogat\w*|bond(?:ing)?|plan(?:ning)?|parley|council|debate|confess\w*|heart[- ]to[- ]heart)\b/i.test(
-            s,
-        )
-    ) {
-        return 'Conversation';
+    let best = '';
+    let bestAt = Infinity;
+    for (const [activity, re] of SCENE_ACTIVITY_PATTERNS) {
+        const m = re.exec(s);
+        if (m && m.index < bestAt) {
+            best = activity;
+            bestAt = m.index;
+        }
     }
-    if (
-        /\b(rest(?:ing)?|camp(?:ing)?|sleep(?:ing)?|slumber\w*|nap(?:ping)?|eat(?:ing)?|meal|dine|dining|recover\w*|recuperat\w*|downtime|relax\w*|heal(?:ing)?\s+up)\b/i.test(
-            s,
-        )
-    ) {
-        return 'Resting';
-    }
-    if (
-        /\b(explor\w*|travel\w*|walk(?:ing)?|march\w*|roam\w*|investigat\w*|search\w*|scaveng\w*|patrol\w*|sneak\w*|infiltrat\w*|scout\w*|climb\w*|trek\w*|delv\w*|navigat\w*)\b/i.test(
-            s,
-        )
-    ) {
-        return 'Exploring';
-    }
-    return '';
+    return best;
 }
 
 export function normalizeSceneCaptive(raw) {

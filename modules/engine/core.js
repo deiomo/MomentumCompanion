@@ -7083,6 +7083,7 @@ function doScene(state, data, events) {
     const rawActivity = data.activity ?? data.focus;
     if (rawActivity !== undefined) {
         const activity = R.normalizeSceneActivity(rawActivity);
+        if (activity) state.sceneActivityFresh = true;
         if (activity && next.activity !== activity) {
             next.activity = activity;
             changed = true;
@@ -7164,6 +7165,26 @@ function syncAuxiliaryScene(state, message) {
         if (k === 'focus') delete merged.activity;
     }
     if (Object.keys(merged).length) doScene(state, merged, null);
+}
+
+/** Story replies after which a Conversation/Resting activity that nobody re-stated gets a check-in. */
+export const STALE_ACTIVITY_REPLIES = 6;
+
+/**
+ * Counts story replies since the AI (or a fix) last stated a Conversation/Resting activity.
+ * Those activities slow or pause random encounters, so if the AI forgets to switch back to
+ * Exploring the prompt asks it to confirm or update (see storyLines).
+ */
+function trackSceneActivityAge(state, isAi) {
+    const fresh = Boolean(state.sceneActivityFresh);
+    delete state.sceneActivityFresh;
+    const activity = state.scene?.activity;
+    if (activity !== 'Conversation' && activity !== 'Resting') {
+        delete state.sceneActivityAge;
+        return;
+    }
+    if (fresh) state.sceneActivityAge = 0;
+    else if (isAi && !state.combat) state.sceneActivityAge = (state.sceneActivityAge ?? 0) + 1;
 }
 
 // ---------- manual fixes (from /momentum and HUD buttons) ----------
@@ -8535,6 +8556,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         settle(state, makeRng(hashString(`${index}|fixsettle`)), events);
     }
     if (state.aftermath && state.aftermath.at == null) state.aftermath.at = index;
+    trackSceneActivityAge(state, isAi);
     if (isAi) state.lastEvents = events;
     return events;
 }

@@ -185,3 +185,60 @@ test('inline scene sheets and tracker JSON carry activity and captive', () => {
     assert.equal(cleaned.activity, 'Conversation');
     assert.equal(cleaned.captive, false);
 });
+
+test('activity labels: the first-named activity wins and "rest of the party" is not Resting', () => {
+    assert.equal(normalizeSceneActivity('Exploring while chatting'), 'Exploring');
+    assert.equal(normalizeSceneActivity('Exploring, light banter and talking'), 'Exploring');
+    assert.equal(normalizeSceneActivity('Traveling and talking'), 'Exploring');
+    assert.equal(normalizeSceneActivity('Resting, planning tomorrow'), 'Resting');
+    assert.equal(normalizeSceneActivity('Talking while walking'), 'Conversation');
+    assert.equal(normalizeSceneActivity('Negotiating over dinner'), 'Conversation');
+    assert.equal(normalizeSceneActivity('the rest of the party searches the hall'), 'Exploring');
+});
+
+test('a routine RPG_SCENE without "captive" never frees a captive party; the prompt keeps captive out of the example', () => {
+    const s = createState({ pcName: 'Rowan' });
+    applyMessage(s, ai(`Shackled. ${tag('SCENE', { captive: true })}`));
+    applyMessage(s, ai(`Night falls in the cell. ${tag('SCENE', { time: 'Night', activity: 'Resting' })}`));
+    assert.equal(s.scene.captive, true);
+    const prompt = buildStatePrompt(s);
+    assert.doesNotMatch(prompt, /"activity":"Exploring"\|"Conversation"\|"Resting","captive":false\}/);
+    assert.match(prompt, /omit "captive" from every other RPG_SCENE/);
+    assert.match(prompt, /no RPG_REST full heal while captive/);
+});
+
+test('stale Conversation/Resting gets a SCENE CHECK after 6 un-updated story replies; re-stating resets it', () => {
+    const s = createState({ pcName: 'Rowan' });
+    applyMessage(s, ai(`They sit to talk. ${tag('SCENE', { zone: 'Dangerous', activity: 'Conversation' })}`));
+    assert.equal(s.sceneActivityAge, 0);
+    for (let i = 0; i < 5; i++) {
+        applyMessage(s, user(`More (${i})`));
+        applyMessage(s, ai(`They keep talking (${i}).`));
+    }
+    assert.equal(s.sceneActivityAge, 5);
+    assert.doesNotMatch(buildStatePrompt(s), /SCENE CHECK/);
+    applyMessage(s, user('And then?'));
+    applyMessage(s, ai('Still talking.'));
+    assert.equal(s.sceneActivityAge, 6);
+    assert.match(buildStatePrompt(s), /SCENE CHECK: activity has been "Conversation" for 6 replies.*RPG_SCENE \{"activity":"Exploring"\}/);
+
+    // Re-stating the same activity resets the count.
+    applyMessage(s, ai(`Deep in conversation. ${tag('SCENE', { activity: 'Conversation' })}`));
+    assert.equal(s.sceneActivityAge, 0);
+    assert.doesNotMatch(buildStatePrompt(s), /SCENE CHECK/);
+
+    // A badge/slash fix counts as stating it too.
+    for (let i = 0; i < 7; i++) applyMessage(s, ai(`Talk ${i}`));
+    assert.match(buildStatePrompt(s), /SCENE CHECK/);
+    applyMessage(s, user('ok', 'fix'), undefined);
+    applyMessage(s, { is_user: false, mes: 'Fine.', extra: { momentum_fixes: [{ op: 'scene', activity: 'Exploring' }] } });
+    assert.equal(s.scene.activity, 'Exploring');
+    assert.equal(s.sceneActivityAge, undefined);
+    assert.doesNotMatch(buildStatePrompt(s), /SCENE CHECK/);
+
+    // Captive scenes never get the check (captivity has its own guidance).
+    const c = createState({ pcName: 'Rowan' });
+    applyMessage(c, ai(`Locked up. ${tag('SCENE', { captive: true, activity: 'Resting' })}`));
+    for (let i = 0; i < 10; i++) applyMessage(c, ai(`Waiting ${i}`));
+    assert.doesNotMatch(buildStatePrompt(c), /SCENE CHECK/);
+});
