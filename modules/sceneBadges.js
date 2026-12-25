@@ -43,7 +43,15 @@ export function sceneState(scene) {
 /** True when the scene has anything worth showing. */
 export function hasSceneState(scene) {
     if (!scene) return false;
-    return Boolean(normalizeSceneZone(scene.zone) || normalizeSceneActivity(scene.activity) || normalizeSceneCaptive(scene.captive));
+    return Boolean(
+        scene.location ||
+            scene.date ||
+            scene.time ||
+            scene.weather ||
+            normalizeSceneZone(scene.zone) ||
+            normalizeSceneActivity(scene.activity) ||
+            normalizeSceneCaptive(scene.captive),
+    );
 }
 
 /**

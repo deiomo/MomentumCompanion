@@ -102,9 +102,18 @@ function skipInlineSheets() {
     return worldTrackersActive() || engineSettings().deltaScene !== false;
 }
 
-function liveRuleOptions(playerMessage, messageIndex) {
+function storyChoicesActive(presetPrompts = null) {
+    if (engineSettings().storyChoices === false) return false;
+    if (Array.isArray(presetPrompts) && presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false)) {
+        return false;
+    }
+    return true;
+}
+
+function liveRuleOptions(playerMessage, messageIndex, presetPrompts = null) {
     return {
         sheets: !skipInlineSheets(),
+        choices: storyChoicesActive(presetPrompts),
         trimStatusRef: true,
         trimDirector: true,
         messageIndex,
@@ -306,20 +315,22 @@ export function engineDebug() {
     const upTo = chat.length - 1;
     const playerMessage = chat[upTo]?.is_user ? chat[upTo].mes : '';
     const trimming = engineSettings().trimRules !== false;
+    const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
     return {
         usesEngine: Boolean(state.usesEngine),
         combat: state.combat ? `${state.combat.cls ?? 'battle'}, ${state.combat.phase} phase, round ${state.combat.round ?? '?'}` : '',
         gameOver: Boolean(state.gameOver),
         carried: Boolean(state.carried),
-        phases: trimming ? [...rulePhases(state, playerMessage, liveRuleOptions(playerMessage, Math.max(0, upTo)))] : [],
+        phases: trimming ? [...rulePhases(state, playerMessage, liveRuleOptions(playerMessage, Math.max(0, upTo), presetPrompts))] : [],
         prompt: buildStatePrompt(state, {
             tagPrefix: engineSettings().tagPrefix,
             playerMessage,
             lastAiMessage: lastAiReplyBefore(chat, upTo - 1),
-            presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+            presetPrompts,
             messageIndex: Math.max(0, upTo),
             battleLength: chatBattleSettings().battleLength,
             battleDensity: chatBattleSettings().battleDensity,
+            storyChoices: storyChoicesActive(presetPrompts),
             encounter: mergedScene(upTo, state),
         }),
         events,
@@ -389,10 +400,11 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
             messageIndex: msgIdx,
             battleLength: chatBattleSettings().battleLength,
             battleDensity: chatBattleSettings().battleDensity,
+            storyChoices: storyChoicesActive(presetPrompts),
             encounter,
         }),
     );
-    phasesNow = rulePhases(state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
+    phasesNow = rulePhases(state, playerMessage, liveRuleOptions(playerMessage, msgIdx, presetPrompts));
 }
 
 /**
@@ -528,7 +540,7 @@ function draw() {
         onFix: hasChat()
             ? (fix) => addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'))
             : null,
-        choices: settings.storyChoices === false ? null : lastReplyChoices(),
+        choices: storyChoicesActive(extractPresetPrompts(getContext().chatCompletionSettings)) ? lastReplyChoices() : null,
         onWindowChange: (rect) => {
             engineSettings().hudWindow = { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
             saveSettingsDebounced();
@@ -566,21 +578,34 @@ export function refreshEngine() {
     const answering = chat[upTo];
     const playerMessage = answering?.is_user ? answering.mes : '';
     const msgIdx = Math.max(0, upTo);
+    const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
     latest = computeEngine();
     setPrompt(buildStatePrompt(latest.state, {
         tagPrefix: engineSettings().tagPrefix,
         playerMessage,
         lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
-        presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+        presetPrompts,
         messageIndex: msgIdx,
         battleLength: chatBattleSettings().battleLength,
         battleDensity: chatBattleSettings().battleDensity,
+        storyChoices: storyChoicesActive(presetPrompts),
         encounter: mergedScene(upTo, latest.state),
     }));
-    phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
+    phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx, presetPrompts));
     clearTimeout(renderTimer);
     renderTimer = setTimeout(draw, 30);
     return latest.state.usesEngine ? fxStateFromEngine(latest.state) : null;
+}
+
+function appendOrCoalesceFix(list, fix) {
+    const arr = Array.isArray(list) ? [...list] : [];
+    const last = arr[arr.length - 1];
+    if (fix?.op === 'scene' && !fix.clear && last?.op === 'scene' && !last.clear) {
+        arr[arr.length - 1] = { ...last, ...fix };
+        return arr;
+    }
+    arr.push(fix);
+    return arr;
 }
 
 /** Records a manual correction on the last message (or chat metadata before the first message), then saves. */
@@ -589,10 +614,10 @@ async function addFix(fix) {
     const message = context.chat?.[context.chat.length - 1];
     if (message) {
         message.extra ??= {};
-        message.extra.momentum_fixes = [...(message.extra.momentum_fixes ?? []), fix];
+        message.extra.momentum_fixes = appendOrCoalesceFix(message.extra.momentum_fixes, fix);
         await context.saveChat();
     } else if (hasChat() && context.chatMetadata) {
-        context.chatMetadata.momentum_fixes = [...(context.chatMetadata.momentum_fixes ?? []), fix];
+        context.chatMetadata.momentum_fixes = appendOrCoalesceFix(context.chatMetadata.momentum_fixes, fix);
         if (typeof context.saveMetadata === 'function') await context.saveMetadata();
         else context.saveMetadataDebounced?.();
     } else {
@@ -750,14 +775,16 @@ function registerCommand() {
                 const answering = chat[upTo];
                 const playerMessage = answering?.is_user ? answering.mes : '';
                 const { state } = computeEngine();
+                const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
                 const prompt = buildStatePrompt(state, {
                     tagPrefix: engineSettings().tagPrefix,
                     playerMessage,
                     lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
-                    presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
+                    presetPrompts,
                     messageIndex: Math.max(0, upTo),
                     battleLength: chatBattleSettings().battleLength,
                     battleDensity: chatBattleSettings().battleDensity,
+                    storyChoices: storyChoicesActive(presetPrompts),
                     encounter: mergedScene(upTo, state),
                 });
                 await context.callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);

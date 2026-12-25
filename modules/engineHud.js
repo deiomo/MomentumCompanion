@@ -376,10 +376,12 @@ function gaugeRow(label, readout, value, max, barClass) {
     return wrap;
 }
 
-/** Scene State strip on the HUD: Zone · Activity · Freedom (+ location when the World Bar is hidden). */
+/** Scene State strip on the HUD: location · date/time/weather · Zone · Activity · Freedom (when the World Bar is hidden). */
 function renderSceneStateBar(scene, { onFix = null, showLocation = true } = {}) {
     const bar = el('div', 'momentum-hud-scene-bar');
     if (showLocation && scene?.location) bar.append(el('span', 'momentum-hud-scene-where', String(scene.location)));
+    const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
+    if (meta) bar.append(el('span', 'momentum-hud-scene-meta', meta));
     bar.append(renderSceneBadges(scene, { onFix }));
     return bar;
 }
@@ -439,7 +441,11 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     // Scene State (always reachable here, even before the first RPG_SCENE tag)
     if (!state.combat || hasSceneState(scene)) {
         const sceneRow = el('div', 'momentum-status-scene');
-        sceneRow.append(el('span', 'momentum-status-caption', '▸ SCENE'), renderSceneBadges(scene, { onFix: state.combat || !canChangeGear ? null : onFix }));
+        sceneRow.append(el('span', 'momentum-status-caption', '▸ SCENE'));
+        if (scene?.location) sceneRow.append(el('span', 'momentum-hud-scene-where', String(scene.location)));
+        const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
+        if (meta) sceneRow.append(el('span', 'momentum-hud-scene-meta', meta));
+        sceneRow.append(renderSceneBadges(scene, { onFix: state.combat || !canChangeGear ? null : onFix }));
         box.append(sceneRow);
     }
 

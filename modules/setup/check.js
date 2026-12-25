@@ -7,6 +7,7 @@ const SHEETS = [
 ];
 const COMPANION_TRACKERS = { id: 'momentum-companion-trackers', name: /world trackers by momentum companion/i };
 const ENCOUNTERS = { id: 'momentum-encounters', name: /^\W*encounters\b/i };
+const STORY_CHOICES = { id: 'momentum-choices', name: /clickable story choices/i };
 const DOL = /horny enemies|degrees of lewdity/i;
 
 const SIMPLE_NARRATIVE_MODE_IDS = [
@@ -606,6 +607,37 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
             }));
             ok(`Battle Paragraph Density: ${activeBattleDenLabel}${battleDenChatNote}.`, battleDenFixes);
         }
+
+        const choicesPrompt = findPrompt(prompts, STORY_CHOICES);
+        const settingChoicesOn = settings.engine?.storyChoices !== false;
+        const promptChoicesOn = choicesPrompt ? Boolean(choicesPrompt.enabled) : settingChoicesOn;
+        const cyoaOn = settingChoicesOn && promptChoicesOn;
+        const cyoaBothOff = !settingChoicesOn && !promptChoicesOn;
+        const cyoaFixes = [
+            {
+                label: '🎲 On (5 choices)',
+                title: 'Offer 5 numbered CYOA choices at the end of open story replies and show clickable HUD buttons',
+                ...(cyoaOn ? { active: true } : {}),
+                setting: 'engine.storyChoices',
+                value: true,
+                ...(choicesPrompt ? { prompts: turn([choicesPrompt], true) } : {}),
+            },
+            {
+                label: '✍️ Off (no CYOA)',
+                title: 'Disable numbered CYOA menus and HUD choice buttons so story replies end on open-ended prose',
+                ...(cyoaBothOff ? { active: true } : {}),
+                setting: 'engine.storyChoices',
+                value: false,
+                ...(choicesPrompt ? { prompts: turn([choicesPrompt], false) } : {}),
+            },
+        ];
+        ok(
+            cyoaOn
+                ? 'CYOA Story Choices: On (5 numbered choices & HUD buttons).'
+                : 'CYOA Story Choices: Off (open-ended story replies, no CYOA menu).',
+            cyoaFixes,
+            isSimplePreset ? { section: 'style', key: 'storyChoices' } : {},
+        );
 
         const encountersOn = own.encounters.mode !== 'off';
         const encChat = choice.encounters !== 'default' ? ' (this chat\'s choice)' : '';

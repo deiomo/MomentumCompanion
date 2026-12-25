@@ -573,16 +573,25 @@ export function snapshotWorld(world) {
 export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStoredAt = -1, sheetCache = null, cache = null, start = null, tiers = null, initialFixes = null } = {}) {
     const names = tierNames(tiers ?? {});
     const last = Math.min(upTo, (chat?.length ?? 0) - 1);
-    const applySceneFixes = (world, fixes) => {
+    const applySceneFixes = (result, fixes) => {
         if (!Array.isArray(fixes) || !fixes.length) return;
         for (const fix of fixes) {
             if (fix?.op !== 'scene') continue;
             if (fix.clear === true) {
-                world.scene = null;
+                result.world.scene = null;
+                result.pinnedZone = null;
                 continue;
             }
             const cleaned = cleanScene(fix);
-            if (cleaned) world.scene = { ...(world.scene ?? {}), ...cleaned };
+            if (cleaned) {
+                result.world.scene = { ...(result.world.scene ?? {}), ...cleaned };
+                if (cleaned.zone) {
+                    result.pinnedZone = {
+                        locKey: nameKey(result.world.scene.location ?? ''),
+                        zone: cleaned.zone,
+                    };
+                }
+            }
         }
     };
     return replayMessages(chat, last, {
@@ -605,12 +614,15 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             const world = createWorld();
             // A carried snapshot is older than every message.
             if (start) applyUpdate(world, normalizeUpdate(start), -1, names);
-            applySceneFixes(world, initialFixes);
-            return { world, lastTracked: -1, repliesSince: 0 };
+            const result = { world, lastTracked: -1, repliesSince: 0, pinnedZone: null };
+            applySceneFixes(result, initialFixes);
+            return result;
         },
         apply(result, message, index) {
             if (!message) return;
             if (!message.is_user && !isSystemMessage(message) && !isAside(chat, index)) {
+                const prevLocKey = nameKey(result.world.scene?.location ?? '');
+                let explicitTagZone = null;
                 result.repliesSince++;
                 if (readSheets) {
                     let sheets;
@@ -627,9 +639,13 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     if (tag.name === 'SCENE' && tag.data && typeof tag.data === 'object') {
                         if (tag.data.clear === true || /^(true|1|yes)$/i.test(String(tag.data.clear ?? ''))) {
                             result.world.scene = null;
+                            result.pinnedZone = null;
                         } else {
                             const cleanedTagScene = cleanScene(tag.data);
-                            if (cleanedTagScene) result.world.scene = { ...(result.world.scene ?? {}), ...cleanedTagScene };
+                            if (cleanedTagScene) {
+                                result.world.scene = { ...(result.world.scene ?? {}), ...cleanedTagScene };
+                                if (cleanedTagScene.zone) explicitTagZone = cleanedTagScene.zone;
+                            }
                         }
                     }
                 }
@@ -639,8 +655,19 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     result.lastTracked = index;
                     result.repliesSince = 0;
                 }
+                if (result.pinnedZone && result.world.scene) {
+                    const nextLocKey = nameKey(result.world.scene.location ?? '');
+                    if (nextLocKey && prevLocKey && nextLocKey !== prevLocKey) {
+                        result.pinnedZone = null;
+                    } else if (explicitTagZone) {
+                        result.world.scene.zone = explicitTagZone;
+                        result.pinnedZone = null;
+                    } else {
+                        result.world.scene.zone = result.pinnedZone.zone;
+                    }
+                }
             }
-            applySceneFixes(result.world, message.extra?.momentum_fixes);
+            applySceneFixes(result, message.extra?.momentum_fixes);
         },
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.

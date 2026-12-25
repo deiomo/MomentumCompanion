@@ -717,6 +717,7 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     const addonsIdx = order.findIndex((o) => o.identifier === 'f96be0ef-fa66-43a1-85c9-c282e4f9f133');
     const cotIdx = order.findIndex((o) => o.identifier === 'f519072a-79b0-419d-919d-afb7e31abbc7');
     for (const addonId of [
+        '5aeb747e-9047-48e8-b72e-80992b4d5bf7', // Grand Voyage
         '3c5fefb8-c956-47b7-9f60-a88cfed691b5', // Show Side Character Thoughts
         '45c19f4d-eea0-4b2b-8324-f5c4d265a3a5', // Narrator Asides
         'f2006129-f196-4427-9f45-7347d1b25ec9', // Stubborn / Hard-to-Sway NPCs
@@ -724,6 +725,23 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         const idx = order.findIndex((o) => o.identifier === addonId);
         assert.ok(idx > addonsIdx && idx < cotIdx, `${addonId} relocated into Narrative Addons`);
         assert.equal(order[idx].enabled, false, `${addonId} defaults off`);
+    }
+    for (const [pLabel, pById, pOrder] of [
+        ['Simple', simpleById, order],
+        ['Unlimited', byId, preset.prompt_order[0].order],
+    ]) {
+        const gv = pById.get('5aeb747e-9047-48e8-b72e-80992b4d5bf7');
+        assert.ok(gv, `${pLabel} includes Grand Voyage Addon`);
+        assert.equal(gv.name, '🏞️Grand Voyage🏞️');
+        assert.match(gv.content, /grand voyage pacing[\s\S]*established distances and travel times/i);
+        const gvAddonsIdx = pOrder.findIndex((o) => o.identifier === 'f96be0ef-fa66-43a1-85c9-c282e4f9f133');
+        const gvCotIdx = pOrder.findIndex((o) => o.identifier === 'f519072a-79b0-419d-919d-afb7e31abbc7');
+        const gvIdx = pOrder.findIndex((o) => o.identifier === '5aeb747e-9047-48e8-b72e-80992b4d5bf7');
+        assert.ok(gvIdx > gvAddonsIdx && gvIdx < gvCotIdx, `${pLabel} places Grand Voyage inside Narrative Addons`);
+        const storyState = play().state;
+        assert.ok(gateText(gv.content, rulePhases(storyState)).trim().length > 0, `${pLabel} Grand Voyage active in story`);
+        storyState.combat = { cls: 'NORMAL BATTLE', round: 1, phase: 'player', enemies: [{ name: 'Foe', state: 'active', hp: 10, maxHp: 10 }], acted: [], attacks: [] };
+        assert.equal(gateText(gv.content, rulePhases(storyState)).trim(), '', `${pLabel} Grand Voyage pauses during combat`);
     }
 
     // Granular Pacing, Combat Choreography, Violence, Vocabulary, Figurative, Distance, Thoughts, Show/Tell, Dialogue, Resistance, Adherence, Profanity, Volatility & Plot Momentum menus are consolidated out of Simple

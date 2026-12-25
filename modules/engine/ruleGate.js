@@ -8,6 +8,7 @@ import { hasParentheticalDirection } from './text.js';
 
 export const RULE_PHASES = [
     'story',
+    'choices',
     'sheets',
     'director',
     'ecchi',
@@ -31,19 +32,20 @@ const LONE_MARKER = /<!--\s*\/?\s*Momentum rules\b[^>]*-->[ \t]*\n?/gi;
  * What the next reply has to do, as rule phases.
  * @param {object} state engine state
  * @param {string} [playerMessage] the message the reply answers
- * @param {{sheets?: boolean, trimStatusRef?: boolean, trimDirector?: boolean, messageIndex?: number}} [options]
+ * @param {{sheets?: boolean, choices?: boolean, trimStatusRef?: boolean, trimDirector?: boolean, messageIndex?: number}} [options]
  * @returns {Set<string>}
  */
 export function rulePhases(
     state,
     playerMessage = '',
-    { sheets = true, trimStatusRef = false, trimDirector = false, messageIndex = 0 } = {},
+    { sheets = true, choices = true, trimStatusRef = false, trimDirector = false, messageIndex = 0 } = {},
 ) {
     const phases = new Set();
     if (state?.gameOver || state?.paused) return phases;
     const combat = state?.combat;
     if (!combat) {
         phases.add('story');
+        if (choices) phases.add('choices');
         if (sheets) phases.add('sheets');
         if (!trimDirector || hasParentheticalDirection(playerMessage)) phases.add('director');
         if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < 1 / 6) phases.add('ecchi');

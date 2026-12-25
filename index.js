@@ -7,7 +7,7 @@ import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFx
 import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
-import { showPlayerGuide, showSetupCheck } from './modules/setupCheck.js';
+import { setPrompts, showPlayerGuide, showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
@@ -373,7 +373,15 @@ function bindSettingsUI() {
     bindCheckbox('#momentum_engine_results', () => settings.engine.showResults, (v) => { settings.engine.showResults = v; }, evaluateState);
     bindCheckbox('#momentum_engine_battlebox', () => settings.engine.battleBox, (v) => { settings.engine.battleBox = v; }, evaluateState);
     bindCheckbox('#momentum_engine_keyboard', () => settings.engine.keyboard, (v) => { settings.engine.keyboard = v; }, redrawEngine);
-    bindCheckbox('#momentum_engine_choices', () => settings.engine.storyChoices !== false, (v) => { settings.engine.storyChoices = v; }, redrawEngine);
+    bindCheckbox(
+        '#momentum_engine_choices',
+        () => settings.engine.storyChoices !== false,
+        (v) => {
+            settings.engine.storyChoices = v;
+            setPrompts({ 'momentum-choices': v });
+        },
+        evaluateState,
+    );
     bindCheckbox('#momentum_engine_trim_rules', () => settings.engine.trimRules !== false, (v) => { settings.engine.trimRules = v; }, () => {});
     bindCheckbox('#momentum_engine_deltascene', () => settings.engine.deltaScene !== false, (v) => { settings.engine.deltaScene = v; }, evaluateState);
     bindCheckbox('#momentum_engine_forgiving', () => settings.engine.forgiving !== false, (v) => { settings.engine.forgiving = v; }, evaluateState);

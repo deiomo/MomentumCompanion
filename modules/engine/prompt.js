@@ -1018,16 +1018,39 @@ function formatInvEntry(item) {
     return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
 }
 
+const OPEN_WORLD_LOCATION_RE =
+    /\b(fields?|grass(?:lands?)?|meadows?|plains?|prairies?|steppes?|roads?|highways?|trails?|paths?|lanes?|streets?|alleys?|avenues?|markets?|plazas?|squares?|bridges?|crossroads?|forests?|woods?|jungles?|swamps?|marshes?|fens?|bogs?|deserts?|dunes?|wastes?|wastelands?|mountains?|hills?|ridges?|cliffs?|canyons?|valleys?|gorges?|passes?|caves?|caverns?|mines?|ruins?|dungeons?|sewers?|tunnels?|corridors?|stairwells?|coasts?|beaches?|shores?|docks?|harbors?|ports?|wilds?|wilderness|outskirts|frontier|sticks)\b/i;
+const SANCTUARY_LOCATION_RE =
+    /\b(homes?|houses?|bedrooms?|apartments?|cabins?|cottages?|inns?|hotels?|motels?|sanctuar(?:y|ies)|havens?|safe\s*houses?|safe\s*rooms?|shelters?|quarters|bunks?|hearth)\b/i;
+
+export function isOpenWorldLocation(location) {
+    const loc = String(location ?? '').trim();
+    if (!loc) return false;
+    return OPEN_WORLD_LOCATION_RE.test(loc) && !SANCTUARY_LOCATION_RE.test(loc);
+}
+
 function storyLines(
     s,
-    { encounter = null, playerMessage = '', lastAiMessage = '', presetPrompts = null, messageIndex = 0 } = {},
+    {
+        encounter = null,
+        playerMessage = '',
+        lastAiMessage = '',
+        presetPrompts = null,
+        messageIndex = 0,
+        storyChoices = null,
+    } = {},
 ) {
+    const choicesActive =
+        storyChoices !== null
+            ? Boolean(storyChoices)
+            : !Array.isArray(presetPrompts) ||
+              !presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
     const setupHint = s.currency ? '' : ' RPG_SETUP {"currency":"local unit"} once established.';
     const lines = [];
     const planLock = presetPrompts ? buildPlanPrefill(presetPrompts, { seed: messageIndex }) : null;
     if (planLock) lines.push(planLock);
 
-    const selected = resolveSelectedChoice(playerMessage, lastAiMessage);
+    const selected = choicesActive ? resolveSelectedChoice(playerMessage, lastAiMessage) : null;
     if (selected) {
         lines.push(
             `Chosen action (#${selected.number}): "${selected.text}" — enact ONLY this choice (options ${selected.unchosen.join(', ')} were NOT chosen).`,
@@ -1054,9 +1077,14 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time, weather, Safe/Dangerous zone, or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
+    if (!choicesActive) {
+        lines.push(
+            'CYOA story choices disabled: end story replies naturally on an open beat or dialogue — do NOT append "What will you do?" or a numbered 1–5 choice menu.',
+        );
+    }
     const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
     if (!s.carried && !s.aftermath && !hasAnyLoadout && (!s.usesEngine || (messageIndex > 0 && messageIndex <= 3))) {
         lines.push(
@@ -1078,6 +1106,17 @@ function storyLines(
     if (encScene?.captive || s.scene?.captive) {
         lines.push(
             'CAPTIVE STATE ACTIVE: party is currently held captive (ordinary random encounters paused). Respect active restraints, cell/bounds, supervision, and any confiscated gear (emit RPG_UNEQUIP / RPG_TAKE only if captors actually strip items, and RPG_GIVE / RPG_EQUIP when recovered); allow negotiation, deception, compliance, resistance, escape attempts, or A-Life companion rescue; captors/guards may still start story-driven fights via RPG_ENCOUNTER {"random":false,...}; emit RPG_SCENE {"captive":false,"activity":"Exploring"} only once the party actually escapes, is rescued, or is released (omit "captive" from every other RPG_SCENE); no RPG_REST full heal while captive unless captors truly allow recovery.',
+        );
+    }
+    const activeZone = encScene?.zone ?? s.scene?.zone ?? null;
+    const activeLocation = encounter?.location ?? s.scene?.location ?? '';
+    if (
+        activeZone === 'Safe' &&
+        isOpenWorldLocation(activeLocation) &&
+        s.pinnedSceneZone?.zone !== 'Safe'
+    ) {
+        lines.push(
+            `ZONE CHECK: "${activeLocation}" is currently marked Safe zone ("Safe" is strictly for private homes, locked rooms, or protected sanctuaries and blocks random encounters; open fields, roads, trails, public streets, and wilderness are "Dangerous" even when sunny, peaceful, or chill). unless this spot is truly an enclosed private sanctuary, emit RPG_SCENE {"zone":"Dangerous"} this reply.`,
         );
     }
     const staleActivity = s.scene?.activity;
@@ -1105,7 +1144,7 @@ function storyLines(
             'confirmed outcome: ' +
                 JSON.stringify({ yielded, defeated, killed }) +
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
-            'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).' +
+            `narrate the immediate aftermath and return smoothly to full story mode (${choicesActive ? 'resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS' : 'resume normal story prose and trackers; omit numbered story choice menus, combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS'}).` +
                 (outcome === 'defeat'
                     ? ' if foes take the defeated party prisoner, bind, cage, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
                     : ''),
@@ -1141,6 +1180,7 @@ function statePrompt(
         battleLength = 'match',
         battleDensity = 'match',
         simplePreset = null,
+        storyChoices = null,
     } = {},
 ) {
     if (s.paused) {
@@ -1174,7 +1214,7 @@ function statePrompt(
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
     if (!c) {
         return lines
-            .concat(storyLines(s, { encounter, playerMessage, lastAiMessage, presetPrompts, messageIndex }))
+            .concat(storyLines(s, { encounter, playerMessage, lastAiMessage, presetPrompts, messageIndex, storyChoices }))
             .join('\n');
     }
 

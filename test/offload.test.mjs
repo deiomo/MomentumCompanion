@@ -635,11 +635,32 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
     const styleRows = after.filter((r) => r.section === 'style');
     assert.deepEqual(
         styleRows.map((r) => r.key),
-        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense', 'battleLength'],
+        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense', 'battleLength', 'storyChoices'],
     );
     assert.equal(styleRows.find((r) => r.key === 'theme')?.collapsible, true);
     assert.equal(styleRows.find((r) => r.key === 'narrator')?.collapsible, true);
     assert.equal(Boolean(styleRows.find((r) => r.key === 'pov')?.collapsible), false);
+
+    // Toggle CYOA Story Choices Off -> disables both engine.storyChoices and momentum-choices prompt, gates out 5-choice rules, and suppresses CYOA in engine prompt
+    assert.ok(after.some((r) => /^CYOA Story Choices: On/i.test(r.text)));
+    after = clickButton(/^CYOA Story Choices:/i, /Off \(no CYOA\)/i);
+    assert.ok(after.some((r) => /^CYOA Story Choices: Off/i.test(r.text)));
+    assert.equal(settings.engine.storyChoices, false);
+    assert.equal(prompts.find((p) => p.identifier === 'momentum-choices')?.enabled, false);
+    const storySt = createState({ pcName: 'Sol' });
+    const noCyoaPhases = rulePhases(storySt, 'Look around', { choices: false });
+    assert.equal(noCyoaPhases.has('choices'), false);
+    const choicesPromptContent = prompts.find((p) => p.identifier === 'momentum-choices')?.content ?? '';
+    const replyStructContent = prompts.find((p) => p.identifier === 'momentum-reply-struct')?.content ?? '';
+    assert.equal(gateText(choicesPromptContent, noCyoaPhases).trim(), '');
+    assert.doesNotMatch(gateText(replyStructContent, noCyoaPhases), /5 numbered choices/i);
+    assert.match(buildStatePrompt(storySt, { storyChoices: false }), /CYOA story choices disabled:/);
+    storySt.aftermath = { outcome: 'victory', recap: { yielded: [], defeated: ['Bandit'], killed: [] } };
+    assert.doesNotMatch(buildStatePrompt(storySt, { storyChoices: false }), /and story choices/);
+    after = clickButton(/^CYOA Story Choices:/i, /On \(5 choices\)/i);
+    assert.ok(after.some((r) => /^CYOA Story Choices: On/i.test(r.text)));
+    assert.equal(settings.engine.storyChoices, true);
+    assert.equal(prompts.find((p) => p.identifier === 'momentum-choices')?.enabled, true);
 
     // Select Battle Response Length on Simple -> Long (+ Dense density combined, no separate Battle Paragraph Density row) -> Match story
     assert.equal(after.some((r) => /^Battle Paragraph Density:/i.test(r.text)), false, 'Simple combines density into Battle Response Length');

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyMessage, createState, makeRng, parseFixCommand, replayChat } from '../modules/engine/core.js';
-import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { applyMessage, createState, hashString, makeRng, parseFixCommand, replayChat } from '../modules/engine/core.js';
+import { buildStatePrompt, isOpenWorldLocation } from '../modules/engine/prompt.js';
 import { encounterLines, resolveEncounterRules, rollEncounter, sceneEncounterMultiplier } from '../modules/engine/encounters.js';
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../modules/engine/rules.js';
-import { cleanScene, parseSheets } from '../modules/trackers/core.js';
+import { cleanScene, parseSheets, replayWorld } from '../modules/trackers/core.js';
 
 const tag = (name, data) => `<!-- RPG_${name} ${JSON.stringify(data)} -->`;
 const ai = (mes, extra) => ({ mes, is_user: false, ...(extra ? { extra } : {}) });
@@ -242,3 +242,73 @@ test('stale Conversation/Resting gets a SCENE CHECK after 6 un-updated story rep
     for (let i = 0; i < 10; i++) applyMessage(c, ai(`Waiting ${i}`));
     assert.doesNotMatch(buildStatePrompt(c), /SCENE CHECK/);
 });
+
+test('specific AM/PM clock time ("6:02 PM") is instructed in prompts and supported in tags, sheets, and /momentum time', () => {
+    const s = createState({ pcName: 'Rowan' });
+    assert.match(buildStatePrompt(s), /specific clock time like "6:02 PM" or "8:15 AM"/);
+    applyMessage(s, ai(`Dusk settles. ${tag('SCENE', { location: 'Harbor', time: '6:02 PM', zone: 'Dangerous' })}`));
+    assert.equal(s.scene.time, '6:02 PM');
+    assert.match(buildStatePrompt(s), /Scene: Harbor · 6:02 PM · Dangerous zone/);
+    assert.deepEqual(parseFixCommand('time 6:02 PM'), { op: 'scene', time: '6:02 PM' });
+    assert.deepEqual(parseFixCommand('scene safe resting 11:45 pm'), {
+        op: 'scene',
+        zone: 'Safe',
+        activity: 'Resting',
+        time: '11:45 PM',
+    });
+});
+
+test('grass fields & roads trigger ZONE CHECK if mis-tagged Safe, manual badge pin holds against background World Tracker revert, and repeated badge clicks emit one Scene line', () => {
+    const loc = 'Teal Grass Fields — Dirt Road to New Parallax';
+    assert.equal(isOpenWorldLocation(loc), true);
+    assert.equal(isOpenWorldLocation("Kou's Bedroom"), false);
+    assert.equal(isOpenWorldLocation('Sanctuary Meadow'), false);
+
+    // 1. AI mis-tags an open grass field/road as Safe -> ZONE CHECK nudges it to Dangerous on the next reply
+    const s = createState({ pcName: 'Kou' });
+    applyMessage(s, ai(`Sunny breeze. ${tag('SCENE', { location: loc, zone: 'Safe', activity: 'Conversation' })}`));
+    assert.match(buildStatePrompt(s), /ZONE CHECK: "Teal Grass Fields — Dirt Road to New Parallax" is currently marked Safe zone/);
+
+    // 2. If the player deliberately pins Safe via badge click, ZONE CHECK respects their pin and stays quiet
+    applyMessage(s, ai('Still chatting.', { momentum_fixes: [{ op: 'scene', zone: 'Safe' }] }));
+    assert.doesNotMatch(buildStatePrompt(s), /ZONE CHECK/);
+
+    // 3. Multiple badge clicks on the same message produce only ONE Scene: event in Confirmed: (no 4x duplicate spam),
+    //    and pinning Dangerous on that location holds even if a background World Tracker update tries to revert to Safe!
+    const m1Text = `Out in the tall grass. ${tag('SCENE', { location: loc, zone: 'Safe', activity: 'Conversation' })}`;
+    const m2Text = 'We keep walking down the dirt road.';
+    const chat = [
+        ai(m1Text, {
+            momentum_fixes: [
+                { op: 'scene', zone: 'Dangerous' },
+                { op: 'scene', zone: 'Safe' },
+                { op: 'scene', zone: 'Dangerous' },
+            ],
+        }),
+        user('Keep walking'),
+        ai(m2Text, {
+            momentum_world: {
+                hash: hashString(m2Text),
+                update: { scene: { location: loc, zone: 'Safe', activity: 'Conversation' } },
+            },
+        }),
+    ];
+    const replayed = replayChat(chat, { pcName: 'Kou' });
+    assert.equal(replayed.state.scene.zone, 'Dangerous', 'Pinned Dangerous zone held against background World Tracker Safe overwrite');
+    const worldReplayed = replayWorld(chat);
+    assert.equal(worldReplayed.world.scene.zone, 'Dangerous', 'World Bar scene also kept pinned Dangerous zone');
+    const msg0Events = replayed.events.get(0) ?? [];
+    assert.equal(
+        msg0Events.filter((e) => /^Scene:/.test(e.text ?? '')).length,
+        1,
+        'Multiple badge clicks on one message deduplicate to a single Scene: event line',
+    );
+
+    // 4. Moving to a new indoor location releases the pin so Safe applies normally
+    const m3Text = `Back indoors. ${tag('SCENE', { location: "Kou's Apartment", zone: 'Safe' })}`;
+    chat.push(user('Go home'), ai(m3Text));
+    assert.equal(replayChat(chat, { pcName: 'Kou' }).state.scene.zone, 'Safe');
+    assert.equal(replayWorld(chat).world.scene.zone, 'Safe');
+});
+
+

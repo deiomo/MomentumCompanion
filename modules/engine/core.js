@@ -7135,14 +7135,20 @@ function doClothing(state, data, events) {
     say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
 }
 
-function doScene(state, data, events) {
+function doScene(state, data, events, { fromFix = false, fromAuxiliary = false } = {}) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return;
     if (isBoolTrue(data.clear)) {
         delete state.scene;
-        if (events) say(events, 'info', 'Scene cleared.');
+        delete state.pinnedSceneZone;
+        if (events) {
+            const idx = events.findIndex((e) => /^Scene(?: cleared\b|:)/.test(e?.text ?? ''));
+            if (idx >= 0) events.splice(idx, 1);
+            say(events, 'info', 'Scene cleared.');
+        }
         return;
     }
     const prev = state.scene ?? {};
+    const prevLocKey = norm(prev.location ?? '');
     const next = { ...prev };
     let changed = false;
     for (const [key, maxLen] of [
@@ -7161,11 +7167,22 @@ function doScene(state, data, events) {
             }
         }
     }
+    const nextLocKey = norm(next.location ?? '');
+    const locationMoved = Boolean(nextLocKey && prevLocKey && nextLocKey !== prevLocKey);
+    if (locationMoved && !fromFix) delete state.pinnedSceneZone;
     if ('zone' in data) {
         const zone = R.normalizeSceneZone(data.zone);
-        if (zone && next.zone !== zone) {
-            next.zone = zone;
-            changed = true;
+        const keepPinned =
+            fromAuxiliary &&
+            !locationMoved &&
+            state.pinnedSceneZone &&
+            state.pinnedSceneZone.locKey === nextLocKey;
+        if (zone && !keepPinned) {
+            if (next.zone !== zone) {
+                next.zone = zone;
+                changed = true;
+            }
+            if (fromFix) state.pinnedSceneZone = { locKey: nextLocKey, zone };
         }
     }
     const rawActivity = data.activity ?? data.focus;
@@ -7200,7 +7217,9 @@ function doScene(state, data, events) {
         ]
             .filter(Boolean)
             .join(' · ');
-        say(events, 'info', `Scene: ${summary}.`);
+        const existingIdx = events.findIndex((e) => /^Scene(?: cleared\b|:)/.test(e?.text ?? ''));
+        if (existingIdx >= 0) events.splice(existingIdx, 1);
+        say(events, fromFix ? 'fix' : 'info', `Scene: ${summary}.`);
     }
 }
 
@@ -7252,7 +7271,7 @@ function syncAuxiliaryScene(state, message) {
         if (k === 'freedom' || k === 'prisoner') delete merged.captive;
         if (k === 'focus') delete merged.activity;
     }
-    if (Object.keys(merged).length) doScene(state, merged, null);
+    if (Object.keys(merged).length) doScene(state, merged, null, { fromAuxiliary: true });
 }
 
 /** Story replies after which a Conversation/Resting activity that nobody re-stated gets a check-in. */
@@ -7472,6 +7491,7 @@ export function parseFixCommand(input) {
             return { op: 'pos', target, pos, ...(spot ? { spot } : {}) };
         }
         case 'scene':
+        case 'time':
         case 'zone':
         case 'activity':
         case 'captive':
@@ -7481,6 +7501,10 @@ export function parseFixCommand(input) {
             if (op === 'freedom' && !rest) return { op: 'scene', captive: false };
             if (!rest) return null;
             if (op === 'scene' && /^clear$/i.test(rest)) return { op: 'scene', clear: true };
+            if (op === 'time') {
+                const t = cleanText(rest, 40);
+                return t ? { op: 'scene', time: t } : null;
+            }
             if (op === 'zone') {
                 const z = R.normalizeSceneZone(rest);
                 return z ? { op: 'scene', zone: z } : null;
@@ -7495,7 +7519,16 @@ export function parseFixCommand(input) {
             }
             const fix = { op: 'scene' };
             let matched = false;
-            for (const token of words) {
+            const timeMatch = rest.match(/\b(\d{1,2}:\d{2}\s*(?:[AaPp]\.?[Mm]\.?)?)\b/);
+            const strippedTokens = (timeMatch ? rest.replace(timeMatch[0], ' ') : rest)
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean);
+            if (timeMatch) {
+                fix.time = cleanText(timeMatch[1].replace(/\s+/g, ' ').toUpperCase(), 40);
+                matched = true;
+            }
+            for (const token of strippedTokens) {
                 const eq = token.indexOf('=');
                 if (eq > 0) {
                     const k = token.slice(0, eq).toLowerCase();
@@ -7509,6 +7542,9 @@ export function parseFixCommand(input) {
                     } else if (k === 'captive' || k === 'freedom') {
                         const cap = R.normalizeSceneCaptive(v);
                         if (cap !== null) { fix.captive = cap; matched = true; continue; }
+                    } else if (k === 'time') {
+                        const t = cleanText(v, 40);
+                        if (t) { fix.time = t; matched = true; continue; }
                     }
                     return null;
                 }
@@ -7647,7 +7683,7 @@ function applyFix(state, fix, rng, events) {
             collapsePositions(state, events);
             break;
         case 'scene':
-            doScene(state, fix, events);
+            doScene(state, fix, events, { fromFix: true });
             break;
         case 'end':
             endCombat(state, 'reset', rng, events);

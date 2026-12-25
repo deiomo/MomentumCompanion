@@ -1878,7 +1878,7 @@ test('Scene State badges on the story HUD: shown when the World Bar is hidden, c
     globalThis.CSS = { escape: (s) => s };
     try {
         const state = createState({ pcName: 'Rowan' });
-        state.scene = { location: 'Ridge', zone: 'Dangerous', activity: 'Conversation' };
+        state.scene = { location: 'Ridge', time: '6:02 PM', zone: 'Dangerous', activity: 'Conversation' };
         const fixes = [];
         const opts = { enabled: true, collapsed: false, send: () => {}, onToggle: () => {}, onFix: (f) => fixes.push(f) };
         renderHud(state, { ...opts, worldBarShown: false });
@@ -1888,7 +1888,7 @@ test('Scene State badges on the story HUD: shown when the World Bar is hidden, c
         hud = doc.getElementById('momentum-hud');
         const bar = hud.querySelector('.momentum-hud-scene-bar');
         assert.ok(bar, 'scene strip shows on the story HUD when the World Bar is hidden');
-        assert.match(bar.textContent, /Ridge.*🟠 Dangerous.*💬 Conversation.*🔓 Free/);
+        assert.match(bar.textContent, /Ridge.*6:02 PM.*🟠 Dangerous.*💬 Conversation.*🔓 Free/);
 
         hud.querySelector('[data-momentum-key="scene:zone"]').click();
         hud.querySelector('[data-momentum-key="scene:activity"]').click();

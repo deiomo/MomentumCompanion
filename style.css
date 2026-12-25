@@ -1045,6 +1045,12 @@ button.momentum-scene-pill:focus-visible {
     overflow-wrap: anywhere;
 }
 
+.momentum-hud-scene-meta {
+    font-size: 0.82em;
+    opacity: 0.82;
+    overflow-wrap: anywhere;
+}
+
 .momentum-status-scene {
     display: flex;
     flex-wrap: wrap;

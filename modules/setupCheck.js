@@ -20,6 +20,7 @@ const SETTING_INPUTS = {
     enabled: '#momentum_enabled',
     'engine.enabled': '#momentum_engine_enabled',
     'engine.noGameOver': '#momentum_engine_nogameover',
+    'engine.storyChoices': '#momentum_engine_choices',
     'engine.battleLength': '#momentum_engine_battlelength',
     'engine.battleDensity': '#momentum_engine_battledensity',
     'engine.encounters.mode': '#momentum_enc_mode',
@@ -38,7 +39,7 @@ function escapeHtml(text) {
 }
 
 /** Turns preset prompts on or off, the way the Prompt Manager's own toggles do. */
-function setPrompts(wanted) {
+export function setPrompts(wanted) {
     const manager = promptManager;
     const oai = getContext().chatCompletionSettings;
     const fallback = new Map(globalOrder(oai).map((entry) => [entry.identifier, entry]));
@@ -85,12 +86,11 @@ function setSetting(getSettings, path, value) {
 
 /** Runs one fix from checkSetup(). Returns true if it touched the preset's prompts. */
 async function applyFix(getSettings, fix) {
-    if (fix.prompts) {
-        return setPrompts(fix.prompts);
-    }
+    let touchedPrompts = false;
+    if (fix.prompts) touchedPrompts = setPrompts(fix.prompts);
     if (fix.setting) setSetting(getSettings, fix.setting, fix.value);
     if (fix.chat) setChatChoice(fix.chat, fix.value);
-    return false;
+    return touchedPrompts;
 }
 
 /** The check's results on the live setup (also for Copy debug info). */
