@@ -5157,27 +5157,33 @@ function doDefend(state, data, rng, events) {
             }
             const rawMove = cleanText(result?.move, 80);
             const move = rawMove && !PLACEHOLDER_MOVE_RE.test(rawMove) ? norm(rawMove) : '';
-            const curPlayerInput = norm(cleanText(data.playerInput, 240));
+            const rawPlayerInput = cleanText(data.playerInput, 240);
+            const curPlayerInput = norm(rawPlayerInput);
             const priorForMember = combat.defenses.filter((x) => x.name === member.name).slice(-3);
-            const isCoverMove = /\b(cover|behind|pillar|wall|desk|crate|barrier|door|corner|ledge|rock|tree|table)\b/i.test(
-                rawMove,
+            const isCoverMove =
+                R.COVER_MOVE_RE.test(`${rawMove} ${rawPlayerInput}`) &&
+                (!rawPlayerInput || !R.BARE_LAZY_COVER_RE.test(rawPlayerInput.trim()));
+            const isFlankedOrExplosive = R.COVER_COUNTER_ATTACK_RE.test(attack.name ?? '');
+            const exemptLogicalCover = isCoverMove && isRangedAtk && !isFlankedOrExplosive;
+            const exactMoveRepeat = Boolean(move && priorForMember.some((x) => norm(x.move) === move));
+            const exactInputRepeat = Boolean(
+                curPlayerInput && priorForMember.some((x) => x.playerInput && norm(x.playerInput) === curPlayerInput),
             );
-            const isFlankedOrExplosive =
-                /\b(flank|breach|grenade|frag|explos|flashbang|smoke|gas|molotov|flush|rush|charge|tackle|grappl)\b/i.test(
-                    attack.name ?? '',
-                );
-            const exemptLogicalCover =
-                isCoverMove &&
-                isRangedAtk &&
-                !isFlankedOrExplosive &&
-                Boolean(curPlayerInput && priorForMember.every((x) => !x.playerInput || norm(x.playerInput) !== curPlayerInput));
-            const repeated = Boolean(!exemptLogicalCover && move && priorForMember.some((x) => norm(x.move) === move));
+            const repeated = Boolean(!exemptLogicalCover && exactMoveRepeat);
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
             if (verdict === 'counter' && counterBlocked) verdict = 'clean';
             M.change(
                 member,
-                M.gain[verdict] + (verdict !== 'full' && !repeated && move && result?.varied === true ? 5 : 0),
+                M.gain[verdict] +
+                    (verdict !== 'full' &&
+                    !repeated &&
+                    !exactMoveRepeat &&
+                    !exactInputRepeat &&
+                    move &&
+                    result?.varied === true
+                        ? 5
+                        : 0),
                 events,
             );
             const triggerAlluringTease = () => {

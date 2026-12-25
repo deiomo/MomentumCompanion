@@ -1706,4 +1706,16 @@ export function canBuildResolve(combat, enemy) {
     return true;
 }
 
+/** Matches defensive cover movements and hard-cover props (singular & plural) in player input or AI move labels. */
+export const COVER_MOVE_RE =
+    /\b(cover\w*|behind|pillars?|columns?|crates?|tables?|desks?|doors?|walls?|trees?|rocks?|boulders?|hid(?:e|es|ing)|barriers?|barricad\w*|corners?|ledges?|trench\w*|bunkers?|sandbags?|vehicles?|cars?|trucks?|parapets?|alcoves?|doorframes?|half-walls?|banisters?|stairwells?)\b/i;
 
+/** Bare 1-2 word lazy cover stubs ("cover", "take cover") without naming a concrete cover position or prop. */
+export const BARE_LAZY_COVER_RE = /^(?:i\s+)?(?:take\s+|use\s+)?cover[.!]*$/i;
+
+/**
+ * Enemy attack terms (including inflected forms like "Flanking", "Breaching", "Explosive", "Flushing")
+ * that defeat or flush static firefight cover and remove the maintained-cover repetition exemption.
+ */
+export const COVER_COUNTER_ATTACK_RE =
+    /\b(flank\w*|surround\w*|encircl\w*|pincer\w*|breach\w*|grenad\w*|frag\w*|explos\w*|flashbang\w*|smoke\w*|gas|molotov\w*|incendiar\w*|mortar\w*|rocket\w*|missil\w*|artiller\w*|flush\w*|rush\w*|charg\w*|tackl\w*|grappl\w*|lung(?:e|es|ed|ing))\b/i;

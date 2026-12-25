@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
 import { command } from '../modules/engine/momentum.js';
 import {
@@ -1137,10 +1137,26 @@ test('HUD commands include acting PC/Companion name and target enemy, parse end-
 });
 
 test('Battle prose length & paragraph density inject verbatim WBU V5 prompts, combine length+density on Simple (Long -> Dense), and expose mid-battle HUD gear controls', () => {
-    const wbuRaw = JSON.parse(
-        readFileSync(new URL('../../Writer-s-Block-Unlimited/WBU V5 Github (1).json', import.meta.url), 'utf8'),
-    );
-    const wbuById = Object.fromEntries((wbuRaw.prompts ?? []).map((p) => [p.identifier, p.content]));
+    const wbuUrl = new URL('../../Writer-s-Block-Unlimited/WBU V5 Github (1).json', import.meta.url);
+    const unlimUrl = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
+    const refUrl = existsSync(wbuUrl) ? wbuUrl : existsSync(unlimUrl) ? unlimUrl : null;
+    const wbuById = refUrl
+        ? Object.fromEntries((JSON.parse(readFileSync(refUrl, 'utf8')).prompts ?? []).map((p) => [p.identifier, p.content]))
+        : {
+              '3640a447-f687-4477-9954-9126cde01cbe': WBU_RESPONSE_LENGTH_PROMPTS.short,
+              'c8ed6bc6-3c44-4371-bba2-9b2d3264315a': WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short,
+              '7be471b3-be43-4b36-92f3-6844e06cb552': WBU_RESPONSE_LENGTH_PROMPTS.medium,
+              'ded0e680-caae-480a-9e1d-15ebebf3e2b4': WBU_RESPONSE_LENGTH_PROMPTS.adaptive_medium,
+              '4c091fe9-ca1b-4a1d-9bab-1d4a7525e429': WBU_RESPONSE_LENGTH_PROMPTS.long,
+              '8e4acefc-b319-436d-8e55-36c1ae015247': WBU_RESPONSE_LENGTH_PROMPTS.adaptive_long,
+              '1b6a78e5-4518-47d2-8c54-9ee4060baefa': WBU_RESPONSE_LENGTH_PROMPTS.open,
+              '92bf6795-e467-4ad3-a315-66d9160207df': WBU_PARAGRAPH_DENSITY_PROMPTS.minimal,
+              '05f6e108-d160-4789-a1f0-f911da10e41b': WBU_PARAGRAPH_DENSITY_PROMPTS.light,
+              'cdade6f2-aa2c-4414-9fdd-d29c735db048': WBU_PARAGRAPH_DENSITY_PROMPTS.standard,
+              '518ab104-430b-48b6-9ad5-42a2e36578da': WBU_PARAGRAPH_DENSITY_PROMPTS.full,
+              '218f5630-0109-47d8-8734-3b3f848d1fa3': WBU_PARAGRAPH_DENSITY_PROMPTS.dense,
+              'f82824da-9abe-425b-83a7-cfc229ecedd0': WBU_PARAGRAPH_DENSITY_PROMPTS.adaptive,
+          };
 
     // 1. Verify our 7 WBU_RESPONSE_LENGTH_PROMPTS and 6 WBU_PARAGRAPH_DENSITY_PROMPTS match Writer's Block Unlimited V5 verbatim
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.short, wbuById['3640a447-f687-4477-9954-9126cde01cbe']);

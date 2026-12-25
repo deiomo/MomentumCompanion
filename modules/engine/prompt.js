@@ -39,6 +39,9 @@ import {
     isRangedEnemyAttack,
     teamSkillMultiplier,
     canBuildResolve,
+    COVER_MOVE_RE,
+    BARE_LAZY_COVER_RE,
+    COVER_COUNTER_ATTACK_RE,
 } from './rules.js';
 import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -437,7 +440,7 @@ function battleProseLengthBlock(
 const HABIT_FAMILIES = [
     ['item', /\b(potion|drink|salve|herb|tonic|item|elixir|bandage|medkit)\b/i],
     ['counter', /\b(counter|trip|kick|throw(?!\s+(?:my|your|him|her|them|it|one)self\b)|sand|bash|shove|yank|sweep|slam|riposte|disarm|hook)\b/i],
-    ['cover', /\b(cover|pillar|column|crate|table|desk|door|wall|tree|rock|boulder|hide|behind|barrier|barricade|corner|ledge|trench|bunker)\b/i],
+    ['cover', COVER_MOVE_RE],
     ['block', /\b(block|blocking|parry|parrying|guard|brace|shield|buckler|deflect|catch|absorb|ward)\b/i],
     ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip|throw\s+(?:my|your|him|her|them|it|one)self)\b/i],
 ];
@@ -475,6 +478,7 @@ const GENERIC_DEFENSE_VERBS = new Set([
     'avoid',
     'take',
     'stay',
+    'remain',
     'keep',
     'low',
 ]);
@@ -496,6 +500,7 @@ function contentWords(text, { dropGenericVerbs = false } = {}) {
         'their',
         'my',
         'your',
+        'same',
         'again',
     ]);
     const words =
@@ -518,9 +523,6 @@ const MOVE_TELL_PATTERNS = [
     ['trick:sweep', /\b(trip|leg\s+sweep|sweep\s+(?:his|her|their|the)\s+leg)\b/i],
 ];
 
-const COVER_COUNTER_ATTACK_RE =
-    /\b(flank|breach|grenade|frag|explos|flashbang|smoke|gas|molotov|flush|rush|charge|tackle|grappl)\b/i;
-
 function extractMoveTells(text, family) {
     const raw = String(text ?? '');
     const tells = [];
@@ -534,7 +536,7 @@ function extractMoveTells(text, family) {
 /**
  * Summarizes recent defensive moves in plain English (instead of raw JSON) and, during defense,
  * catches reworded repetitive tells (e.g. diving left twice in different words) while exempting
- * logical hard cover against un-flanked ranged firefights.
+ * logical hard cover (including maintained static cover) against un-flanked ranged firefights.
  */
 export function analyzeDefenseHabits(
     combat,
@@ -588,6 +590,7 @@ export function analyzeDefenseHabits(
     const damagingAttacks = activeAttacks.filter((a) => !a?.nonDamaging);
     const isUnflankedRangedCover =
         msgFamily === 'cover' &&
+        !BARE_LAZY_COVER_RE.test(msg) &&
         damagingAttacks.length > 0 &&
         damagingAttacks.every(
             (a) =>
@@ -609,6 +612,9 @@ export function analyzeDefenseHabits(
     });
 
     if (exactMatch) {
+        if (isUnflankedRangedCover) {
+            return `${line} Habit check: maintained cover in firefight (matching "${exactMatch.move}", round ${exactMatch.round}) — DO NOT penalize holding logical hard cover against un-flanked gunfire/ranged fire: grant full "clean" whenever the cover blocks the firing line, and only downgrade if an enemy flanks, breaches, or lobs explosives (set "varied":false).`;
+        }
         return `${line} Habit check: REPEATED tactic matching "${exactMatch.move}" (round ${exactMatch.round}) — judge strictly and set "varied":false.`;
     }
 

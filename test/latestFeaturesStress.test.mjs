@@ -721,6 +721,64 @@ test('obscure edge cases: newly expanded non-elemental SKILL & enemy combos and 
     send('I throw myself leftward out of the way!', true);
     const habitPrompt = buildStatePrompt(s, { playerMessage: 'I throw myself leftward out of the way!' });
     assert.match(habitPrompt, /REPEATED tactic matching "dived left".*same move\/direction disguised in new wording/);
+
+    // 3. Identical-wording maintained hard cover ("I stay behind the concrete wall." x2) vs Flank / Flanking / Breaching / Explosive parity
+    const runMaintainedCoverCase = (secondAttackName, secondInput = 'I stay behind the concrete wall.') => {
+        const st = createState({ pcName: 'Aiko', forgiving: true });
+        let i = 0;
+        const step = (m, u = false) => applyMessage(st, { is_user: u, mes: m }, i++);
+        step(
+            tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Rifleman' }] }) +
+                tag('ENV', { objects: ['Concrete wall'], factors: [] }),
+        );
+        // Round 1: take/hold cover behind concrete wall
+        step('[Aiko SKIP]', true);
+        step(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', name: 'Rifle Burst', target: 'Aiko' }));
+        step('I stay behind the concrete wall.', true);
+        step(
+            tag('DEFEND', {
+                results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'stay behind concrete wall', varied: true }],
+            }),
+        );
+        assert.equal(st.party[0].hp, 20);
+        const momAfterRound1 = st.party[0].momentum;
+
+        // Round 2: repeat exact same message against secondAttackName
+        step('[Aiko SKIP]', true);
+        step(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', name: secondAttackName, target: 'Aiko' }));
+        step(secondInput, true);
+        const prompt2 = buildStatePrompt(st, { playerMessage: secondInput });
+        step(
+            tag('DEFEND', {
+                results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'stay behind concrete wall', varied: true }],
+            }),
+        );
+        return { hp: st.party[0].hp, momGain: st.party[0].momentum - momAfterRound1, prompt2 };
+    };
+
+    // Identical wording against un-flanked gunfire: 20 HP (0 damage), NO "REPEATED tactic" prompt scolding, and NO +5 varied bonus farming (+15 clean, not +20)
+    const maintained = runMaintainedCoverCase('Rifle Burst');
+    assert.equal(maintained.hp, 20, 'Identical maintained hard cover against un-flanked gunfire preserves all 20 HP');
+    assert.equal(maintained.momGain, 15, 'Identical maintained cover earns normal +15 clean Momentum without farming +5 varied bonus');
+    assert.match(maintained.prompt2, /Habit check: maintained cover in firefight.*DO NOT penalize holding logical hard cover/);
+    assert.doesNotMatch(maintained.prompt2, /Habit check: REPEATED tactic/);
+
+    // Both "Flank Rifle Burst" AND "Flanking Rifle Burst" (plus Breaching / Explosive / Flushing) break static cover identically -> 16 HP!
+    const flankExact = runMaintainedCoverCase('Flank Rifle Burst');
+    const flankingInflected = runMaintainedCoverCase('Flanking Rifle Burst');
+    const breachingInflected = runMaintainedCoverCase('Breaching Shotgun Blast');
+    const explosiveInflected = runMaintainedCoverCase('Explosive Rifle Shell');
+    const flushingInflected = runMaintainedCoverCase('Flushing Burst');
+    assert.equal(flankExact.hp, 16, 'Flank Rifle Burst downgrades static cover to glancing (16 HP)');
+    assert.equal(flankingInflected.hp, 16, 'Flanking Rifle Burst matches Flank Rifle Burst (16 HP)');
+    assert.equal(breachingInflected.hp, 16, 'Breaching Shotgun Blast breaks static cover exemption (16 HP)');
+    assert.equal(explosiveInflected.hp, 16, 'Explosive Rifle Shell breaks static cover exemption (16 HP)');
+    assert.equal(flushingInflected.hp, 16, 'Flushing Burst breaks static cover exemption (16 HP)');
+    assert.match(flankingInflected.prompt2, /Habit check: REPEATED tactic/);
+
+    // Bare 1-word lazy "cover" stub does NOT get a maintained-cover free pass
+    const bareLazy = runMaintainedCoverCase('Rifle Burst', 'cover');
+    assert.equal(bareLazy.hp, 16, 'Bare 1-word "cover" repeat is still downgraded');
 });
 
 test('4,800-message multi-chapter SFW/NSFW stress test exercises all 65 statuses, combos, weapon calibers, freeform chat, forecasts, and carry-over', () => {
