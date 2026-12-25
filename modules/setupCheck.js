@@ -19,6 +19,7 @@ const SETTING_INPUTS = {
     enabled: '#momentum_enabled',
     'engine.enabled': '#momentum_engine_enabled',
     'engine.noGameOver': '#momentum_engine_nogameover',
+    'engine.battleLength': '#momentum_engine_battlelength',
     'engine.encounters.mode': '#momentum_enc_mode',
     'engine.nsfw.enabled': '#momentum_nsfw_enabled',
     'world.enabled': '#momentum_world_enabled',

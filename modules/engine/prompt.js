@@ -97,6 +97,171 @@ const CLASS_PATTERN_CUES = {
         'Class pattern (CLIMAX BATTLE): relentless climax patterns, arena-wide pressure, and strict defense windows.',
 };
 
+export const BATTLE_LENGTH_MODES = [
+    'match',
+    'short',
+    'adaptive_short',
+    'medium',
+    'adaptive_medium',
+    'long',
+    'adaptive_long',
+    'open',
+];
+
+export const BATTLE_LENGTH_LABELS = {
+    match: 'Match story',
+    short: 'Short (<4 ¶)',
+    adaptive_short: 'Adaptive Short',
+    medium: 'Medium (<8 ¶)',
+    adaptive_medium: 'Adaptive Medium',
+    long: 'Long (4–12+ ¶)',
+    adaptive_long: 'Adaptive Long',
+    open: 'No set limit',
+};
+
+/** Exact Response Length prompts from Writer's Block Unlimited (WBU V5). */
+export const WBU_RESPONSE_LENGTH_PROMPTS = {
+    short:
+        '## rule: response length — short\n' +
+        'keep narration under 4 paragraphs (paragraphs containing dialogue are exempt from the count).',
+    adaptive_short:
+        '## rule: response length — adaptive short\n' +
+        'scale narration paragraphs to the scene beat (dialogue paragraphs exempt):\n' +
+        '* **reactive**: under 2.\n' +
+        '* **transitional**: under 3.\n' +
+        '* **developmental**: under 4.\n' +
+        '* **climax**: under 6.',
+    medium:
+        '## rule: response length — medium\n' +
+        'keep narration under 8 paragraphs (paragraphs containing dialogue are exempt from the count).',
+    adaptive_medium:
+        '## rule: response length — adaptive medium\n' +
+        'scale narration paragraphs to the scene beat (dialogue paragraphs exempt):\n' +
+        '* **reactive**: under 3.\n' +
+        '* **transitional**: under 4.\n' +
+        '* **developmental**: under 8.\n' +
+        '* **climax**: under 10.',
+    long:
+        '## rule: response length — long\n' +
+        'write at least 4 narration paragraphs, expanding up to 12+ paragraphs as needed (dialogue paragraphs are exempt).',
+    adaptive_long:
+        '## rule: response length — adaptive long\n' +
+        'scale narration paragraphs to the scene beat (dialogue paragraphs exempt):\n' +
+        '* **reactive**: under 4.\n' +
+        '* **transitional**: under 5.\n' +
+        '* **developmental**: under 9.\n' +
+        '* **climax**: 12+, expanding as needed.',
+    open:
+        '## rule: response length — open\n' +
+        'match narration length to what the scene demands, ranging freely from 2 paragraphs to 12+ paragraphs.',
+};
+
+/** Exact Paragraph Density prompts from Writer's Block Unlimited (WBU V5). */
+const WBU_PARAGRAPH_DENSITY_BY_ID = {
+    '92bf6795-e467-4ad3-a315-66d9160207df':
+        '## rule: paragraph density — minimal\n' +
+        'use 1–2 narration sentences per paragraph with frequent breaks (dialogue lines exempt).',
+    '05f6e108-d160-4789-a1f0-f911da10e41b':
+        '## rule: paragraph density — light\n' +
+        'use 2–3 narration sentences per paragraph with frequent breaks (dialogue lines exempt).',
+    'cdade6f2-aa2c-4414-9fdd-d29c735db048':
+        '## rule: paragraph density — standard\n' +
+        'use 2–5 narration sentences per paragraph; hold one clear beat per paragraph (dialogue lines exempt).',
+    '518ab104-430b-48b6-9ad5-42a2e36578da':
+        '## rule: paragraph density — full\n' +
+        'use 3–8 narration sentences per paragraph, letting detail accumulate across a full action or observation (dialogue lines exempt).',
+    '218f5630-0109-47d8-8734-3b3f848d1fa3':
+        '## rule: paragraph density — dense\n' +
+        'use 8+ narration sentences per paragraph, combining description, action, and interiority until a hard subject or scene shift (dialogue lines exempt).',
+    'f82824da-9abe-425b-83a7-cfc229ecedd0':
+        '## rule: paragraph density — adaptive\n' +
+        'match narration sentences per paragraph to the beat (dialogue lines exempt): **reactive** 1–2, **developmental/transitional** 1–5, **climax** 1–8.',
+};
+
+const STORY_LENGTH_ID_MAP = {
+    // Unlimited / WBU V5 Response Length prompt identifiers
+    '3640a447-f687-4477-9954-9126cde01cbe': 'short',
+    'c8ed6bc6-3c44-4371-bba2-9b2d3264315a': 'adaptive_short',
+    '7be471b3-be43-4b36-92f3-6844e06cb552': 'medium',
+    'ded0e680-caae-480a-9e1d-15ebebf3e2b4': 'adaptive_medium',
+    '4c091fe9-ca1b-4a1d-9bab-1d4a7525e429': 'long',
+    '8e4acefc-b319-436d-8e55-36c1ae015247': 'adaptive_long',
+    '1b6a78e5-4518-47d2-8c54-9ee4060baefa': 'open',
+    // Simple preset Prose Pacing identifiers -> matching WBU Response Length tier
+    'momentum-pacing-micro': 'short',
+    'momentum-pacing-snappy': 'adaptive_short',
+    'momentum-pacing-balanced': 'adaptive_medium',
+    'momentum-pacing-novel': 'long',
+    'momentum-pacing-epic': 'adaptive_long',
+    'momentum-pacing-adaptive': 'open',
+    // Legacy Momentum 0.2.0
+    'momentum-brief': 'short',
+    'momentum-pace': 'medium',
+    'momentum-long': 'long',
+};
+
+function detectStoryLengthMode(presetPrompts) {
+    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return { mode: 'open', densityRule: '' };
+    let mode = '';
+    let densityRule = '';
+    for (const p of presetPrompts) {
+        if (!p?.enabled) continue;
+        const id = String(p.identifier ?? '');
+        const body = String(p.content ?? '');
+        if (!mode && Object.hasOwn(STORY_LENGTH_ID_MAP, id)) {
+            mode = STORY_LENGTH_ID_MAP[id];
+        } else if (!mode) {
+            if (/##\s*rule:\s*(?:response length\s*[—-]\s*adaptive short|prose pacing\s*[—-]\s*snappy)\b/i.test(body)) mode = 'adaptive_short';
+            else if (/##\s*rule:\s*(?:response length\s*[—-]\s*short|prose pacing\s*[—-]\s*micro)\b/i.test(body)) mode = 'short';
+            else if (/##\s*rule:\s*(?:response length\s*[—-]\s*adaptive medium|prose pacing\s*[—-]\s*balanced)\b/i.test(body)) mode = 'adaptive_medium';
+            else if (/##\s*rule:\s*response length\s*[—-]\s*medium\b/i.test(body)) mode = 'medium';
+            else if (/##\s*rule:\s*(?:response length\s*[—-]\s*adaptive long|prose pacing\s*[—-]\s*epic)\b/i.test(body)) mode = 'adaptive_long';
+            else if (/##\s*rule:\s*(?:response length\s*[—-]\s*long|prose pacing\s*[—-]\s*classic novel)\b/i.test(body)) mode = 'long';
+            else if (/##\s*rule:\s*(?:response length\s*[—-]\s*open|prose pacing\s*[—-]\s*adaptive)\b/i.test(body)) mode = 'open';
+        }
+        if (!densityRule && Object.hasOwn(WBU_PARAGRAPH_DENSITY_BY_ID, id)) {
+            densityRule = WBU_PARAGRAPH_DENSITY_BY_ID[id];
+        } else if (!densityRule && /##\s*rule:\s*paragraph density\s*[—-]/i.test(body)) {
+            densityRule = body.replace(/<!--[\s\S]*?-->/g, '').trim();
+        }
+    }
+    return { mode: mode || 'open', densityRule };
+}
+
+/**
+ * Resolves the effective WBU Response Length tier (`'short'|'adaptive_short'|'medium'|'adaptive_medium'|'long'|'adaptive_long'|'open'`)
+ * from the configured `battleLength` (`'match'` or an explicit WBU tier) and active preset prompts.
+ */
+export function resolveBattleLength(battleLength = 'match', { presetPrompts = null } = {}) {
+    const clean = BATTLE_LENGTH_MODES.includes(battleLength) ? battleLength : 'match';
+    const story = detectStoryLengthMode(presetPrompts);
+    if (clean !== 'match') {
+        return { tier: clean, densityRule: story.densityRule, matchedStory: false };
+    }
+    return { tier: story.mode, densityRule: story.densityRule, matchedStory: true };
+}
+
+function classifyCombatBeat(battleClass, { isPeakTurn = false, isQuickBeat = false } = {}) {
+    if (battleClass === 'BOSS' || battleClass === 'CLIMAX BATTLE' || isPeakTurn) return 'climax';
+    if (battleClass === 'MINI-BOSS') return 'developmental';
+    if (isQuickBeat) return 'reactive';
+    return 'developmental';
+}
+
+function battleProseLengthBlock(
+    battleLength,
+    { presetPrompts = null, battleClass = 'NORMAL BATTLE', isPeakTurn = false, isQuickBeat = false } = {},
+) {
+    const { tier, densityRule } = resolveBattleLength(battleLength, { presetPrompts });
+    const lengthPrompt = WBU_RESPONSE_LENGTH_PROMPTS[tier] ?? WBU_RESPONSE_LENGTH_PROMPTS.open;
+    const isAdaptive = tier.startsWith('adaptive_') || /##\s*rule:\s*paragraph density\s*[—-]\s*adaptive/i.test(densityRule);
+    const beatNote = isAdaptive
+        ? `\n(current combat beat: **${classifyCombatBeat(battleClass, { isPeakTurn, isQuickBeat })}** — expand choreography, sensory detail, arena atmosphere, and character reactions within this single exchange while stopping cleanly at the next turn decision.)`
+        : '';
+    return densityRule ? `${lengthPrompt}\n${densityRule}${beatNote}` : `${lengthPrompt}${beatNote}`;
+}
+
+
 const HABIT_FAMILIES = [
     ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip)\b/i],
     ['block', /\b(block|blocking|parry|parrying|guard|brace|shield|buckler|deflect|catch|absorb|ward)\b/i],
@@ -604,7 +769,14 @@ export function buildStatePrompt(s, options = {}) {
 
 function statePrompt(
     s,
-    { encounter = null, playerMessage = '', lastAiMessage = '', presetPrompts = null, messageIndex = 0 } = {},
+    {
+        encounter = null,
+        playerMessage = '',
+        lastAiMessage = '',
+        presetPrompts = null,
+        messageIndex = 0,
+        battleLength = 'match',
+    } = {},
 ) {
     if (s.paused) return [
         '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
@@ -642,6 +814,14 @@ function statePrompt(
     const hordeMin = getHordeThreshold(s);
     const outcome = previewOutcome(s);
     const endsBattle = Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
+    const isPeakTurn = Boolean(
+        endsBattle ||
+            (p?.action === 'SKILL' && (p.tier === 2 || (Array.isArray(p.team) && p.team.length >= 2))) ||
+            p?.action === 'SURRENDER',
+    );
+    const isQuickBeat = Boolean(
+        c.phase === 'player' && (p?.action === 'SKIP' || p?.action === 'DEFEND' || p?.action === 'ITEM'),
+    );
     const outcomeRule = endsBattle
         ? 'Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
         : outcome
@@ -650,9 +830,15 @@ function statePrompt(
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s)).join(' | '),
         'Arena: ' + formatArena(c.env) +
-            ' · Keep this exchange brief. No story menus. Show contact or intent and stop at the next decision. ' +
+            ' · No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
             ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover"} if a combatant repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
+        battleProseLengthBlock(battleLength, {
+            presetPrompts,
+            battleClass: c.cls,
+            isPeakTurn,
+            isQuickBeat,
+        }),
     );
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
@@ -710,7 +896,7 @@ function statePrompt(
                       `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
                   ]
                 : []),
-            `Show the immediate response. Append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
+            `Choreograph the defense exchange across the active response length, then append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
         return lines.join('\n');

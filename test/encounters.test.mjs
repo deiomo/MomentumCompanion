@@ -200,7 +200,18 @@ test('per-chat choices win over the settings; unknown values mean "use the setti
     assert.equal(resolveEncounterRules(chaos.encounters, chaos.nsfw).chance, 50);
 
     assert.equal(resolveEncounterRules(chatEncounterSettings(settings, nsfw, { encounters: 'off' }).encounters), null);
-    assert.deepEqual(chatChoices({ encounters: 'sometimes', nsfw: true }), { encounters: 'default', nsfw: 'default' });
+    assert.deepEqual(chatChoices({ encounters: 'sometimes', nsfw: true }), {
+        encounters: 'default',
+        nsfw: 'default',
+        battleLength: 'default',
+    });
+    const proseOverride = chatEncounterSettings(settings, nsfw, { battleLength: 'long' }, { battleLength: 'match' });
+    assert.equal(proseOverride.overridden, true);
+    assert.equal(proseOverride.battleLength, 'long');
+    assert.equal(
+        chatEncounterSettings(settings, nsfw, { battleLength: 'bogus' }, { battleLength: 'adaptive_medium' }).battleLength,
+        'adaptive_medium',
+    );
     assert.equal(settings.mode, 'normal', 'the settings themselves are not changed');
 });
 

@@ -4,7 +4,8 @@ import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced }
 import { getContext } from '../../../../extensions.js';
 import { replayChat, findCombatant, snapshotState, parseFixCommand } from './engine/core.js';
 export { parseFixCommand };
-import { buildStatePrompt, fxStateFromEngine } from './engine/prompt.js';
+import { BATTLE_LENGTH_LABELS, BATTLE_LENGTH_MODES, buildStatePrompt, fxStateFromEngine } from './engine/prompt.js';
+export { BATTLE_LENGTH_LABELS, BATTLE_LENGTH_MODES };
 import { extractPresetPrompts } from './engine/planPrefill.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices } from './engine/choices.js';
@@ -46,6 +47,8 @@ export const ENGINE_DEFAULTS = {
     storyChoices: true,
     // While the AI writes, shrink the HUD to its top row: 'phone', 'always' or 'never'.
     shrinkWhileWriting: 'phone',
+    // Mid-battle prose response length ('match' = match story preset length, or WBU tiers).
+    battleLength: 'match',
     encounters: { ...ENCOUNTER_DEFAULTS },
     nsfw: { ...NSFW_DEFAULTS, off: [] },
     // 'docked' above the chat box, or 'floating' as a window (desktop only).
@@ -109,20 +112,31 @@ function hasChat() {
 }
 
 /**
- * The encounter and NSFW settings the open chat uses: the extension's, with this chat's own
+ * The encounter, NSFW, and battle prose length settings the open chat uses: the extension's, with this chat's own
  * choices (chat metadata `momentum`) on top. Also used by Check my setup.
  */
 export function chatBattleSettings() {
     const settings = engineSettings();
-    return chatEncounterSettings(settings.encounters, settings.nsfw, hasChat() ? getContext().chatMetadata?.momentum : null);
+    const baseBattleLength = BATTLE_LENGTH_MODES.includes(settings.battleLength) ? settings.battleLength : 'match';
+    return chatEncounterSettings(
+        settings.encounters,
+        settings.nsfw,
+        hasChat() ? getContext().chatMetadata?.momentum : null,
+        { battleLength: baseBattleLength },
+    );
 }
 
 /** What the HUD's "This chat" panel and the wand-menu popup show. */
 function chatPanelInfo() {
     const settings = engineSettings();
+    const baseBattleLength = BATTLE_LENGTH_MODES.includes(settings.battleLength) ? settings.battleLength : 'match';
     return {
         choices: chatChoices(getContext().chatMetadata?.momentum),
-        defaults: { encounters: settings.encounters?.mode ?? ENCOUNTER_DEFAULTS.mode, nsfw: Boolean(settings.nsfw?.enabled) },
+        defaults: {
+            encounters: settings.encounters?.mode ?? ENCOUNTER_DEFAULTS.mode,
+            nsfw: Boolean(settings.nsfw?.enabled),
+            battleLength: baseBattleLength,
+        },
         overridden: chatBattleSettings().overridden,
         onChoice: setChatChoice,
     };
@@ -137,7 +151,7 @@ export function setChatChoice(key, value) {
     }
     const meta = context.chatMetadata;
     const next = chatChoices({ ...chatChoices(meta.momentum), [key]: value });
-    if (next.encounters === 'default' && next.nsfw === 'default') delete meta.momentum;
+    if (next.encounters === 'default' && next.nsfw === 'default' && next.battleLength === 'default') delete meta.momentum;
     else meta.momentum = next;
     if (typeof context.saveMetadataDebounced === 'function') context.saveMetadataDebounced();
     else context.saveMetadata?.();
@@ -148,6 +162,8 @@ export function setChatChoice(key, value) {
 function syncChatPopup(popup) {
     const info = chatPanelInfo();
     for (const select of popup.querySelectorAll('select[data-key]')) select.value = info.choices[select.dataset.key];
+    const lenDefault = popup.querySelector('option[data-default="battleLength"]');
+    if (lenDefault) lenDefault.textContent = `Use the settings (${BATTLE_LENGTH_LABELS[info.defaults.battleLength] ?? 'Match story'})`;
     const encDefault = popup.querySelector('option[data-default="encounters"]');
     if (encDefault) encDefault.textContent = `Use the settings (${info.defaults.encounters})`;
     const nsfwDefault = popup.querySelector('option[data-default="nsfw"]');
@@ -183,10 +199,21 @@ export async function openChatBattles() {
     const title = document.createElement('h3');
     title.textContent = 'This chat\'s battles';
     box.append(title);
+    field('Battle response length', 'battleLength', [
+        ['default', ''],
+        ['match', 'Match story length'],
+        ['short', 'Short (under 4 paragraphs)'],
+        ['adaptive_short', 'Adaptive Short'],
+        ['medium', 'Medium (under 8 paragraphs)'],
+        ['adaptive_medium', 'Adaptive Medium'],
+        ['long', 'Long (4 minimum paragraphs, allowed to be 12+)'],
+        ['adaptive_long', 'Adaptive Long'],
+        ['open', 'No set limit'],
+    ]);
     field('Random encounters', 'encounters', [['default', ''], ['off', 'Off'], ['normal', 'Normal'], ['anywhere', 'Fight anywhere'], ['chaos', 'Chaos']]);
     field('NSFW battles (18+)', 'nsfw', [['default', ''], ['on', 'On'], ['off', 'Off']]);
     const hint = document.createElement('small');
-    hint.textContent = 'Saved with this chat only; other chats keep using the extension settings. Encounters already rolled stay as they were. Also on the battle HUD (the ⚙ button).';
+    hint.textContent = 'Saved with this chat only; other chats keep using the extension settings. Encounters already rolled stay as they were. Also on the battle HUD (the ⚙ button, even mid-battle).';
     box.append(hint);
     syncChatPopup(box);
     await context.callGenericPopup(box, context.POPUP_TYPE?.TEXT ?? 1, '', { okButton: 'Close' });
@@ -238,6 +265,7 @@ export function engineDebug() {
             lastAiMessage: lastAiReplyBefore(chat, upTo - 1),
             presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
             messageIndex: Math.max(0, upTo),
+            battleLength: chatBattleSettings().battleLength,
             encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
         }),
         events,
@@ -305,6 +333,7 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
             lastAiMessage,
             presetPrompts,
             messageIndex: msgIdx,
+            battleLength: chatBattleSettings().battleLength,
             encounter,
         }),
     );
@@ -466,6 +495,7 @@ export function refreshEngine() {
         lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
         presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
         messageIndex: msgIdx,
+        battleLength: chatBattleSettings().battleLength,
         encounter: { zone: safeZone(upTo) ?? latest.state.scene?.zone ?? null },
     }));
     phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
@@ -638,6 +668,7 @@ function registerCommand() {
                     lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
                     presetPrompts: extractPresetPrompts(context.chatCompletionSettings),
                     messageIndex: Math.max(0, upTo),
+                    battleLength: chatBattleSettings().battleLength,
                     encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
                 });
                 await context.callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);

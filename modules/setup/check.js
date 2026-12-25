@@ -488,7 +488,37 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     else {
         ok('Combat engine active.');
         const choice = chatChoices(chat);
-        const own = chatEncounterSettings(settings.engine?.encounters, settings.engine?.nsfw, chat);
+        const own = chatEncounterSettings(settings.engine?.encounters, settings.engine?.nsfw, chat, {
+            battleLength: settings.engine?.battleLength,
+        });
+        const battleLenOptions = [
+            ['match', 'Match story', "Follow your active story Response Length / Pacing toggle during battles (default)"],
+            ['short', 'Short (<4 ¶)', 'WBU Short: keep narration under 4 paragraphs (dialogue exempt)'],
+            ['adaptive_short', 'Adaptive Short', 'WBU Adaptive Short: under 2–6 paragraphs scaled to the combat beat'],
+            ['medium', 'Medium (<8 ¶)', 'WBU Medium: keep narration under 8 paragraphs (dialogue exempt)'],
+            ['adaptive_medium', 'Adaptive Medium', 'WBU Adaptive Medium: under 3–10 paragraphs scaled to the combat beat'],
+            ['long', 'Long (4–12+ ¶)', 'WBU Long: write at least 4 narration paragraphs, expanding up to 12+'],
+            ['adaptive_long', 'Adaptive Long', 'WBU Adaptive Long: under 4–12+ paragraphs scaled to the combat beat'],
+            ['open', 'No set limit', 'WBU Open: match narration length freely to what the scene demands (2 to 12+ paragraphs)'],
+        ];
+        const activeBattleLen = own.battleLength || 'match';
+        const activeBattleLenLabel =
+            battleLenOptions.find(([v]) => v === activeBattleLen)?.[1] ?? 'Match story';
+        const battleLenChatNote = choice.battleLength !== 'default' ? " (this chat's choice)" : '';
+        const battleLenFixes = battleLenOptions.map(([val, label, title]) => ({
+            label,
+            title,
+            ...(activeBattleLen === val ? { active: true } : {}),
+            ...(choice.battleLength !== 'default'
+                ? { chat: 'battleLength', value: val }
+                : { setting: 'engine.battleLength', value: val }),
+        }));
+        ok(
+            `Battle Response Length: ${activeBattleLenLabel}${battleLenChatNote}.`,
+            battleLenFixes,
+            isSimplePreset ? { section: 'style', key: 'battleLength' } : {},
+        );
+
         const encountersOn = own.encounters.mode !== 'off';
         const encChat = choice.encounters !== 'default' ? ' (this chat\'s choice)' : '';
         const nsfwChat = choice.nsfw !== 'default' ? ' (this chat\'s choice)' : '';

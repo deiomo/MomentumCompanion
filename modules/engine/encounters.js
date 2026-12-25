@@ -204,6 +204,17 @@ export function encounterLine(pending, zone = null) {
 /** Per-chat choices (saved in the chat's metadata) that win over the extension settings. */
 export const CHAT_ENCOUNTER_CHOICES = ['default', 'off', 'normal', 'anywhere', 'chaos'];
 export const CHAT_NSFW_CHOICES = ['default', 'on', 'off'];
+export const CHAT_BATTLE_LENGTH_CHOICES = [
+    'default',
+    'match',
+    'short',
+    'adaptive_short',
+    'medium',
+    'adaptive_medium',
+    'long',
+    'adaptive_long',
+    'open',
+];
 
 /** Cleans a chat's saved choices; anything unknown counts as "default" (use the settings). */
 export function chatChoices(saved) {
@@ -211,19 +222,22 @@ export function chatChoices(saved) {
     return {
         encounters: pick(saved?.encounters, CHAT_ENCOUNTER_CHOICES),
         nsfw: pick(saved?.nsfw, CHAT_NSFW_CHOICES),
+        battleLength: pick(saved?.battleLength, CHAT_BATTLE_LENGTH_CHOICES),
     };
 }
 
 /**
- * The encounter and NSFW settings this chat uses: the extension's, with the chat's choices on top.
- * @returns {{encounters: object, nsfw: object, overridden: boolean}}
+ * The encounter, NSFW, and battle prose length settings this chat uses: the extension's, with the chat's choices on top.
+ * @returns {{encounters: object, nsfw: object, battleLength: string, overridden: boolean}}
  */
-export function chatEncounterSettings(encounters, nsfw, saved) {
-    if (saved === undefined && nsfw && !('female' in nsfw) && ('encounters' in nsfw || 'nsfw' in nsfw)) {
+export function chatEncounterSettings(encounters, nsfw, saved, { battleLength = 'match' } = {}) {
+    if (saved === undefined && nsfw && !('female' in nsfw) && ('encounters' in nsfw || 'nsfw' in nsfw || 'battleLength' in nsfw)) {
         saved = nsfw;
         nsfw = null;
     }
     const choice = chatChoices(saved);
+    const baseLength =
+        CHAT_BATTLE_LENGTH_CHOICES.includes(battleLength) && battleLength !== 'default' ? battleLength : 'match';
     return {
         encounters:
             choice.encounters === 'default'
@@ -233,6 +247,8 @@ export function chatEncounterSettings(encounters, nsfw, saved) {
             choice.nsfw === 'default'
                 ? { ...NSFW_DEFAULTS, ...(nsfw ?? {}) }
                 : { ...NSFW_DEFAULTS, ...(nsfw ?? {}), enabled: choice.nsfw === 'on' },
-        overridden: choice.encounters !== 'default' || choice.nsfw !== 'default',
+        battleLength: choice.battleLength === 'default' ? baseLength : choice.battleLength,
+        overridden:
+            choice.encounters !== 'default' || choice.nsfw !== 'default' || choice.battleLength !== 'default',
     };
 }

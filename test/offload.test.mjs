@@ -507,10 +507,16 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
         const row = res.find((r) => rowMatcher.test(r.text));
         assert.ok(row && Array.isArray(row.fixes) && row.fixes.length > 0, `Expected setup row with buttons matching ${rowMatcher}`);
         const fix = row.fixes.find((f) => buttonMatcher.test(f.label));
-        assert.ok(fix?.prompts, `Expected button matching ${buttonMatcher} in [${row.fixes.map((f) => f.label).join(', ')}]`);
-        prompts = prompts.map((p) =>
-            Object.hasOwn(fix.prompts, p.identifier) ? { ...p, enabled: Boolean(fix.prompts[p.identifier]) } : p,
-        );
+        assert.ok(fix?.prompts || fix?.setting, `Expected button matching ${buttonMatcher} in [${row.fixes.map((f) => f.label).join(', ')}]`);
+        if (fix.prompts) {
+            prompts = prompts.map((p) =>
+                Object.hasOwn(fix.prompts, p.identifier) ? { ...p, enabled: Boolean(fix.prompts[p.identifier]) } : p,
+            );
+        }
+        if (fix.setting) {
+            const [group, key] = fix.setting.split('.');
+            settings[group] = { ...(settings[group] ?? {}), [key]: fix.value };
+        }
         return run();
     };
 
@@ -568,11 +574,19 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
     const styleRows = after.filter((r) => r.section === 'style');
     assert.deepEqual(
         styleRows.map((r) => r.key),
-        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense'],
+        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense', 'battleLength'],
     );
     assert.equal(styleRows.find((r) => r.key === 'theme')?.collapsible, true);
     assert.equal(styleRows.find((r) => r.key === 'narrator')?.collapsible, true);
     assert.equal(Boolean(styleRows.find((r) => r.key === 'pov')?.collapsible), false);
+
+    // Select Battle Response Length -> Long -> Match story
+    after = clickButton(/^Battle Response Length:/i, /^Long \(4–12\+ ¶\)$/i);
+    assert.ok(after.some((r) => /^Battle Response Length: Long \(4–12\+ ¶\)\./i.test(r.text)));
+    assert.equal(settings.engine.battleLength, 'long');
+    after = clickButton(/^Battle Response Length:/i, /^Match story$/i);
+    assert.ok(after.some((r) => /^Battle Response Length: Match story\./i.test(r.text)));
+    assert.equal(settings.engine.battleLength, 'match');
 
     // Conflict recovery: if two Tenses are enabled at once, the warning row offers 1-click fix buttons
     prompts = prompts.map((p) =>

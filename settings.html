@@ -212,6 +212,19 @@
                     </select>
                 </div>
                 <div class="momentum-field-row">
+                    <label for="momentum_engine_battlelength">Battle response length</label>
+                    <select id="momentum_engine_battlelength" class="text_pole">
+                        <option value="match">Match story length (default)</option>
+                        <option value="short">Short (under 4 paragraphs)</option>
+                        <option value="adaptive_short">Adaptive Short</option>
+                        <option value="medium">Medium (under 8 paragraphs)</option>
+                        <option value="adaptive_medium">Adaptive Medium</option>
+                        <option value="long">Long (4 minimum paragraphs, allowed to be 12+)</option>
+                        <option value="adaptive_long">Adaptive Long</option>
+                        <option value="open">No set limit</option>
+                    </select>
+                </div>
+                <div class="momentum-field-row">
                     <label for="momentum_engine_shrink">Shrink the battle HUD while the AI writes</label>
                     <select id="momentum_engine_shrink" class="text_pole">
                         <option value="phone">On phones only</option>

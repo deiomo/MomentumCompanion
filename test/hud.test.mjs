@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
 import { command } from '../modules/engine/momentum.js';
-import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { buildStatePrompt, WBU_RESPONSE_LENGTH_PROMPTS } from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
 function makeDom() {
@@ -1128,5 +1128,120 @@ test('HUD commands include acting PC/Companion name and target enemy, parse end-
     }
 });
 
+test('Battle prose length injects verbatim WBU V5 prompts, matches story presets, and exposes mid-battle HUD gear controls', () => {
+    const wbuRaw = JSON.parse(
+        readFileSync(new URL('../../Writer-s-Block-Unlimited/WBU V5 Github (1).json', import.meta.url), 'utf8'),
+    );
+    const wbuById = Object.fromEntries((wbuRaw.prompts ?? []).map((p) => [p.identifier, p.content]));
 
+    // 1. Verify our 7 WBU_RESPONSE_LENGTH_PROMPTS match Writer's Block Unlimited V5 verbatim
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.short, wbuById['3640a447-f687-4477-9954-9126cde01cbe']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short, wbuById['c8ed6bc6-3c44-4371-bba2-9b2d3264315a']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.medium, wbuById['7be471b3-be43-4b36-92f3-6844e06cb552']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_medium, wbuById['ded0e680-caae-480a-9e1d-15ebebf3e2b4']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.long, wbuById['4c091fe9-ca1b-4a1d-9bab-1d4a7525e429']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_long, wbuById['8e4acefc-b319-436d-8e55-36c1ae015247']);
+    assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.open, wbuById['1b6a78e5-4518-47d2-8c54-9ee4060baefa']);
 
+    // 2. Player phase & defense phase inject verbatim WBU rules and remove old hardcoded brevity compression
+    const { state } = replayChat(
+        [
+            { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit"}]} -->' },
+            { is_user: true, mes: '[Sol FIGHT → Bandit]' },
+        ],
+        { pcName: 'Sol' },
+    );
+    for (const [mode, expected] of Object.entries(WBU_RESPONSE_LENGTH_PROMPTS)) {
+        const prompt = buildStatePrompt(state, { battleLength: mode });
+        assert.ok(prompt.includes(expected), `player phase includes verbatim WBU rule for ${mode}`);
+        assert.doesNotMatch(prompt, /Keep this exchange brief/i);
+        assert.doesNotMatch(prompt, /Show the immediate response/i);
+        assert.doesNotMatch(prompt, /RPG_SKILL/, 'no RPG_SKILL leaked on FIGHT');
+    }
+
+    // Adaptive modes classify FIGHT as developmental, DEFEND as reactive, and BOSS/Ultimate as climax
+    assert.match(buildStatePrompt(state, { battleLength: 'adaptive_medium' }), /current combat beat: \*\*developmental\*\*/);
+    const defendState = replayChat(
+        [
+            { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit"}]} -->' },
+            { is_user: true, mes: '[Sol DEFEND]' },
+        ],
+        { pcName: 'Sol' },
+    ).state;
+    assert.match(buildStatePrompt(defendState, { battleLength: 'adaptive_medium' }), /current combat beat: \*\*reactive\*\*/);
+    const bossState = replayChat(
+        [{ is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Archfiend"}]} -->' }],
+        { pcName: 'Sol' },
+    ).state;
+    assert.match(buildStatePrompt(bossState, { battleLength: 'adaptive_long' }), /current combat beat: \*\*climax\*\*/);
+
+    // Defense phase also receives the active WBU response length rule without leaking RPG_SKILL
+    applyMessage(state, { is_user: false, mes: '<!-- RPG_ATTACK {"attacker":"Bandit","target":"Sol","name":"Slash"} -->' }, 2);
+    applyMessage(state, { is_user: true, mes: 'I duck under the blade and roll aside' }, 3);
+    const defPrompt = buildStatePrompt(state, { battleLength: 'long' });
+    assert.ok(defPrompt.includes(WBU_RESPONSE_LENGTH_PROMPTS.long));
+    assert.doesNotMatch(defPrompt, /Keep this exchange brief/i);
+    assert.doesNotMatch(defPrompt, /RPG_SKILL/);
+
+    // 3. battleLength: 'match' picks up Unlimited WBU Response Length + Paragraph Density toggles AND Simple pacing toggles
+    const unlimitedMatch = buildStatePrompt(state, {
+        battleLength: 'match',
+        presetPrompts: [
+            { identifier: '4c091fe9-ca1b-4a1d-9bab-1d4a7525e429', enabled: true, content: wbuById['4c091fe9-ca1b-4a1d-9bab-1d4a7525e429'] },
+            { identifier: '518ab104-430b-48b6-9ad5-42a2e36578da', enabled: true, content: wbuById['518ab104-430b-48b6-9ad5-42a2e36578da'] },
+        ],
+    });
+    assert.ok(unlimitedMatch.includes(WBU_RESPONSE_LENGTH_PROMPTS.long), 'matches Unlimited Long toggle');
+    assert.ok(unlimitedMatch.includes(wbuById['518ab104-430b-48b6-9ad5-42a2e36578da']), 'carries active WBU Paragraph Density into combat');
+
+    const simpleMatch = buildStatePrompt(state, {
+        battleLength: 'match',
+        presetPrompts: [{ identifier: 'momentum-pacing-snappy', enabled: true, content: '## Rule: prose pacing — snappy' }],
+    });
+    assert.ok(simpleMatch.includes(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short), 'matches Simple Snappy toggle to WBU Adaptive Short');
+
+    // 4. Mid-battle HUD gear button renders during active combat and shows focused BATTLE PROSE LENGTH controls
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    try {
+        const picked = [];
+        const draw = (choice = 'default', overridden = false) =>
+            renderHud(bossState, {
+                enabled: true,
+                collapsed: false,
+                send: () => {},
+                onToggle: () => {},
+                chat: {
+                    overridden,
+                    choices: { encounters: 'default', nsfw: 'default', battleLength: choice },
+                    defaults: { encounters: 'normal', nsfw: 'off', battleLength: 'Match story' },
+                    onChoice: (key, val) => picked.push([key, val]),
+                },
+            });
+
+        draw();
+        let hud = doc.getElementById('momentum-hud');
+        const gearBtn = hud.querySelector('[data-momentum-key="chat"]');
+        assert.ok(gearBtn, '⚙ gear button is rendered on HUD mid-battle');
+
+        gearBtn.click();
+        hud = doc.getElementById('momentum-hud');
+        const chatPanel = hud.querySelector('.momentum-chat-panel');
+        assert.ok(chatPanel, 'clicking ⚙ mid-battle opens battle prose length drawer');
+        assert.equal(chatPanel.querySelector('.momentum-hud-label')?.textContent, 'BATTLE PROSE LENGTH');
+        const rowLabels = chatPanel.findAll((n) => n.classList?.contains('momentum-chat-label')).map((n) => n.textContent);
+        assert.deepEqual(rowLabels, ['Battle response length'], 'mid-battle drawer hides between-fight encounter toggles');
+
+        const longChip = chatPanel.querySelector('[data-momentum-key="chat:battleLength:long"]');
+        assert.ok(longChip, 'Long (4–12+ ¶) chip renders in mid-battle gear drawer');
+        longChip.click();
+        assert.deepEqual(picked, [['battleLength', 'long']]);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});

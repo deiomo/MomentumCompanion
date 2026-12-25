@@ -4,7 +4,7 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showSetupCheck } from './modules/setupCheck.js';
@@ -384,6 +384,19 @@ function bindSettingsUI() {
             settings.engine.hudSkin = HUD_SKINS.includes(skinSelect.value) ? skinSelect.value : ENGINE_DEFAULTS.hudSkin;
             saveSettingsDebounced();
             redrawEngine();
+        });
+    }
+    const battleLengthSelect = document.getElementById('momentum_engine_battlelength');
+    if (battleLengthSelect) {
+        battleLengthSelect.value = BATTLE_LENGTH_MODES.includes(settings.engine.battleLength)
+            ? settings.engine.battleLength
+            : ENGINE_DEFAULTS.battleLength;
+        battleLengthSelect.addEventListener('change', () => {
+            settings.engine.battleLength = BATTLE_LENGTH_MODES.includes(battleLengthSelect.value)
+                ? battleLengthSelect.value
+                : ENGINE_DEFAULTS.battleLength;
+            saveSettingsDebounced();
+            refreshEngine();
         });
     }
     const shrinkSelect = document.getElementById('momentum_engine_shrink');

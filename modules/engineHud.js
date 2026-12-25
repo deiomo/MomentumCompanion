@@ -84,18 +84,29 @@ function setLabel(node, long, short) {
 }
 
 const ENCOUNTER_LABELS = { off: 'Off', normal: 'Normal', anywhere: 'Anywhere', chaos: 'Chaos', custom: 'Custom' };
+const HUD_BATTLE_LENGTH_LABELS = {
+    match: 'Match story',
+    short: 'Short (<4 ¶)',
+    adaptive_short: 'Adaptive Short',
+    medium: 'Medium (<8 ¶)',
+    adaptive_medium: 'Adaptive Medium',
+    long: 'Long (4–12+ ¶)',
+    adaptive_long: 'Adaptive Long',
+    open: 'No set limit',
+};
 
-function renderChatPanel(chat) {
+function renderChatPanel(chat, { inCombat = false } = {}) {
     const box = el('div', 'momentum-chat-panel');
-    box.append(el('div', 'momentum-hud-label', "THIS CHAT'S BATTLES"));
+    box.append(el('div', 'momentum-hud-label', inCombat ? 'BATTLE PROSE LENGTH' : "THIS CHAT'S BATTLES"));
     const row = (label, key, options) => {
         const line = el('div', 'momentum-chat-row');
         line.append(el('span', 'momentum-chat-label', label));
         const group = el('div', 'momentum-chat-choices');
         group.setAttribute('role', 'group');
         group.setAttribute('aria-label', label);
+        const curChoice = chat.choices?.[key] ?? 'default';
         for (const [value, text] of options) {
-            const selected = chat.choices[key] === value;
+            const selected = curChoice === value;
             const choice = button(text, `momentum-chip${selected ? ' is-selected' : ''}`, () => chat.onChoice(key, value));
             choice.setAttribute('aria-pressed', String(selected));
             choice.dataset.momentumKey = `chat:${key}:${value}`;
@@ -104,18 +115,32 @@ function renderChatPanel(chat) {
         line.append(group);
         box.append(line);
     };
-    row('Random encounters', 'encounters', [
-        ['default', `Settings (${ENCOUNTER_LABELS[chat.defaults.encounters] ?? chat.defaults.encounters})`],
-        ['off', 'Off'],
-        ['normal', 'Normal'],
-        ['anywhere', 'Anywhere'],
-        ['chaos', 'Chaos'],
+    const defaultLenLabel = HUD_BATTLE_LENGTH_LABELS[chat.defaults?.battleLength] ?? 'Match story';
+    row('Battle response length', 'battleLength', [
+        ['default', `Settings (${defaultLenLabel})`],
+        ['match', 'Match story'],
+        ['short', 'Short (<4 ¶)'],
+        ['adaptive_short', 'Adaptive Short'],
+        ['medium', 'Medium (<8 ¶)'],
+        ['adaptive_medium', 'Adaptive Medium'],
+        ['long', 'Long (4–12+ ¶)'],
+        ['adaptive_long', 'Adaptive Long'],
+        ['open', 'No set limit'],
     ]);
-    row('NSFW battles', 'nsfw', [
-        ['default', `Settings (${chat.defaults?.nsfw ? 'On' : 'Off'})`],
-        ['on', 'On'],
-        ['off', 'Off'],
-    ]);
+    if (!inCombat) {
+        row('Random encounters', 'encounters', [
+            ['default', `Settings (${ENCOUNTER_LABELS[chat.defaults?.encounters] ?? chat.defaults?.encounters ?? 'Normal'})`],
+            ['off', 'Off'],
+            ['normal', 'Normal'],
+            ['anywhere', 'Anywhere'],
+            ['chaos', 'Chaos'],
+        ]);
+        row('NSFW battles', 'nsfw', [
+            ['default', `Settings (${chat.defaults?.nsfw ? 'On' : 'Off'})`],
+            ['on', 'On'],
+            ['off', 'Off'],
+        ]);
+    }
     return box;
 }
 
@@ -1967,26 +1992,34 @@ export function renderHud(
     details.setAttribute('aria-expanded', String(ui.detailsOpen));
     details.dataset.momentumKey = 'details';
     let chatButton = null;
-    // Outside battle only: encounters are rolled between fights (and there's Undo in a fight).
-    const showChat = Boolean(chat) && !state.combat && !state.gameOver;
+    const showChat = Boolean(chat) && !state.gameOver;
     if (showChat) {
+        const chatOverrideActive = state.combat
+            ? (chat.choices?.battleLength ?? 'default') !== 'default'
+            : Boolean(chat.overridden);
         chatButton = button(
             '',
-            `momentum-hud-toggle momentum-hud-chat${chat.overridden ? ' is-set' : ''}`,
+            `momentum-hud-toggle momentum-hud-chat${chatOverrideActive ? ' is-set' : ''}${ui.chatOpen ? ' is-selected' : ''}`,
             () => {
                 ui.chatOpen = !ui.chatOpen;
                 refreshHud();
             },
             {
-                title: chat.overridden
-                    ? "This chat's battles (this chat has its own encounter choices)"
-                    : "This chat's battles: encounter choices for this chat only",
+                title: state.combat
+                    ? 'Battle response length (change prose length mid-battle for this chat)'
+                    : chat.overridden
+                      ? "This chat's battles (this chat has its own battle choices)"
+                      : "This chat's battles: prose length & encounter choices for this chat only",
             },
         );
-        chatButton.textContent = chat.overridden ? '⚙*' : '⚙';
+        chatButton.textContent = chatOverrideActive ? '⚙*' : '⚙';
         chatButton.setAttribute(
             'aria-label',
-            chat.overridden ? "This chat's battles (changed for this chat)" : "This chat's battles",
+            state.combat
+                ? 'Battle response length'
+                : chatOverrideActive
+                  ? "This chat's battles (changed for this chat)"
+                  : "This chat's battles",
         );
         chatButton.setAttribute('aria-expanded', String(ui.chatOpen));
         chatButton.dataset.momentumKey = 'chat';
@@ -2032,7 +2065,7 @@ export function renderHud(
                 canChangeGear: !writing && !state.gameOver && state.combat?.phase !== 'defense',
             }),
         );
-    if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat));
+    if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat, { inCombat: Boolean(state.combat) }));
 
     if (state.gameOver) {
         hud.append(el('div', 'momentum-gameover', 'GAME OVER'));
