@@ -74,6 +74,7 @@ let latest = null;
 let renderTimer = null;
 let writing = false;
 let checkSetup = null;
+let showGuide = null;
 let onContinue = null;
 let onDebug = null;
 let getZone = () => null;
@@ -671,6 +672,7 @@ const USAGE = [
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',
     '/momentum check: check the preset and settings for setup problems',
+    '/momentum guide: open the How to Play player guide',
     '/momentum continue: start a new chat with the party, items and trackers carried over',
     '/momentum debug: copy a report to paste into a bug report',
 ].join('\n');
@@ -687,9 +689,11 @@ function registerCommand() {
         helpString: `<div>Momentum Companion combat engine: check or correct the game state. Fixes are saved on the latest message.</div><pre>${USAGE}</pre>`,
         callback: async (_args, value) => {
             const text = String(value ?? '').trim();
-            if (text.toLowerCase() === 'check' && checkSetup) return await checkSetup();
-            if (text.toLowerCase() === 'debug' && onDebug) return await onDebug();
-            if (text.toLowerCase() === 'continue' && onContinue) {
+            const low = text.toLowerCase();
+            if (low === 'check' && checkSetup) return await checkSetup();
+            if ((low === 'guide' || low === 'help') && showGuide) return await showGuide();
+            if (low === 'debug' && onDebug) return await onDebug();
+            if (low === 'continue' && onContinue) {
                 await onContinue();
                 return '';
             }
@@ -697,7 +701,7 @@ function registerCommand() {
                 toastr.warning('Turn on the combat engine in Extensions → Momentum Companion first.');
                 return '';
             }
-            if (!text || text.toLowerCase() === 'state') {
+            if (!text || low === 'state') {
                 const context = getContext();
                 const chat = context.chat ?? [];
                 const upTo = chat.length - 1;
@@ -739,9 +743,10 @@ function escapeHtml(text) {
     return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 }
 
-export function initEngine(getSettings, { onCheck, zone, continueChat, debug } = {}) {
+export function initEngine(getSettings, { onCheck, onGuide, zone, continueChat, debug } = {}) {
     getSettingsRef = getSettings;
     checkSetup = onCheck ?? null;
+    showGuide = onGuide ?? null;
     onContinue = continueChat ?? null;
     onDebug = debug ?? null;
     if (zone) getZone = zone;

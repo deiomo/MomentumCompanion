@@ -8,6 +8,7 @@ import { getConnectionProfiles } from './profileSwitcher.js';
 import { checkSetup } from './setup/check.js';
 import { setChatChoice } from './combatEngine.js';
 import { extractPresetPrompts } from './engine/planPrefill.js';
+import { formatPlayerGuideText, renderPlayerGuideHtml } from './setup/guide.js';
 
 // Chat Completion presets keep the global prompt order under this dummy character id.
 const GLOBAL_ORDER_ID = '100001';
@@ -109,15 +110,17 @@ export function runCheck(getSettings) {
 const ICON = { ok: '✔', warn: '⚠', info: 'ℹ' };
 
 /**
- * Runs the check on the live setup and shows it in a popup with "Fix it" buttons.
- * Returns the plain-text list (for /momentum check).
+ * Runs the check on the live setup and shows it in a popup with "Fix it" buttons and a built-in Player Guide tab.
+ * Returns the plain-text list (for /momentum check) or guide text (for /momentum guide).
  * @param {() => object} getSettings the extension settings (read again after every fix)
+ * @param {{initialTab?: 'setup'|'guide'}} [options]
  */
-export async function showSetupCheck(getSettings) {
+export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {}) {
     const read = typeof getSettings === 'function' ? getSettings : () => getSettings;
     const context = getContext();
     const box = document.createElement('div');
     box.className = 'momentum-check';
+    let activeTab = initialTab === 'guide' ? 'guide' : 'setup';
     let promptsChanged = false;
     let busy = false;
     let results = [];
@@ -179,25 +182,60 @@ export async function showSetupCheck(getSettings) {
             ...systemRows.filter(({ r }) => r.level !== 'warn'),
         ];
 
-        const sectionsHtml = styleRows.length
-            ? `<div class="momentum-check-section">
-                    <div class="momentum-check-section-head">Quick Style Setup (Simple Preset)</div>
-                    <ul>${styleRows.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
-               </div>
-               <div class="momentum-check-section">
-                    <div class="momentum-check-section-head">Engine &amp; Preset Status</div>
-                    <ul>${systemSorted.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
-               </div>`
-            : `<ul>${indexed.map(({ r, i }) => renderRow(r, i)).join('')}</ul>`;
+        const tabsHtml = `
+            <div class="momentum-modal-tabs" role="tablist" aria-label="Momentum Setup and Player Guide">
+                <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'setup' ? ' is-active' : ''}" data-tab="setup" aria-selected="${activeTab === 'setup' ? 'true' : 'false'}">
+                    ⚙ Setup Check${problems.length ? ` (${problems.length})` : ''}
+                </button>
+                <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'guide' ? ' is-active' : ''}" data-tab="guide" aria-selected="${activeTab === 'guide' ? 'true' : 'false'}">
+                    📖 How to Play (Player Guide)
+                </button>
+            </div>`;
 
-        box.innerHTML = `
-            <h3>Momentum setup check</h3>
-            <div class="momentum-check-sum">
-                <span>${problems.length ? `${problems.length} thing${problems.length > 1 ? 's' : ''} to fix` : 'All good — ready to play.'}</span>
-                ${oneFix.length > 1 ? `<button type="button" class="menu_button momentum-check-all">Fix all (${oneFix.length})</button>` : ''}
-            </div>
-            ${sectionsHtml}
-            ${promptsChanged ? '<p class="momentum-check-note">Prompt changes are live now. To keep them in the preset file too, press "Update current preset" (the save icon) in Chat Completion presets.</p>' : ''}`;
+        if (activeTab === 'guide') {
+            box.innerHTML = `
+                <div class="momentum-modal-head">
+                    <h3>Momentum Player Guide</h3>
+                    ${tabsHtml}
+                </div>
+                ${renderPlayerGuideHtml()}
+                <div class="momentum-guide-footer">
+                    <button type="button" class="menu_button momentum-modal-tab" data-tab="setup">⚙ Go to Setup Check &amp; Style Picker</button>
+                </div>`;
+        } else {
+            const sectionsHtml = styleRows.length
+                ? `<div class="momentum-check-section">
+                        <div class="momentum-check-section-head">Quick Style Setup (Simple Preset)</div>
+                        <ul>${styleRows.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
+                   </div>
+                   <div class="momentum-check-section">
+                        <div class="momentum-check-section-head">Engine &amp; Preset Status</div>
+                        <ul>${systemSorted.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
+                   </div>`
+                : `<ul>${indexed.map(({ r, i }) => renderRow(r, i)).join('')}</ul>`;
+
+            box.innerHTML = `
+                <div class="momentum-modal-head">
+                    <h3>Momentum setup check</h3>
+                    ${tabsHtml}
+                </div>
+                <div class="momentum-check-sum">
+                    <span>${problems.length ? `${problems.length} thing${problems.length > 1 ? 's' : ''} to fix` : 'All good — ready to play.'}</span>
+                    ${oneFix.length > 1 ? `<button type="button" class="menu_button momentum-check-all">Fix all (${oneFix.length})</button>` : ''}
+                </div>
+                ${sectionsHtml}
+                ${promptsChanged ? '<p class="momentum-check-note">Prompt changes are live now. To keep them in the preset file too, press "Update current preset" (the save icon) in Chat Completion presets.</p>' : ''}`;
+        }
+
+        box.querySelectorAll('.momentum-modal-tab').forEach((node) =>
+            node.addEventListener('click', () => {
+                const nextTab = node.dataset.tab === 'guide' ? 'guide' : 'setup';
+                if (nextTab !== activeTab) {
+                    activeTab = nextTab;
+                    draw();
+                }
+            }),
+        );
         box.querySelectorAll('.momentum-check-fix').forEach((node) =>
             node.addEventListener('click', () => {
                 const fix = results[Number(node.dataset.item)]?.fixes?.[Number(node.dataset.fix)];
@@ -218,5 +256,12 @@ export async function showSetupCheck(getSettings) {
 
     draw();
     await context.callGenericPopup(box, context.POPUP_TYPE?.TEXT ?? 1, '', { allowVerticalScrolling: true, okButton: 'Close' });
-    return results.map((r) => `${ICON[r.level]} ${r.text}`).join('\n');
+    return initialTab === 'guide'
+        ? formatPlayerGuideText()
+        : results.map((r) => `${ICON[r.level]} ${r.text}`).join('\n');
+}
+
+/** Opens the Setup Check / Guide popup directly on the Player Guide tab. */
+export async function showPlayerGuide(getSettings) {
+    return showSetupCheck(getSettings, { initialTab: 'guide' });
 }

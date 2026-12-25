@@ -18,32 +18,49 @@ Refresh the browser, select **Chat Completion**, and enable **Momentum Companion
 
 ### 2. Import a preset
 Choose one of the two presets and import it under **Chat Completion Presets**:
-- **[Momentum RPG Unlimited.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Unlimited.json)** — Full granular WBU V5 Story & World Tones, Premade & Build-Your-Own narrator traits, separate pacing controls, and Combat Choreography / Violence Intensity toggles.
-- **[Momentum RPG (Simple).json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20(Simple).json)** — Streamlined RPG Campaign Themes (with built-in combat choreography & violence intensity), GM/Narrator Lenses + Classic Premade Narrators, and unified Prose Pacing presets wired into the Scene Plan.
+- **[Momentum RPG Unlimited.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Unlimited.json)** — Full granular WBU V5 Story & World Tones, Premade & Build-Your-Own narrator traits, independent Response Length & Paragraph Density controls, and Combat Choreography / Violence Intensity toggles.
+- **[Momentum RPG (Simple).json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20(Simple).json)** — Streamlined RPG Campaign Themes (with built-in combat choreography & violence intensity), GM/Narrator Lenses + Classic Premade Narrators, unified Prose Pacing presets, and 1-click setup pickers right inside **Check my setup**.
 
 Allow the preset's bundled regexes (which format WBU trackers/scene plans and hide `RPG_*` engine tags from model history while keeping saved chat intact for deterministic replay).
 
-### 3. Verify your setup
-Open a fresh character chat and run `/momentum check` (or click **Is everything set up right?** in extension settings). It checks your API mode, preset toggles (including reminding you to pick a Campaign Theme or Story/World Tones & Narrator tags), and NSFW sync. Keep **Send only the rules each reply needs** enabled so story rules pause during combat and combat rules stay out of story turns.
+### 3. Verify your setup & open the in-app Player Guide
+Open a fresh character chat and click **Check my setup** (or run `/momentum check`) in **Extensions → Momentum Companion**:
+- **On Simple:** Pick your **Campaign Theme** (up to 2), **Narrator**, **Narrative Mode**, **Response Length**, **PoV**, **Tense**, and **Battle Response Length** with 1-click buttons — no Prompt Manager digging needed.
+- **On Unlimited:** Verifies your Story/World Tones, Narrator tags, NSFW sync, and exposes **Battle Response Length** and **Battle Paragraph Density**.
+- **Built-in Player Guide:** Click **How to play (Player guide)** in the extension menu, switch to the **📖 How to Play (Player Guide)** tab inside **Check my setup**, or run `/momentum guide` anytime in chat.
+
+Keep **Send only the rules each reply needs** enabled so story rules pause during combat and combat rules stay out of story turns.
 
 > The preset works standalone for prose, story choices, and in-reply sheets. The combat HUD, dice/state engine, equipment & level tracking, clickable choices, random encounter & NSFW theme rollers, Visual FX, Battle Audio, Model Switcher, and background World Trackers require **Momentum Companion**.
+
+## How to Play
+
+1. **Explore in Story Mode:** Click any numbered story choice on the HUD, send a bare choice number (`1`–`5`), or type freely in the chat box. Use `(parentheses)` for in-turn Director notes or `((OOC: ...))` to pause play without advancing turns.
+2. **Fight with the HUD or Pure Chat Box:**
+   - **Color-Coded Battle HUD:** Click red **Enemy cards** to lock targets; green/teal **Ally chips** show HP, `LV`, Momentum (`M 0–100`), and stance; gold badges mark neutral **Bystanders**. HUD commands show the acting character and target clearly (e.g. `[Sol FIGHT → Bandit]`, `[SKILL Strong → Shaman] Lyra: Frost Nova`). Desktop keys `1–9` trigger commands and menu options.
+   - **100% Freeform Chat Box:** You never have to touch the HUD — type *"I drink a healing potion"*, *"I vault behind the pillar and shoot the archer"*, or *"I spin and slash flames across all the bandits"* and the engine automatically resolves items, repositioning, targeting, and skill tiers.
+3. **Build & Spend Momentum (`0–100`):** Basic melee (`FIGHT`), ranged (`SHOOT`), and `DEFEND` build Momentum; spend `25` (*Quick*), `50` (*Strong*), or `100` (*Ultimate*, `LV 3+`) on `SKILL`s — or toggle **Combine with…** inside `SKILL` so 2+ ready allies pool Momentum and turns for a devastating **`TEAM SKILL`**.
+4. **Win Without Bloodshed (`TALK/ACT` & Resolve):** Use `TALK/ACT` (or `TEAM TALK/ACT`) to persuade, intimidate, flirt, perform creative acts, or recruit Bystanders mid-battle. Effective turns fill an intelligent foe's **Resolve** meter (`0–100%`) so they yield peacefully for full rewards.
+5. **Tune Battle Prose Length Mid-Fight (`⚙`):** Click **`⚙`** on the HUD at any time — even mid-battle — to switch **Battle response length** (and **Battle paragraph density** on Unlimited; auto-paired on Simple so *Long* pairs with *Dense*) using Writer's Block Unlimited V5's prose rules.
 
 ## What's Inside
 
 ### Narrative & Prose Control (Writer's Block Unlimited V5)
 - **Narrative Modes:** Roleplay, Active Persona, Director, Vessel & Soul, plus parenthetical `(...)` Director override.
 - **Modular Writing Controls:** Scene Plan (automatically pre-filled with your active theme/tones, narrator, and pacing by the extension), Jailbreaks, Custom CoT, Writing Assistants, Campaign Themes / Story & World Tones, Premade & Build-Your-Own Narrators, and Prose/Dialogue controls.
-- **NSFW Toggles:** All original WBU toggles plus opt-in **Horny Enemies / Degrees of Lewdity Mode**.
+- **Mid-Battle WBU Response Length & Paragraph Density:** Battles use verbatim WBU V5 Response Length (`Match story`, `Short`, `Adaptive Short`, `Medium`, `Adaptive Medium`, `Long`, `Adaptive Long`, `No set limit`) and Paragraph Density (`Minimal`, `Light`, `Standard`, `Full`, `Dense`, `Adaptive`) rules — switchable globally in settings, in **Check my setup**, or per-chat mid-battle via the HUD **`⚙`** drawer.
+- **NSFW Toggles:** All original WBU toggles plus opt-in **Horny Enemies / Degrees of Lewdity Mode** and **Extraordinary Inhabitants**.
 - **Phase-Gated & Cache-Friendly:** Story-only rules pause automatically during combat turns, and default-on gated prompts live after chat history so entering or exiting battle does not invalidate your static prompt prefix cache.
 
 ### Momentum Combat Engine & Battle HUD
 A deterministic, replayable turn-based RPG engine driven by the extension while the LLM narrates and judges outcomes — designed to stay consistent even on smaller or cheaper models:
-- **Commands:** `FIGHT`, `SKILL` (`Quick` 25 / `Strong` 50 / `Ultimate` 100 Momentum; single target, `All enemies`, single ally, or `Party`), `ITEM` (healing, cures, or party buffs), `DEFEND` (+20 Momentum, halves next hit), `TALK` (speak, negotiate, taunt, or recruit allies mid-battle without auto-attacking), `FLEE`, and `DEMAND SURRENDER`.
-- **Clickable Enemy Targeting:** Click any enemy card or name directly in multi-enemy battles to highlight and lock your target across `FIGHT`, `SKILL`, and `TALK` without dropdowns.
-- **Individual Companion & Enemy Levels:** Veteran companions and hardened story foes carry their own `LV` (clamped safely to `PC LV + 10`), scaling HP, damage, `Ultimate` unlocks (`LV 3+`), and per-target level-gap damage. Each party member levels on their own XP threshold (`40 × LV`) so lower-level PCs naturally catch up, defeating higher-level foes grants **Underdog XP**, and recurring named NPCs/companions keep their recorded `LV` and `XP` across departures and multi-chat carry-over.
-- **Weapons, Armor & Accessories:** Tracked `weapon`, `armor`, and `accessory` slots per party member with locked `ATK` bonuses, `DEF` damage mitigation, on-hit status procs, and status immunity wards — equippable from the `Status ▾` panel, via `RPG_GIVE`/`RPG_EQUIP`, or via `/momentum equip`.
-- **Tactical Pressure & Status Combos:** Anti-habit defense tracking, escalating enemy dodge/`GUARDED` adaptation against consecutive `FIGHT`s without `SKILL`, bloodied enemy `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and 2-step status escalations (`CHILLED → STUNNED/BOUND`, `AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK` in NSFW mode) alongside `BURNING`, `POISONED`, `BLEEDING`, `BLINDED`, `SUNDERED`, `SILENCED`, `RIPOSTE`, `SHIELDED`, `EMPOWERED`, `TAUNTING`, `CONCEALED`, `MARKED`, `PROVOKED`, `CORRODED`, `SLOWED`, and more.
-- **Small-Model Resilience:** Pre-rolled dice, lethal outcome previews, pseudo-JSON repair, forgiving tag recovery, and deterministic replay.
+- **Commands & Team Combos:** `FIGHT` (melee), `SHOOT` (ranged weapons & ammo), `SKILL` (`Quick` 25 / `Strong` 50 / `Ultimate` 100 Momentum; single target, `All enemies`, single ally, or `Party`), `TEAM SKILL` (multi-member combo attacks & party buffs), `ITEM` (clickable chips for healing, cures, or buffs), `DEFEND` (+20 Momentum, halves next hit), `TALK/ACT` & `TEAM TALK/ACT` (dialogue, creative acts, recruitment, and enemy **Resolve** progress without auto-attacking), `FLEE`, and `DEMAND SURRENDER`.
+- **Tactical Positioning (`Front` / `Back` / `Cover`):** 0-turn stance bar on the HUD and `Status ▾` drawer. Frontline members screen `Back` allies from melee; `Cover` halves incoming ranged damage (while melee swings from cover deal reduced damage); `SHOOT` and `SKILL` strike freely across ranges.
+- **Color-Coded Intuitive HUD & Freeform Parity:** Distinct visual styling for Enemies (crimson), Allies (emerald/teal), and Bystanders (gold), collapsible `SKILL` shortcuts, grouped target chips, and full freeform chat-box action/target inference.
+- **Individual Companion & Enemy Levels:** Veteran companions and hardened story foes carry their own `LV` (clamped safely to `PC LV + 10`), scaling HP, damage, `Ultimate` unlocks (`LV 3+`), and per-target level-gap damage. Each party member levels on their own XP threshold (`40 × LV`), defeating higher-level foes grants **Underdog XP**, and recurring named NPCs/companions keep their recorded `LV` and `XP` across departures and multi-chat carry-over.
+- **4-Slot Equipment (`weapon`, `ranged`, `armor`, `accessory`):** Locked `ATK` bonuses, `DEF` damage mitigation, ranged tags, on-hit status procs, and status immunity wards — equippable from the `Status ▾` panel, via `RPG_GIVE`/`RPG_EQUIP`, or via `/momentum equip`.
+- **Smart-Enemy Adaptation, Elemental Synergies & Status Combos:** Anti-habit defense tracking, smart-enemy approach adaptation (`ADAPTED: FIRE`, broken by switching elements/approaches), consecutive-`FIGHT` `GUARDED` armor, elemental combos (`CHILLED → Shatter / Freeze`, `Shock + CHILLED → Conductive Shock`, `Fire + POISON/BURNING → Volatile Ignition`), bloodied `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and NSFW escalations (`AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK`).
+- **Small-Model Resilience:** Pre-rolled dice, lethal outcome previews, pseudo-JSON repair, forgiving prose-to-tag recovery, and deterministic replay.
 - **Game Over & No-Game-Over Mode:** Dramatic game-over handling on party wipe, or toggle **No game over on party wipe** for knockout/capture/DoL aftermath scenes.
 
 ### Encounters, A-Life Simulation & World Trackers
@@ -55,7 +72,7 @@ A deterministic, replayable turn-based RPG engine driven by the extension while 
 - **Combat Visual FX & HUD Skins:** `Classic`, `Slate`, and `Duskfall` HUD skins (docked or draggable/resizable floating window) with encounter cut-ins, defense screen shake & slash impact, class-scaled ambient overlays and particles, black side bars, HUD cutout, and result banners.
 - **Battle Audio:** Per-class looping tracks and one-shot cues (encounter, victory, escape, truce, game over) with local uploads and a floating volume/mute pill.
 - **Model Switcher:** Automatically swap SillyTavern Connection Profiles between story and combat (with per-class keep-story overrides for Boss/Climax fights).
-- **Slash Commands & Menu Tools:** `/momentum check`, `/momentum state`, `/momentum hp`, `/momentum lv`, `/momentum gold`, `/momentum give`, `/momentum equip`, `/momentum join`, `/momentum clothing`, `/momentum continue` (carry party, levels, equipment, inventory, and World Trackers into a fresh chat), `/momentum debug`, plus wand-menu controls for **Stop / Reset Battle** and **This Chat's Battles**.
+- **Slash Commands & Menu Tools:** `/momentum check`, `/momentum guide`, `/momentum state`, `/momentum hp`, `/momentum maxhp`, `/momentum lv`, `/momentum gold`, `/momentum give`, `/momentum take`, `/momentum equip`, `/momentum unequip`, `/momentum join`, `/momentum leave`, `/momentum pos`, `/momentum clothing`, `/momentum end`, `/momentum revive`, `/momentum continue` (carry party, levels, equipment, inventory, and World Trackers into a fresh chat), `/momentum debug`, plus wand-menu controls for **Stop / Reset Battle** and **This Chat's Battles**.
 
 ## Verification
 

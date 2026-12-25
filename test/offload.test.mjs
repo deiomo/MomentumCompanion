@@ -30,6 +30,7 @@ import { gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { ENCOUNTER_FLAVORS, resolveEncounterRules } from '../modules/engine/encounters.js';
 import { fightPower } from '../modules/engine/rules.js';
 import { checkSetup } from '../modules/setup/check.js';
+import { PLAYER_GUIDE_SECTIONS, formatPlayerGuideText, renderPlayerGuideHtml } from '../modules/setup/guide.js';
 
 const SIMPLE_PATH = new URL('../../MomentumRPG/Momentum RPG (Simple).json', import.meta.url);
 const UNLIM_PATH = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
@@ -1217,8 +1218,34 @@ test('14. Enemy elemental synergies affect PC and companions (Conductive Shock -
     assert.equal(mira.statuses.CHILLED, undefined, 'Enemy Shatter consumed CHILLED on companion');
 });
 
+test('15. Built-in Player Guide renders structured sections for extension menu & setup check, and README stays updated', () => {
+    assert.ok(PLAYER_GUIDE_SECTIONS.length >= 6, 'Player Guide has 6 scannable sections');
+    const html = renderPlayerGuideHtml();
+    const txt = formatPlayerGuideText();
+    for (const needle of [
+        'Momentum RPG (Simple)',
+        'Momentum RPG Unlimited',
+        '100% Freeform Chat Box',
+        'TEAM SKILL',
+        'TALK/ACT',
+        'Resolve',
+        'Positioning (Front / Back / Cover)',
+        '/momentum guide',
+    ]) {
+        assert.ok(html.includes(needle), `Player Guide HTML covers ${needle}`);
+        assert.ok(txt.includes(needle), `Player Guide text covers ${needle}`);
+    }
 
+    const settingsHtml = fs.readFileSync(new URL('../settings.html', import.meta.url), 'utf8');
+    assert.match(settingsHtml, /id="momentum_guide"/, 'settings.html exposes How to play (Player guide) button');
 
-
-
-
+    const companionReadme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    assert.match(companionReadme, /## How to Play/);
+    assert.match(companionReadme, /TEAM SKILL/);
+    assert.match(companionReadme, /TALK\/ACT/);
+    assert.match(companionReadme, /\/momentum guide/);
+    const rpgReadmePath = new URL('../../MomentumRPG/README.md', import.meta.url);
+    if (fs.existsSync(rpgReadmePath)) {
+        assert.equal(companionReadme, fs.readFileSync(rpgReadmePath, 'utf8'), 'Both repositories share identical updated README.md');
+    }
+});

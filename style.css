@@ -1338,6 +1338,87 @@ body[data-momentum-theme="duskfall"].momentum-gameover-dim #momentum-fx-overlay 
     font-weight: bold;
 }
 
+.momentum-check .momentum-modal-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+}
+
+.momentum-check .momentum-modal-head h3 {
+    margin: 0;
+}
+
+.momentum-check .momentum-modal-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.momentum-check .momentum-modal-tab.is-active {
+    border-color: var(--SmartThemeQuoteColor, #7ab8ff);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #7ab8ff) 20%, transparent);
+    font-weight: 700;
+}
+
+.momentum-guide {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.momentum-guide-intro {
+    margin: 0 0 4px;
+    font-size: 0.93em;
+    line-height: 1.45;
+    opacity: 0.92;
+}
+
+.momentum-guide-card {
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-radius: 8px;
+    padding: 8px 12px;
+    background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.momentum-guide-head {
+    cursor: pointer;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    font-weight: 700;
+}
+
+.momentum-guide-sub {
+    font-size: 0.84em;
+    font-weight: 400;
+    opacity: 0.78;
+}
+
+.momentum-check .momentum-guide-list {
+    margin: 8px 0 2px;
+    padding: 0;
+    list-style: none;
+}
+
+.momentum-check .momentum-guide-list li {
+    display: block;
+    padding: 6px 0;
+    border-top: 1px solid var(--SmartThemeBorderColor, #555);
+    line-height: 1.42;
+    font-size: 0.93em;
+}
+
+.momentum-guide-footer {
+    margin-top: 10px;
+    display: flex;
+    justify-content: flex-end;
+}
+
 /* While a reply is being written the menus can't be used, so give the reply the room. */
 body.momentum-writing.momentum-shrink-always #momentum-hud > :not(.momentum-hud-top) {
     display: none;
