@@ -1248,12 +1248,24 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     if (status === 'AROUSED' && !isEnemy && state?.nsfw && hasStatus(entity, 'AROUSED')) {
         status = 'ON-THE-EDGE';
         escalatedFrom = 'AROUSED';
+    } else if (status === 'SUBMISSIVE' && !isEnemy && state?.nsfw && hasStatus(entity, 'SUBMISSIVE')) {
+        status = hasStatus(entity, 'AROUSED') ? 'ON-THE-EDGE' : 'AROUSED';
+        escalatedFrom = 'SUBMISSIVE';
+    } else if (status === 'RATTLED' && !isEnemy && hasStatus(entity, 'RATTLED')) {
+        status = 'CONCUSSED';
+        escalatedFrom = 'RATTLED';
     } else if (status === 'CHILLED' && hasStatus(entity, 'CHILLED')) {
         status = isEnemy ? 'STUNNED' : 'BOUND';
         escalatedFrom = 'CHILLED';
     } else if (status === 'SHOCKED' && isEnemy && hasStatus(entity, 'SHOCKED')) {
         status = 'STUNNED';
         escalatedFrom = 'SHOCKED';
+    } else if (status === 'SUPPRESSED' && isEnemy && hasStatus(entity, 'SUPPRESSED')) {
+        status = state?.combat?.cls === 'NORMAL BATTLE' ? 'FEAR' : 'WEAKENED';
+        escalatedFrom = 'SUPPRESSED';
+    } else if (status === 'OFF-BALANCE' && isEnemy && hasStatus(entity, 'OFF-BALANCE')) {
+        status = 'EXPOSED';
+        escalatedFrom = 'OFF-BALANCE';
     } else if (status === 'FLUSTERED' && isEnemy && state?.nsfw && hasStatus(entity, 'FLUSTERED')) {
         status = 'LUST-DRUNK';
         escalatedFrom = 'FLUSTERED';
@@ -1265,24 +1277,36 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
         const escalatedWard = memberResistingGear(entity, status);
         if (escalatedWard) return { status, escalatedFrom: null, blockedBy: escalatedWard.name };
     }
-    if (escalatedFrom) useUp(entity, escalatedFrom);
+    if (escalatedFrom) {
+        useUp(entity, escalatedFrom);
+        if (status === 'ON-THE-EDGE' && escalatedFrom === 'SUBMISSIVE') useUp(entity, 'AROUSED');
+    }
     if (markFresh) giveStatus(state, entity, status, turns);
     else entity.statuses[status] = turns;
     if (isEnemy) {
         if (['CORRODED', 'PROVOKED', 'DISARMED', 'SHOCKED', 'UNDRESSED'].includes(status)) useUp(entity, 'GUARDED');
         if (status === 'PROVOKED' && actor?.name) entity.provokedBy = actor.name;
         if (status === 'SMITTEN' && actor?.name) entity.smittenBy = actor.name;
+        const escalatedMoraleBonus =
+            escalatedFrom === 'SUPPRESSED' && status === 'WEAKENED'
+                ? 15
+                : escalatedFrom === 'OFF-BALANCE' && status === 'EXPOSED'
+                  ? 10
+                  : 0;
         if (
-            ['LUST-DRUNK', 'TEASED', 'OVERSTIMULATED', 'DISARMED', 'SMITTEN'].includes(status) &&
+            (escalatedMoraleBonus > 0 ||
+                ['LUST-DRUNK', 'TEASED', 'OVERSTIMULATED', 'DISARMED', 'SMITTEN'].includes(status)) &&
             !state.combat?.locked &&
             entity.line > 0
         ) {
             const lineBonus =
-                status === 'OVERSTIMULATED'
-                    ? 20
-                    : status === 'LUST-DRUNK' || status === 'DISARMED'
-                      ? 15
-                      : 10;
+                escalatedMoraleBonus > 0
+                    ? escalatedMoraleBonus
+                    : status === 'OVERSTIMULATED'
+                      ? 20
+                      : status === 'LUST-DRUNK' || status === 'DISARMED'
+                        ? 15
+                        : 10;
             entity.line = Math.min(100, entity.line + lineBonus);
         }
     } else {
@@ -2219,6 +2243,7 @@ export function previewDefenseBreakdown(state) {
                               member,
                               env: c.env,
                               scene: state.scene,
+                              nsfw: Boolean(state.nsfw),
                           })
                         : null;
                 const synWard = rawSyn?.status ? memberResistingGear(member, rawSyn.status) : null;
@@ -3983,6 +4008,9 @@ function strike(
         if (synergy.consumeStatus && hasStatus(e, synergy.consumeStatus)) {
             useUp(e, synergy.consumeStatus);
         }
+        if (e.hp > 0 && synergy.refreshStatus && synergy.refreshTurns > 0) {
+            giveStatus(state, e, synergy.refreshStatus, synergy.refreshTurns);
+        }
         if (e.hp > 0 && synergy.status) {
             const markFresh =
                 waitingMembers(state).length === 0 &&
@@ -5048,12 +5076,16 @@ function doDefend(state, data, rng, events) {
             }
             const rawMove = cleanText(result?.move, 80);
             const move = rawMove && !PLACEHOLDER_MOVE_RE.test(rawMove) ? norm(rawMove) : '';
-            const repeated =
+            const curPlayerInput = norm(cleanText(data.playerInput, 240));
+            const priorForMember = combat.defenses.filter((x) => x.name === member.name).slice(-3);
+            const repeated = Boolean(
                 move &&
-                combat.defenses
-                    .filter((x) => x.name === member.name)
-                    .slice(-3)
-                    .some((x) => norm(x.move) === move);
+                    priorForMember.some(
+                        (x) =>
+                            norm(x.move) === move &&
+                            (!curPlayerInput || !x.playerInput || norm(x.playerInput) === curPlayerInput),
+                    ),
+            );
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
             if (verdict === 'counter' && counterBlocked) verdict = 'clean';
@@ -5249,6 +5281,7 @@ function doDefend(state, data, rng, events) {
                           member,
                           env: combat.env,
                           scene: state.scene,
+                          nsfw: Boolean(state.nsfw),
                       })
                     : null;
             const synWard = rawEnemySyn?.status ? memberResistingGear(member, rawEnemySyn.status) : null;
@@ -5360,16 +5393,17 @@ function doDefend(state, data, rng, events) {
             }
         }
     }
-    logDefenses(state, results);
+    logDefenses(state, results, data.playerInput);
     combat.attacks = [];
     if (!activeEnemies(state).length || !state.party.some((m) => !m.downed)) return;
     startNextRound(state, rng, events);
 }
 
-/** Remembers what each member did to defend ("move"), so later rounds can spot repeated habits. */
-function logDefenses(state, results) {
+/** Remembers what each member did to defend ("move" + actual player text), so later rounds can spot copy-pasted habits without penalizing generic AI summaries. */
+function logDefenses(state, results, rawPlayerInput = '') {
     const combat = state.combat;
     combat.defenses ??= [];
+    const playerInput = cleanText(rawPlayerInput, 240);
     for (const result of results) {
         const member = result?.target ? findMember(state, result.target) : null;
         const move = cleanText(result?.move ?? result?.defense ?? result?.action, 80);
@@ -5380,6 +5414,7 @@ function logDefenses(state, results) {
             round: combat.round,
             name: member.name,
             move,
+            ...(playerInput ? { playerInput } : {}),
             verdict: PLACEHOLDER_DEF_VERDICT_RE.test(rawVerdict)
                 ? 'glancing'
                 : R.normalizeVerdict(result.verdict, R.DEFENSE_VERDICTS, null),
@@ -7144,6 +7179,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
 
     if (message.is_user && !state.paused && currentActor(state)) reserve(state, message.mes, index, events);
     if (message.is_user && !state.paused && state.combat?.phase === 'defense') {
+        state.combat.lastDefenseInput = cleanText(message.mes, 240);
         const defTargets = new Set(state.combat.attacks.flatMap((att) => att.hits.map((h) => h.name)));
         const defaultDefActor =
             state.party.find((m) => !m.downed && defTargets.has(m.name)) ??
@@ -7164,7 +7200,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const phase = state.combat?.phase;
         const pending = state.combat?.pending;
         const pendingDefItem = state.combat?.defenseItem ?? null;
-        if (state.combat) delete state.combat.defenseItem;
+        const pendingDefInput = state.combat?.lastDefenseInput ?? '';
+        if (state.combat) {
+            delete state.combat.defenseItem;
+            delete state.combat.lastDefenseInput;
+        }
         let acted = false;
         const found = tags ?? parseTags(message.mes);
         // Some models return a separate comment for each targeted defender.
@@ -7540,7 +7580,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doAttack(state, data, rng, events);
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) {
-                    doDefend(state, { results }, rng, events);
+                    doDefend(state, { results, playerInput: pendingDefInput }, rng, events);
                     defended = true;
                     flushDeferredGear();
                 }

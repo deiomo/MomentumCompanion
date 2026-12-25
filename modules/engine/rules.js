@@ -769,9 +769,16 @@ export const ADAPTED_SKILL_MULT = 0.7;
 
 export const SYNERGY_MULTS = {
     SHATTER: 1.35,
+    TAKEDOWN: 1.3,
     CONDUCTIVE_SHOCK: 1.25,
     VOLATILE_IGNITION: 1.25,
     CROSSFIRE: 1.25,
+    PIN_AND_FLANK: 1.25,
+    DEEPEN_WOUND: 1.25,
+    WEAKPOINT_BREACH: 1.25,
+    FLASH_AND_CLEAR: 1.2,
+    RELENTLESS_PIN: 1.25,
+    BREAK_WILL: 1.2,
 };
 
 const MINDLESS_FOE_RE =
@@ -980,11 +987,47 @@ const WET_ARENA_RE =
 const FLAMMABLE_ARENA_RE =
     /\b(oil|oily|tar|pitch|grease|greasy|fuel|gas|gasoline|fumes|methane|miasma|powder|gunpowder|keg|barrel|cask|alcohol|rum|ale|whiskey|wine|liquor|spirits|web|webs|cobweb|hay|straw|brazier|lantern|lamp|torch|coal|tinder|parchment|crates)\b/i;
 
+export function hasWetArena(env, scene = null) {
+    const envBlob = [
+        ...(Array.isArray(env?.objects) ? env.objects : []),
+        ...(Array.isArray(env?.factors) ? env.factors : []),
+        scene?.weather ?? '',
+        scene?.location ?? '',
+    ].join(' ');
+    return WET_ARENA_RE.test(envBlob);
+}
+
+export function hasFlammableArena(env) {
+    const envBlob = [
+        ...(Array.isArray(env?.objects) ? env.objects : []),
+        ...(Array.isArray(env?.factors) ? env.factors : []),
+    ].join(' ');
+    return FLAMMABLE_ARENA_RE.test(envBlob);
+}
+
 const STEALTH_FLANK_RE =
     /\b(stealth|ambush|backstab|flank|blind\s*side|blindspot|behind|shadow|sneak|unseen|feint|pincer|crossfire)\b/i;
 
+const CQC_FLANK_RE =
+    /\b(flank|rush|charge|breach|grenade|frag|explos|blast|shotgun|buckshot|melee|close|tackle|lunge|slash|stab|kick|knee|elbow|pincer|advance|flush)\b/i;
+
+const TAKEDOWN_RE =
+    /\b(takedown|slam|smash|suplex|throw|sweep|trip|grappl|wrestl|choke|pin|baton|club|hammer|maul|kick|knee|elbow|punch|uppercut|headbutt|buttstroke|pistol-?whip|crush|stomp|bash|tackle|lunge)\b/i;
+
+const SLASH_PIERCE_RE =
+    /\b(slash|slice|cut|sever|rend|cleav|stab|thrust|pierc|impale|gouge|tear|rip|claw|bite|fang|talon|blade|sword|knife|dagger|katana|axe|spear|arrow|bolt|shotgun|buckshot|hollow-?point|shrapnel|saw|chainsaw)\b/i;
+
+const BREACH_RE =
+    /\b(snipe|sniper|headshot|weak\s*point|weakpoint|aim|pierc|armor-?pierc|penetrat|breach|shatter|crack|heavy|shot|shoot|fire|rifle|shotgun|magnum|railgun|cannon|lance|hammer|maul|crush|execute|deadeye)\b/i;
+
+const NSFW_PIN_EXPLOIT_RE =
+    /\b(grind|thrust|hump|caress|fondl|grop|strok|lick|tongue|teas|strip|rip|tear|unbutton|undress|pleasur|seduce|mount|pin|straddl|rub\b|rubb|vibe|vibrat|tentacl)\b/i;
+
+const NSFW_DOM_EXPLOIT_RE =
+    /\b(command|order|obey|heel|kneel|beg|dominat|humiliat|mock|jeer|taunt|sham|collar|leash|spank|crop|whip|lash|slap|degrad|master|mistress)\b/i;
+
 /**
- * Deterministic Elemental & Party Skill Synergy detector.
+ * Deterministic Elemental, Tactical & Party Skill Synergy detector.
  * Depends ONLY on `state` + `pending` (`skillText`, `tierIndex`, `actor`, `target`, `party`, `env`, `scene`)
  * so `previewOutcome` and `skill()` always calculate identical damage multipliers.
  */
@@ -1000,19 +1043,14 @@ export function detectSkillSynergy({
     skillText = '',
 } = {}) {
     if (!target) return null;
-    const app = approach ?? classifySkillApproach(skillText);
+    const text = String(skillText ?? '');
+    const app = approach ?? classifySkillApproach(text);
     const statuses = target.statuses ?? {};
     const participants = Array.isArray(teamMembers) && teamMembers.length >= 2 ? teamMembers : actor ? [actor] : [];
 
     // 1. Conductive Shock: Lightning/Shock + Wet arena/weather OR Chilled target → ×1.25 damage + 1t STUNNED
     if (app.key === 'SHOCK') {
-        const envBlob = [
-            ...(Array.isArray(env?.objects) ? env.objects : []),
-            ...(Array.isArray(env?.factors) ? env.factors : []),
-            scene?.weather ?? '',
-            scene?.location ?? '',
-        ].join(' ');
-        if ((statuses.CHILLED ?? 0) > 0 || WET_ARENA_RE.test(envBlob)) {
+        if ((statuses.CHILLED ?? 0) > 0 || hasWetArena(env, scene)) {
             return {
                 id: 'CONDUCTIVE_SHOCK',
                 label: 'Conductive Shock',
@@ -1027,11 +1065,7 @@ export function detectSkillSynergy({
 
     // 2. Volatile Ignition: Fire + Flammable arena prop/hazard OR Poisoned target → ×1.25 damage + 3t BURNING
     if (app.key === 'FIRE') {
-        const envBlob = [
-            ...(Array.isArray(env?.objects) ? env.objects : []),
-            ...(Array.isArray(env?.factors) ? env.factors : []),
-        ].join(' ');
-        if ((statuses.POISONED ?? 0) > 0 || FLAMMABLE_ARENA_RE.test(envBlob)) {
+        if ((statuses.POISONED ?? 0) > 0 || hasFlammableArena(env)) {
             return {
                 id: 'VOLATILE_IGNITION',
                 label: 'Volatile Ignition',
@@ -1076,7 +1110,7 @@ export function detectSkillSynergy({
     const anyConcealed = participants.some((m) => (m?.statuses?.CONCEALED ?? 0) > 0);
     const blindsideAmbush =
         ((statuses.BLINDED ?? 0) > 0 || (statuses.DISTRACTED ?? 0) > 0) &&
-        (anyConcealed || STEALTH_FLANK_RE.test(String(skillText ?? '')));
+        (anyConcealed || STEALTH_FLANK_RE.test(text));
 
     if (allyProvoked || allyTaunting || blindsideAmbush) {
         return {
@@ -1090,14 +1124,91 @@ export function detectSkillSynergy({
         };
     }
 
+    // 5. Takedown (non-elemental): OFF-BALANCE or DISARMED foe + blunt/grapple/CQC SKILL → ×1.30 + 1t STUNNED (consumes OFF-BALANCE)
+    if (
+        ((statuses['OFF-BALANCE'] ?? 0) > 0 || (statuses.DISARMED ?? 0) > 0) &&
+        (app.key === 'BLUNT' || app.key === 'BIND' || TAKEDOWN_RE.test(text))
+    ) {
+        return {
+            id: 'TAKEDOWN',
+            label: 'Takedown',
+            mult: SYNERGY_MULTS.TAKEDOWN,
+            status: 'STUNNED',
+            turns: 1,
+            consumeStatus: (statuses['OFF-BALANCE'] ?? 0) > 0 ? 'OFF-BALANCE' : null,
+            bonusMomentum: 0,
+        };
+    }
+
+    // 6. Pin & Flank (non-elemental): SUPPRESSED foe + close-quarters / flanking / explosive SKILL → ×1.25 + 1t EXPOSED
+    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || app.key === 'SLASH' || CQC_FLANK_RE.test(text))) {
+        return {
+            id: 'PIN_AND_FLANK',
+            label: 'Pin & Flank',
+            mult: SYNERGY_MULTS.PIN_AND_FLANK,
+            status: 'EXPOSED',
+            turns: 1,
+            consumeStatus: null,
+            bonusMomentum: 0,
+        };
+    }
+
+    // 7. Deepen the Wound (non-elemental): BLEEDING foe + slash/pierce/shotgun SKILL → ×1.25 + 1t WEAKENED & refreshes BLEEDING (3t)
+    if ((statuses.BLEEDING ?? 0) > 0 && (app.key === 'SLASH' || SLASH_PIERCE_RE.test(text))) {
+        return {
+            id: 'DEEPEN_WOUND',
+            label: 'Deepen the Wound',
+            mult: SYNERGY_MULTS.DEEPEN_WOUND,
+            status: 'WEAKENED',
+            turns: 1,
+            refreshStatus: 'BLEEDING',
+            refreshTurns: 3,
+            consumeStatus: null,
+            bonusMomentum: 0,
+        };
+    }
+
+    // 8. Weakpoint Breach (non-elemental): MARKED or CORRODED foe + ranged/pierce/heavy SKILL → ×1.25 + +10 Momentum
+    if (
+        ((statuses.MARKED ?? 0) > 0 || (statuses.CORRODED ?? 0) > 0) &&
+        (app.key === 'RANGED' || app.key === 'BLUNT' || BREACH_RE.test(text))
+    ) {
+        return {
+            id: 'WEAKPOINT_BREACH',
+            label: 'Weakpoint Breach',
+            mult: SYNERGY_MULTS.WEAKPOINT_BREACH,
+            status: null,
+            turns: 0,
+            consumeStatus: null,
+            bonusMomentum: 10,
+        };
+    }
+
+    // 9. Flash & Clear (non-elemental): BLINDED foe + ranged/rush/strike SKILL → ×1.20 + 1t OFF-BALANCE
+    if (
+        (statuses.BLINDED ?? 0) > 0 &&
+        (app.key === 'RANGED' || app.key === 'SLASH' || app.key === 'BLUNT' || CQC_FLANK_RE.test(text) || BREACH_RE.test(text))
+    ) {
+        return {
+            id: 'FLASH_AND_CLEAR',
+            label: 'Flash & Clear',
+            mult: SYNERGY_MULTS.FLASH_AND_CLEAR,
+            status: 'OFF-BALANCE',
+            turns: 1,
+            consumeStatus: null,
+            bonusMomentum: 0,
+        };
+    }
+
     return null;
 }
 
 /**
- * Deterministic Elemental Synergy detector for incoming enemy attacks against PC or companions:
- * - Conductive Shock: SHOCK enemy attack + Wet arena/weather OR CHILLED member → ×1.25 damage + 1t BOUND
- * - Volatile Ignition: FIRE enemy attack + Flammable arena prop/hazard OR POISONED member → ×1.25 damage + 2–3t BURNING
- * - Shatter: BLUNT enemy attack + CHILLED member → consumes CHILLED for ×1.35 damage
+ * Deterministic Elemental, Tactical & (when nsfw) Lewd Synergy detector for incoming enemy attacks:
+ * - Elemental: Conductive Shock (SHOCK + Wet/CHILLED), Volatile Ignition (FIRE + Flammable/POISONED), Shatter (BLUNT + CHILLED)
+ * - Non-elemental: Pin & Flank (SUPPRESSED + flank/breach/CQC), Takedown (BOUND/DISARMED/RATTLED + blunt/grapple),
+ *   Deepen the Wound (BLEEDING + slash/pierce/buckshot), Flash & Clear (BLINDED + follow-up attack)
+ * - NSFW-only (when `nsfw === true`): Relentless Pin (MOUNTED/BOUND + lewd press), Break Will (SUBMISSIVE/STRIPPED + dom/humiliation)
  */
 export function detectEnemyAttackSynergy({
     attackName = '',
@@ -1106,23 +1217,19 @@ export function detectEnemyAttackSynergy({
     member = null,
     env = null,
     scene = null,
+    nsfw = false,
 } = {}) {
     if (!member || member.downed) return null;
     const primary = String(attackName || attackText || '').trim();
+    const combined = `${attackerName} ${primary}`.trim();
     let app = classifySkillApproach(primary);
     if (app.key.startsWith('SKILL:') && attackerName) {
-        app = classifySkillApproach(`${attackerName} ${primary}`);
+        app = classifySkillApproach(combined);
     }
     const statuses = member.statuses ?? {};
 
     if (app.key === 'SHOCK') {
-        const envBlob = [
-            ...(Array.isArray(env?.objects) ? env.objects : []),
-            ...(Array.isArray(env?.factors) ? env.factors : []),
-            scene?.weather ?? '',
-            scene?.location ?? '',
-        ].join(' ');
-        if ((statuses.CHILLED ?? 0) > 0 || WET_ARENA_RE.test(envBlob)) {
+        if ((statuses.CHILLED ?? 0) > 0 || hasWetArena(env, scene)) {
             return {
                 id: 'CONDUCTIVE_SHOCK',
                 label: 'Conductive Shock',
@@ -1136,11 +1243,7 @@ export function detectEnemyAttackSynergy({
     }
 
     if (app.key === 'FIRE') {
-        const envBlob = [
-            ...(Array.isArray(env?.objects) ? env.objects : []),
-            ...(Array.isArray(env?.factors) ? env.factors : []),
-        ].join(' ');
-        if ((statuses.POISONED ?? 0) > 0 || FLAMMABLE_ARENA_RE.test(envBlob)) {
+        if ((statuses.POISONED ?? 0) > 0 || hasFlammableArena(env)) {
             return {
                 id: 'VOLATILE_IGNITION',
                 label: 'Volatile Ignition',
@@ -1163,6 +1266,87 @@ export function detectEnemyAttackSynergy({
             glancingTurns: 0,
             consumeStatus: 'CHILLED',
         };
+    }
+
+    // Non-elemental enemy combos (work in modern, sci-fi, martial arts, noir, and fantasy alike)
+    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || app.key === 'SLASH' || CQC_FLANK_RE.test(primary))) {
+        return {
+            id: 'PIN_AND_FLANK',
+            label: 'Pin & Flank',
+            mult: SYNERGY_MULTS.PIN_AND_FLANK,
+            status: 'SUNDERED',
+            fullTurns: 2,
+            glancingTurns: 1,
+            consumeStatus: null,
+        };
+    }
+
+    if (
+        ((statuses.BOUND ?? 0) > 0 || (statuses.DISARMED ?? 0) > 0 || (statuses.RATTLED ?? 0) > 0) &&
+        (app.key === 'BLUNT' || TAKEDOWN_RE.test(primary))
+    ) {
+        return {
+            id: 'TAKEDOWN',
+            label: 'Takedown',
+            mult: SYNERGY_MULTS.TAKEDOWN,
+            status: 'CONCUSSED',
+            fullTurns: 2,
+            glancingTurns: 1,
+            consumeStatus: (statuses.RATTLED ?? 0) > 0 ? 'RATTLED' : null,
+        };
+    }
+
+    if ((statuses.BLEEDING ?? 0) > 0 && (app.key === 'SLASH' || SLASH_PIERCE_RE.test(primary))) {
+        return {
+            id: 'DEEPEN_WOUND',
+            label: 'Deepen the Wound',
+            mult: SYNERGY_MULTS.DEEPEN_WOUND,
+            status: 'EXHAUSTED',
+            fullTurns: 2,
+            glancingTurns: 1,
+            consumeStatus: null,
+        };
+    }
+
+    if (
+        (statuses.BLINDED ?? 0) > 0 &&
+        (app.key === 'RANGED' || app.key === 'SLASH' || app.key === 'BLUNT' || CQC_FLANK_RE.test(primary) || BREACH_RE.test(primary))
+    ) {
+        return {
+            id: 'FLASH_AND_CLEAR',
+            label: 'Flash & Clear',
+            mult: SYNERGY_MULTS.FLASH_AND_CLEAR,
+            status: 'RATTLED',
+            fullTurns: 2,
+            glancingTurns: 1,
+            consumeStatus: null,
+        };
+    }
+
+    // NSFW-only enemy combos (strictly gated on nsfw === true)
+    if (nsfw) {
+        if (((statuses.MOUNTED ?? 0) > 0 || (statuses.BOUND ?? 0) > 0) && NSFW_PIN_EXPLOIT_RE.test(primary)) {
+            return {
+                id: 'RELENTLESS_PIN',
+                label: 'Relentless Pin',
+                mult: SYNERGY_MULTS.RELENTLESS_PIN,
+                status: 'AROUSED',
+                fullTurns: 2,
+                glancingTurns: 1,
+                consumeStatus: null,
+            };
+        }
+        if (((statuses.SUBMISSIVE ?? 0) > 0 || (statuses.STRIPPED ?? 0) > 0) && NSFW_DOM_EXPLOIT_RE.test(primary)) {
+            return {
+                id: 'BREAK_WILL',
+                label: 'Break Will',
+                mult: SYNERGY_MULTS.BREAK_WILL,
+                status: 'SHAMED',
+                fullTurns: 2,
+                glancingTurns: 1,
+                consumeStatus: null,
+            };
+        }
     }
 
     return null;

@@ -542,6 +542,170 @@ test('Momentum RPG presets document all Normal statuses and NSFW DoL statuses cl
             assert.ok(dol.includes(key), `${label} momentum-dol missing ${key}`);
             assert.ok(!st.includes(key), `${label} SFW momentum-statuses should not leak NSFW status ${key}`);
         }
+        const battle = pObj.prompts.find((p) => p.identifier === 'momentum-battle')?.content ?? '';
+        assert.ok(battle.includes('ENEMY TACTICS & COMBOS'), `${label} momentum-battle encourages enemy status combos`);
+        assert.ok(st.includes('Pin & Flank') && st.includes('Takedown'), `${label} momentum-statuses documents non-elemental combos`);
     }
 });
+
+test('non-elemental 2-step escalations: SUPPRESSED -> FEAR/WEAKENED, OFF-BALANCE -> EXPOSED, RATTLED -> CONCUSSED, and NSFW SUBMISSIVE -> AROUSED/ON-THE-EDGE', () => {
+    const { s, send } = startFight({ cls: 'NORMAL BATTLE', enemies: ['Trooper', 'Brawler'] });
+    const kai = s.party[0];
+    const [trooper, brawler] = s.combat.enemies;
+
+    // SUPPRESSED x2 on NORMAL BATTLE enemy -> FEAR
+    send(tag('STATUS', { target: 'Trooper', status: 'SUPPRESSED', turns: 2 }));
+    send(tag('STATUS', { target: 'Trooper', status: 'SUPPRESSED', turns: 2 }));
+    assert.equal(trooper.statuses.SUPPRESSED, undefined);
+    assert.equal(trooper.statuses.FEAR, 2, 'SUPPRESSED x2 escalated to FEAR on NORMAL BATTLE enemy');
+
+    // OFF-BALANCE x2 -> EXPOSED + +10% surrender line
+    const baseLine = brawler.line;
+    send(tag('STATUS', { target: 'Brawler', status: 'OFF-BALANCE', turns: 2 }));
+    send(tag('STATUS', { target: 'Brawler', status: 'OFF-BALANCE', turns: 2 }));
+    assert.equal(brawler.statuses['OFF-BALANCE'], undefined);
+    assert.equal(brawler.statuses.EXPOSED, 2, 'OFF-BALANCE x2 escalated to EXPOSED');
+    assert.equal(brawler.line, baseLine + 10);
+
+    // RATTLED x2 on party -> CONCUSSED (-10 Momentum)
+    kai.momentum = 30;
+    send(tag('STATUS', { target: 'Kai', status: 'RATTLED', turns: 2 }));
+    send(tag('STATUS', { target: 'Kai', status: 'RATTLED', turns: 2 }));
+    assert.equal(kai.statuses.RATTLED, undefined);
+    assert.equal(kai.statuses.CONCUSSED, 2, 'RATTLED x2 escalated to CONCUSSED');
+    assert.equal(kai.momentum, 20, 'escalated CONCUSSED drained 10 Momentum');
+
+    // SUPPRESSED x2 on MINI-BOSS -> WEAKENED + +15% surrender line (not FEAR)
+    const mb = startFight({ cls: 'MINI-BOSS', enemies: ['Captain'] });
+    const cap = mb.s.combat.enemies[0];
+    const capLine = cap.line;
+    mb.send(tag('STATUS', { target: 'Captain', status: 'SUPPRESSED', turns: 2 }));
+    mb.send(tag('STATUS', { target: 'Captain', status: 'SUPPRESSED', turns: 2 }));
+    assert.equal(cap.statuses.WEAKENED, 2, 'SUPPRESSED x2 escalated to WEAKENED on MINI-BOSS');
+    assert.equal(cap.line, capLine + 15);
+
+    // NSFW SUBMISSIVE x2 -> AROUSED, and if already AROUSED -> ON-THE-EDGE
+    const lewd = startFight({ nsfw: true });
+    lewd.send(tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    lewd.send(tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    assert.equal(lewd.s.party[0].statuses.SUBMISSIVE, undefined);
+    assert.equal(lewd.s.party[0].statuses.AROUSED, 2, 'NSFW SUBMISSIVE x2 escalated to AROUSED');
+    lewd.send(tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    lewd.send(tag('STATUS', { target: 'Kai', status: 'SUBMISSIVE', turns: 2 }));
+    assert.equal(lewd.s.party[0].statuses['ON-THE-EDGE'], 2, 'NSFW SUBMISSIVE x2 while AROUSED escalated to ON-THE-EDGE');
+});
+
+test('non-elemental player & enemy status combos (Pin & Flank, Takedown, Deepen the Wound, Weakpoint Breach, Flash & Clear) + ENEMY TACTICS prompt cues', () => {
+    const { s, send, user } = startFight({ nsfw: false, enemies: ['Pointman', 'Breacher'] });
+    const kai = s.party[0];
+    const [pointman, breacher] = s.combat.enemies;
+    pointman.hp = 60;
+    pointman.maxHp = 60;
+    breacher.hp = 60;
+    breacher.maxHp = 60;
+
+    // 1. Player Takedown: OFF-BALANCE foe + grapple/slam SKILL -> x1.30 + STUNNED (consumes OFF-BALANCE)
+    kai.momentum = 50;
+    send(tag('STATUS', { target: 'Pointman', status: 'OFF-BALANCE', turns: 2 }));
+    user('[SKILL Quick → Pointman] Sweep his legs and slam him down');
+    const takedownPrompt = buildStatePrompt(s);
+    assert.match(takedownPrompt, /SKILL SYNERGY:.*Takedown/);
+    // Also verify ENEMY TACTICS & COMBOS cue appears when enemies can attack!
+    assert.match(takedownPrompt, /ENEMY TACTICS & COMBOS:/);
+    assert.doesNotMatch(takedownPrompt, /Relentless Pin|Skirt Rip|Teasing Caress/, 'SFW enemy tactics never leak NSFW moves');
+    send(
+        tag('SKILL', { actor: 'Kai', name: 'Leg Sweep Slam', effect: 'damage', verdict: 'clean' }) +
+        tag('ATTACK', { attacker: 'Breacher', target: 'Kai', name: 'Suppressing Burst' }),
+    );
+    assert.equal(pointman.statuses.STUNNED, 1, 'Takedown inflicted 1t STUNNED');
+    assert.equal(pointman.statuses['OFF-BALANCE'], undefined, 'Takedown consumed OFF-BALANCE');
+
+    // Breacher's Suppressing Burst hits Kai glancing -> inflicts SUPPRESSED
+    user('Duck half behind the doorway');
+    send(tag('DEFEND', { results: [{ attacker: 'Breacher', target: 'Kai', verdict: 'glancing', move: 'duck' }] }));
+    assert.ok(kai.statuses.SUPPRESSED > 0, 'Suppressing Burst inflicted SUPPRESSED on glancing hit');
+
+    // 2. Prompt now surfaces active Pin & Flank enemy combo opening against SUPPRESSED Kai!
+    // Meanwhile Kai executes Pin & Flank + Deepen the Wound on foes
+    send(tag('STATUS', { target: 'Breacher', status: 'BLEEDING', turns: 1 }));
+    kai.momentum = 50;
+    user('[SKILL Quick → Breacher] Slash across his wounded forearm');
+    const prompt2 = buildStatePrompt(s);
+    assert.match(prompt2, /SKILL SYNERGY:.*Deepen the Wound/);
+    assert.match(prompt2, /ENEMY TACTICS & COMBOS:.*Kai is SUPPRESSED → flanking\/breach\/CQC triggers Pin & Flank/);
+
+    // Breacher detonates Pin & Flank against SUPPRESSED Kai!
+    send(
+        tag('SKILL', { actor: 'Kai', name: 'Rending Slash', effect: 'damage', verdict: 'clean' }) +
+        tag('ATTACK', { attacker: 'Breacher', target: 'Kai', name: 'Flanking Breach' }),
+    );
+    assert.equal(breacher.statuses.WEAKENED, 1, 'Deepen the Wound inflicted WEAKENED');
+    assert.equal(breacher.statuses.BLEEDING, 3, 'Deepen the Wound refreshed BLEEDING to 3 turns');
+
+    // Defense phase warns about Pin & Flank and matches previewDefenseBreakdown exactly
+    const defPrompt = buildStatePrompt(s);
+    assert.match(defPrompt, /INCOMING SYNERGY DANGER:.*Pin & Flank/);
+    const defPreview = previewDefenseBreakdown(s);
+    const expectedFull = defPreview[0].full.damage;
+    const hpBefore = kai.hp;
+    user('Too slow to react');
+    send(tag('DEFEND', { results: [{ attacker: 'Breacher', target: 'Kai', verdict: 'full', move: 'freeze' }] }));
+    assert.equal(hpBefore - kai.hp, expectedFull, 'Enemy Pin & Flank damage matched previewDefenseBreakdown');
+    assert.equal(kai.statuses.SUNDERED, 2, 'Enemy Pin & Flank full hit inflicted 2t SUNDERED');
+
+    // 3. NSFW-only enemy combo (Relentless Pin) triggers ONLY when nsfw === true
+    const lewd = startFight({ nsfw: true, enemies: ['Incubus'] });
+    lewd.send(tag('STATUS', { target: 'Kai', status: 'MOUNTED', turns: 2 }));
+    lewd.user('[SKIP]');
+    const lewdPrompt = buildStatePrompt(lewd.s);
+    assert.match(lewdPrompt, /ENEMY TACTICS & COMBOS:.*Relentless Pin/);
+    lewd.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Incubus', target: 'Kai', name: 'Pinning Grind' }));
+    assert.match(buildStatePrompt(lewd.s), /INCOMING SYNERGY DANGER:.*Relentless Pin/);
+    lewd.user('Cannot escape');
+    lewd.send(tag('DEFEND', { results: [{ attacker: 'Incubus', target: 'Kai', verdict: 'full', move: 'struggle' }] }));
+    assert.equal(lewd.s.party[0].statuses.AROUSED, 2, 'NSFW Relentless Pin inflicted 2t AROUSED');
+});
+
+test('ENEMY TACTICS & COMBOS scanner covers arena hazards, party buff counterplay, Ultimate denial, and all earlier SFW/NSFW statuses', () => {
+    // 1. SFW arena hazards, high-Momentum Ultimate denial, and party buff counterplay (RIPOSTE, OVERWATCH, WARDED, CONCEALED)
+    const sfw = startFight({ nsfw: false, allies: ['Rin'], enemies: ['Warden'] });
+    sfw.send(
+        tag('ENV', { objects: ['Leaking oil barrel'], factors: ['Flooded floor'] }) +
+        tag('STATUS', { target: 'Kai', status: 'RIPOSTE', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'WARDED', turns: 2 }) +
+        tag('STATUS', { target: 'Rin', status: 'CONCEALED', turns: 2 }) +
+        tag('STATUS', { target: 'Rin', status: 'OVERWATCH', turns: 2 }),
+    );
+    sfw.s.party[0].momentum = 85;
+    sfw.user('[Kai SKIP]');
+    sfw.send(tag('SKIP', { actor: 'Kai' }));
+    sfw.user('[Rin SKIP]');
+    const sfwTactics = buildStatePrompt(sfw.s);
+    assert.match(sfwTactics, /Wet arena\/weather → shock\/taser\/lightning triggers Conductive Shock/);
+    assert.match(sfwTactics, /Flammable arena props → fire\/sparks\/incendiary triggers Volatile Ignition/);
+    assert.match(sfwTactics, /Kai has 85M \(Ultimate range!\) → choke\/gag\/sonic\/hex for SILENCED/);
+    assert.match(sfwTactics, /Kai has RIPOSTE/);
+    assert.match(sfwTactics, /Kai has WARDED/);
+    assert.match(sfwTactics, /Rin is CONCEALED/);
+    assert.doesNotMatch(sfwTactics, /EDGED|APHRODISIAC|SHAMED|AROUSED|ON-THE-EDGE|HYPNOTIZED/, 'SFW tactics never mention NSFW statuses');
+
+    // 2. NSFW earlier statuses (AROUSED -> ON-THE-EDGE, SENSITIVE, HYPNOTIZED, EDGED/APHRODISIAC Ultimate denial, SHAMED surrender block)
+    const nsfw = startFight({ nsfw: true, enemies: ['Siren'] });
+    nsfw.s.combat.enemies[0].resolve = 85;
+    nsfw.s.party[0].momentum = 90;
+    nsfw.send(
+        tag('STATUS', { target: 'Kai', status: 'AROUSED', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'SENSITIVE', turns: 2 }) +
+        tag('STATUS', { target: 'Kai', status: 'HYPNOTIZED', turns: 2 }),
+    );
+    nsfw.user('[SKIP]');
+    const nsfwTactics = buildStatePrompt(nsfw.s);
+    assert.match(nsfwTactics, /Kai is AROUSED → teasing\/caressing\/pleasure escalates to ON-THE-EDGE/);
+    assert.match(nsfwTactics, /Kai is SENSITIVE \(heavy glancing\) → focus rapid\/heavy pleasure finishers/);
+    assert.match(nsfwTactics, /Kai is HYPNOTIZED \(no counters\)/);
+    assert.match(nsfwTactics, /Kai can demand surrender soon → mock\/humiliate\/expose for SHAMED/);
+    assert.match(nsfwTactics, /Kai has 90M \(Ultimate range!\) → deny\/edge for EDGED/);
+});
+
+
 

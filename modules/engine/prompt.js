@@ -32,7 +32,9 @@ import {
     detectSkillSynergy,
     detectEnemyAttackSynergy,
     findArenaHook,
+    hasFlammableArena,
     hasTacticalSkillIntent,
+    hasWetArena,
     isBacklineEnemyName,
     teamSkillMultiplier,
     canBuildResolve,
@@ -447,19 +449,67 @@ function classifyMoveFamily(text) {
     return 'tactic';
 }
 
-function contentWords(text) {
-    const stop = new Set(['the', 'and', 'with', 'from', 'into', 'onto', 'over', 'under', 'away', 'back', 'left', 'right', 'his', 'her', 'their', 'my', 'your']);
-    return (
+const GENERIC_DEFENSE_VERBS = new Set([
+    'dodge',
+    'dodging',
+    'duck',
+    'ducking',
+    'dive',
+    'diving',
+    'drop',
+    'dropping',
+    'crouch',
+    'crouching',
+    'cover',
+    'behind',
+    'hide',
+    'hiding',
+    'block',
+    'blocking',
+    'parry',
+    'parrying',
+    'guard',
+    'brace',
+    'evade',
+    'avoid',
+    'take',
+    'stay',
+    'keep',
+    'low',
+]);
+
+function contentWords(text, { dropGenericVerbs = false } = {}) {
+    const stop = new Set([
+        'the',
+        'and',
+        'with',
+        'from',
+        'into',
+        'onto',
+        'over',
+        'under',
+        'away',
+        'back',
+        'his',
+        'her',
+        'their',
+        'my',
+        'your',
+        'again',
+    ]);
+    const words =
         String(text ?? '')
             .toLowerCase()
             .match(/[a-z]{3,}/g)
-            ?.filter((w) => !stop.has(w)) ?? []
-    );
+            ?.filter((w) => !stop.has(w)) ?? [];
+    if (!dropGenericVerbs) return words;
+    const specific = words.filter((w) => !GENERIC_DEFENSE_VERBS.has(w));
+    return specific.length ? specific : words;
 }
 
 /**
  * Summarizes recent defensive moves in plain English (instead of raw JSON) and, during defense,
- * compares `playerMessage` against recent moves in JS so small models don't have to deduce repetition.
+ * distinguishes literal word-for-word repetition from logical grounded styles (like taking cover in a firefight).
  */
 export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage = '', isDefense = false } = {}) {
     const all = combat?.defenses ?? [];
@@ -492,7 +542,7 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
     let line = `Recent defenses: ${memberSummaries.join(' | ')}.`;
     if (!isDefense) {
         if (!ordinary(combat.cls) || combat.cls === 'MINI-BOSS') {
-            line += ' Foes may bait repeated habits.';
+            line += ' Foes may flank cover or bait literal repeated tells.';
         }
         return line;
     }
@@ -502,16 +552,17 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
 
     const msgKey = nameKey(msg);
     const msgFamily = classifyMoveFamily(msg);
-    const msgWords = contentWords(msg);
+    const msgWords = contentWords(msg, { dropGenericVerbs: true });
     const lastThreeAll = recent.slice(-3);
 
     const exactMatch = lastThreeAll.find((e) => {
-        const eKey = nameKey(e.move);
+        const refText = e.playerInput || e.move;
+        const eKey = nameKey(refText);
         if (eKey && msgKey && (eKey === msgKey || msgKey.includes(eKey))) return true;
-        const eWords = contentWords(e.move);
+        const eWords = contentWords(refText, { dropGenericVerbs: true });
         if (!eWords.length || !msgWords.length) return false;
         const overlap = eWords.filter((w) => msgWords.includes(w)).length;
-        return overlap >= Math.max(1, Math.ceil(eWords.length * 0.65)) && overlap >= Math.ceil(msgWords.length * 0.5);
+        return overlap >= Math.max(1, Math.ceil(eWords.length * 0.75)) && overlap >= Math.ceil(msgWords.length * 0.65);
     });
 
     if (exactMatch) {
@@ -520,7 +571,7 @@ export function analyzeDefenseHabits(combat, { targetNames = null, playerMessage
     const sameFamilyCount =
         msgFamily !== 'tactic' ? lastThreeAll.filter((e) => classifyMoveFamily(e.move) === msgFamily).length : 0;
     if (sameFamilyCount >= 2) {
-        return `${line} Habit check: recycled ${msgFamily} habit (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — penalize predictable habits unless clearly adapted ("varied":false).`;
+        return `${line} Habit check: consistent ${msgFamily} defense (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — DO NOT penalize logical/realistic ${msgFamily} (such as taking or holding cover in a firefight, or sound parries/dodges): grant full "clean" whenever it physically answers the incoming attack, and only downgrade if the enemy's move specifically flanks, breaches, or counters it (set "varied":false unless using a new prop, angle, or reversal).`;
     }
     return `${line} Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective.`;
 }
@@ -1043,6 +1094,7 @@ function statePrompt(
                     member,
                     env: c.env,
                     scene: s.scene,
+                    nsfw: Boolean(s.nsfw),
                 });
                 if (syn) {
                     const effectBit = syn.status
@@ -1107,7 +1159,7 @@ function statePrompt(
             `Choreograph the defense exchange across the active response length, then append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
             'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
                 tacticalDefNote +
-                ' Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
+                ' Never penalize logical, realistic defenses (such as taking or shifting cover in a firefight, or sound parries/dodges) — grant clean whenever the defense physically answers the incoming attack, and only downgrade when the enemy move specifically flanks, breaches, overwhelms, or baits a literal repeated tell. Mark varied true only for fresh angles, props, or creative reversals. Stop before the next action.',
         );
         return lines.join('\n');
     }
@@ -1345,7 +1397,113 @@ function statePrompt(
                 ? `; frontline ${frontStanding.join(', ')} screens FAR backline ${backStanding.join(', ')} from melee`
                 : '';
         const targetHint = standing.length > 1 ? ` (target: ${standing.join(', ')}, or "ALL"${screenBit})` : '';
+        const enemyTacticCues = [];
+        if (hasWetArena(c.env, s.scene)) {
+            enemyTacticCues.push('Wet arena/weather → shock/taser/lightning triggers Conductive Shock (×1.25 + BOUND)');
+        }
+        if (hasFlammableArena(c.env)) {
+            enemyTacticCues.push('Flammable arena props → fire/sparks/incendiary triggers Volatile Ignition (×1.25 + BURNING)');
+        }
+        const foeNearSurrender =
+            s.nsfw &&
+            !c.locked &&
+            attackerFoes.some((foeObj) => canDemand(foeObj) || (foeObj.resolve ?? 0) >= 75);
+        for (const m of standingMembers) {
+            const st = m.statuses ?? {};
+            // 1. Grounded & elemental combo / escalation primes
+            if (st.SUPPRESSED > 0) {
+                enemyTacticCues.push(`${m.name} is SUPPRESSED → flanking/breach/CQC triggers Pin & Flank (×1.25 + SUNDERED)`);
+            }
+            if (st.BOUND > 0 || st.DISARMED > 0 || st.RATTLED > 0) {
+                const src = st.BOUND > 0 ? 'BOUND' : st.DISARMED > 0 ? 'DISARMED' : 'RATTLED';
+                enemyTacticCues.push(`${m.name} is ${src} → blunt/slam/tackle/grapple triggers Takedown (×1.3 + CONCUSSED)`);
+            }
+            if (st.BLEEDING > 0) {
+                enemyTacticCues.push(`${m.name} is BLEEDING → slash/stab/buckshot/pierce triggers Deepen the Wound (×1.25 + EXHAUSTED)`);
+            }
+            if (st.BLINDED > 0) {
+                enemyTacticCues.push(`${m.name} is BLINDED → follow-up burst/strike triggers Flash & Clear (×1.2 + RATTLED)`);
+            }
+            if (st.CHILLED > 0) {
+                enemyTacticCues.push(
+                    `${m.name} is CHILLED → blunt/heavy slam triggers Shatter (×1.35), shock triggers Conductive Shock (BOUND), or frost/cold freezes into BOUND`,
+                );
+            }
+            if (st.POISONED > 0) {
+                enemyTacticCues.push(`${m.name} is POISONED → fire/incendiary triggers Volatile Ignition (×1.25 + BURNING)`);
+            }
+            // 2. NSFW-only combos, 2-step escalations & pleasure finishers (strictly gated on s.nsfw)
+            if (s.nsfw) {
+                if (st.MOUNTED > 0 || st.BOUND > 0) {
+                    enemyTacticCues.push(`${m.name} is pinned → grinding/caressing/stripping triggers Relentless Pin (×1.25 + AROUSED)`);
+                }
+                if (st.SUBMISSIVE > 0 || st.STRIPPED > 0) {
+                    const subEsc = st.SUBMISSIVE > 0 ? ' or re-apply SUBMISSIVE → AROUSED/ON-THE-EDGE' : '';
+                    enemyTacticCues.push(
+                        `${m.name} is exposed/pliable → dominating/humiliating/spanking triggers Break Will (×1.2 + SHAMED)${subEsc}`,
+                    );
+                }
+                if (st.AROUSED > 0) {
+                    enemyTacticCues.push(`${m.name} is AROUSED → teasing/caressing/pleasure escalates to ON-THE-EDGE (×1.5 dmg taken)`);
+                }
+                if (st['ON-THE-EDGE'] > 0 || st.SENSITIVE > 0) {
+                    const tag = st['ON-THE-EDGE'] > 0 ? 'ON-THE-EDGE (×1.5 dmg)' : 'SENSITIVE (heavy glancing)';
+                    enemyTacticCues.push(`${m.name} is ${tag} → focus rapid/heavy pleasure finishers`);
+                }
+                if (st.HYPNOTIZED > 0) {
+                    enemyTacticCues.push(`${m.name} is HYPNOTIZED (no counters) → press close-range pleasure safely`);
+                }
+                if (foeNearSurrender && !st.SHAMED) {
+                    enemyTacticCues.push(`${m.name} can demand surrender soon → mock/humiliate/expose for SHAMED to block surrender`);
+                }
+            }
+            // 3. Vulnerability punishes, high-Momentum Ultimate denial & party buff counterplay
+            if (st.SUNDERED > 0) {
+                enemyTacticCues.push(`${m.name} is SUNDERED (×1.35 dmg taken) → focus heavy blows`);
+            }
+            if (st.CONCUSSED > 0) {
+                enemyTacticCues.push(`${m.name} is CONCUSSED (no counters) → press aggressive close-range attacks safely`);
+            }
+            if ((m.momentum ?? 0) >= 75 && !st.SILENCED && !(s.nsfw && st.EDGED > 0)) {
+                enemyTacticCues.push(
+                    s.nsfw
+                        ? `${m.name} has ${m.momentum}M (Ultimate range!) → deny/edge for EDGED (75M cap), scent/kiss for APHRODISIAC (−10M/rnd), or choke/hex for SILENCED`
+                        : `${m.name} has ${m.momentum}M (Ultimate range!) → choke/gag/sonic/hex for SILENCED or stun/concuss for CONCUSSED (−10M)`,
+                );
+            }
+            if (st.RIPOSTE > 0) {
+                enemyTacticCues.push(
+                    `${m.name} has RIPOSTE (clean defense counters!) → use ranged fire, ALL sweeps, or concuss${s.nsfw ? '/hypnotize' : ''} instead of predictable melee`,
+                );
+            }
+            if (st.CONCEALED > 0 && standingMembers.length > 1) {
+                enemyTacticCues.push(`${m.name} is CONCEALED → use ALL sweeps, flash/smoke, or area hazards to flush them`);
+            }
+            if (st.OVERWATCH > 0) {
+                enemyTacticCues.push(`${m.name} is in OVERWATCH → blind, suppress, or disarm their ranged line`);
+            }
+            if (st.WARDED > 0) {
+                enemyTacticCues.push(`${m.name} has WARDED → burn their ward with a quick status poke before a heavy debuff`);
+            }
+            if ((st.BRACED > 0 || st.SHIELDED > 0) && !st.SUNDERED) {
+                enemyTacticCues.push(`${m.name} is guarded (BRACED/SHIELDED) → crack with Sunder/heavy slams or bleed/burn/poison DoT`);
+            }
+            if (m.pos === 'cover' && !st.SUPPRESSED && !st.BLINDED) {
+                enemyTacticCues.push(`${m.name} is in COVER → suppress, flank, flush, or blind them out of cover`);
+            }
+        }
+        const multiCoordBit =
+            attackerFoes.length >= 2
+                ? ' With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, strips, or rattles while another detonates the combo).'
+                : '';
+        const moveExamples = s.nsfw
+            ? 'named, status-inflicting moves (e.g. Suppressing Burst, Flashbang, Disarming Sweep, Grapple Pin, Pinning Mount, Skirt Rip, Crop Spank, Siren Gaze, Sweet Spores, Cruel Denial, Humiliating Taunt, Teasing Caress)'
+            : 'named, setting-appropriate moves (e.g. Suppressing Burst, Flashbang/Dust Toss, Disarming Sweep, Concussive Slam, Grapple Pin, Bleeding Slash, Sunder Blow, Choking Hold, Frost/Shock/Venom/Flame Strike)';
+        const tacticCueLine = enemyTacticCues.length
+            ? `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so hits inflict real debuffs, escalate 2-step statuses, counter party buffs, and detonate combos!${multiCoordBit} Active openings: ${enemyTacticCues.slice(0, 6).join('; ')}.`
+            : `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so unblocked hits inflict setting-appropriate debuffs and set up combos!${multiCoordBit}`;
         lines.push(
+            tacticCueLine,
             attackLead +
             attackers.join(', ') +
             ' (leaving out yielded, defeated, disabled, or escaped-from foes)' +

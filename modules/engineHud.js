@@ -1955,6 +1955,7 @@ function defenseMenu(state, send) {
                                   member: findMember(state, hit.name),
                                   env: state.combat.env,
                                   scene: state.scene,
+                                  nsfw: Boolean(state.nsfw),
                               })?.label,
                           )
                           .filter(Boolean),

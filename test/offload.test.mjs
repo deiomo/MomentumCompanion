@@ -217,7 +217,7 @@ test('2. Active-only status cues, compact status cheat-sheet, synonym normalizat
     assert.match(fullText, /\*\*enemy statuses\*\*:/);
     assert.match(fullText, /## Rule: attack patterns & habits/);
     assert.match(trimmedText, /## Rule: status effects/);
-    assert.match(trimmedText, /`OFF-BALANCE` \(tripped\)/);
+    assert.match(trimmedText, /`OFF-BALANCE` \(tripped/);
     assert.match(trimmedText, /`CORRODED` \(armor cracked/);
     assert.match(trimmedText, /`RIPOSTE` \(clean→counter\)/);
     assert.match(trimmedText, /## Rule: enemy attacks/);
@@ -247,18 +247,60 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
     const repeatPrompt = buildStatePrompt(s, { playerMessage: 'I sidestep left again!' });
     assert.match(repeatPrompt, /Habit check: REPEATED tactic matching "sidestep left" \(round 1\) — judge strictly and set "varied":false\./);
 
-    // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> recycled dodge habit
+    // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> consistent dodge defense (never penalized unless countered!)
     user('roll aside');
     send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Sol', verdict: 'glancing', move: 'roll aside', varied: false }] }));
     user('[DEFEND]');
     send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Overhead Cleave' }));
 
     const familyRepeat = analyzeDefenseHabits(s.combat, { targetNames: ['Sol'], playerMessage: 'I duck and evade under the blade', isDefense: true });
-    assert.match(familyRepeat, /Habit check: recycled dodge habit \(2 of last 2 defenses\)/);
+    assert.match(
+        familyRepeat,
+        /Habit check: consistent dodge defense \(2 of last 2 defenses\) — DO NOT penalize logical\/realistic dodge/,
+    );
 
     // Switching to an environmental counter or shield block -> fresh approach eligible for varied:true
     const freshPrompt = buildStatePrompt(s, { playerMessage: 'I kick the brazier into his shins to trip his lunge' });
     assert.match(freshPrompt, /Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective\./);
+
+    // Firefight realism: 3 consecutive rounds of taking cover with DIFFERENT player descriptions keep full "clean" (0 dmg)
+    // even when the AI summarizes every RPG_DEFEND row with the identical short label "move":"duck behind cover"!
+    const gunfight = play({ pcName: 'Aiko' });
+    gunfight.send(
+        tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Rifleman'] }) +
+            tag('ENV', { objects: ['Overturned desk', 'Concrete half-wall', 'Steel pillar'], factors: ['Corridor'] }),
+    );
+    for (const coverText of [
+        'I dive behind the overturned desk as his rifle snaps up',
+        'I drop flat behind the concrete half-wall to stay out of the burst',
+        'I shift behind the steel pillar and tuck my shoulders in',
+    ]) {
+        gunfight.user('[SKIP]');
+        gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
+        gunfight.user(coverText);
+        const defPrompt = buildStatePrompt(gunfight.state, { playerMessage: coverText });
+        assert.doesNotMatch(defPrompt, /Habit check: REPEATED tactic/, `distinct cover "${coverText}" must not be flagged REPEATED`);
+        assert.match(defPrompt, /Never penalize logical, realistic defenses/);
+        gunfight.send(
+            tag('DEFEND', {
+                results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck behind cover', varied: false }],
+            }),
+        );
+        assert.equal(gunfight.state.party[0].hp, 20, 'colliding AI move summary "duck behind cover" never downgraded clean cover defense');
+    }
+
+    // Literal word-for-word copy-pasted player defense ("I duck" -> "I duck") STILL downgrades clean -> glancing
+    gunfight.user('[SKIP]');
+    gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
+    gunfight.user('I duck');
+    gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck', varied: false }] }));
+    assert.equal(gunfight.state.party[0].hp, 20);
+
+    gunfight.user('[SKIP]');
+    gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Rifle Burst' }));
+    gunfight.user('I duck');
+    gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck', varied: false }] }));
+    assert.ok(gunfight.state.party[0].hp < 20, 'literal word-for-word copy-paste "I duck" still downgraded clean to glancing');
 });
 
 test('4. Bare choice number expansion and parenthetical Director override detection & gating work in code', (t) => {
