@@ -606,7 +606,7 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
         return 'DISARMED';
     if (/\b(suppress|pin(?:ning)?\s+fire|cover(?:ing)?\s+fire|barrage|keep\s+(?:his|her|their)\s+head\s+down)/i.test(cue))
         return 'SUPPRESSED';
-    if (/\b(shock|lightning|volt|taser|electro|jolt)\b/i.test(cue)) return 'SHOCKED';
+    if (/\b(shock|lightning|volt|taser|electr|jolt)/i.test(cue)) return 'SHOCKED';
     if (/\b(magnetiz|jam\b|jamm)/i.test(cue)) return 'WEAKENED';
     if (/\b(acid|corrod|rust|melt|sunder|crack|shatter|breach|(break|strip|pierce|crush)\s+(his|her|their|its|the)?\s*armor)/i.test(cue))
         return 'CORRODED';
@@ -858,21 +858,41 @@ const APPROACH_STOP_WORDS = new Set([
  */
 export function classifySkillApproach(text) {
     const cue = String(text ?? '').trim();
-    if (/\b(shock|shocking|lightning|thunder|thunderbolt|volt|voltage|electric|electrif|spark|sparks|zap|zapping|static|arc\s*flash|jolt|galvan|plasma)\b/i.test(cue))
+    if (
+        /\b(shock\w*|lightning|thunder\w*|volt\w*|electric\w*|electrif\w*|spark\w*|zap\w*|static|arc\s*flash|jolt\w*|galvan\w*|plasma)\b/i.test(
+            cue,
+        )
+    )
         return { key: 'SHOCK', label: 'SHOCK' };
-    if (/\b(ice|icy|frost|frostbite|freeze|freezing|frozen|chill|chilling|blizzard|glacier|glacial|cryo|rime|icicle|hail|snow|subzero)\b/i.test(cue))
+    if (/\b(ice|icy|frost\w*|freez\w*|frozen|chill\w*|blizzard|glaci\w*|cryo\w*|rime|icicle\w*|hail|snow|subzero)\b/i.test(cue))
         return { key: 'ICE', label: 'ICE' };
-    if (/\b(fire|fireball|firebolt|flame|flames|flaming|burn|burning|ignite|igniting|scorch|scorching|ember|embers|blaze|blazing|inferno|pyro|magma|lava|torch|incinerat|combust|searing|hellfire|firestorm|conflagrat)\b/i.test(cue))
+    if (
+        /\b(fire\w*|flam\w*|burn\w*|ignit\w*|scorch\w*|ember\w*|blaz\w*|infern\w*|pyro\w*|magma|lava|torch\w*|incinerat\w*|combust\w*|sear\w*|hellfire|conflagrat\w*)\b/i.test(
+            cue,
+        )
+    )
         return { key: 'FIRE', label: 'FIRE' };
-    if (/\b(poison|poisoned|venom|venomous|toxic|toxin|acid|acidic|corrod|corros|caustic|blight|miasma|plague|spore|spores|fumes|bile)\b/i.test(cue))
+    if (/\b(poison\w*|venom\w*|toxic\w*|toxin\w*|acid\w*|corrod\w*|corros\w*|caustic|blight\w*|miasma|plague|spore\w*|fumes|bile)\b/i.test(cue))
         return { key: 'TOXIN', label: 'TOXIN' };
-    if (/\b(psychic|mental|mind|hypno|trance|mesmer|illusion|fear|terrif|intimidat|taunt|mock|provok|goad|charm|seduc|teas|flirt|fluster|whisper|hex|curse|banshee|siren)\b/i.test(cue))
+    if (
+        /\b(psychic|mental|mind|hypno\w*|trance|mesmer\w*|illusion\w*|fear|terrif\w*|intimidat\w*|taunt\w*|mock\w*|provok\w*|goad\w*|charm\w*|seduc\w*|teas\w*|flirt\w*|fluster\w*|whisper\w*|hex\w*|curs\w*|banshee|siren)\b/i.test(
+            cue,
+        )
+    )
         return { key: 'MIND', label: 'MIND' };
-    if (/\b(trip|net|chain|chains|rope|vine|vines|bind|binding|snare|grapple|pin|disarm|magnetiz|blind|sand|dust|smoke|mud|pull|yank|shove)\b/i.test(cue))
+    if (/\b(trip\w*|net|chains?|ropes?|vines?|bind\w*|snar\w*|grappl\w*|pin|pinn\w*|disarm\w*|magnetiz\w*|blind\w*|sand|dust|smoke|mud|pull\w*|yank\w*|shov\w*)\b/i.test(cue))
         return { key: 'CONTROL', label: 'CONTROL' };
-    if (/\b(smash|slam|crush|crushing|hammer|maul|mace|club|stomp|ram|battering|boulder|dropkick|tackle|bash|concuss|haymaker|uppercut|pummel|bludgeon|collapse|topple|chandelier|ceiling|pillar)\b/i.test(cue))
+    if (
+        /\b(smash\w*|slam\w*|crush\w*|hammer\w*|maul\w*|mace|club\w*|stomp\w*|ram|ramm\w*|battering|boulder\w*|dropkick\w*|tackl\w*|bash\w*|concuss\w*|haymaker\w*|uppercut\w*|pummel\w*|bludgeon\w*|collaps\w*|toppl\w*|chandelier|ceiling|pillar)\b/i.test(
+            cue,
+        )
+    )
         return { key: 'BLUNT', label: 'BLUNT' };
-    if (/\b(slash|slashing|stab|stabbing|thrust|pierce|piercing|impale|cleave|slice|slicing|lunge|riposte|cut|cutting|rend|gash|arrow|shoot|shot|dagger|sword|spear|lance|axe|blade|flurry)\b/i.test(cue))
+    if (
+        /\b(slash\w*|stab\w*|thrust\w*|pierc\w*|impal\w*|cleav\w*|slic\w*|lung\w*|ripost\w*|cut|cutt\w*|rend\w*|gash\w*|arrows?|shoot\w*|shots?|daggers?|swords?|spears?|lances?|axes?|blades?|flurr\w*)\b/i.test(
+            cue,
+        )
+    )
         return { key: 'BLADE', label: 'BLADE' };
 
     const words = (cue.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !APPROACH_STOP_WORDS.has(w));
@@ -1006,25 +1026,25 @@ export function hasFlammableArena(env) {
 }
 
 const STEALTH_FLANK_RE =
-    /\b(stealth|ambush|backstab|flank|blind\s*side|blindspot|behind|shadow|sneak|unseen|feint|pincer|crossfire)\b/i;
+    /\b(stealth\w*|ambush\w*|backstab\w*|flank\w*|blind\s*side\w*|blindspot|behind|shadow\w*|sneak\w*|unseen|feint\w*|pincer|crossfire)\b/i;
 
 const CQC_FLANK_RE =
-    /\b(flank|rush|charge|breach|grenade|frag|explos|blast|shotgun|buckshot|melee|close|tackle|lunge|slash|stab|kick|knee|elbow|pincer|advance|flush)\b/i;
+    /\b(flank\w*|rush\w*|charg\w*|breach\w*|grenad\w*|frag|explos\w*|blast\w*|shotgun\w*|buckshot|melee|close|tackl\w*|lung\w*|slash\w*|stab\w*|kick\w*|knee\w*|elbow\w*|pincer|advanc\w*|flush\w*|cleav\w*|impal\w*|rend\w*|gash\w*|ripost\w*|flurr\w*|bayonet\w*|ambush\w*|surround\w*)\b/i;
 
 const TAKEDOWN_RE =
-    /\b(takedown|slam|smash|suplex|throw|sweep|trip|grappl|wrestl|choke|pin|baton|club|hammer|maul|kick|knee|elbow|punch|uppercut|headbutt|buttstroke|pistol-?whip|crush|stomp|bash|tackle|lunge)\b/i;
+    /\b(takedown\w*|slam\w*|smash\w*|suplex\w*|throw\w*|sweep\w*|trip\w*|grappl\w*|wrestl\w*|chok\w*|pin|pinn\w*|baton\w*|club\w*|hammer\w*|maul\w*|kick\w*|knee\w*|elbow\w*|punch\w*|uppercut\w*|headbutt\w*|buttstroke\w*|pistol-?whip\w*|crush\w*|stomp\w*|bash\w*|tackl\w*|lung\w*|yank\w*|pull\w*|shov\w*|bind\w*|snar\w*|chains?|ropes?|net)\b/i;
 
 const SLASH_PIERCE_RE =
-    /\b(slash|slice|cut|sever|rend|cleav|stab|thrust|pierc|impale|gouge|tear|rip|claw|bite|fang|talon|blade|sword|knife|dagger|katana|axe|spear|arrow|bolt|shotgun|buckshot|hollow-?point|shrapnel|saw|chainsaw)\b/i;
+    /\b(slash\w*|slic\w*|cut|cutt\w*|sever\w*|rend\w*|cleav\w*|stab\w*|thrust\w*|pierc\w*|impal\w*|goug\w*|tear\w*|rip|ripp\w*|claw\w*|bit(?:e|es|ing)|fangs?|talons?|blades?|swords?|knife|knives|daggers?|katanas?|axes?|spears?|arrows?|bolts?|shotguns?|buckshot|hollow-?point\w*|shrapnel|saw|chainsaw\w*|lung\w*|ripost\w*|gash\w*|flurr\w*|shred\w*|lacerat\w*|eviscerat\w*|bayonet\w*)\b/i;
 
 const BREACH_RE =
-    /\b(snipe|sniper|headshot|weak\s*point|weakpoint|aim|pierc|armor-?pierc|penetrat|breach|shatter|crack|heavy|shot|shoot|fire|rifle|shotgun|magnum|railgun|cannon|lance|hammer|maul|crush|execute|deadeye)\b/i;
+    /\b(snip\w*|headshot\w*|weak\s*points?|weakpoints?|aim|aimed|aiming|pierc\w*|armor-?pierc\w*|penetrat\w*|breach\w*|shatter\w*|crack\w*|heavy|shots?|shoot\w*|fire|fired|firing|rifles?|shotguns?|magnums?|railguns?|cannons?|lances?|hammers?|maul\w*|crush\w*|execut\w*|deadeye|arrows?|bolts?|bows?|crossbows?|pistols?|revolvers?|carbines?|smgs?|muskets?|blasters?|volleys?|quickdraw|impal\w*|thrust\w*|stab\w*|vitals?|throat|eyes?|heart|spine)\b/i;
 
 const NSFW_PIN_EXPLOIT_RE =
-    /\b(grind|thrust|hump|caress|fondl|grop|strok|lick|tongue|teas|strip|rip|tear|unbutton|undress|pleasur|seduce|mount|pin|straddl|rub\b|rubb|vibe|vibrat|tentacl)\b/i;
+    /\b(grind\w*|thrust\w*|hump\w*|caress\w*|fondl\w*|grop\w*|strok\w*|lick\w*|tongu\w*|teas\w*|strip\w*|rip|ripp\w*|tear\w*|unbutton\w*|undress\w*|pleasur\w*|seduc\w*|mount\w*|pin|pinn\w*|straddl\w*|rub|rubb\w*|vibe\w*|vibrat\w*|tentacl\w*)\b/i;
 
 const NSFW_DOM_EXPLOIT_RE =
-    /\b(command|order|obey|heel|kneel|beg|dominat|humiliat|mock|jeer|taunt|sham|collar|leash|spank|crop|whip|lash|slap|degrad|master|mistress)\b/i;
+    /\b(command\w*|order\w*|obey\w*|heel|kneel\w*|beg|begg\w*|dominat\w*|humiliat\w*|mock\w*|jeer\w*|taunt\w*|sham\w*|collar\w*|leash\w*|spank\w*|crop\w*|whip\w*|lash\w*|slap\w*|degrad\w*|master|mistress)\b/i;
 
 /**
  * Deterministic Elemental, Tactical & Party Skill Synergy detector.
@@ -1127,7 +1147,7 @@ export function detectSkillSynergy({
     // 5. Takedown (non-elemental): OFF-BALANCE or DISARMED foe + blunt/grapple/CQC SKILL → ×1.30 + 1t STUNNED (consumes OFF-BALANCE)
     if (
         ((statuses['OFF-BALANCE'] ?? 0) > 0 || (statuses.DISARMED ?? 0) > 0) &&
-        (app.key === 'BLUNT' || app.key === 'BIND' || TAKEDOWN_RE.test(text))
+        (app.key === 'BLUNT' || TAKEDOWN_RE.test(text))
     ) {
         return {
             id: 'TAKEDOWN',
@@ -1141,7 +1161,7 @@ export function detectSkillSynergy({
     }
 
     // 6. Pin & Flank (non-elemental): SUPPRESSED foe + close-quarters / flanking / explosive SKILL → ×1.25 + 1t EXPOSED
-    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || app.key === 'SLASH' || CQC_FLANK_RE.test(text))) {
+    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || CQC_FLANK_RE.test(text))) {
         return {
             id: 'PIN_AND_FLANK',
             label: 'Pin & Flank',
@@ -1154,7 +1174,7 @@ export function detectSkillSynergy({
     }
 
     // 7. Deepen the Wound (non-elemental): BLEEDING foe + slash/pierce/shotgun SKILL → ×1.25 + 1t WEAKENED & refreshes BLEEDING (3t)
-    if ((statuses.BLEEDING ?? 0) > 0 && (app.key === 'SLASH' || SLASH_PIERCE_RE.test(text))) {
+    if ((statuses.BLEEDING ?? 0) > 0 && SLASH_PIERCE_RE.test(text)) {
         return {
             id: 'DEEPEN_WOUND',
             label: 'Deepen the Wound',
@@ -1171,7 +1191,7 @@ export function detectSkillSynergy({
     // 8. Weakpoint Breach (non-elemental): MARKED or CORRODED foe + ranged/pierce/heavy SKILL → ×1.25 + +10 Momentum
     if (
         ((statuses.MARKED ?? 0) > 0 || (statuses.CORRODED ?? 0) > 0) &&
-        (app.key === 'RANGED' || app.key === 'BLUNT' || BREACH_RE.test(text))
+        (app.key === 'BLUNT' || BREACH_RE.test(text))
     ) {
         return {
             id: 'WEAKPOINT_BREACH',
@@ -1187,7 +1207,7 @@ export function detectSkillSynergy({
     // 9. Flash & Clear (non-elemental): BLINDED foe + ranged/rush/strike SKILL → ×1.20 + 1t OFF-BALANCE
     if (
         (statuses.BLINDED ?? 0) > 0 &&
-        (app.key === 'RANGED' || app.key === 'SLASH' || app.key === 'BLUNT' || CQC_FLANK_RE.test(text) || BREACH_RE.test(text))
+        (app.key === 'BLADE' || app.key === 'BLUNT' || CQC_FLANK_RE.test(text) || BREACH_RE.test(text))
     ) {
         return {
             id: 'FLASH_AND_CLEAR',
@@ -1269,7 +1289,7 @@ export function detectEnemyAttackSynergy({
     }
 
     // Non-elemental enemy combos (work in modern, sci-fi, martial arts, noir, and fantasy alike)
-    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || app.key === 'SLASH' || CQC_FLANK_RE.test(primary))) {
+    if ((statuses.SUPPRESSED ?? 0) > 0 && (app.key === 'BLUNT' || CQC_FLANK_RE.test(primary))) {
         return {
             id: 'PIN_AND_FLANK',
             label: 'Pin & Flank',
@@ -1296,7 +1316,7 @@ export function detectEnemyAttackSynergy({
         };
     }
 
-    if ((statuses.BLEEDING ?? 0) > 0 && (app.key === 'SLASH' || SLASH_PIERCE_RE.test(primary))) {
+    if ((statuses.BLEEDING ?? 0) > 0 && SLASH_PIERCE_RE.test(primary)) {
         return {
             id: 'DEEPEN_WOUND',
             label: 'Deepen the Wound',
@@ -1310,7 +1330,7 @@ export function detectEnemyAttackSynergy({
 
     if (
         (statuses.BLINDED ?? 0) > 0 &&
-        (app.key === 'RANGED' || app.key === 'SLASH' || app.key === 'BLUNT' || CQC_FLANK_RE.test(primary) || BREACH_RE.test(primary))
+        (app.key === 'BLADE' || app.key === 'BLUNT' || CQC_FLANK_RE.test(primary) || BREACH_RE.test(primary))
     ) {
         return {
             id: 'FLASH_AND_CLEAR',

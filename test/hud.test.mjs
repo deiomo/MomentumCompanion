@@ -1471,7 +1471,7 @@ test('SURVIVAL LOCK warns AI against premature prose kills, and forgiving mode f
     assert.match(promptBeforeReply, /DAMAGE & HP FORECAST .*ALLOWED and EXPECTED to keep any enemy with > 0 HP left alive and fighting/);
     assert.match(
         promptBeforeReply,
-        /Intake Guard \(now 13\/19 HP\): partial = 3 dmg → 10\/19 HP left \(ALIVE & fighting\) \| clean = 6 dmg → 7\/19 HP left \(ALIVE & fighting, bloodied\) \| clean\+creative = 8 dmg → 5\/19 HP left \(ALIVE & fighting, bloodied\) \| fizzle = 0 dmg → 13\/19 HP left/,
+        /Intake Guard \(now 13\/19 HP\): partial = 3 dmg → 10\/19 HP left \(ALIVE & fighting\) \| clean = 6 dmg → 7\/19 HP left \(ALIVE & fighting, bloodied\) \| fizzle = 0 dmg → 13\/19 HP left/,
     );
     assert.match(promptBeforeReply, /SURVIVAL LOCK: Intake Guard SURVIVES this turn/);
     assert.match(promptBeforeReply, /NEVER narrate Intake Guard dying, becoming a corpse, or dropping post-fight loot/);

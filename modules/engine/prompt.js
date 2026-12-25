@@ -1187,10 +1187,13 @@ function statePrompt(
         const defForecastLine = defForecast
             ? 'DEFENSE DAMAGE & HP FORECAST (keep raw numbers out of prose; keep party members with > 0 HP left alive and fighting — DOWNED only at 0 HP): ' +
               defForecast
-                  .map(
-                      (r) =>
-                          `${r.attackName} → ${r.target} (now ${r.hp}/${r.maxHp} HP): full = ${r.full.damage} dmg → ${r.full.hpLeft}/${r.maxHp} HP left (${r.full.downed ? 'DOWNED' : 'ALIVE & fighting'}) | glancing = ${r.glancing.damage} dmg → ${r.glancing.hpLeft}/${r.maxHp} HP left (${r.glancing.downed ? 'DOWNED' : 'ALIVE & fighting'}) | clean/counter = 0 dmg → ${r.hp}/${r.maxHp} HP left`,
-                  )
+                  .map((r) => {
+                      const hpTag =
+                          r.priorHits > 0
+                              ? `(start ${r.hp}/${r.maxHp} HP; cumulative if prior hit${r.priorHits > 1 ? 's' : ''} also land)`
+                              : `(now ${r.hp}/${r.maxHp} HP)`;
+                      return `${r.attackName} → ${r.target} ${hpTag}: full = ${r.full.damage} dmg → ${r.full.hpLeft}/${r.maxHp} HP left (${r.full.downed ? 'DOWNED' : 'ALIVE & fighting'}) | glancing = ${r.glancing.damage} dmg → ${r.glancing.hpLeft}/${r.maxHp} HP left (${r.glancing.downed ? 'DOWNED' : 'ALIVE & fighting'}) | clean/counter = 0 dmg`;
+                  })
                   .join(' || ')
             : '';
         lines.push(
@@ -1412,18 +1415,22 @@ function statePrompt(
         }
         const standingMembers = s.party.filter((m) => !m.downed);
         const standing = standingMembers.map((m) => m.name);
+        const visibleMembers = standingMembers.filter((m) => !(m.statuses?.CONCEALED > 0));
+        const targetableMembers = visibleMembers.length ? visibleMembers : standingMembers;
+        const targetableNames = targetableMembers.map((m) => m.name);
         const frontStanding = standingMembers.filter((m) => (m.pos ?? 'near') !== 'far').map((m) => m.name);
+        const frontTargetable = targetableMembers.filter((m) => (m.pos ?? 'near') !== 'far').map((m) => m.name);
         const backStanding = standingMembers.filter((m) => m.pos === 'far').map((m) => m.name);
         const taunter = standingMembers.find((m) => m.statuses?.TAUNTING > 0)?.name ?? null;
         const attackExamples = attackerFoes
             .slice(0, 3)
             .map((foeObj, idx) => {
                 const provoker =
-                    foeObj.statuses?.PROVOKED > 0 && foeObj.provokedBy && standing.includes(foeObj.provokedBy)
+                    foeObj.statuses?.PROVOKED > 0 && foeObj.provokedBy && targetableNames.includes(foeObj.provokedBy)
                         ? foeObj.provokedBy
                         : null;
                 const smittenTarget =
-                    foeObj.statuses?.SMITTEN > 0 && foeObj.smittenBy && standing.includes(foeObj.smittenBy)
+                    foeObj.statuses?.SMITTEN > 0 && foeObj.smittenBy && targetableNames.includes(foeObj.smittenBy)
                         ? foeObj.smittenBy
                         : null;
                 const canSweep =
@@ -1437,7 +1444,7 @@ function statePrompt(
                     !taunter &&
                     !smittenTarget;
                 const rangedFoe = isBacklineEnemyName(foeObj.name) || foeObj.pos === 'far';
-                const pool = !rangedFoe && frontStanding.length ? frontStanding : standing;
+                const pool = !rangedFoe && frontTargetable.length ? frontTargetable : targetableNames;
                 const prefilledTarget =
                     canSweep
                         ? 'ALL'
@@ -1555,7 +1562,7 @@ function statePrompt(
         }
         const multiCoordBit =
             attackerFoes.length >= 2
-                ? ' With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, strips, or rattles while another detonates the combo).'
+                ? ` With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, ${s.nsfw ? 'strips' : 'disarms'}, or rattles while another detonates the combo).`
                 : '';
         const moveExamples = s.nsfw
             ? 'named, status-inflicting moves (e.g. Suppressing Burst, Flashbang, Disarming Sweep, Grapple Pin, Pinning Mount, Skirt Rip, Crop Spank, Siren Gaze, Sweet Spores, Cruel Denial, Humiliating Taunt, Teasing Caress)'

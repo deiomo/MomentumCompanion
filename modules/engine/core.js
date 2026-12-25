@@ -493,12 +493,15 @@ function activeOffensiveItems(member, mode = 'melee') {
 
 /** Chooses 'ranged' vs 'melee' offensive gear for a SKILL based on equipped slots and skill text. */
 export function skillAttackMode(member, skillText = '') {
+    const text = String(skillText ?? '');
+    if (member?.statuses?.DISARMED > 0) {
+        return RANGED_SKILL_RE.test(text) ? 'ranged' : 'melee';
+    }
     const eq = member?.equipment;
     const hasRanged = Boolean(eq?.ranged?.name);
     if (!hasRanged) return 'melee';
     const hasMelee = Boolean(eq?.weapon?.name);
     if (!hasMelee) return 'ranged';
-    const text = String(skillText ?? '');
     if (RANGED_SKILL_RE.test(text)) return 'ranged';
     const rangedName = cleanText(eq.ranged.name, 40).toLowerCase();
     if (rangedName && text.toLowerCase().includes(rangedName)) return 'ranged';
@@ -794,7 +797,7 @@ function cloneGearItem(item) {
     };
 }
 
-function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
+function sanitizeCarriedItem(raw, { forceSlot = null, nsfw = true } = {}) {
     if (!raw || typeof raw !== 'object') return null;
     const int = (value, lo, hi, fallback) => {
         const n = toInt(value);
@@ -811,11 +814,12 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
         const tier = R.EQUIP_TIERS.includes(tierRaw) ? tierRaw : 'common';
         const atk = int(raw.atk, 0, 50, 0);
         const def = int(raw.def, 0, R.MAX_TOTAL_DEF, 0);
-        const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
+        const enemyPool = nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
+        const allEnemyStatuses = enemyPool.filter((s) => s !== 'GUARDED');
         const rawInflict = cleanText(raw.inflict, 24).toUpperCase().replace(/\s+/g, '-');
         const inflict = allEnemyStatuses.includes(rawInflict) ? rawInflict : null;
         const chance = inflict ? int(raw.chance, 15, 100, R.GEAR_TIER_RANGES[tier].chance) : 0;
-        const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
+        const allDebuffs = nsfw ? [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS] : R.PARTY_DEBUFFS;
         const rawResist = Array.isArray(raw.resist) ? raw.resist : [];
         const resist = [
             ...new Set(
@@ -843,7 +847,8 @@ function sanitizeCarriedItem(raw, { forceSlot = null } = {}) {
     const qty = int(raw.qty, 0, MAX_ITEM_QTY, 0);
     if (!qty) return null;
     const status = cleanText(raw.status, 20).toUpperCase();
-    const buffStatus = [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS].includes(status) ? status : null;
+    const buffPool = nsfw ? [...R.PARTY_BUFFS, ...R.NSFW_PARTY_BUFFS] : R.PARTY_BUFFS;
+    const buffStatus = buffPool.includes(status) ? status : null;
     const heal = int(raw.heal, 0, 999, 0);
     const cure = isBoolTrue(raw.cure);
     return {
@@ -911,6 +916,7 @@ export function snapshotState(state) {
  */
 function applyCarry(state, carry) {
     if (!carry || typeof carry !== 'object' || Array.isArray(carry)) return;
+    const allowNsfw = Boolean(state?.nsfw);
     const int = (value, lo, hi, fallback) => {
         const n = toInt(value);
         return n === null ? fallback : clamp(n, lo, hi);
@@ -943,7 +949,7 @@ function applyCarry(state, carry) {
         member.equipment = emptyEquipment();
         if (from.equipment && typeof from.equipment === 'object' && !Array.isArray(from.equipment)) {
             for (const slot of R.EQUIP_SLOTS) {
-                const gear = sanitizeCarriedItem(from.equipment[slot], { forceSlot: slot });
+                const gear = sanitizeCarriedItem(from.equipment[slot], { forceSlot: slot, nsfw: allowNsfw });
                 if (gear) member.equipment[slot] = { ...gear, qty: 1 };
             }
         }
@@ -972,7 +978,7 @@ function applyCarry(state, carry) {
     syncPartyFormation(state);
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
     for (const raw of items.slice(0, 100)) {
-        const cleaned = sanitizeCarriedItem(raw);
+        const cleaned = sanitizeCarriedItem(raw, { nsfw: allowNsfw });
         if (!cleaned) continue;
         const same = state.inventory.find((item) => norm(item.name) === norm(cleaned.name));
         if (same) {
@@ -1839,7 +1845,11 @@ function calcSkillStrike(
                   skillText,
               })
             : null;
-    const overwatchRanged = !fromDefense && mode === 'ranged' && participants.some((m) => m.statuses.OVERWATCH);
+    const overwatchRanged =
+        !fromDefense &&
+        (team
+            ? participants.some((m) => hasStatus(m, 'OVERWATCH') && skillAttackMode(m, skillText) === 'ranged')
+            : mode === 'ranged' && hasStatus(actor, 'OVERWATCH'));
     const coverMitigated =
         !overwatchRanged && !fromDefense && !isAoE && !team && mode === 'ranged' && (target.pos ?? 'near') === 'cover';
     const breaksCover = !fromDefense && !isAoE && !team && mode === 'melee' && (actor.pos ?? 'near') === 'cover';
@@ -2028,8 +2038,8 @@ export function previewOutcome(state) {
 /**
  * Inverse of `previewOutcome`: returns `{ targets: string[] }` when a pending `FIGHT`, `SHOOT`, or
  * enemy-targeted `SKILL` mathematically CANNOT bring any targeted foe to 0 HP even on the highest
- * possible verdict (`critical` or `clean` + `"creative":true`), so `[MOMENTUM ENGINE]` can lock out
- * premature prose deaths (e.g. player writes "shoot him in the head" when the roll leaves 7/19 HP).
+ * possible verdict (`critical` or `clean`), so `[MOMENTUM ENGINE]` can lock out premature prose deaths
+ * (e.g. player writes "shoot him in the head" when the roll leaves 7/19 HP).
  */
 export function previewSurvival(state) {
     const c = state?.combat;
@@ -2072,8 +2082,8 @@ export function previewSurvival(state) {
             isAoE: isSplit,
             teamMembers: isTeam ? teamMembers : null,
         };
-        const creativeScale = (t.damage * 1.25) / (isSplit ? 2 : 1);
-        if (targets.some((e) => calcSkillStrike(actor, e, base, creativeScale, strikeOpts).amount >= e.hp)) {
+        const maxCleanScale = t.damage / (isSplit ? 2 : 1);
+        if (targets.some((e) => calcSkillStrike(actor, e, base, maxCleanScale, strikeOpts).amount >= e.hp)) {
             return null;
         }
         return { targets: targets.map((e) => e.name) };
@@ -2167,7 +2177,6 @@ export function previewDamageBreakdown(state) {
             const outcomes = [
                 ['partial', 0.5],
                 ['clean', 1],
-                ['clean+creative', 1.25],
             ].map(([label, mult]) => {
                 const dmg = calcSkillStrike(actor, foe, base, (t.damage * mult) / (isSplit ? 2 : 1), strikeOpts).amount;
                 return describeRow(foe, label, dmg);
@@ -2189,30 +2198,62 @@ export function previewDamageBreakdown(state) {
 
 /**
  * Computes exact incoming damage and remaining HP per verdict (`full`, `glancing`, `clean/counter`)
- * for each targeted party member during the Defense phase so the AI scales injury prose accurately.
+ * for each targeted party member during the Defense phase, simulating multi-attacker one-hit shields
+ * (`DEFEND`, `BRACED`, `WARDED`), cover flushes, and status escalations step-by-step across `c.attacks`.
  */
 export function previewDefenseBreakdown(state) {
     const c = state?.combat;
     if (!c || c.phase !== 'defense' || state.gameOver || !Array.isArray(c.attacks) || !c.attacks.length) return null;
+    const simState = { ...state, combat: null };
+    const cloneSimMember = (m) => ({
+        ...m,
+        statuses: { ...(m.statuses ?? {}) },
+    });
+    const tracks = new Map();
+    const getTrack = (member) => {
+        let tr = tracks.get(member.name);
+        if (!tr) {
+            tr = {
+                full: cloneSimMember(member),
+                glancing: cloneSimMember(member),
+                priorHits: 0,
+            };
+            tracks.set(member.name, tr);
+        }
+        return tr;
+    };
+
     const rows = [];
     for (const attack of c.attacks) {
-        if (attack.nonDamaging) continue;
         const isSweep = attack.hits.length > 1;
         const isRangedAtk = Boolean(attack.ranged || R.isRangedEnemyAttack(attack.attacker, attack.name));
         for (const hit of attack.hits) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
-            const calcForVerdict = (verdict) => {
+            const tr = getTrack(member);
+            if (attack.nonDamaging) {
+                if (attack.moveKind !== 'buff') {
+                    const tacStatus = attack.status || 'RATTLED';
+                    applyStatusEffect(simState, tr.full, tacStatus, attack.moveKind === 'status' ? 2 : 1, {
+                        markFresh: false,
+                    });
+                    if (attack.moveKind === 'status') {
+                        applyStatusEffect(simState, tr.glancing, tacStatus, 1, { markFresh: false });
+                    }
+                }
+                continue;
+            }
+            const stepTrajectory = (sim, verdict) => {
                 const defMult =
                     verdict === 'glancing'
-                        ? hasStatus(member, 'SENSITIVE')
+                        ? hasStatus(sim, 'SENSITIVE')
                             ? R.SENSITIVE_GLANCING_MULT
-                            : hasStatus(member, 'SUBMISSIVE')
+                            : hasStatus(sim, 'SUBMISSIVE')
                               ? R.SUBMISSIVE_GLANCING_MULT
                               : R.DEFENSE_VERDICTS.glancing
                         : R.DEFENSE_VERDICTS[verdict];
                 let damage = hit.damage * defMult;
-                const memberPos = member.pos ?? 'near';
+                const memberPos = sim.pos ?? 'near';
                 if (damage > 0 && memberPos === 'cover') {
                     damage *= isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
                 } else if (
@@ -2220,36 +2261,59 @@ export function previewDefenseBreakdown(state) {
                     memberPos === 'far' &&
                     !isRangedAtk &&
                     !isSweep &&
-                    state.party.some((m) => !m.downed && m !== member && (m.pos ?? 'near') !== 'far')
+                    state.party.some((m) => !m.downed && m.name !== sim.name && (m.pos ?? 'near') !== 'far')
                 ) {
                     damage *= R.BACKLINE_SCREENED_MELEE_MULT;
                 }
-                const gearDef = memberDefBonus(member);
+                const gearDef = memberDefBonus(sim);
                 if (damage > 0 && gearDef > 0) damage *= 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
-                if (damage > 0 && member.guard) damage *= 0.5;
-                if (hasStatus(member, 'SHIELDED')) damage *= 0.5;
-                if (hasStatus(member, 'TAUNTING')) damage *= 0.75;
-                if (damage > 0 && hasStatus(member, 'BRACED')) damage *= 0.5;
-                if (damage > 0 && hasStatus(member, 'SUNDERED')) damage *= 1.35;
-                if (damage > 0 && hasStatus(member, 'AROUSED')) damage *= 1.25;
-                if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) damage *= 1.5;
-                if (damage > 0 && hasStatus(member, 'STRIPPED')) damage *= 1.25;
-                if (damage > 0 && hasStatus(member, 'MOUNTED')) damage *= 1.35;
+                if (damage > 0 && sim.guard) {
+                    damage *= 0.5;
+                    sim.guard = false;
+                }
+                if (hasStatus(sim, 'SHIELDED')) damage *= 0.5;
+                if (hasStatus(sim, 'TAUNTING')) damage *= 0.75;
+                if (damage > 0 && hasStatus(sim, 'BRACED')) {
+                    damage *= 0.5;
+                    useUp(sim, 'BRACED');
+                }
+                if (damage > 0 && hasStatus(sim, 'SUNDERED')) damage *= 1.35;
+                if (damage > 0 && hasStatus(sim, 'AROUSED')) damage *= 1.25;
+                if (damage > 0 && hasStatus(sim, 'ON-THE-EDGE')) damage *= 1.5;
+                if (damage > 0 && hasStatus(sim, 'STRIPPED')) damage *= 1.25;
+                if (damage > 0 && hasStatus(sim, 'MOUNTED')) damage *= 1.35;
                 const rawSyn =
                     damage > 0
                         ? R.detectEnemyAttackSynergy({
                               attackName: attack.name ?? '',
                               attackerName: attack.attacker ?? '',
-                              member,
+                              member: sim,
                               env: c.env,
                               scene: state.scene,
                               nsfw: Boolean(state.nsfw),
                           })
                         : null;
-                const synWard = rawSyn?.status ? memberResistingGear(member, rawSyn.status) : null;
-                if (rawSyn && !synWard) damage *= rawSyn.mult;
+                const synWard = rawSyn?.status ? memberResistingGear(sim, rawSyn.status) : null;
+                const enemySyn = rawSyn && !synWard ? rawSyn : null;
+                if (enemySyn) damage *= enemySyn.mult;
                 const finalDmg = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
-                const hpLeft = Math.max(0, member.hp - finalDmg);
+                const hpLeft = Math.max(0, sim.hp - finalDmg);
+                sim.hp = hpLeft;
+                if (finalDmg > 0 && sim.hp > 0 && verdict === 'full' && !isRangedAtk && !isSweep && memberPos === 'cover') {
+                    sim.pos = 'near';
+                }
+                if (enemySyn && finalDmg > 0 && enemySyn.consumeStatus && hasStatus(sim, enemySyn.consumeStatus)) {
+                    useUp(sim, enemySyn.consumeStatus);
+                }
+                if (finalDmg > 0 && sim.hp > 0) {
+                    if (!synWard && enemySyn?.status) {
+                        const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
+                        applyStatusEffect(simState, sim, enemySyn.status, synTurns, { markFresh: false });
+                    } else if (!synWard) {
+                        const hitStatus = inferEnemyHitStatus(state, attack);
+                        applyStatusEffect(simState, sim, hitStatus, verdict === 'full' ? 2 : 1, { markFresh: false });
+                    }
+                }
                 return {
                     verdict,
                     damage: finalDmg,
@@ -2263,9 +2327,11 @@ export function previewDefenseBreakdown(state) {
                 target: member.name,
                 hp: member.hp,
                 maxHp: member.maxHp,
-                full: calcForVerdict('full'),
-                glancing: calcForVerdict('glancing'),
+                priorHits: tr.priorHits,
+                full: stepTrajectory(tr.full, 'full'),
+                glancing: stepTrajectory(tr.glancing, 'glancing'),
             });
+            tr.priorHits += 1;
         }
     }
     return rows.length ? rows : null;
@@ -3585,7 +3651,9 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         }
         // Offensive skill attempt at <25 Momentum falls back to a basic single-target attack so the player still builds Momentum!
         const rangedEq = ensureEquipment(actor).ranged;
+        const isDisarmed = hasStatus(actor, 'DISARMED');
         const fallbackShoot =
+            !isDisarmed &&
             Boolean(rangedEq?.name) &&
             (FREEFORM_SHOOT_RE.test(raw) ||
                 raw.toLowerCase().includes(rangedEq.name.toLowerCase()) ||
@@ -3626,7 +3694,16 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     // 9. Basic single-target SHOOT vs melee FIGHT
     const rangedWeapon = ensureEquipment(actor).ranged;
     const hasMeleeWeapon = Boolean(ensureEquipment(actor).weapon?.name);
+    const isDisarmed = hasStatus(actor, 'DISARMED');
+    const typedShootWhileDisarmed =
+        isDisarmed &&
+        Boolean(rangedWeapon?.name) &&
+        (FREEFORM_SHOOT_RE.test(raw) || raw.toLowerCase().includes(rangedWeapon.name.toLowerCase()));
+    if (typedShootWhileDisarmed && events && !(hasStatus(actor, 'BOUND') && (actor.pos ?? 'near') === 'far')) {
+        say(events, 'info', `${actor.name} is DISARMED — resolved as unarmed close-quarters FIGHT instead of SHOOT.`);
+    }
     const wantsShoot =
+        !isDisarmed &&
         Boolean(rangedWeapon?.name) &&
         (FREEFORM_SHOOT_RE.test(raw) ||
             raw.toLowerCase().includes(rangedWeapon.name.toLowerCase()) ||
@@ -3734,10 +3811,11 @@ function reserve(state, text, index, events) {
     const foes = activeEnemies(state);
     if (p.action === 'FIGHT' && hasStatus(a, 'BOUND') && (a.pos ?? 'near') === 'far') {
         p.invalid = true;
+        const boundHint = hasStatus(a, 'DISARMED') ? 'SKILL, ITEM, or DEFEND' : 'SHOOT, SKILL, ITEM, or DEFEND';
         say(
             events,
             'warn',
-            `${a.name} is BOUND in the backline (FAR) and cannot rush into melee — use SHOOT, SKILL, ITEM, or DEFEND.`,
+            `${a.name} is BOUND in the backline (FAR) and cannot rush into melee — use ${boundHint}.`,
         );
         return;
     }
@@ -4308,7 +4386,8 @@ function skill(state, data, rng, events) {
             }
             for (const m of teamMembers) {
                 if (hasStatus(m, 'CONCEALED')) useUp(m, 'CONCEALED');
-                if (atkMode === 'ranged' && hasStatus(m, 'OVERWATCH')) useUp(m, 'OVERWATCH');
+                const mMode = isTeam ? skillAttackMode(m, p.description) : atkMode;
+                if (mMode === 'ranged' && hasStatus(m, 'OVERWATCH')) useUp(m, 'OVERWATCH');
             }
             if (crossfireBonus > 0) {
                 for (const m of teamMembers) M.change(m, crossfireBonus, events, { raw: true });
@@ -4899,14 +4978,16 @@ function doAttack(state, data, rng, events) {
     }
     // Single-target redirection: PROVOKED > TAUNTING > SMITTEN > CONCEALED avoidance (skipped on enemy alarms/self-buffs).
     if (!all && targets.length === 1 && !skipRedirect) {
+        const hasVisibleAlly = standing.some((m) => !hasStatus(m, 'CONCEALED'));
+        const isTargetable = (m) => m && (!hasVisibleAlly || !hasStatus(m, 'CONCEALED'));
         const provoker =
             hasStatus(attacker, 'PROVOKED') && attacker.provokedBy
-                ? standing.find((m) => m.name === attacker.provokedBy)
+                ? standing.find((m) => m.name === attacker.provokedBy && isTargetable(m))
                 : null;
         const taunter = standing.find((m) => hasStatus(m, 'TAUNTING'));
         const beloved =
             hasStatus(attacker, 'SMITTEN') && attacker.smittenBy
-                ? standing.find((m) => m.name === attacker.smittenBy)
+                ? standing.find((m) => m.name === attacker.smittenBy && isTargetable(m))
                 : null;
         if (provoker) targets = [provoker];
         else if (taunter) targets = [taunter];
@@ -5866,9 +5947,9 @@ const ARMOR_NAME_RE =
 const ACCESSORY_NAME_RE =
     /\b(ring|charm|amulet|talisman|pendant|necklace|trinket|relic|bracelet|cloak|cape|mantle|belt|sash|ribbon|brooch|badge|earring|orb|totem|idol|ward)\b/i;
 
-/** Non-weapon ammo, magazines, holsters, parts, or broken scraps that mention a firearm/weapon noun in their name. */
+/** Non-weapon ammo, magazines, attachments, holsters, cases, parts, or non-weapon tools that mention a firearm/weapon noun. */
 const NON_GEAR_ITEM_RE =
-    /\b(ammo|ammunition|magazines?|mags?|clips?|shells?|rounds?|bullets?|cartridges?|arrows?|bolts?|quivers?|pellets?|slugs?|canisters?|fuel|cells?|batter(?:y|ies)|holsters?|scabbards?|sheaths?|parts?|pieces?|scraps?|shards?|fragments?|hilt|pommel|casing|powder|manual|schematic|blueprint|license|permit|cleaning|oil|kit|toy|broken|ruined)\b/i;
+    /\b(ammo|ammunition|magazines?|mags?|clips?|shells?|rounds?|bullets?|cartridges?|arrows?|bolts?|quivers?|pellets?|slugs?|canisters?|fuel|cells?|batter(?:y|ies)|holsters?|scabbards?|sheaths?|scopes?|sights?|optics?|suppressors?|silencers?|muzzles?|barrels?|stocks?|grips?|triggers?|receivers?|frames?|springs?|pins?|cases?|crates?|boxes?|chests?|lockers?|safes?|racks?|stands?|mounts?|straps?|(?:rifle|gun|shotgun|carbine|weapon)\s+slings?|parts?|pieces?|scraps?|shards?|fragments?|hilt|pommel|casing|powder|manual|schematic|blueprint|license|permit|cleaning|oil|kit|toy|replicas?|props?|models?|ornaments?|statues?|paintball|airsoft|(?:water|squirt|glue|caulk|radar|massage)\s+guns?|(?:butter|plastic|putty|palette)\s+knives?|(?:butter|plastic|putty|palette)\s+knife|broken|ruined)\b/i;
 
 /**
  * Physical weapon caliber / weight class modifier applied when rolling omitted weapon ATK:
@@ -5938,17 +6019,18 @@ function extractGearTagName(data) {
     return { name: '', inferredSlot: data.slot };
 }
 
-function parseInflictStatus(raw) {
+function parseInflictStatus(raw, { nsfw = true } = {}) {
     const cleaned = cleanText(raw, 24).toUpperCase().replace(/\s+/g, '-');
     if (!cleaned) return null;
-    const allEnemyStatuses = [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES].filter((s) => s !== 'GUARDED');
+    const pool = nsfw ? [...R.ENEMY_STATUSES, ...R.NSFW_ENEMY_STATUSES] : R.ENEMY_STATUSES;
+    const allEnemyStatuses = pool.filter((s) => s !== 'GUARDED');
     return allEnemyStatuses.includes(cleaned) ? cleaned : null;
 }
 
-function parseResistList(raw) {
+function parseResistList(raw, { nsfw = true } = {}) {
     if (!raw) return [];
     const list = Array.isArray(raw) ? raw : String(raw).split(/[,/|;]+/);
-    const allDebuffs = [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS];
+    const allDebuffs = nsfw ? [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS] : R.PARTY_DEBUFFS;
     return [
         ...new Set(
             list
@@ -6081,8 +6163,11 @@ function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, 
             : 3 + Math.floor(lvScale / 2);
     const maxDef = uncapped ? R.MAX_TOTAL_DEF : slot === 'armor' ? 5 : slot === 'accessory' ? 3 : 2;
 
-    let inflict = parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit);
-    let resist = parseResistList(data.resist ?? data.resists ?? data.ward ?? data.immune ?? data.protects);
+    const allowNsfw = Boolean(state?.nsfw);
+    let inflict = parseInflictStatus(data.inflict ?? data.onHit ?? data.on_hit, { nsfw: allowNsfw });
+    let resist = parseResistList(data.resist ?? data.resists ?? data.ward ?? data.immune ?? data.protects, {
+        nsfw: allowNsfw,
+    });
 
     const rawAtk = toInt(data.atk ?? data.attack);
     const rawDef = toInt(data.def ?? data.defense);
@@ -7151,6 +7236,7 @@ function settle(state, rng, events) {
         );
         startNextRound(state, rng, events);
         checkPartyWipe();
+        collapsePositions(state, events);
     }
 }
 
