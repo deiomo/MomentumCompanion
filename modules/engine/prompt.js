@@ -156,26 +156,77 @@ export const WBU_RESPONSE_LENGTH_PROMPTS = {
         'match narration length to what the scene demands, ranging freely from 2 paragraphs to 12+ paragraphs.',
 };
 
+export const BATTLE_DENSITY_MODES = [
+    'match',
+    'minimal',
+    'light',
+    'standard',
+    'full',
+    'dense',
+    'adaptive',
+    'none',
+];
+
+export const BATTLE_DENSITY_LABELS = {
+    match: 'Match story',
+    minimal: 'Minimal (1–2)',
+    light: 'Light (2–3)',
+    standard: 'Standard (2–5)',
+    full: 'Full (3–8)',
+    dense: 'Dense (8+)',
+    adaptive: 'Adaptive',
+    none: 'Off',
+};
+
 /** Exact Paragraph Density prompts from Writer's Block Unlimited (WBU V5). */
-const WBU_PARAGRAPH_DENSITY_BY_ID = {
-    '92bf6795-e467-4ad3-a315-66d9160207df':
+export const WBU_PARAGRAPH_DENSITY_PROMPTS = {
+    minimal:
         '## rule: paragraph density — minimal\n' +
         'use 1–2 narration sentences per paragraph with frequent breaks (dialogue lines exempt).',
-    '05f6e108-d160-4789-a1f0-f911da10e41b':
+    light:
         '## rule: paragraph density — light\n' +
         'use 2–3 narration sentences per paragraph with frequent breaks (dialogue lines exempt).',
-    'cdade6f2-aa2c-4414-9fdd-d29c735db048':
+    standard:
         '## rule: paragraph density — standard\n' +
         'use 2–5 narration sentences per paragraph; hold one clear beat per paragraph (dialogue lines exempt).',
-    '518ab104-430b-48b6-9ad5-42a2e36578da':
+    full:
         '## rule: paragraph density — full\n' +
         'use 3–8 narration sentences per paragraph, letting detail accumulate across a full action or observation (dialogue lines exempt).',
-    '218f5630-0109-47d8-8734-3b3f848d1fa3':
+    dense:
         '## rule: paragraph density — dense\n' +
         'use 8+ narration sentences per paragraph, combining description, action, and interiority until a hard subject or scene shift (dialogue lines exempt).',
-    'f82824da-9abe-425b-83a7-cfc229ecedd0':
+    adaptive:
         '## rule: paragraph density — adaptive\n' +
         'match narration sentences per paragraph to the beat (dialogue lines exempt): **reactive** 1–2, **developmental/transitional** 1–5, **climax** 1–8.',
+};
+
+const WBU_PARAGRAPH_DENSITY_ID_TO_MODE = {
+    '92bf6795-e467-4ad3-a315-66d9160207df': 'minimal',
+    '05f6e108-d160-4789-a1f0-f911da10e41b': 'light',
+    'cdade6f2-aa2c-4414-9fdd-d29c735db048': 'standard',
+    '518ab104-430b-48b6-9ad5-42a2e36578da': 'full',
+    '218f5630-0109-47d8-8734-3b3f848d1fa3': 'dense',
+    'f82824da-9abe-425b-83a7-cfc229ecedd0': 'adaptive',
+};
+
+/** Combined paragraph density auto-paired with Battle Response Length on Momentum RPG (Simple). */
+export const SIMPLE_LENGTH_TO_DENSITY = {
+    short: 'minimal',
+    adaptive_short: 'light',
+    medium: 'standard',
+    adaptive_medium: 'standard',
+    long: 'dense',
+    adaptive_long: 'full',
+    open: 'adaptive',
+};
+
+const SIMPLE_PACING_DENSITY_BY_ID = {
+    'momentum-pacing-micro': 'minimal',
+    'momentum-pacing-snappy': 'light',
+    'momentum-pacing-balanced': 'standard',
+    'momentum-pacing-novel': 'full',
+    'momentum-pacing-epic': 'dense',
+    'momentum-pacing-adaptive': 'adaptive',
 };
 
 const STORY_LENGTH_ID_MAP = {
@@ -200,9 +251,31 @@ const STORY_LENGTH_ID_MAP = {
     'momentum-long': 'long',
 };
 
+/** True when `presetPrompts` belongs to Momentum RPG (Simple), which combines length & paragraph density into one picker. */
+export function isSimplePresetPrompts(presetPrompts) {
+    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return false;
+    let hasWbuDensityToggle = false;
+    let hasSimpleMarker = false;
+    for (const p of presetPrompts) {
+        const id = String(p?.identifier ?? '');
+        if (Object.hasOwn(WBU_PARAGRAPH_DENSITY_ID_TO_MODE, id)) hasWbuDensityToggle = true;
+        if (
+            id === 'momentum-narrator-header' ||
+            id === 'momentum-pacing-header' ||
+            Object.hasOwn(SIMPLE_PACING_DENSITY_BY_ID, id) ||
+            id.startsWith('momentum-theme-') ||
+            /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(String(p?.content ?? ''))
+        ) {
+            hasSimpleMarker = true;
+        }
+    }
+    return hasSimpleMarker && !hasWbuDensityToggle;
+}
+
 function detectStoryLengthMode(presetPrompts) {
-    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return { mode: 'open', densityRule: '' };
+    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return { mode: 'open', densityMode: '', densityRule: '' };
     let mode = '';
+    let densityMode = '';
     let densityRule = '';
     for (const p of presetPrompts) {
         if (!p?.enabled) continue;
@@ -219,26 +292,65 @@ function detectStoryLengthMode(presetPrompts) {
             else if (/##\s*rule:\s*(?:response length\s*[—-]\s*long|prose pacing\s*[—-]\s*classic novel)\b/i.test(body)) mode = 'long';
             else if (/##\s*rule:\s*(?:response length\s*[—-]\s*open|prose pacing\s*[—-]\s*adaptive)\b/i.test(body)) mode = 'open';
         }
-        if (!densityRule && Object.hasOwn(WBU_PARAGRAPH_DENSITY_BY_ID, id)) {
-            densityRule = WBU_PARAGRAPH_DENSITY_BY_ID[id];
+        if (!densityRule && Object.hasOwn(WBU_PARAGRAPH_DENSITY_ID_TO_MODE, id)) {
+            densityMode = WBU_PARAGRAPH_DENSITY_ID_TO_MODE[id];
+            densityRule = WBU_PARAGRAPH_DENSITY_PROMPTS[densityMode];
+        } else if (!densityRule && Object.hasOwn(SIMPLE_PACING_DENSITY_BY_ID, id)) {
+            densityMode = SIMPLE_PACING_DENSITY_BY_ID[id];
+            densityRule = WBU_PARAGRAPH_DENSITY_PROMPTS[densityMode];
         } else if (!densityRule && /##\s*rule:\s*paragraph density\s*[—-]/i.test(body)) {
             densityRule = body.replace(/<!--[\s\S]*?-->/g, '').trim();
+        } else if (!densityRule) {
+            if (/##\s*rule:\s*prose pacing\s*[—-]\s*micro\b/i.test(body)) densityMode = 'minimal';
+            else if (/##\s*rule:\s*prose pacing\s*[—-]\s*snappy\b/i.test(body)) densityMode = 'light';
+            else if (/##\s*rule:\s*prose pacing\s*[—-]\s*balanced\b/i.test(body)) densityMode = 'standard';
+            else if (/##\s*rule:\s*prose pacing\s*[—-]\s*classic novel\b/i.test(body)) densityMode = 'full';
+            else if (/##\s*rule:\s*prose pacing\s*[—-]\s*epic\b/i.test(body)) densityMode = 'dense';
+            else if (/##\s*rule:\s*prose pacing\s*[—-]\s*adaptive\b/i.test(body)) densityMode = 'adaptive';
+            if (densityMode) densityRule = WBU_PARAGRAPH_DENSITY_PROMPTS[densityMode];
         }
     }
-    return { mode: mode || 'open', densityRule };
+    return { mode: mode || 'open', densityMode, densityRule };
 }
 
 /**
- * Resolves the effective WBU Response Length tier (`'short'|'adaptive_short'|'medium'|'adaptive_medium'|'long'|'adaptive_long'|'open'`)
- * from the configured `battleLength` (`'match'` or an explicit WBU tier) and active preset prompts.
+ * Resolves the effective WBU Response Length tier and Paragraph Density rule from `battleLength`,
+ * `battleDensity`, and active preset prompts. On Momentum RPG (Simple), Paragraph Density is combined
+ * directly with the chosen Battle Response Length (e.g., `long` -> `dense`, `short` -> `minimal`).
  */
-export function resolveBattleLength(battleLength = 'match', { presetPrompts = null } = {}) {
-    const clean = BATTLE_LENGTH_MODES.includes(battleLength) ? battleLength : 'match';
+export function resolveBattleLength(
+    battleLength = 'match',
+    { battleDensity = 'match', presetPrompts = null, simplePreset = null } = {},
+) {
+    const cleanLen = BATTLE_LENGTH_MODES.includes(battleLength) ? battleLength : 'match';
+    const cleanDen = BATTLE_DENSITY_MODES.includes(battleDensity) ? battleDensity : 'match';
+    const isSimple = typeof simplePreset === 'boolean' ? simplePreset : isSimplePresetPrompts(presetPrompts);
     const story = detectStoryLengthMode(presetPrompts);
-    if (clean !== 'match') {
-        return { tier: clean, densityRule: story.densityRule, matchedStory: false };
+    const tier = cleanLen === 'match' ? story.mode : cleanLen;
+
+    let densityMode = '';
+    let densityRule = '';
+    if (cleanDen === 'none') {
+        densityMode = 'none';
+        densityRule = '';
+    } else if (cleanDen !== 'match') {
+        densityMode = cleanDen;
+        densityRule = WBU_PARAGRAPH_DENSITY_PROMPTS[cleanDen] ?? '';
+    } else if (isSimple && cleanLen !== 'match') {
+        densityMode = SIMPLE_LENGTH_TO_DENSITY[tier] ?? '';
+        densityRule = densityMode ? WBU_PARAGRAPH_DENSITY_PROMPTS[densityMode] : '';
+    } else {
+        densityMode = story.densityMode;
+        densityRule = story.densityRule;
     }
-    return { tier: story.mode, densityRule: story.densityRule, matchedStory: true };
+
+    return {
+        tier,
+        densityMode,
+        densityRule,
+        matchedStory: cleanLen === 'match',
+        combinedSimple: isSimple,
+    };
 }
 
 function classifyCombatBeat(battleClass, { isPeakTurn = false, isQuickBeat = false } = {}) {
@@ -250,9 +362,20 @@ function classifyCombatBeat(battleClass, { isPeakTurn = false, isQuickBeat = fal
 
 function battleProseLengthBlock(
     battleLength,
-    { presetPrompts = null, battleClass = 'NORMAL BATTLE', isPeakTurn = false, isQuickBeat = false } = {},
+    {
+        battleDensity = 'match',
+        presetPrompts = null,
+        simplePreset = null,
+        battleClass = 'NORMAL BATTLE',
+        isPeakTurn = false,
+        isQuickBeat = false,
+    } = {},
 ) {
-    const { tier, densityRule } = resolveBattleLength(battleLength, { presetPrompts });
+    const { tier, densityRule } = resolveBattleLength(battleLength, {
+        battleDensity,
+        presetPrompts,
+        simplePreset,
+    });
     const lengthPrompt = WBU_RESPONSE_LENGTH_PROMPTS[tier] ?? WBU_RESPONSE_LENGTH_PROMPTS.open;
     const isAdaptive = tier.startsWith('adaptive_') || /##\s*rule:\s*paragraph density\s*[—-]\s*adaptive/i.test(densityRule);
     const beatNote = isAdaptive
@@ -776,6 +899,8 @@ function statePrompt(
         presetPrompts = null,
         messageIndex = 0,
         battleLength = 'match',
+        battleDensity = 'match',
+        simplePreset = null,
     } = {},
 ) {
     if (s.paused) return [
@@ -834,7 +959,9 @@ function statePrompt(
             outcomeRule +
             ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover"} if a combatant repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
         battleProseLengthBlock(battleLength, {
+            battleDensity,
             presetPrompts,
+            simplePreset,
             battleClass: c.cls,
             isPeakTurn,
             isQuickBeat,

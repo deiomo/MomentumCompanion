@@ -4,7 +4,7 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showSetupCheck } from './modules/setupCheck.js';
@@ -395,6 +395,19 @@ function bindSettingsUI() {
             settings.engine.battleLength = BATTLE_LENGTH_MODES.includes(battleLengthSelect.value)
                 ? battleLengthSelect.value
                 : ENGINE_DEFAULTS.battleLength;
+            saveSettingsDebounced();
+            refreshEngine();
+        });
+    }
+    const battleDensitySelect = document.getElementById('momentum_engine_battledensity');
+    if (battleDensitySelect) {
+        battleDensitySelect.value = BATTLE_DENSITY_MODES.includes(settings.engine.battleDensity)
+            ? settings.engine.battleDensity
+            : ENGINE_DEFAULTS.battleDensity;
+        battleDensitySelect.addEventListener('change', () => {
+            settings.engine.battleDensity = BATTLE_DENSITY_MODES.includes(battleDensitySelect.value)
+                ? battleDensitySelect.value
+                : ENGINE_DEFAULTS.battleDensity;
             saveSettingsDebounced();
             refreshEngine();
         });

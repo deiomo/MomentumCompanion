@@ -580,13 +580,25 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
     assert.equal(styleRows.find((r) => r.key === 'narrator')?.collapsible, true);
     assert.equal(Boolean(styleRows.find((r) => r.key === 'pov')?.collapsible), false);
 
-    // Select Battle Response Length -> Long -> Match story
+    // Select Battle Response Length on Simple -> Long (+ Dense density combined, no separate Battle Paragraph Density row) -> Match story
+    assert.equal(after.some((r) => /^Battle Paragraph Density:/i.test(r.text)), false, 'Simple combines density into Battle Response Length');
     after = clickButton(/^Battle Response Length:/i, /^Long \(4–12\+ ¶\)$/i);
-    assert.ok(after.some((r) => /^Battle Response Length: Long \(4–12\+ ¶\)\./i.test(r.text)));
+    assert.ok(after.some((r) => /^Battle Response Length: Long \(4–12\+ ¶\) \+ Dense density\./i.test(r.text)));
     assert.equal(settings.engine.battleLength, 'long');
     after = clickButton(/^Battle Response Length:/i, /^Match story$/i);
     assert.ok(after.some((r) => /^Battle Response Length: Match story\./i.test(r.text)));
     assert.equal(settings.engine.battleLength, 'match');
+
+    // On Unlimited preset, checkSetup exposes a dedicated Battle Paragraph Density row with 1-click WBU density buttons
+    const unlimRows = checkSetup({
+        settings: { enabled: true, engine: { enabled: true, battleLength: 'medium', battleDensity: 'dense' } },
+        mainApi: 'openai',
+        presetName: 'Momentum RPG Unlimited',
+        prompts: unlimPreset ? extractPresetPrompts(unlimPreset) : [],
+    });
+    const unlimDenRow = unlimRows.find((r) => /^Battle Paragraph Density: Dense \(8\+\)\./i.test(r.text));
+    assert.ok(unlimDenRow, 'Unlimited setup check shows dedicated Battle Paragraph Density row');
+    assert.ok(unlimDenRow.fixes.some((f) => f.label === 'Dense (8+)' && f.active));
 
     // Conflict recovery: if two Tenses are enabled at once, the warning row offers 1-click fix buttons
     prompts = prompts.map((p) =>

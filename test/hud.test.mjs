@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
 import { command } from '../modules/engine/momentum.js';
-import { buildStatePrompt, WBU_RESPONSE_LENGTH_PROMPTS } from '../modules/engine/prompt.js';
+import {
+    buildStatePrompt,
+    SIMPLE_LENGTH_TO_DENSITY,
+    WBU_PARAGRAPH_DENSITY_PROMPTS,
+    WBU_RESPONSE_LENGTH_PROMPTS,
+} from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
 function makeDom() {
@@ -1128,13 +1133,13 @@ test('HUD commands include acting PC/Companion name and target enemy, parse end-
     }
 });
 
-test('Battle prose length injects verbatim WBU V5 prompts, matches story presets, and exposes mid-battle HUD gear controls', () => {
+test('Battle prose length & paragraph density inject verbatim WBU V5 prompts, combine length+density on Simple (Long -> Dense), and expose mid-battle HUD gear controls', () => {
     const wbuRaw = JSON.parse(
         readFileSync(new URL('../../Writer-s-Block-Unlimited/WBU V5 Github (1).json', import.meta.url), 'utf8'),
     );
     const wbuById = Object.fromEntries((wbuRaw.prompts ?? []).map((p) => [p.identifier, p.content]));
 
-    // 1. Verify our 7 WBU_RESPONSE_LENGTH_PROMPTS match Writer's Block Unlimited V5 verbatim
+    // 1. Verify our 7 WBU_RESPONSE_LENGTH_PROMPTS and 6 WBU_PARAGRAPH_DENSITY_PROMPTS match Writer's Block Unlimited V5 verbatim
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.short, wbuById['3640a447-f687-4477-9954-9126cde01cbe']);
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short, wbuById['c8ed6bc6-3c44-4371-bba2-9b2d3264315a']);
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.medium, wbuById['7be471b3-be43-4b36-92f3-6844e06cb552']);
@@ -1142,6 +1147,13 @@ test('Battle prose length injects verbatim WBU V5 prompts, matches story presets
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.long, wbuById['4c091fe9-ca1b-4a1d-9bab-1d4a7525e429']);
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_long, wbuById['8e4acefc-b319-436d-8e55-36c1ae015247']);
     assert.equal(WBU_RESPONSE_LENGTH_PROMPTS.open, wbuById['1b6a78e5-4518-47d2-8c54-9ee4060baefa']);
+
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.minimal, wbuById['92bf6795-e467-4ad3-a315-66d9160207df']);
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.light, wbuById['05f6e108-d160-4789-a1f0-f911da10e41b']);
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.standard, wbuById['cdade6f2-aa2c-4414-9fdd-d29c735db048']);
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.full, wbuById['518ab104-430b-48b6-9ad5-42a2e36578da']);
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.dense, wbuById['218f5630-0109-47d8-8734-3b3f848d1fa3']);
+    assert.equal(WBU_PARAGRAPH_DENSITY_PROMPTS.adaptive, wbuById['f82824da-9abe-425b-83a7-cfc229ecedd0']);
 
     // 2. Player phase & defense phase inject verbatim WBU rules and remove old hardcoded brevity compression
     const { state } = replayChat(
@@ -1159,6 +1171,31 @@ test('Battle prose length injects verbatim WBU V5 prompts, matches story presets
         assert.doesNotMatch(prompt, /RPG_SKILL/, 'no RPG_SKILL leaked on FIGHT');
     }
 
+    // 3. Simple preset combines Paragraph Density directly with Battle Response Length (Long -> Dense, Short -> Minimal, etc.)
+    const simplePrompts = [{ identifier: 'momentum-pacing-header', enabled: true, content: '' }];
+    assert.equal(SIMPLE_LENGTH_TO_DENSITY.long, 'dense');
+    assert.equal(SIMPLE_LENGTH_TO_DENSITY.short, 'minimal');
+    for (const [lenMode, denMode] of Object.entries(SIMPLE_LENGTH_TO_DENSITY)) {
+        const combinedPrompt = buildStatePrompt(state, { battleLength: lenMode, presetPrompts: simplePrompts });
+        assert.ok(combinedPrompt.includes(WBU_RESPONSE_LENGTH_PROMPTS[lenMode]), `Simple ${lenMode} includes WBU length`);
+        assert.ok(
+            combinedPrompt.includes(WBU_PARAGRAPH_DENSITY_PROMPTS[denMode]),
+            `Simple ${lenMode} auto-pairs WBU ${denMode} paragraph density`,
+        );
+    }
+
+    // Unlimited preset supports independent Battle Response Length + Battle Paragraph Density (e.g., Short + Dense, or Off)
+    const shortDense = buildStatePrompt(state, { battleLength: 'short', battleDensity: 'dense' });
+    assert.ok(shortDense.includes(WBU_RESPONSE_LENGTH_PROMPTS.short));
+    assert.ok(shortDense.includes(WBU_PARAGRAPH_DENSITY_PROMPTS.dense));
+    const densityOff = buildStatePrompt(state, {
+        battleLength: 'long',
+        battleDensity: 'none',
+        presetPrompts: [{ identifier: '218f5630-0109-47d8-8734-3b3f848d1fa3', enabled: true, content: WBU_PARAGRAPH_DENSITY_PROMPTS.dense }],
+    });
+    assert.ok(densityOff.includes(WBU_RESPONSE_LENGTH_PROMPTS.long));
+    assert.doesNotMatch(densityOff, /## rule: paragraph density/);
+
     // Adaptive modes classify FIGHT as developmental, DEFEND as reactive, and BOSS/Ultimate as climax
     assert.match(buildStatePrompt(state, { battleLength: 'adaptive_medium' }), /current combat beat: \*\*developmental\*\*/);
     const defendState = replayChat(
@@ -1175,15 +1212,16 @@ test('Battle prose length injects verbatim WBU V5 prompts, matches story presets
     ).state;
     assert.match(buildStatePrompt(bossState, { battleLength: 'adaptive_long' }), /current combat beat: \*\*climax\*\*/);
 
-    // Defense phase also receives the active WBU response length rule without leaking RPG_SKILL
+    // Defense phase also receives active WBU response length & paragraph density rules without leaking RPG_SKILL
     applyMessage(state, { is_user: false, mes: '<!-- RPG_ATTACK {"attacker":"Bandit","target":"Sol","name":"Slash"} -->' }, 2);
     applyMessage(state, { is_user: true, mes: 'I duck under the blade and roll aside' }, 3);
-    const defPrompt = buildStatePrompt(state, { battleLength: 'long' });
+    const defPrompt = buildStatePrompt(state, { battleLength: 'long', presetPrompts: simplePrompts });
     assert.ok(defPrompt.includes(WBU_RESPONSE_LENGTH_PROMPTS.long));
+    assert.ok(defPrompt.includes(WBU_PARAGRAPH_DENSITY_PROMPTS.dense));
     assert.doesNotMatch(defPrompt, /Keep this exchange brief/i);
     assert.doesNotMatch(defPrompt, /RPG_SKILL/);
 
-    // 3. battleLength: 'match' picks up Unlimited WBU Response Length + Paragraph Density toggles AND Simple pacing toggles
+    // 4. battleLength: 'match' picks up Unlimited WBU Response Length + Paragraph Density toggles AND Simple pacing toggles (with paired density)
     const unlimitedMatch = buildStatePrompt(state, {
         battleLength: 'match',
         presetPrompts: [
@@ -1192,52 +1230,75 @@ test('Battle prose length injects verbatim WBU V5 prompts, matches story presets
         ],
     });
     assert.ok(unlimitedMatch.includes(WBU_RESPONSE_LENGTH_PROMPTS.long), 'matches Unlimited Long toggle');
-    assert.ok(unlimitedMatch.includes(wbuById['518ab104-430b-48b6-9ad5-42a2e36578da']), 'carries active WBU Paragraph Density into combat');
+    assert.ok(unlimitedMatch.includes(WBU_PARAGRAPH_DENSITY_PROMPTS.full), 'carries active WBU Paragraph Density into combat');
 
     const simpleMatch = buildStatePrompt(state, {
         battleLength: 'match',
         presetPrompts: [{ identifier: 'momentum-pacing-snappy', enabled: true, content: '## Rule: prose pacing — snappy' }],
     });
     assert.ok(simpleMatch.includes(WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short), 'matches Simple Snappy toggle to WBU Adaptive Short');
+    assert.ok(simpleMatch.includes(WBU_PARAGRAPH_DENSITY_PROMPTS.light), 'matches Simple Snappy toggle to WBU Light density');
 
-    // 4. Mid-battle HUD gear button renders during active combat and shows focused BATTLE PROSE LENGTH controls
+    // 5. Mid-battle HUD gear button shows 2 rows on Unlimited (Length + Density) vs 1 combined row on Simple
     const { doc, win } = makeDom();
     globalThis.document = doc;
     globalThis.window = win;
     globalThis.CSS = { escape: (s) => s };
     try {
         const picked = [];
-        const draw = (choice = 'default', overridden = false) =>
+        const draw = ({ simplePreset = false, lenChoice = 'default', denChoice = 'default' } = {}) =>
             renderHud(bossState, {
                 enabled: true,
                 collapsed: false,
                 send: () => {},
                 onToggle: () => {},
                 chat: {
-                    overridden,
-                    choices: { encounters: 'default', nsfw: 'default', battleLength: choice },
-                    defaults: { encounters: 'normal', nsfw: 'off', battleLength: 'Match story' },
+                    simplePreset,
+                    overridden: lenChoice !== 'default' || denChoice !== 'default',
+                    choices: { encounters: 'default', nsfw: 'default', battleLength: lenChoice, battleDensity: denChoice },
+                    defaults: { encounters: 'normal', nsfw: 'off', battleLength: 'match', battleDensity: 'match' },
                     onChoice: (key, val) => picked.push([key, val]),
                 },
             });
 
-        draw();
+        // Unlimited mid-battle HUD shows both Battle response length and Battle paragraph density
+        draw({ simplePreset: false });
         let hud = doc.getElementById('momentum-hud');
         const gearBtn = hud.querySelector('[data-momentum-key="chat"]');
         assert.ok(gearBtn, '⚙ gear button is rendered on HUD mid-battle');
 
         gearBtn.click();
         hud = doc.getElementById('momentum-hud');
-        const chatPanel = hud.querySelector('.momentum-chat-panel');
+        let chatPanel = hud.querySelector('.momentum-chat-panel');
         assert.ok(chatPanel, 'clicking ⚙ mid-battle opens battle prose length drawer');
         assert.equal(chatPanel.querySelector('.momentum-hud-label')?.textContent, 'BATTLE PROSE LENGTH');
-        const rowLabels = chatPanel.findAll((n) => n.classList?.contains('momentum-chat-label')).map((n) => n.textContent);
-        assert.deepEqual(rowLabels, ['Battle response length'], 'mid-battle drawer hides between-fight encounter toggles');
+        let rowLabels = chatPanel.findAll((n) => n.classList?.contains('momentum-chat-label')).map((n) => n.textContent);
+        assert.deepEqual(
+            rowLabels,
+            ['Battle response length', 'Battle paragraph density'],
+            'Unlimited mid-battle drawer shows both Response Length and Paragraph Density',
+        );
 
-        const longChip = chatPanel.querySelector('[data-momentum-key="chat:battleLength:long"]');
-        assert.ok(longChip, 'Long (4–12+ ¶) chip renders in mid-battle gear drawer');
-        longChip.click();
-        assert.deepEqual(picked, [['battleLength', 'long']]);
+        chatPanel.querySelector('[data-momentum-key="chat:battleLength:long"]').click();
+        chatPanel.querySelector('[data-momentum-key="chat:battleDensity:dense"]').click();
+        assert.deepEqual(picked, [
+            ['battleLength', 'long'],
+            ['battleDensity', 'dense'],
+        ]);
+
+        // Simple mid-battle HUD hides the extra Paragraph Density row and combines it into Battle response length
+        draw({ simplePreset: true, lenChoice: 'long' });
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.querySelector('[data-momentum-key="chat"]')?.textContent, '⚙*');
+        chatPanel = hud.querySelector('.momentum-chat-panel');
+        rowLabels = chatPanel.findAll((n) => n.classList?.contains('momentum-chat-label')).map((n) => n.textContent);
+        assert.deepEqual(
+            rowLabels,
+            ['Battle response length'],
+            'Simple mid-battle drawer combines density into the single Battle response length row',
+        );
+        const simpleLongChip = chatPanel.querySelector('[data-momentum-key="chat:battleLength:long"]');
+        assert.match(simpleLongChip?.attrs?.title ?? simpleLongChip?.title ?? '', /Long \+ Dense/i);
     } finally {
         removeHud();
         delete globalThis.document;
@@ -1245,3 +1306,4 @@ test('Battle prose length injects verbatim WBU V5 prompts, matches story presets
         delete globalThis.CSS;
     }
 });
+

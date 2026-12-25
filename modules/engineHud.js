@@ -95,10 +95,32 @@ const HUD_BATTLE_LENGTH_LABELS = {
     open: 'No set limit',
 };
 
+const HUD_BATTLE_DENSITY_LABELS = {
+    match: 'Match story',
+    minimal: 'Minimal (1–2)',
+    light: 'Light (2–3)',
+    standard: 'Standard (2–5)',
+    full: 'Full (3–8)',
+    dense: 'Dense (8+)',
+    adaptive: 'Adaptive',
+    none: 'Off',
+};
+const SIMPLE_COMBINED_HINTS = {
+    match: 'Follow your active Simple Response Length toggle (length & paragraph density)',
+    short: 'WBU Short + Minimal density (<4 paragraphs, 1–2 sentences each)',
+    adaptive_short: 'WBU Adaptive Short + Light density (2–3 sentences per paragraph)',
+    medium: 'WBU Medium + Standard density (<8 paragraphs, 2–5 sentences each)',
+    adaptive_medium: 'WBU Adaptive Medium + Standard density (2–5 sentences per paragraph)',
+    long: 'WBU Long + Dense paragraphs (4–12+ paragraphs, 8+ sentences each)',
+    adaptive_long: 'WBU Adaptive Long + Full density (3–8 sentences per paragraph)',
+    open: 'WBU Open + Adaptive density (scales paragraphs & sentences with the combat beat)',
+};
+
 function renderChatPanel(chat, { inCombat = false } = {}) {
+    const simplePreset = Boolean(chat.simplePreset);
     const box = el('div', 'momentum-chat-panel');
     box.append(el('div', 'momentum-hud-label', inCombat ? 'BATTLE PROSE LENGTH' : "THIS CHAT'S BATTLES"));
-    const row = (label, key, options) => {
+    const row = (label, key, options, titles = null) => {
         const line = el('div', 'momentum-chat-row');
         line.append(el('span', 'momentum-chat-label', label));
         const group = el('div', 'momentum-chat-choices');
@@ -107,7 +129,13 @@ function renderChatPanel(chat, { inCombat = false } = {}) {
         const curChoice = chat.choices?.[key] ?? 'default';
         for (const [value, text] of options) {
             const selected = curChoice === value;
-            const choice = button(text, `momentum-chip${selected ? ' is-selected' : ''}`, () => chat.onChoice(key, value));
+            const hint = titles?.[value];
+            const choice = button(
+                text,
+                `momentum-chip${selected ? ' is-selected' : ''}`,
+                () => chat.onChoice(key, value),
+                hint ? { title: hint } : undefined,
+            );
             choice.setAttribute('aria-pressed', String(selected));
             choice.dataset.momentumKey = `chat:${key}:${value}`;
             group.append(choice);
@@ -116,17 +144,36 @@ function renderChatPanel(chat, { inCombat = false } = {}) {
         box.append(line);
     };
     const defaultLenLabel = HUD_BATTLE_LENGTH_LABELS[chat.defaults?.battleLength] ?? 'Match story';
-    row('Battle response length', 'battleLength', [
-        ['default', `Settings (${defaultLenLabel})`],
-        ['match', 'Match story'],
-        ['short', 'Short (<4 ¶)'],
-        ['adaptive_short', 'Adaptive Short'],
-        ['medium', 'Medium (<8 ¶)'],
-        ['adaptive_medium', 'Adaptive Medium'],
-        ['long', 'Long (4–12+ ¶)'],
-        ['adaptive_long', 'Adaptive Long'],
-        ['open', 'No set limit'],
-    ]);
+    row(
+        'Battle response length',
+        'battleLength',
+        [
+            ['default', `Settings (${defaultLenLabel})`],
+            ['match', 'Match story'],
+            ['short', 'Short (<4 ¶)'],
+            ['adaptive_short', 'Adaptive Short'],
+            ['medium', 'Medium (<8 ¶)'],
+            ['adaptive_medium', 'Adaptive Medium'],
+            ['long', 'Long (4–12+ ¶)'],
+            ['adaptive_long', 'Adaptive Long'],
+            ['open', 'No set limit'],
+        ],
+        simplePreset ? SIMPLE_COMBINED_HINTS : null,
+    );
+    if (!simplePreset) {
+        const defaultDenLabel = HUD_BATTLE_DENSITY_LABELS[chat.defaults?.battleDensity] ?? 'Match story';
+        row('Battle paragraph density', 'battleDensity', [
+            ['default', `Settings (${defaultDenLabel})`],
+            ['match', 'Match story'],
+            ['minimal', 'Minimal (1–2)'],
+            ['light', 'Light (2–3)'],
+            ['standard', 'Standard (2–5)'],
+            ['full', 'Full (3–8)'],
+            ['dense', 'Dense (8+)'],
+            ['adaptive', 'Adaptive'],
+            ['none', 'Off'],
+        ]);
+    }
     if (!inCombat) {
         row('Random encounters', 'encounters', [
             ['default', `Settings (${ENCOUNTER_LABELS[chat.defaults?.encounters] ?? chat.defaults?.encounters ?? 'Normal'})`],
@@ -1995,7 +2042,8 @@ export function renderHud(
     const showChat = Boolean(chat) && !state.gameOver;
     if (showChat) {
         const chatOverrideActive = state.combat
-            ? (chat.choices?.battleLength ?? 'default') !== 'default'
+            ? (chat.choices?.battleLength ?? 'default') !== 'default' ||
+              (!chat.simplePreset && (chat.choices?.battleDensity ?? 'default') !== 'default')
             : Boolean(chat.overridden);
         chatButton = button(
             '',

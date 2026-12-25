@@ -204,13 +204,25 @@ test('per-chat choices win over the settings; unknown values mean "use the setti
         encounters: 'default',
         nsfw: 'default',
         battleLength: 'default',
+        battleDensity: 'default',
     });
-    const proseOverride = chatEncounterSettings(settings, nsfw, { battleLength: 'long' }, { battleLength: 'match' });
+    const proseOverride = chatEncounterSettings(
+        settings,
+        nsfw,
+        { battleLength: 'long', battleDensity: 'dense' },
+        { battleLength: 'match', battleDensity: 'match' },
+    );
     assert.equal(proseOverride.overridden, true);
     assert.equal(proseOverride.battleLength, 'long');
+    assert.equal(proseOverride.battleDensity, 'dense');
     assert.equal(
-        chatEncounterSettings(settings, nsfw, { battleLength: 'bogus' }, { battleLength: 'adaptive_medium' }).battleLength,
-        'adaptive_medium',
+        chatEncounterSettings(
+            settings,
+            nsfw,
+            { battleLength: 'bogus', battleDensity: 'bogus' },
+            { battleLength: 'adaptive_medium', battleDensity: 'full' },
+        ).battleDensity,
+        'full',
     );
     assert.equal(settings.mode, 'normal', 'the settings themselves are not changed');
 });

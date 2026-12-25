@@ -216,6 +216,18 @@ export const CHAT_BATTLE_LENGTH_CHOICES = [
     'open',
 ];
 
+export const CHAT_BATTLE_DENSITY_CHOICES = [
+    'default',
+    'match',
+    'minimal',
+    'light',
+    'standard',
+    'full',
+    'dense',
+    'adaptive',
+    'none',
+];
+
 /** Cleans a chat's saved choices; anything unknown counts as "default" (use the settings). */
 export function chatChoices(saved) {
     const pick = (value, list) => (list.includes(value) ? value : 'default');
@@ -223,21 +235,34 @@ export function chatChoices(saved) {
         encounters: pick(saved?.encounters, CHAT_ENCOUNTER_CHOICES),
         nsfw: pick(saved?.nsfw, CHAT_NSFW_CHOICES),
         battleLength: pick(saved?.battleLength, CHAT_BATTLE_LENGTH_CHOICES),
+        battleDensity: pick(saved?.battleDensity, CHAT_BATTLE_DENSITY_CHOICES),
     };
 }
 
 /**
- * The encounter, NSFW, and battle prose length settings this chat uses: the extension's, with the chat's choices on top.
- * @returns {{encounters: object, nsfw: object, battleLength: string, overridden: boolean}}
+ * The encounter, NSFW, and battle prose length/density settings this chat uses: the extension's, with the chat's choices on top.
+ * @returns {{encounters: object, nsfw: object, battleLength: string, battleDensity: string, overridden: boolean}}
  */
-export function chatEncounterSettings(encounters, nsfw, saved, { battleLength = 'match' } = {}) {
-    if (saved === undefined && nsfw && !('female' in nsfw) && ('encounters' in nsfw || 'nsfw' in nsfw || 'battleLength' in nsfw)) {
+export function chatEncounterSettings(
+    encounters,
+    nsfw,
+    saved,
+    { battleLength = 'match', battleDensity = 'match' } = {},
+) {
+    if (
+        saved === undefined &&
+        nsfw &&
+        !('female' in nsfw) &&
+        ('encounters' in nsfw || 'nsfw' in nsfw || 'battleLength' in nsfw || 'battleDensity' in nsfw)
+    ) {
         saved = nsfw;
         nsfw = null;
     }
     const choice = chatChoices(saved);
     const baseLength =
         CHAT_BATTLE_LENGTH_CHOICES.includes(battleLength) && battleLength !== 'default' ? battleLength : 'match';
+    const baseDensity =
+        CHAT_BATTLE_DENSITY_CHOICES.includes(battleDensity) && battleDensity !== 'default' ? battleDensity : 'match';
     return {
         encounters:
             choice.encounters === 'default'
@@ -248,7 +273,11 @@ export function chatEncounterSettings(encounters, nsfw, saved, { battleLength = 
                 ? { ...NSFW_DEFAULTS, ...(nsfw ?? {}) }
                 : { ...NSFW_DEFAULTS, ...(nsfw ?? {}), enabled: choice.nsfw === 'on' },
         battleLength: choice.battleLength === 'default' ? baseLength : choice.battleLength,
+        battleDensity: choice.battleDensity === 'default' ? baseDensity : choice.battleDensity,
         overridden:
-            choice.encounters !== 'default' || choice.nsfw !== 'default' || choice.battleLength !== 'default',
+            choice.encounters !== 'default' ||
+            choice.nsfw !== 'default' ||
+            choice.battleLength !== 'default' ||
+            choice.battleDensity !== 'default',
     };
 }

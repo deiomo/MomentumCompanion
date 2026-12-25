@@ -490,20 +490,82 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         const choice = chatChoices(chat);
         const own = chatEncounterSettings(settings.engine?.encounters, settings.engine?.nsfw, chat, {
             battleLength: settings.engine?.battleLength,
+            battleDensity: settings.engine?.battleDensity,
         });
+        const simplePairedDensityLabels = {
+            short: 'Minimal',
+            adaptive_short: 'Light',
+            medium: 'Standard',
+            adaptive_medium: 'Standard',
+            long: 'Dense',
+            adaptive_long: 'Full',
+            open: 'Adaptive',
+        };
         const battleLenOptions = [
-            ['match', 'Match story', "Follow your active story Response Length / Pacing toggle during battles (default)"],
-            ['short', 'Short (<4 ¶)', 'WBU Short: keep narration under 4 paragraphs (dialogue exempt)'],
-            ['adaptive_short', 'Adaptive Short', 'WBU Adaptive Short: under 2–6 paragraphs scaled to the combat beat'],
-            ['medium', 'Medium (<8 ¶)', 'WBU Medium: keep narration under 8 paragraphs (dialogue exempt)'],
-            ['adaptive_medium', 'Adaptive Medium', 'WBU Adaptive Medium: under 3–10 paragraphs scaled to the combat beat'],
-            ['long', 'Long (4–12+ ¶)', 'WBU Long: write at least 4 narration paragraphs, expanding up to 12+'],
-            ['adaptive_long', 'Adaptive Long', 'WBU Adaptive Long: under 4–12+ paragraphs scaled to the combat beat'],
-            ['open', 'No set limit', 'WBU Open: match narration length freely to what the scene demands (2 to 12+ paragraphs)'],
+            [
+                'match',
+                'Match story',
+                isSimplePreset
+                    ? 'Follow your active story Response Length toggle (pairs length & paragraph density automatically)'
+                    : 'Follow your active story Response Length / Pacing toggle during battles (default)',
+            ],
+            [
+                'short',
+                'Short (<4 ¶)',
+                isSimplePreset
+                    ? 'WBU Short + Minimal density: under 4 paragraphs at 1–2 sentences each'
+                    : 'WBU Short: keep narration under 4 paragraphs (dialogue exempt)',
+            ],
+            [
+                'adaptive_short',
+                'Adaptive Short',
+                isSimplePreset
+                    ? 'WBU Adaptive Short + Light density: under 2–6 paragraphs at 2–3 sentences each'
+                    : 'WBU Adaptive Short: under 2–6 paragraphs scaled to the combat beat',
+            ],
+            [
+                'medium',
+                'Medium (<8 ¶)',
+                isSimplePreset
+                    ? 'WBU Medium + Standard density: under 8 paragraphs at 2–5 sentences each'
+                    : 'WBU Medium: keep narration under 8 paragraphs (dialogue exempt)',
+            ],
+            [
+                'adaptive_medium',
+                'Adaptive Medium',
+                isSimplePreset
+                    ? 'WBU Adaptive Medium + Standard density: under 3–10 paragraphs at 2–5 sentences each'
+                    : 'WBU Adaptive Medium: under 3–10 paragraphs scaled to the combat beat',
+            ],
+            [
+                'long',
+                'Long (4–12+ ¶)',
+                isSimplePreset
+                    ? 'WBU Long + Dense paragraphs: 4–12+ paragraphs at 8+ sentences each'
+                    : 'WBU Long: write at least 4 narration paragraphs, expanding up to 12+',
+            ],
+            [
+                'adaptive_long',
+                'Adaptive Long',
+                isSimplePreset
+                    ? 'WBU Adaptive Long + Full density: under 4–12+ paragraphs at 3–8 sentences each'
+                    : 'WBU Adaptive Long: under 4–12+ paragraphs scaled to the combat beat',
+            ],
+            [
+                'open',
+                'No set limit',
+                isSimplePreset
+                    ? 'WBU Open + Adaptive density: scales paragraphs & sentences freely with the combat beat'
+                    : 'WBU Open: match narration length freely to what the scene demands (2 to 12+ paragraphs)',
+            ],
         ];
         const activeBattleLen = own.battleLength || 'match';
         const activeBattleLenLabel =
             battleLenOptions.find(([v]) => v === activeBattleLen)?.[1] ?? 'Match story';
+        const pairedTag =
+            isSimplePreset && simplePairedDensityLabels[activeBattleLen]
+                ? ` + ${simplePairedDensityLabels[activeBattleLen]} density`
+                : '';
         const battleLenChatNote = choice.battleLength !== 'default' ? " (this chat's choice)" : '';
         const battleLenFixes = battleLenOptions.map(([val, label, title]) => ({
             label,
@@ -514,10 +576,36 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                 : { setting: 'engine.battleLength', value: val }),
         }));
         ok(
-            `Battle Response Length: ${activeBattleLenLabel}${battleLenChatNote}.`,
+            `Battle Response Length: ${activeBattleLenLabel}${pairedTag}${battleLenChatNote}.`,
             battleLenFixes,
             isSimplePreset ? { section: 'style', key: 'battleLength' } : {},
         );
+
+        if (!isSimplePreset) {
+            const battleDenOptions = [
+                ['match', 'Match story', 'Follow your active story Paragraph Density toggle during battles (default)'],
+                ['minimal', 'Minimal (1–2)', 'WBU Minimal: 1–2 narration sentences per paragraph with frequent breaks'],
+                ['light', 'Light (2–3)', 'WBU Light: 2–3 narration sentences per paragraph with frequent breaks'],
+                ['standard', 'Standard (2–5)', 'WBU Standard: 2–5 narration sentences per paragraph, one clear beat each'],
+                ['full', 'Full (3–8)', 'WBU Full: 3–8 narration sentences per paragraph, letting detail accumulate'],
+                ['dense', 'Dense (8+)', 'WBU Dense: 8+ narration sentences per paragraph combining action & interiority'],
+                ['adaptive', 'Adaptive', 'WBU Adaptive: scales sentences per paragraph to the combat beat (1–2 / 1–5 / 1–8)'],
+                ['none', 'Off', 'Omit paragraph density rules during combat'],
+            ];
+            const activeBattleDen = own.battleDensity || 'match';
+            const activeBattleDenLabel =
+                battleDenOptions.find(([v]) => v === activeBattleDen)?.[1] ?? 'Match story';
+            const battleDenChatNote = choice.battleDensity !== 'default' ? " (this chat's choice)" : '';
+            const battleDenFixes = battleDenOptions.map(([val, label, title]) => ({
+                label,
+                title,
+                ...(activeBattleDen === val ? { active: true } : {}),
+                ...(choice.battleDensity !== 'default'
+                    ? { chat: 'battleDensity', value: val }
+                    : { setting: 'engine.battleDensity', value: val }),
+            }));
+            ok(`Battle Paragraph Density: ${activeBattleDenLabel}${battleDenChatNote}.`, battleDenFixes);
+        }
 
         const encountersOn = own.encounters.mode !== 'off';
         const encChat = choice.encounters !== 'default' ? ' (this chat\'s choice)' : '';
