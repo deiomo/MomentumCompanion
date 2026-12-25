@@ -162,13 +162,34 @@ function splitTeamAndTarget(inside, { allowOptionalTarget = false } = {}) {
     }
     return null;
 }
+const ACTION_HEAD_SOURCE =
+    '(TEAM\\s+(?:SKILL|TALK\\s*\\/\\s*ACT|TALK|ACT)|FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK\\s*\\/\\s*ACT|TALK|ACT|FLEE|DEMAND SURRENDER|SKIP)(?:\\s+(Quick|Strong|Ultimate))?(?=\\s*(?:\\(|\\+|→|->|\\])|$)';
+const DIRECT_CMD_HEAD_RE = new RegExp(`^\\[${ACTION_HEAD_SOURCE}`, 'i');
+const ACTOR_CMD_HEAD_RE = new RegExp(`^\\[([^\\[\\]()→\\n:;]{1,48}?)\\s+${ACTION_HEAD_SOURCE}`, 'i');
+const NON_ACTOR_BRACKET_PREFIX_RE = /^(?:ooc|note|meta|system|narrator|gm|dm|sfx|sound|music|scene|info|whisper|thought)\b/i;
+
 export function command(text) {
     const { pos, rest: trimmed } = extractPosPrefix(text);
-    const head = trimmed.match(
-        /^\[(TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|FIGHT|SHOOT|SKILL|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND SURRENDER|SKIP)(?:\s+(Quick|Strong|Ultimate))?(?=\s*(?:\(|\+|→|->|\])|$)/i,
-    );
-    if (!head) return null;
-    const [, rawAction, tier] = head;
+    let rawActor;
+    let rawAction;
+    let tier;
+    let headLen = 0;
+    const directHead = trimmed.match(DIRECT_CMD_HEAD_RE);
+    if (directHead) {
+        [, rawAction, tier] = directHead;
+        headLen = directHead[0].length;
+    } else {
+        const actorHead = trimmed.match(ACTOR_CMD_HEAD_RE);
+        if (!actorHead) return null;
+        const candidateActor = actorHead[1].trim();
+        if (!candidateActor || candidateActor.includes('->') || NON_ACTOR_BRACKET_PREFIX_RE.test(candidateActor)) {
+            return null;
+        }
+        rawActor = candidateActor;
+        rawAction = actorHead[2];
+        tier = actorHead[3];
+        headLen = actorHead[0].length;
+    }
     const upperAction = rawAction.toUpperCase().replace(/\s+/g, ' ');
     const isTeamSkillKeyword = upperAction === 'TEAM SKILL';
     const isTeamTalkKeyword = /^TEAM (?:TALK ?\/ ?ACT|TALK|ACT)$/.test(upperAction);
@@ -180,7 +201,7 @@ export function command(text) {
         : isTalkLike
           ? 'TALK'
           : upperAction.replace('DEMAND ', '');
-    const rest = trimmed.slice(head[0].length);
+    const rest = trimmed.slice(headLen);
     let depth = 1;
     let closeAt = -1;
     for (let i = 0; i < rest.length; i++) {
@@ -219,6 +240,7 @@ export function command(text) {
         tier: tiers.findIndex((t) => t.name.toLowerCase() === tier?.toLowerCase()),
         target,
         description,
+        ...(rawActor ? { commandActor: rawActor } : {}),
         ...(team ? { team } : {}),
         ...(isActCommand ? { isActCommand: true } : {}),
         ...(pos ? { pos } : {}),

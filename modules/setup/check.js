@@ -9,6 +9,167 @@ const COMPANION_TRACKERS = { id: 'momentum-companion-trackers', name: /world tra
 const ENCOUNTERS = { id: 'momentum-encounters', name: /^\W*encounters\b/i };
 const DOL = /horny enemies|degrees of lewdity/i;
 
+const SIMPLE_NARRATIVE_MODE_IDS = [
+    '0e04db61-8e92-4153-b817-e7746e572639', // Roleplay
+    '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', // Active Persona
+    '9c5ddc84-fc02-4ff7-ac6a-02533def5f36', // Vessel & Soul
+];
+const SIMPLE_PACING_IDS = [
+    'momentum-pacing-micro',
+    'momentum-pacing-snappy',
+    'momentum-pacing-balanced',
+    'momentum-pacing-novel',
+    'momentum-pacing-epic',
+    'momentum-pacing-adaptive',
+];
+const SIMPLE_POV_IDS = [
+    'dcc61800-5e09-4671-a74e-09d617ca1a19', // 1st Person
+    '4bf7e55b-a9e7-4634-b6a1-1e45b03ac1b5', // 2nd Person
+    'ad8639a1-3a06-46eb-b209-876776265d6d', // 3rd Person
+    '364039ce-eca8-455a-9105-7a5eeebe4802', // Shifting 3rd POV
+];
+const SIMPLE_TENSE_IDS = [
+    'd9fb08e3-194f-4342-9b85-2aa9eed0a628', // Present-Tense
+    '75496cc1-24a3-417d-a5dd-876d3468762a', // Past-Tense
+];
+
+const SIMPLE_OPTION_META = {
+    // Narrative Modes
+    '0e04db61-8e92-4153-b817-e7746e572639': {
+        label: '👤 Roleplay',
+        title: 'Roleplay (default): the AI never speaks, thinks, or acts for you',
+    },
+    '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5': {
+        label: '🧑 Active Persona',
+        title: 'Active Persona: writes full novel prose as your protagonist while following your intent',
+    },
+    '9c5ddc84-fc02-4ff7-ac6a-02533def5f36': {
+        label: '♥️ Vessel & Soul',
+        title: 'Vessel & Soul: your persona has their own will and constant inner monologue, and may push back',
+    },
+    // Response Length
+    'momentum-pacing-micro': {
+        label: '💨 Micro',
+        title: 'Micro / Chat-Speed: ultra-brief 1–2 paragraph turns, brisk dialogue',
+    },
+    'momentum-pacing-snappy': {
+        label: '⚡ Snappy',
+        title: 'Snappy / Light Novel: fast 2–4 paragraph scenes, punchy banter',
+    },
+    'momentum-pacing-balanced': {
+        label: '⚔️ Balanced RPG',
+        title: 'Balanced RPG: dynamic 3–8 paragraph standard scaling with the beat',
+    },
+    'momentum-pacing-novel': {
+        label: '📖 Classic Novel',
+        title: 'Classic Novel: steady 4–8 paragraph prose with atmospheric depth',
+    },
+    'momentum-pacing-epic': {
+        label: '🏛️ Epic Chronicle',
+        title: 'Epic Chronicle: lush 4–12+ paragraph chapters with sweeping worldbuilding',
+    },
+    'momentum-pacing-adaptive': {
+        label: '🎬 Adaptive',
+        title: 'Adaptive / Scene-Scaled: auto-flexes from short reactive beats to dramatic climaxes',
+    },
+    // PoV
+    'dcc61800-5e09-4671-a74e-09d617ca1a19': {
+        label: '1st Person',
+        title: '1st Person ("I / me")',
+    },
+    '4bf7e55b-a9e7-4634-b6a1-1e45b03ac1b5': {
+        label: '2nd Person',
+        title: '2nd Person ("you / your")',
+    },
+    'ad8639a1-3a06-46eb-b209-876776265d6d': {
+        label: '3rd Person',
+        title: '3rd Person ("he / she / they")',
+    },
+    '364039ce-eca8-455a-9105-7a5eeebe4802': {
+        label: 'Shifting 3rd POV',
+        title: 'Shifting 3rd POV: rotates close 3rd-person viewpoint across characters',
+    },
+    // Tense
+    'd9fb08e3-194f-4342-9b85-2aa9eed0a628': {
+        label: 'Present-Tense',
+        title: 'Present-Tense ("walks, strikes")',
+    },
+    '75496cc1-24a3-417d-a5dd-876d3468762a': {
+        label: 'Past-Tense',
+        title: 'Past-Tense ("walked, struck")',
+    },
+};
+
+function shortPromptLabel(name) {
+    const trimmed = String(name ?? '').trim();
+    const isNsfw = /\(NSFW\)/i.test(trimmed);
+    const stripped = trimmed.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    return (stripped || trimmed) + (isNsfw && !/\(NSFW\)/i.test(stripped) ? ' (NSFW)' : '');
+}
+
+function optionDisplay(prompt) {
+    const meta = SIMPLE_OPTION_META[prompt.identifier];
+    return {
+        label: meta?.label ?? shortPromptLabel(prompt.name),
+        title: meta?.title ?? prompt.name.trim(),
+    };
+}
+
+/** Builds pick-one choice buttons for a group of preset prompts (with optional "none / default" button). */
+function buildPickOneFixes(options, { allowNone = false, noneLabel = 'Card default', noneTitle = '' } = {}) {
+    if (options.length < 2) return [];
+    const enabled = options.filter((p) => p.enabled);
+    const singleId = enabled.length === 1 ? enabled[0].identifier : null;
+    const fixes = [];
+    if (allowNone) {
+        fixes.push({
+            label: noneLabel,
+            ...(noneTitle ? { title: noneTitle } : {}),
+            ...(enabled.length === 0 ? { active: true } : {}),
+            prompts: turn(options, false),
+        });
+    }
+    for (const opt of options) {
+        const { label, title } = optionDisplay(opt);
+        fixes.push({
+            label,
+            ...(title ? { title } : {}),
+            ...(singleId === opt.identifier ? { active: true } : {}),
+            prompts: Object.fromEntries(options.map((p) => [p.identifier, p.identifier === opt.identifier])),
+        });
+    }
+    return fixes;
+}
+
+/** Builds Campaign Theme buttons (pick 1, or toggle a 2nd theme to mix up to 2). */
+function buildThemeFixes(themeOptions) {
+    if (themeOptions.length < 2) return [];
+    const enabled = themeOptions.filter((p) => p.enabled);
+    return themeOptions.map((opt) => {
+        const { label, title } = optionDisplay(opt);
+        let nextPrompts;
+        if (enabled.length > 2) {
+            nextPrompts = Object.fromEntries(themeOptions.map((p) => [p.identifier, p.identifier === opt.identifier]));
+        } else if (opt.enabled) {
+            nextPrompts = { [opt.identifier]: false };
+        } else if (enabled.length < 2) {
+            nextPrompts = { [opt.identifier]: true };
+        } else {
+            nextPrompts = Object.fromEntries(themeOptions.map((p) => [p.identifier, p.identifier === opt.identifier]));
+        }
+        return {
+            label,
+            title: opt.enabled
+                ? `${title} — click to turn off`
+                : enabled.length === 1
+                  ? `${title} — click to mix with ${enabled[0].name.trim()}`
+                  : title,
+            ...(opt.enabled && enabled.length <= 2 ? { active: true } : {}),
+            prompts: nextPrompts,
+        };
+    });
+}
+
 function findPrompt(prompts, { id, name }) {
     return prompts.find((p) => p.identifier === id && (!name || name.test(p.name ?? '')))
         ?? prompts.find((p) => name && name.test(p.name ?? ''));
@@ -30,9 +191,9 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     presetName = typeof presetName === 'string' ? presetName : '';
     mainApi = typeof mainApi === 'string' ? mainApi : '';
     const out = [];
-    const ok = (text) => out.push({ level: 'ok', text });
-    const warn = (text, fixes = []) => out.push({ level: 'warn', text, ...(fixes.length ? { fixes } : {}) });
-    const info = (text) => out.push({ level: 'info', text });
+    const ok = (text, fixes = [], meta = {}) => out.push({ level: 'ok', text, ...(fixes.length ? { fixes } : {}), ...meta });
+    const warn = (text, fixes = [], meta = {}) => out.push({ level: 'warn', text, ...(fixes.length ? { fixes } : {}), ...meta });
+    const info = (text, fixes = [], meta = {}) => out.push({ level: 'info', text, ...(fixes.length ? { fixes } : {}), ...meta });
 
     if (!settings?.enabled) {
         warn('Momentum Companion is turned off ("Enable Momentum Companion" at the top of its settings).', [
@@ -54,6 +215,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         warn('Select Momentum RPG in Chat Completion and enable ⚔️ Momentum Companion · Continuity & Engine Bridge.');
     else ok('Momentum RPG preset active.');
     // These families are pick-one alternatives. Campaign Themes allow picking 1 or mixing up to 2.
+    const byId = new Map(prompts.map((p) => [p.identifier, p]));
     const active = new Map(prompts.filter((p) => p.enabled).map((p) => [p.identifier, p.name]));
     const exclusiveGroups = [
         // WBU V5 / Momentum RPG pick-one groups
@@ -101,8 +263,22 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     ];
     for (const group of exclusiveGroups) {
         const ids = group.filter((id) => active.has(id));
-        if (ids.length > 1)
-            warn('Choose one writing option in Prompt Manager. Currently enabled — ' + ids.map((id) => active.get(id)).join(', '));
+        if (ids.length > 1) {
+            const groupPrompts = group.map((id) => byId.get(id)).filter(Boolean);
+            const conflictFixes = groupPrompts.map((opt) => {
+                const { label, title } = optionDisplay(opt);
+                return {
+                    label,
+                    ...(title ? { title } : {}),
+                    prompts: Object.fromEntries(group.map((id) => [id, id === opt.identifier])),
+                };
+            });
+            warn(
+                'Choose one writing option in Prompt Manager. Currently enabled — ' +
+                    ids.map((id) => active.get(id)).join(', '),
+                conflictFixes,
+            );
+        }
     }
     const campaignThemes = [
         'momentum-theme-jrpg', 'momentum-theme-grimdark', 'momentum-theme-scoundrel', 'momentum-theme-cozy',
@@ -160,47 +336,104 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         /\bsimple\b/i.test(presetName);
 
     if (isSimplePreset) {
+        const themeMeta = { section: 'style', key: 'theme', collapsible: true };
         const themeOptions = prompts.filter(
             (p) => campaignThemes.includes(p.identifier) || /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(p.content),
         );
         const enabledThemes = themeOptions.filter((p) => p.enabled);
+        const themeFixes = buildThemeFixes(themeOptions);
         if (enabledThemes.length > 2) {
             warn(
                 'Pick one Campaign Theme or mix at most two in Prompt Manager. Currently enabled — ' +
                     enabledThemes.map((p) => p.name.trim()).join(', '),
+                themeFixes,
+                themeMeta,
             );
         } else if (themeOptions.length > 0 && enabledThemes.length === 0) {
             warn(
                 'No Campaign Theme is turned on. Pick 1 Campaign Theme (or mix up to 2) under "---Campaign Themes---" in Prompt Manager.',
+                themeFixes,
+                themeMeta,
             );
         } else if (enabledThemes.length > 0) {
-            ok(`Campaign Theme: ${enabledThemes.map((p) => p.name.trim()).join(' + ')}.`);
+            ok(
+                `Campaign Theme: ${enabledThemes.map((p) => p.name.trim()).join(' + ')}${enabledThemes.length === 1 && themeOptions.length >= 2 ? ' (click a second theme to mix up to 2)' : ''}.`,
+                themeFixes,
+                themeMeta,
+            );
         }
 
+        const narratorMeta = { section: 'style', key: 'narrator', collapsible: true };
         const simpleNarratorIds = new Set([...narratorLenses, ...premadeNarrators]);
         const simpleNarratorOptions = prompts.filter(
             (p) => simpleNarratorIds.has(p.identifier) || /\*\*narrator\s*[—-]\s*[^*]+\*\*/i.test(p.content),
         );
         const enabledSimpleNarrators = simpleNarratorOptions.filter((p) => p.enabled);
+        const narratorFixes = buildPickOneFixes(simpleNarratorOptions);
         if (simpleNarratorOptions.length > 0 && enabledSimpleNarrators.length === 0) {
             warn(
                 'No Narrator Lens or Premade Narrator is turned on. Pick one under "---GM / Narrator Lenses---" or "---Premade Narrator Personalities---" in Prompt Manager.',
+                narratorFixes,
+                narratorMeta,
             );
         } else if (enabledSimpleNarrators.length === 1) {
-            ok(`Narrator: ${enabledSimpleNarrators[0].name.trim()}.`);
+            ok(`Narrator: ${enabledSimpleNarrators[0].name.trim()}.`, narratorFixes, narratorMeta);
         }
 
-        const simplePacingIds = new Set([
-            'momentum-pacing-micro',
-            'momentum-pacing-snappy',
-            'momentum-pacing-balanced',
-            'momentum-pacing-novel',
-            'momentum-pacing-epic',
-            'momentum-pacing-adaptive',
-        ]);
-        const enabledSimplePacing = prompts.filter((p) => simplePacingIds.has(p.identifier) && p.enabled);
+        // Narrative Mode (Roleplay / Active Persona / Vessel & Soul)
+        const modeMeta = { section: 'style', key: 'mode' };
+        const modeOptions = SIMPLE_NARRATIVE_MODE_IDS.map((id) => byId.get(id)).filter(Boolean);
+        const enabledModes = modeOptions.filter((p) => p.enabled);
+        const modeFixes = buildPickOneFixes(modeOptions);
+        if (modeOptions.length > 0 && enabledModes.length === 0) {
+            warn('No Narrative Mode is turned on. Pick one below or under "---Narrative Modes---" in Prompt Manager.', modeFixes, modeMeta);
+        } else if (enabledModes.length === 1) {
+            ok(`Narrative Mode: ${enabledModes[0].name.trim()}.`, modeFixes, modeMeta);
+        }
+
+        // Response Length (Micro / Snappy / Balanced RPG / Classic Novel / Epic Chronicle / Adaptive, or Default off)
+        const pacingMeta = { section: 'style', key: 'length' };
+        const pacingOptions = SIMPLE_PACING_IDS.map((id) => byId.get(id)).filter(Boolean);
+        const enabledSimplePacing = pacingOptions.filter((p) => p.enabled);
+        const pacingFixes = buildPickOneFixes(pacingOptions, {
+            allowNone: true,
+            noneLabel: 'Default (off)',
+            noneTitle: 'Leave Response Length unforced',
+        });
         if (enabledSimplePacing.length === 1) {
-            ok(`Response Length: ${enabledSimplePacing[0].name.trim()}.`);
+            ok(`Response Length: ${enabledSimplePacing[0].name.trim()}.`, pacingFixes, pacingMeta);
+        } else if (enabledSimplePacing.length === 0 && pacingOptions.length >= 2) {
+            ok('Response Length: Default (unforced) — or pick a pacing preset below.', pacingFixes, pacingMeta);
+        }
+
+        // PoV (1st Person / 2nd Person / 3rd Person / Shifting 3rd POV, or Card default)
+        const povMeta = { section: 'style', key: 'pov' };
+        const povOptions = SIMPLE_POV_IDS.map((id) => byId.get(id)).filter(Boolean);
+        const enabledPovs = povOptions.filter((p) => p.enabled);
+        const povFixes = buildPickOneFixes(povOptions, {
+            allowNone: true,
+            noneLabel: 'Card default',
+            noneTitle: 'Follow the character card or opening message without forcing a PoV',
+        });
+        if (enabledPovs.length === 1) {
+            ok(`PoV: ${enabledPovs[0].name.trim()}.`, povFixes, povMeta);
+        } else if (enabledPovs.length === 0 && povOptions.length >= 2) {
+            ok('PoV: Card default (follows greeting) — or pick a PoV below.', povFixes, povMeta);
+        }
+
+        // Tense (Present-Tense / Past-Tense, or Card default)
+        const tenseMeta = { section: 'style', key: 'tense' };
+        const tenseOptions = SIMPLE_TENSE_IDS.map((id) => byId.get(id)).filter(Boolean);
+        const enabledTenses = tenseOptions.filter((p) => p.enabled);
+        const tenseFixes = buildPickOneFixes(tenseOptions, {
+            allowNone: true,
+            noneLabel: 'Card default',
+            noneTitle: 'Follow the character card or opening message without forcing a Tense',
+        });
+        if (enabledTenses.length === 1) {
+            ok(`Tense: ${enabledTenses[0].name.trim()}.`, tenseFixes, tenseMeta);
+        } else if (enabledTenses.length === 0 && tenseOptions.length >= 2) {
+            ok('Tense: Card default (follows greeting) — or pick a Tense below.', tenseFixes, tenseMeta);
         }
     } else {
         const idxWorldHdr = prompts.findIndex((p) => p.identifier === '50d600d4-17c8-44da-8eb3-cd620accd048');

@@ -496,6 +496,94 @@ test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator an
     assert.match(unlimMixWarns[0].text, /Both a Premade Narrator.*and custom Narrator Personality tags/i);
 });
 
+test('7b. Simple preset setup check provides interactive buttons to select PoV, Narrative Mode, Response Length, Tense, Campaign Theme, and Narrator', (t) => {
+    if (!simplePreset) return t.skip('MomentumRPG (Simple) preset not present alongside MomentumCompanion');
+    const settings = { enabled: true, engine: { enabled: true } };
+    let prompts = extractPresetPrompts(simplePreset).map((p) => ({ ...p }));
+
+    const run = () => checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts });
+    const clickButton = (rowMatcher, buttonMatcher) => {
+        const res = run();
+        const row = res.find((r) => rowMatcher.test(r.text));
+        assert.ok(row && Array.isArray(row.fixes) && row.fixes.length > 0, `Expected setup row with buttons matching ${rowMatcher}`);
+        const fix = row.fixes.find((f) => buttonMatcher.test(f.label));
+        assert.ok(fix?.prompts, `Expected button matching ${buttonMatcher} in [${row.fixes.map((f) => f.label).join(', ')}]`);
+        prompts = prompts.map((p) =>
+            Object.hasOwn(fix.prompts, p.identifier) ? { ...p, enabled: Boolean(fix.prompts[p.identifier]) } : p,
+        );
+        return run();
+    };
+
+    // Initial state exposes buttons for Campaign Theme, Narrator, Narrative Mode (Roleplay active), Response Length, PoV, and Tense
+    const initial = run();
+    const initMode = initial.find((r) => /^Narrative Mode:/i.test(r.text));
+    const initLen = initial.find((r) => /^Response Length:/i.test(r.text));
+    const initPov = initial.find((r) => /^PoV:/i.test(r.text));
+    const initTense = initial.find((r) => /^Tense:/i.test(r.text));
+    assert.ok(initMode?.fixes?.some((f) => /Roleplay/i.test(f.label) && f.active));
+    assert.ok(initLen?.fixes?.some((f) => /Default/i.test(f.label) && f.active));
+    assert.ok(initPov?.fixes?.some((f) => /Card default/i.test(f.label) && f.active));
+    assert.ok(initTense?.fixes?.some((f) => /Card default/i.test(f.label) && f.active));
+
+    // Pick Campaign Theme (mix 2) and Narrator via setup buttons -> 0 warnings
+    clickButton(/No Campaign Theme/i, /Classic JRPG/i);
+    clickButton(/^Campaign Theme:/i, /Cozy/i);
+    let after = clickButton(/No Narrator Lens/i, /Warm/i);
+    assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
+    assert.ok(after.some((r) => /^Campaign Theme:.*Classic JRPG.*\+.*Cozy/i.test(r.text)));
+
+    // Switch Narrative Mode: Roleplay -> Active Persona -> Vessel & Soul (mutually exclusive)
+    after = clickButton(/^Narrative Mode:/i, /Active Persona/i);
+    assert.ok(after.some((r) => /^Narrative Mode:.*Active Persona/i.test(r.text)));
+    after = clickButton(/^Narrative Mode:/i, /Vessel & Soul/i);
+    const modeRow = after.find((r) => /^Narrative Mode:.*Vessel & Soul/i.test(r.text));
+    assert.ok(modeRow);
+    assert.equal(modeRow.fixes.filter((f) => f.active).length, 1);
+    assert.match(modeRow.fixes.find((f) => f.active).label, /Vessel & Soul/i);
+
+    // Select Response Length -> Balanced RPG, then Snappy, then back to Default (off)
+    after = clickButton(/^Response Length:/i, /Balanced RPG/i);
+    assert.ok(after.some((r) => /^Response Length:.*Balanced RPG/i.test(r.text)));
+    after = clickButton(/^Response Length:/i, /Snappy/i);
+    assert.ok(after.some((r) => /^Response Length:.*Snappy/i.test(r.text)));
+    after = clickButton(/^Response Length:/i, /Default/i);
+    assert.ok(after.some((r) => /^Response Length: Default/i.test(r.text)));
+
+    // Select PoV -> 3rd Person -> 1st Person -> Shifting 3rd POV
+    after = clickButton(/^PoV:/i, /3rd Person$/i);
+    assert.ok(after.some((r) => /^PoV: 3rd Person\./i.test(r.text)));
+    after = clickButton(/^PoV:/i, /1st Person/i);
+    assert.ok(after.some((r) => /^PoV: 1st Person\./i.test(r.text)));
+    after = clickButton(/^PoV:/i, /Shifting 3rd POV/i);
+    assert.ok(after.some((r) => /^PoV: Shifting 3rd POV/i.test(r.text)));
+
+    // Select Tense -> Past-Tense -> Present-Tense
+    after = clickButton(/^Tense:/i, /Past-Tense/i);
+    assert.ok(after.some((r) => /^Tense: Past-Tense\./i.test(r.text)));
+    after = clickButton(/^Tense:/i, /Present-Tense/i);
+    assert.ok(after.some((r) => /^Tense: Present-Tense\./i.test(r.text)));
+    assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
+
+    // Style rows carry section='style' grouping metadata, and large pickers (Theme & Narrator) mark collapsible=true
+    const styleRows = after.filter((r) => r.section === 'style');
+    assert.deepEqual(
+        styleRows.map((r) => r.key),
+        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense'],
+    );
+    assert.equal(styleRows.find((r) => r.key === 'theme')?.collapsible, true);
+    assert.equal(styleRows.find((r) => r.key === 'narrator')?.collapsible, true);
+    assert.equal(Boolean(styleRows.find((r) => r.key === 'pov')?.collapsible), false);
+
+    // Conflict recovery: if two Tenses are enabled at once, the warning row offers 1-click fix buttons
+    prompts = prompts.map((p) =>
+        p.identifier === '75496cc1-24a3-417d-a5dd-876d3468762a' ? { ...p, enabled: true } : p,
+    );
+    assert.equal(run().filter((r) => r.level === 'warn').length, 1);
+    after = clickButton(/Choose one writing option/i, /Past-Tense/i);
+    assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
+    assert.ok(after.some((r) => /^Tense: Past-Tense\./i.test(r.text)));
+});
+
 test('8. [TALK] button command & freeform recruitment/dialogue turns do not trigger automatic PC attacks, and RPG_JOIN / join headings immediately add companions to the battle HUD', () => {
     // 1. Freeform non-attack / recruitment detection vs real attack freeform
     assert.equal(isNonAttackFreeform('I ask Mira to join the party!'), true);

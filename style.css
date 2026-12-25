@@ -1267,6 +1267,37 @@ body[data-momentum-theme="duskfall"].momentum-gameover-dim #momentum-fx-overlay 
     min-width: 0;
 }
 
+.momentum-check .momentum-check-section {
+    margin-top: 10px;
+    padding: 8px 10px 4px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-radius: 8px;
+    background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.momentum-check .momentum-check-section-head {
+    font-size: 0.78em;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    opacity: 0.78;
+    padding-bottom: 5px;
+}
+
+.momentum-check .momentum-check-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+}
+
+.momentum-check .momentum-check-toggle {
+    font-size: 0.82em;
+    padding: 2px 8px;
+    opacity: 0.86;
+}
+
 /* "Fix it" buttons under a problem */
 .momentum-check .momentum-check-fixes {
     display: flex;
@@ -1279,7 +1310,14 @@ body[data-momentum-theme="duskfall"].momentum-gameover-dim #momentum-fx-overlay 
     width: auto;
     margin: 0;
     padding: 3px 10px;
+    border-radius: 6px;
     white-space: nowrap;
+}
+
+.momentum-check .momentum-check-fix.is-active {
+    border-color: var(--SmartThemeQuoteColor, #6c6);
+    background: rgba(102, 204, 102, 0.16);
+    font-weight: 600;
 }
 
 .momentum-check .momentum-check-sum {
@@ -1511,6 +1549,15 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 .momentum-results {
     --edge: color-mix(in srgb, currentColor 22%, transparent);
     --accent: var(--SmartThemeQuoteColor, #81cde4);
+    --hud-foe: #f87171;
+    --hud-foe-soft: rgba(248, 113, 113, 0.15);
+    --hud-foe-border: rgba(248, 113, 113, 0.44);
+    --hud-ally: #34d399;
+    --hud-ally-soft: rgba(52, 211, 153, 0.15);
+    --hud-ally-border: rgba(52, 211, 153, 0.44);
+    --hud-npc: #fbbf24;
+    --hud-npc-soft: rgba(251, 191, 36, 0.16);
+    --hud-npc-border: rgba(251, 191, 36, 0.46);
     color: var(--SmartThemeBodyColor, #f3f4fa);
     background: var(--SmartThemeBlurTintColor, #19202d);
     font: 0.94rem/1.42 var(--mainFontFamily, system-ui);
@@ -2342,45 +2389,336 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     background: linear-gradient(90deg, #f2c96b, #fb923c);
 }
 
-#momentum-hud[data-skin="classic"] .momentum-enemy.is-selectable:hover {
-    border-color: #b79c3f;
+/* ---- Intuitive Faction Colors (Enemies vs Allies vs Bystanders) & Clean Menu Hierarchy ---- */
+#momentum-hud[data-skin="classic"] {
+    --hud-foe: #ff5c6c;
+    --hud-foe-soft: rgba(255, 92, 108, 0.16);
+    --hud-foe-border: #b83b4a;
+    --hud-ally: #5eead4;
+    --hud-ally-soft: rgba(94, 234, 212, 0.15);
+    --hud-ally-border: #2a9d8f;
+    --hud-npc: #ffe14d;
+    --hud-npc-soft: rgba(255, 225, 77, 0.15);
+    --hud-npc-border: #b79c3f;
 }
 
-#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted {
-    background: #1c192b;
-    border-color: #ffe14d;
-    box-shadow: inset 3px 0 0 #ffe14d;
+#momentum-hud[data-skin="duskfall"] {
+    --hud-foe: #fb7185;
+    --hud-foe-soft: rgba(251, 113, 133, 0.18);
+    --hud-foe-border: rgba(244, 63, 94, 0.55);
+    --hud-ally: #46e2d0;
+    --hud-ally-soft: rgba(70, 226, 208, 0.17);
+    --hud-ally-border: rgba(70, 226, 208, 0.52);
+    --hud-npc: #f2c96b;
+    --hud-npc-soft: rgba(242, 201, 107, 0.17);
+    --hud-npc-border: rgba(242, 201, 107, 0.55);
 }
 
-#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted .momentum-target-reticle,
-#momentum-hud[data-skin="classic"] .momentum-enemy.is-targeted .momentum-target-badge,
-#momentum-hud[data-skin="classic"] .momentum-target-hint,
-#momentum-hud[data-skin="classic"] .momentum-aim-pill {
-    color: #ffe14d;
-    border-color: #ffe14d;
+#momentum-hud .momentum-side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 8px;
+}
+
+#momentum-hud .momentum-side-tag {
+    font-size: 0.74em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+#momentum-hud .momentum-side-tag.is-foe {
+    color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-side-tag.is-ally {
+    color: var(--hud-ally);
+}
+
+#momentum-hud .momentum-side-head .momentum-target-hint {
+    margin-top: 0;
+    color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-enemies,
+#momentum-hud .momentum-party-strip {
+    margin-top: 4px;
+}
+
+#momentum-hud .momentum-enemy {
+    border-color: var(--hud-foe-border);
+    box-shadow: inset 3px 0 0 var(--hud-foe);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--hud-foe) 8%, transparent), transparent 58%),
+        var(--hud-card-bg, transparent);
+}
+
+#momentum-hud .momentum-enemy.is-selectable:hover {
+    border-color: var(--hud-foe);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--hud-foe) 14%, transparent), transparent 65%),
+        var(--hud-card-bg, transparent);
+}
+
+#momentum-hud .momentum-enemy.is-targeted {
+    border-color: var(--hud-foe);
+    background: var(--hud-foe-soft);
+    box-shadow: inset 4px 0 0 var(--hud-foe), 0 0 0 1px color-mix(in srgb, var(--hud-foe) 32%, transparent);
+}
+
+#momentum-hud .momentum-enemy .momentum-target-reticle,
+#momentum-hud .momentum-enemy.is-targeted .momentum-target-badge,
+#momentum-hud .momentum-aim-pill.is-foe {
+    color: var(--hud-foe);
+    border-color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-enemy.is-targeted .momentum-target-badge,
+#momentum-hud .momentum-aim-pill.is-foe {
+    background: var(--hud-foe-soft);
+}
+
+#momentum-hud .momentum-party-chip {
+    border-color: var(--hud-ally-border);
+    box-shadow: inset 3px 0 0 var(--hud-ally);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--hud-ally) 8%, transparent), transparent 58%),
+        var(--hud-card-bg, transparent);
+}
+
+#momentum-hud .momentum-party-chip.is-turn {
+    border-color: var(--hud-ally);
+    background: var(--hud-ally-soft);
+    box-shadow: inset 4px 0 0 var(--hud-ally), 0 0 0 1px color-mix(in srgb, var(--hud-ally) 30%, transparent);
+}
+
+#momentum-hud .momentum-turn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin: 9px 0 6px;
+    padding-top: 7px;
+    border-top: 1px solid var(--hud-divider, var(--edge));
+}
+
+#momentum-hud .momentum-turn-bar .momentum-turn {
+    margin: 0;
+}
+
+#momentum-hud .momentum-turn.is-ally {
+    color: var(--hud-ally);
+}
+
+#momentum-hud .momentum-turn.is-foe {
+    color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-turn-bar .momentum-pos-bar {
+    margin-bottom: 0;
+}
+
+#momentum-hud .momentum-chip.is-pos-chip {
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 0.82em;
+}
+
+#momentum-hud .momentum-menu-btn.is-foe-cmd:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--hud-foe);
+    color: var(--hud-foe);
+    background: var(--hud-foe-soft);
+}
+
+#momentum-hud .momentum-menu-btn.is-ally-cmd:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--hud-ally);
+    color: var(--hud-ally);
+    background: var(--hud-ally-soft);
+}
+
+#momentum-hud .momentum-submenu {
+    margin-top: 7px;
+    padding: 8px 10px;
+    border: 1px solid var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 8px);
+    background: var(--hud-card-bg, color-mix(in srgb, currentColor 3%, transparent));
+    gap: 7px;
+}
+
+#momentum-hud .momentum-option-title {
+    flex: 0 0 4.6em;
+    font-size: 0.76em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.78;
+}
+
+#momentum-hud .momentum-target-groups {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 220px;
+}
+
+#momentum-hud .momentum-target-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border-radius: var(--hud-card-radius, 7px);
+    border: 1px solid var(--edge);
+}
+
+#momentum-hud .momentum-target-group.is-foe {
+    border-color: var(--hud-foe-border);
+    background: color-mix(in srgb, var(--hud-foe) 6%, transparent);
+}
+
+#momentum-hud .momentum-target-group.is-ally {
+    border-color: var(--hud-ally-border);
+    background: color-mix(in srgb, var(--hud-ally) 6%, transparent);
+}
+
+#momentum-hud .momentum-group-tag {
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0 4px;
+}
+
+#momentum-hud .momentum-group-tag.is-foe {
+    color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-group-tag.is-ally {
+    color: var(--hud-ally);
+}
+
+#momentum-hud .momentum-chip {
+    border-radius: var(--hud-card-radius, 6px);
+}
+
+#momentum-hud .momentum-chip.is-foe {
+    border-color: var(--hud-foe-border);
+    color: color-mix(in srgb, var(--hud-foe) 76%, currentColor);
+}
+
+#momentum-hud .momentum-chip.is-foe:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--hud-foe);
+    color: var(--hud-foe);
+    background: var(--hud-foe-soft);
+}
+
+#momentum-hud .momentum-chip.is-ally {
+    border-color: var(--hud-ally-border);
+    color: color-mix(in srgb, var(--hud-ally) 76%, currentColor);
+}
+
+#momentum-hud .momentum-chip.is-ally:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--hud-ally);
+    color: var(--hud-ally);
+    background: var(--hud-ally-soft);
+}
+
+#momentum-hud .momentum-chip.is-npc {
+    border-color: var(--hud-npc-border);
+    color: color-mix(in srgb, var(--hud-npc) 78%, currentColor);
+}
+
+#momentum-hud .momentum-chip.is-npc:is(:hover, :focus-visible, .is-selected, [aria-pressed='true']):enabled {
+    border-color: var(--hud-npc);
+    color: var(--hud-npc);
+    background: var(--hud-npc-soft);
+}
+
+#momentum-hud .momentum-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+}
+
+#momentum-hud .momentum-submit-btn {
+    flex: 1 1 210px;
+    font-weight: 700;
+    justify-content: center;
+    text-align: center;
+}
+
+#momentum-hud .momentum-submit-btn.is-foe {
+    border-color: var(--hud-foe);
+    color: var(--hud-foe);
+    background: var(--hud-foe-soft);
+}
+
+#momentum-hud .momentum-submit-btn.is-foe:is(:hover, :focus-visible):enabled {
+    background: color-mix(in srgb, var(--hud-foe) 26%, transparent);
+}
+
+#momentum-hud .momentum-submit-btn.is-ally {
+    border-color: var(--hud-ally);
+    color: var(--hud-ally);
+    background: var(--hud-ally-soft);
+}
+
+#momentum-hud .momentum-submit-btn.is-ally:is(:hover, :focus-visible):enabled {
+    background: color-mix(in srgb, var(--hud-ally) 26%, transparent);
+}
+
+#momentum-hud .momentum-submit-btn.is-npc {
+    border-color: var(--hud-npc);
+    color: var(--hud-npc);
+    background: var(--hud-npc-soft);
+}
+
+#momentum-hud .momentum-secondary-btn {
+    flex: 0 1 auto;
+}
+
+#momentum-hud .momentum-secondary-btn.is-foe {
+    border-color: var(--hud-foe-border);
+    color: var(--hud-foe);
+}
+
+#momentum-hud .momentum-secondary-btn.is-foe:is(:hover, :focus-visible):enabled {
+    border-color: var(--hud-foe);
+    background: var(--hud-foe-soft);
+}
+
+#momentum-hud .momentum-extras {
+    width: 100%;
+    border-top: 1px dashed var(--hud-divider, var(--edge));
+    padding-top: 6px;
+    margin-top: 2px;
+}
+
+#momentum-hud .momentum-extras-toggle {
+    font-size: 0.8em;
+    padding: 2px 9px;
+    opacity: 0.86;
+}
+
+#momentum-hud .momentum-extras-body {
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+#momentum-hud .momentum-extras-body.is-open {
+    display: flex;
 }
 
 #momentum-hud[data-skin="classic"] .momentum-target-badge,
 #momentum-hud[data-skin="classic"] .momentum-aim-pill,
 #momentum-hud[data-skin="classic"] .momentum-lv-badge {
     border-radius: 0;
-}
-
-#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-selectable:hover {
-    border-color: rgba(242, 201, 107, 0.65);
-}
-
-#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted {
-    background: rgba(112, 64, 220, 0.28);
-    border-color: #f2c96b;
-    box-shadow: inset 3px 0 0 #f2c96b, 0 0 12px rgba(242, 201, 107, 0.18);
-}
-
-#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted .momentum-target-reticle,
-#momentum-hud[data-skin="duskfall"] .momentum-enemy.is-targeted .momentum-target-badge,
-#momentum-hud[data-skin="duskfall"] .momentum-aim-pill {
-    color: #fff6d6;
-    border-color: #f2c96b;
 }
 
 #momentum-hud .momentum-status-chip.momentum-adapt-chip {

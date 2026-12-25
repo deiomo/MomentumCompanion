@@ -956,7 +956,7 @@ test('ranged weapon slot: auto-classification, non-stacking melee/ranged ATK & i
         const fireBtn = allButtons(hud2).find((b) => /SHOOT \(Crossbow\) → Harpy/.test(nodeText(b)));
         assert.ok(fireBtn, 'SHOOT submenu displays equipped ranged weapon and target');
         fireBtn.listeners.click?.();
-        assert.equal(sent[0], '[SHOOT → Harpy]');
+        assert.equal(sent[0], '[Sol SHOOT → Harpy]');
 
         // No SHOOT button when actor has no ranged weapon
         const gMelee = play();

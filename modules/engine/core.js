@@ -3265,6 +3265,37 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 const MALFORMED_BRACKET_CMD_RE =
     /(?:^|[\s\]])\[(?:TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND\s+SURRENDER|SKIP)\b/i;
 
+function escapeRe(str) {
+    return String(str ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strips a HUD/player speaker prefix (`"Sol: Fireball"`, `"Sol + Rin: Stand down"`, or `"Sol Check"`)
+ * from a bracketed command's trailing prose so skill names, `Recent` entries, item lookups, and `Check`
+ * triggers stay clean without repeating the character's name.
+ */
+function stripCommandSpeakerPrefix(description, actor, teamNames = null) {
+    const raw = String(description ?? '').trim();
+    if (!raw || !actor?.name) return raw;
+    if (Array.isArray(teamNames) && teamNames.length >= 2) {
+        const teamPat = teamNames.map((n) => escapeRe(String(n).trim())).filter(Boolean).join('\\s*(?:\\+|&|,|and)\\s*');
+        if (teamPat) {
+            const teamRe = new RegExp(`^${teamPat}\\s*:(?:\\s*([\\s\\S]*))?$`, 'i');
+            const tm = raw.match(teamRe);
+            if (tm) return (tm[1] ?? '').trim();
+        }
+    }
+    const actorPat = escapeRe(actor.name.trim());
+    if (!actorPat) return raw;
+    const colonRe = new RegExp(`^${actorPat}\\s*:(?:\\s*([\\s\\S]*))?$`, 'i');
+    const cm = raw.match(colonRe);
+    if (cm) return (cm[1] ?? '').trim();
+    const spaceRe = new RegExp(`^${actorPat}\\s+(?=(?:check\\b|["'“‘]|i\\b))([\\s\\S]+)$`, 'i');
+    const sm = raw.match(spaceRe);
+    if (sm) return sm[1].trim();
+    return raw;
+}
+
 function reserve(state, text, index, events) {
     const c = state.combat,
         a = currentActor(state);
@@ -3273,6 +3304,25 @@ function reserve(state, text, index, events) {
     }
     const { pos: prefixPos, invalidPos, rest: strippedText } = M.extractPosPrefix(text);
     const parsedCmd = M.command(text);
+    if (parsedCmd?.commandActor && a) {
+        const namedMember = findMember(state, parsedCmd.commandActor);
+        if (namedMember && namedMember !== a) {
+            const waitsLater = waitingMembers(state).includes(namedMember);
+            c.pending = {
+                action: parsedCmd.action,
+                actor: a.name,
+                invalid: true,
+                invalidReason:
+                    `It's ${a.name}'s turn — ${namedMember.name} ${namedMember.downed ? 'is DOWNED and cannot act' : waitsLater ? 'acts after' : 'already acted this round'}. ` +
+                    `Choose ${a.name}'s move instead.`,
+            };
+            say(events, 'warn', c.pending.invalidReason);
+            return;
+        }
+    }
+    if (parsedCmd && parsedCmd.description) {
+        parsedCmd.description = stripCommandSpeakerPrefix(parsedCmd.description, a, parsedCmd.team);
+    }
     let movedPos = null;
     if (prefixPos) {
         if (doPosition(state, { target: a.name, pos: prefixPos }, events)) movedPos = prefixPos;

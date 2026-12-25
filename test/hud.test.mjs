@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
+import { command } from '../modules/engine/momentum.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
@@ -295,27 +296,31 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
             'Speak / Act lists Anyone, bystanders, targeted enemy, and companions',
         );
 
+        // Opening TALK/ACT defaults target to the selected enemy (Bandit) automatically
+        let opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(opts[0].textContent, 'Talk/Act → Bandit');
+
         hud.querySelector('[data-momentum-key="talk:npc:Mira"]').click();
         let textarea = hud.querySelector('.momentum-draft-input');
         assert.ok(textarea, 'TALK/ACT submenu renders draft textarea');
         textarea.value = 'Join our party!';
-        let opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         assert.equal(opts[0].textContent, 'Talk/Act → Mira');
         opts[0].click();
-        assert.deepEqual(sent[0], { txt: '[TALK/ACT → Mira] Join our party!', auto: true });
+        assert.deepEqual(sent[0], { txt: '[TALK/ACT → Mira] Sol: Join our party!', auto: true });
 
         hud.querySelector('[data-momentum-key="talk:Anyone"]').click();
         textarea = hud.querySelector('.momentum-draft-input');
         textarea.value = 'Hold your fire!';
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         opts[1].click(); // Chat box...
-        assert.deepEqual(sent[1], { txt: '[TALK/ACT] Hold your fire!', auto: false });
+        assert.deepEqual(sent[1], { txt: '[TALK/ACT] Sol: Hold your fire!', auto: false });
 
         // 1-click Check -> Bandit button
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         assert.equal(opts[2].textContent, 'Check → Bandit');
         opts[2].click();
-        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Bandit] Check', auto: true });
+        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Bandit] Sol: Check', auto: true });
 
         // Combine Team TALK/ACT with Rin
         hud.querySelector('[data-momentum-key="talk:enemy:Bandit"]').click();
@@ -341,7 +346,7 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
         const demandBtn = hud.querySelector('.momentum-demand');
         assert.ok(demandBtn, '100% Resolve unlocks DEMAND SURRENDER button even at full HP');
         demandBtn.click();
-        assert.deepEqual(sent[4], { txt: '[DEMAND SURRENDER → Bandit]', auto: true });
+        assert.deepEqual(sent[4], { txt: '[Sol DEMAND SURRENDER → Bandit]', auto: true });
     } finally {
         removeHud();
         delete globalThis.document;
@@ -400,7 +405,7 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         const fightSubmit = hud.findAll((n) => n.classList?.contains('momentum-option'))[0];
         assert.equal(fightSubmit.textContent, 'FIGHT → Shaman');
         fightSubmit.click();
-        assert.deepEqual(sent[0], { txt: '[FIGHT → Shaman] Overhead cleave!', auto: true });
+        assert.deepEqual(sent[0], { txt: '[Sol FIGHT → Shaman] Overhead cleave!', auto: true });
 
         // SKILL submenu: no <select>, preserves chosen tier & draft when clicking enemy card directly or All enemies chip
         hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
@@ -422,7 +427,7 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         assert.equal(skillOpts[3].textContent, 'Use Strong (−50) → All enemies');
         skillOpts[3].click();
-        assert.deepEqual(sent[1], { txt: '[SKILL Strong → All enemies] Arcane Lance', auto: true });
+        assert.deepEqual(sent[1], { txt: '[SKILL Strong → All enemies] Sol: Arcane Lance', auto: true });
 
         // TALK submenu: clicking an enemy card snaps TALK onto that enemy
         hud.querySelector('[data-momentum-key="cmd:TALK"]').click();
@@ -431,7 +436,7 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         const talkOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
         assert.equal(talkOpts[0].textContent, 'Talk/Act → Shaman');
         talkOpts[0].click();
-        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Shaman] Drop your staff!', auto: true });
+        assert.deepEqual(sent[2], { txt: '[TALK/ACT → Shaman] Sol: Drop your staff!', auto: true });
     } finally {
         removeHud();
         delete globalThis.document;
@@ -905,4 +910,223 @@ test('HUD SKILL menu toggles Combine with partner chips, enforces shared tier Mo
         delete globalThis.CSS;
     }
 });
+
+test('Battle HUD color-codes Enemies vs Allies vs Bystanders, groups SKILL targets by side, folds SKILL shortcuts, and uses clickable ITEM chips', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const state = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes:
+                        '<!-- RPG_JOIN {"name":"Lyra","level":2} -->' +
+                        '<!-- RPG_GIVE {"item":"Medkit","qty":2,"heal":10} -->' +
+                        '<!-- RPG_GIVE {"item":"Focus Tonic","qty":1,"momentum":25} -->' +
+                        '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":["Bandit","Shaman"]} -->' +
+                        '<!-- RPG_ENV {"objects":["Brazier"],"bystanders":["Mira"]} -->',
+                },
+            ],
+            { pcName: 'Sol' },
+        ).state;
+        state.party[0].momentum = 50;
+        state.party[1].hp = 12;
+
+        const sent = [];
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (txt, auto) => sent.push({ txt, auto }),
+            onToggle: () => {},
+        });
+        let hud = doc.getElementById('momentum-hud');
+
+        // 1. Distinct Enemies vs Allies lane headers
+        const foeTag = hud.findAll((n) => n.classList?.contains('momentum-side-tag') && n.classList?.contains('is-foe'))[0];
+        const allyTag = hud.findAll((n) => n.classList?.contains('momentum-side-tag') && n.classList?.contains('is-ally'))[0];
+        assert.ok(foeTag && /ENEMIES \(2\)/.test(foeTag.textContent));
+        assert.ok(allyTag && /ALLIES \(2\)/.test(allyTag.textContent));
+
+        // 2. SKILL submenu: split Enemies (.is-foe) vs Allies (.is-ally) target groups, dynamic submit button color, and collapsible Shortcuts & Arena
+        hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        hud = doc.getElementById('momentum-hud');
+        assert.ok(hud.findAll((n) => n.classList?.contains('momentum-target-group') && n.classList?.contains('is-foe')).length === 1);
+        assert.ok(hud.findAll((n) => n.classList?.contains('momentum-target-group') && n.classList?.contains('is-ally')).length === 1);
+        assert.ok(hud.querySelector('[data-momentum-key="sktarget:enemy"]').classList.contains('is-foe'));
+        assert.ok(hud.querySelector('[data-momentum-key="sktarget:All enemies"]').classList.contains('is-foe'));
+        assert.ok(hud.querySelector('[data-momentum-key="sktarget:Lyra"]').classList.contains('is-ally'));
+        assert.ok(hud.querySelector('[data-momentum-key="skteam:Lyra"]').classList.contains('is-ally'));
+        assert.ok(hud.querySelector('.momentum-submit-btn').classList.contains('is-foe'), 'Submit CTA is foe-colored when targeting enemy');
+
+        // Switching target to an ally switches submit CTA to ally-colored
+        hud.querySelector('[data-momentum-key="sktarget:Lyra"]').click();
+        hud = doc.getElementById('momentum-hud');
+        assert.ok(hud.querySelector('.momentum-submit-btn').classList.contains('is-ally'), 'Submit CTA switches to ally-colored when targeting ally');
+
+        // Extras drawer starts folded and toggles open on click
+        let extrasToggle = hud.querySelector('[data-momentum-key="skextras"]');
+        assert.ok(extrasToggle);
+        assert.equal(extrasToggle.getAttribute('aria-expanded'), 'false');
+        assert.equal(hud.querySelector('.momentum-extras-body').classList.contains('is-open'), false);
+        extrasToggle.click();
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.querySelector('[data-momentum-key="skextras"]').getAttribute('aria-expanded'), 'true');
+        assert.equal(hud.querySelector('.momentum-extras-body').classList.contains('is-open'), true);
+
+        // 3. TALK/ACT submenu: color-codes bystander (.is-npc), enemy (.is-foe), and ally (.is-ally) chips
+        hud.querySelector('[data-momentum-key="cmd:TALK"]').click();
+        hud = doc.getElementById('momentum-hud');
+        assert.ok(hud.querySelector('[data-momentum-key="talk:npc:Mira"]').classList.contains('is-npc'));
+        assert.ok(hud.querySelector('[data-momentum-key="talk:enemy:Bandit"]').classList.contains('is-foe'));
+        assert.ok(hud.querySelector('[data-momentum-key="talk:ally:Lyra"]').classList.contains('is-ally'));
+
+        // 4. ITEM submenu: zero <select> dropdowns; clickable item & ally recipient chips with live HP
+        hud.querySelector('[data-momentum-key="cmd:ITEM"]').click();
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.findAll((n) => n.tagName === 'SELECT').length, 0, 'ITEM submenu uses clickable chips instead of <select>');
+        const medkitChip = hud.querySelector('[data-momentum-key="item:Medkit"]');
+        const tonicChip = hud.querySelector('[data-momentum-key="item:Focus Tonic"]');
+        const lyraToChip = hud.querySelector('[data-momentum-key="itemto:Lyra"]');
+        assert.ok(medkitChip && tonicChip && lyraToChip);
+        assert.match(medkitChip.textContent, /Medkit \(×2 · \+10 HP\)/);
+        assert.ok(lyraToChip.classList.contains('is-ally'));
+        assert.match(lyraToChip.textContent, /Lyra \(12\/22\)/);
+
+        tonicChip.click();
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="itemto:Lyra"]').click();
+        hud = doc.getElementById('momentum-hud');
+        const itemSubmit = hud.querySelector('.momentum-submit-btn');
+        assert.ok(itemSubmit.classList.contains('is-ally'));
+        assert.equal(itemSubmit.textContent, 'Use Focus Tonic → Lyra');
+        itemSubmit.click();
+        assert.deepEqual(sent[0], { txt: '[Sol ITEM → Lyra] Focus Tonic', auto: true });
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+test('HUD commands include acting PC/Companion name and target enemy, parse end-to-end in the engine, and strip speaker prefixes cleanly', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        // 1. Parser accepts multi-word actor names inside [...] while rejecting OOC/meta bracket stage notes
+        assert.deepEqual(command('[Sir Garrick II FIGHT → Bandit] Heavy slash!'), {
+            action: 'FIGHT',
+            tier: -1,
+            target: 'Bandit',
+            description: 'Heavy slash!',
+            commandActor: 'Sir Garrick II',
+        });
+        assert.deepEqual(command('[Lyra ITEM → Blaze] Medkit'), {
+            action: 'ITEM',
+            tier: -1,
+            target: 'Blaze',
+            description: 'Medkit',
+            commandActor: 'Lyra',
+        });
+        assert.equal(command('[OOC: fight carefully]'), null);
+        assert.equal(command('[Note: skip]'), null);
+
+        // 2. End-to-end battle: PC named "Blaze" + multi-word companion "Sir Garrick"
+        const chat = [
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_JOIN {"name":"Sir Garrick","level":3} -->' +
+                    '<!-- RPG_EQUIP {"item":"Longbow","slot":"ranged","atk":3,"target":"Sir Garrick"} -->' +
+                    '<!-- RPG_GIVE {"item":"Medkit","qty":2,"heal":10} -->' +
+                    '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit"},{"name":"Shaman"}]} -->',
+            },
+        ];
+        let state = replayChat(chat, { pcName: 'Blaze' }).state;
+        state.party[0].momentum = 50;
+
+        let lastSent = null;
+        const redraw = () =>
+            renderHud(state, {
+                enabled: true,
+                collapsed: false,
+                send: (txt, auto) => {
+                    lastSent = { txt, auto };
+                },
+                onToggle: () => {},
+            });
+        redraw();
+
+        // Blaze casts an ICE skill on Shaman via HUD: "[SKILL Quick → Shaman] Blaze: Frost Shard"
+        // Speaker prefix "Blaze:" is stripped in reserve(), so description is pure "Frost Shard" (not misread as FIRE, no double prefix in Recent)
+        let hud = doc.getElementById('momentum-hud');
+        hud.querySelector('[data-momentum-key="target:Shaman"]').click();
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        hud = doc.getElementById('momentum-hud');
+        hud.querySelector('.momentum-draft-input').value = 'Frost Shard';
+        let skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        skillOpts[3].click();
+        assert.equal(lastSent.txt, '[SKILL Quick → Shaman] Blaze: Frost Shard');
+
+        applyMessage(state, { is_user: true, mes: lastSent.txt }, 1);
+        assert.equal(state.combat.pending.action, 'SKILL');
+        assert.equal(state.combat.pending.target, 'Shaman');
+        assert.equal(state.combat.pending.description, 'Frost Shard', 'Speaker prefix stripped cleanly');
+        assert.doesNotMatch(buildStatePrompt(state), /Blaze: Frost Shard/);
+        assert.match(buildStatePrompt(state), /"name":"Frost Shard"/);
+        applyMessage(
+            state,
+            { is_user: false, mes: '<!-- RPG_SKILL {"actor":"Blaze","name":"Frost Shard","effect":"damage","verdict":"clean"} -->' },
+            2,
+        );
+        assert.equal(state.party[0].recent[0].description, 'Frost Shard', 'Recent skill stores unprefixed description');
+
+        // Companion turn (Sir Garrick): test SHOOT, DEFEND, FLEE, and default TALK/ACT -> Enemy
+        redraw();
+        hud = doc.getElementById('momentum-hud');
+        hud.querySelector('[data-momentum-key="cmd:SHOOT"]').click();
+        hud = doc.getElementById('momentum-hud');
+        hud.querySelector('.momentum-option').click();
+        assert.equal(lastSent.txt, '[Sir Garrick SHOOT → Shaman]');
+
+        hud.querySelector('[data-momentum-key="cmd:DEFEND"]').click();
+        hud = doc.getElementById('momentum-hud');
+        hud.querySelector('.momentum-option').click();
+        assert.equal(lastSent.txt, '[Sir Garrick DEFEND]');
+
+        hud.querySelector('[data-momentum-key="cmd:FLEE"]').click();
+        assert.equal(lastSent.txt, '[Sir Garrick FLEE]');
+
+        // Opening TALK/ACT on Sir Garrick's turn defaults directly to targeted enemy Shaman and prefixes "Sir Garrick:"
+        hud.querySelector('[data-momentum-key="cmd:TALK"]').click();
+        hud = doc.getElementById('momentum-hud');
+        hud.querySelector('.momentum-draft-input').value = 'Lay down your arms!';
+        hud.findAll((n) => n.classList?.contains('momentum-option'))[0].click();
+        assert.equal(lastSent.txt, '[TALK/ACT → Shaman] Sir Garrick: Lay down your arms!');
+
+        // Wrong-turn bracket command ("[Blaze FIGHT → Shaman]" on Sir Garrick's turn) warns cleanly
+        const wrongEv = applyMessage(state, { is_user: true, mes: '[Blaze FIGHT → Shaman]' }, 3);
+        assert.equal(state.combat.pending.invalid, true);
+        assert.ok(wrongEv.some((e) => /It's Sir Garrick's turn — Blaze already acted/i.test(e.text)));
+
+        // Valid companion HUD command "[Sir Garrick SHOOT → Shaman]" executes cleanly
+        applyMessage(state, { is_user: true, mes: '[Sir Garrick SHOOT → Shaman]' }, 4);
+        assert.equal(state.combat.pending.invalid, undefined);
+        assert.equal(state.combat.pending.action, 'SHOOT');
+        assert.equal(state.combat.pending.actor, 'Sir Garrick');
+        assert.equal(state.combat.pending.target, 'Shaman');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+
 

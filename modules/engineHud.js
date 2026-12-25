@@ -28,6 +28,9 @@ const ui = {
     teamPartners: [],
     talkPartners: [],
     talkTarget: null,
+    itemPick: null,
+    itemRecipient: null,
+    extrasOpen: false,
     stagedPos: null,
     draftText: '',
     addGearOpen: false,
@@ -944,7 +947,8 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
                 () => {
                     const actorNow = currentActor(state);
                     const actorPos = actorNow?.pos ?? 'near';
-                    let cmd = '[DEMAND SURRENDER → ' + enemy.name + ']';
+                    const actorPrefix = actorNow?.name ? `${actorNow.name} ` : '';
+                    let cmd = `[${actorPrefix}DEMAND SURRENDER → ${enemy.name}]`;
                     if (!lastArgs?.onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
                         cmd = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmd}`;
                     }
@@ -1102,6 +1106,16 @@ function envPanel(env, prefix, send, ideas = []) {
     return box;
 }
 
+function formatConsumableHint(item) {
+    const bits = [];
+    if ((item.qty ?? 1) > 1) bits.push(`×${item.qty}`);
+    if (item.heal) bits.push(`+${item.heal} HP`);
+    if (item.momentum) bits.push(`+${item.momentum}M`);
+    if (item.revive) bits.push('revive');
+    else if (item.cleanse) bits.push('cleanse');
+    return bits.length ? `${item.name} (${bits.join(' · ')})` : item.name;
+}
+
 function playerMenu(state, actor, send, onFix = null) {
     const combat = state.combat;
     const enemies = activeEnemies(state).map((e) => e.name);
@@ -1114,6 +1128,7 @@ function playerMenu(state, actor, send, onFix = null) {
         ...(allies.length > 1 ? ['Party'] : []),
     ];
     const box = el('div', 'momentum-menu-box'),
+        turnBar = el('div', 'momentum-turn-bar'),
         posBar = el('div', 'momentum-pos-bar'),
         row = el('div', 'momentum-menu'),
         sub = el('div', 'momentum-submenu');
@@ -1121,7 +1136,8 @@ function playerMenu(state, actor, send, onFix = null) {
     const effectivePos = !onFix && ui.stagedPos ? ui.stagedPos : actorPos;
     const boundInFar = Boolean(actor.statuses?.BOUND > 0 && effectivePos === 'far');
     if (boundInFar && ui.menu === 'FIGHT') ui.menu = null;
-    posBar.append(el('span', 'momentum-option-title', 'Position'));
+    turnBar.append(el('div', 'momentum-turn is-ally', `${actor.name.toUpperCase()}'S TURN`));
+    posBar.append(el('span', 'momentum-option-title', 'Stance'));
     for (const [posKey, posLabel, posTip] of [
         ['near', '⚔ Front', 'Close range (NEAR) — full melee FIGHT power (free move, 0 turns)'],
         ['far', '🏹 Back', 'Backline (FAR) — ×1.1 SHOOT vantage & screened from melee while an ally holds Front or Cover (free move, 0 turns)'],
@@ -1131,7 +1147,7 @@ function playerMenu(state, actor, send, onFix = null) {
         const active = effectivePos === posKey;
         const chip = button(
             posLabel,
-            `momentum-chip${active ? ' is-selected' : ''}`,
+            `momentum-chip is-pos-chip${active ? ' is-selected' : ''}`,
             () => {
                 const openDraft = document.getElementById(HUD_ID)?.querySelector('.momentum-draft-input');
                 if (openDraft) ui.draftText = openDraft.value;
@@ -1152,12 +1168,7 @@ function playerMenu(state, actor, send, onFix = null) {
         chip.dataset.momentumKey = `pos:${posKey}`;
         posBar.append(chip);
     }
-    const pick = (label, items) => {
-        const field = el('select', 'text_pole');
-        field.setAttribute('aria-label', label);
-        for (const text of items) field.append(new Option(text, text));
-        return field;
-    };
+    turnBar.append(posBar);
     const sendAndClear = (cmdText, autoSend) => {
         let out = cmdText;
         if (!onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
@@ -1177,7 +1188,9 @@ function playerMenu(state, actor, send, onFix = null) {
     if (!hasRanged && ui.menu === 'SHOOT') ui.menu = null;
     const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
     for (const name of menuOrder) {
+        const toneCls = name === 'FIGHT' || name === 'SHOOT' ? 'is-foe-cmd' : name === 'ITEM' || name === 'DEFEND' ? 'is-ally-cmd' : '';
         const btn = menuToggle(name, name === 'TALK' ? 'TALK/ACT' : name);
+        if (toneCls) btn.classList.add(toneCls);
         if (name === 'FIGHT' && boundInFar) {
             btn.disabled = true;
             btn.title = 'BOUND in backline (FAR) — cannot rush into melee (use SHOOT, SKILL, ITEM, or DEFEND)';
@@ -1193,16 +1206,16 @@ function playerMenu(state, actor, send, onFix = null) {
         row.append(btn);
     }
     row.append(
-        commandButton('FLEE', '', () => sendAndClear('[FLEE]', true), {
+        commandButton('FLEE', '', () => sendAndClear(`[${actor.name} FLEE]`, true), {
             disabled: !M.canFlee(combat),
             title: M.canFlee(combat) ? 'Attempt escape' : 'Cannot flee this fight',
         }),
     );
-    box.append(posBar, row);
+    box.append(turnBar, row);
     const text = el('textarea', 'text_pole momentum-draft-input');
     text.rows = 2;
     text.maxLength = 600;
-    text.placeholder = 'Optional flavour';
+    text.placeholder = 'Optional flavour (how you strike, aim, or guard…)';
     text.value = ui.draftText ?? '';
     text.addEventListener('input', () => {
         ui.draftText = text.value;
@@ -1210,20 +1223,29 @@ function playerMenu(state, actor, send, onFix = null) {
     const syncDraft = () => {
         ui.draftText = text.value;
     };
+    const prefixSpeaker = (speaker, body) => {
+        const trimmed = String(body ?? '').trim();
+        if (!speaker) return trimmed;
+        const escaped = speaker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (trimmed && new RegExp(`^${escaped}\\s*:`, 'i').test(trimmed)) return trimmed;
+        return trimmed ? `${speaker}: ${trimmed}` : `${speaker}: `;
+    };
     if (ui.menu === 'FIGHT') {
         const aimBar = el('div', 'momentum-aim-bar');
         aimBar.append(
             el('span', 'momentum-option-title', 'Target'),
-            el('span', 'momentum-aim-pill', `▸ ${selectedFoe}`),
+            el('span', 'momentum-aim-pill is-foe', `⚔ ${selectedFoe}`),
             ...(enemies.length > 1
-                ? [el('span', 'momentum-aim-note', 'Click an enemy above to switch')]
+                ? [el('span', 'momentum-aim-note', 'Click an enemy card above to switch')]
                 : []),
         );
         sub.append(
             aimBar,
             text,
-            optionButton(`FIGHT → ${selectedFoe}`, () =>
-                sendAndClear(('[FIGHT → ' + selectedFoe + '] ' + text.value).trim(), true),
+            optionButton(
+                `FIGHT → ${selectedFoe}`,
+                () => sendAndClear((`[${actor.name} FIGHT → ${selectedFoe}] ` + text.value).trim(), true),
+                { className: 'momentum-submit-btn is-foe' },
             ),
         );
     } else if (ui.menu === 'SHOOT' && hasRanged) {
@@ -1231,7 +1253,7 @@ function playerMenu(state, actor, send, onFix = null) {
         const statBit = formatGearStats(rangedWeapon);
         aimBar.append(
             el('span', 'momentum-option-title', 'Target'),
-            el('span', 'momentum-aim-pill', `🏹 ${selectedFoe}`),
+            el('span', 'momentum-aim-pill is-foe', `🏹 ${selectedFoe}`),
             el(
                 'span',
                 'momentum-aim-note',
@@ -1241,14 +1263,18 @@ function playerMenu(state, actor, send, onFix = null) {
         sub.append(
             aimBar,
             text,
-            optionButton(`SHOOT (${rangedWeapon.name}) → ${selectedFoe}`, () =>
-                sendAndClear(('[SHOOT → ' + selectedFoe + '] ' + text.value).trim(), true),
+            optionButton(
+                `SHOOT (${rangedWeapon.name}) → ${selectedFoe}`,
+                () => sendAndClear((`[${actor.name} SHOOT → ${selectedFoe}] ` + text.value).trim(), true),
+                { className: 'momentum-submit-btn is-foe' },
             ),
         );
     } else if (ui.menu === 'DEFEND') {
         sub.append(
             text,
-            optionButton('DEFEND', () => sendAndClear(('[DEFEND] ' + text.value).trim(), true)),
+            optionButton('DEFEND', () => sendAndClear((`[${actor.name} DEFEND] ` + text.value).trim(), true), {
+                className: 'momentum-submit-btn is-ally',
+            }),
         );
     } else if (ui.menu === 'TALK') {
         const bystanders = (combat.env?.bystanders ?? []).filter(
@@ -1262,7 +1288,7 @@ function playerMenu(state, actor, send, onFix = null) {
             ...(enemyKey ? [enemyKey] : []),
             ...companionNames.map((a) => `ally:${a}`),
         ]);
-        const currentTalkKey = validTalkKeys.has(ui.talkTarget) ? ui.talkTarget : 'Anyone';
+        const currentTalkKey = validTalkKeys.has(ui.talkTarget) ? ui.talkTarget : enemyKey || 'Anyone';
         ui.talkTarget = currentTalkKey;
         const resolvedWho =
             currentTalkKey === 'Anyone'
@@ -1287,7 +1313,7 @@ function playerMenu(state, actor, send, onFix = null) {
             const label = canJoin ? `${selected ? '✓' : '+'} ${m.name}` : `${m.name} (${unavailableNote})`;
             const chip = button(
                 label,
-                `momentum-chip${selected ? ' is-selected' : ''}`,
+                `momentum-chip is-ally${selected ? ' is-selected' : ''}`,
                 () => {
                     syncDraft();
                     if (ui.talkPartners.includes(m.name)) {
@@ -1312,11 +1338,11 @@ function playerMenu(state, actor, send, onFix = null) {
             return chip;
         });
 
-        const makeTalkChip = (key, label, title = '') => {
+        const makeTalkChip = (key, label, roleClass = '', title = '') => {
             const active = currentTalkKey === key;
             const chip = button(
                 label,
-                `momentum-chip${active ? ' is-selected' : ''}`,
+                `momentum-chip${roleClass ? ` ${roleClass}` : ''}${active ? ' is-selected' : ''}`,
                 () => {
                     syncDraft();
                     ui.talkTarget = key;
@@ -1330,20 +1356,21 @@ function playerMenu(state, actor, send, onFix = null) {
             return chip;
         };
         const talkChips = [
-            makeTalkChip('Anyone', 'Anyone'),
-            ...bystanders.map((b) => makeTalkChip(`npc:${b}`, b)),
+            makeTalkChip('Anyone', 'Anyone', '', 'Speak or act openly toward the whole scene'),
+            ...bystanders.map((b) => makeTalkChip(`npc:${b}`, `◆ ${b}`, 'is-npc', `Bystander: ${b} (persuade, protect, or recruit)`)),
             ...(selectedFoe
                 ? [
                       makeTalkChip(
                           enemyKey,
-                          `▸ ${selectedFoe}`,
+                          `⚔ ${selectedFoe}`,
+                          'is-foe',
                           enemies.length > 1
-                              ? 'Click any enemy card above to switch enemy'
-                              : `Speak or ACT toward ${selectedFoe} to build Resolve`,
+                              ? `Enemy: ${selectedFoe} — click any enemy card above to switch enemy`
+                              : `Enemy: ${selectedFoe} — speak or ACT to build Resolve`,
                       ),
                   ]
                 : []),
-            ...companionNames.map((a) => makeTalkChip(`ally:${a}`, a)),
+            ...companionNames.map((a) => makeTalkChip(`ally:${a}`, `🛡 ${a}`, 'is-ally', `Ally: ${a}`)),
         ];
         text.placeholder = isTeamTalk
             ? `Describe ${talkTeamNames.join(' + ')}'s combined appeal or non-violent action (uses each member's turn)`
@@ -1355,54 +1382,116 @@ function playerMenu(state, actor, send, onFix = null) {
             }
             return resolvedWho ? `[TALK/ACT → ${resolvedWho}]` : '[TALK/ACT]';
         };
+        const formatTalkCommand = (body) =>
+            isTeamTalk ? `${prefix()} ${String(body ?? '').trim()}` : `${prefix()} ${prefixSpeaker(actor.name, body)}`;
         const submitLabel = isTeamTalk
             ? `Team Talk/Act (${talkTeamNames.join(' + ')})${resolvedWho ? ` → ${resolvedWho}` : ''}`
             : resolvedWho
               ? `Talk/Act → ${resolvedWho}`
               : 'Talk/Act';
-        sub.append(
-            optionRow('Speak / Act', talkChips),
-            ...(talkPartnerChips.length ? [optionRow('Combine', talkPartnerChips)] : []),
-            text,
-            optionButton(submitLabel, () => {
-                if (text.value.trim()) sendAndClear(prefix() + ' ' + text.value.trim(), true);
-                else text.focus();
-            }),
-            optionButton('Chat box…', () => sendAndClear(prefix() + ' ' + text.value, false), {
+        const talkTone =
+            currentTalkKey === enemyKey
+                ? ' is-foe'
+                : currentTalkKey.startsWith('ally:')
+                  ? ' is-ally'
+                  : currentTalkKey.startsWith('npc:')
+                    ? ' is-npc'
+                    : '';
+        const actionBar = el('div', 'momentum-action-bar');
+        actionBar.append(
+            optionButton(
+                submitLabel,
+                () => {
+                    if (text.value.trim()) sendAndClear(formatTalkCommand(text.value), true);
+                    else text.focus();
+                },
+                { className: `momentum-submit-btn${talkTone}` },
+            ),
+            optionButton('Chat box…', () => sendAndClear(formatTalkCommand(text.value), false), {
+                className: 'momentum-secondary-btn',
                 title: 'Prefill [TALK/ACT] in the main chat box to type a longer message',
             }),
             ...(selectedFoe
                 ? [
                       optionButton(
                           `Check → ${selectedFoe}`,
-                          () => sendAndClear(`[TALK/ACT → ${selectedFoe}] Check`, true),
+                          () => sendAndClear(`[TALK/ACT → ${selectedFoe}] ${actor.name}: Check`, true),
                           {
+                              className: 'momentum-secondary-btn is-foe',
                               title: `Inspect ${selectedFoe} to read motives, traits, and openings (+5 Momentum)`,
                           },
                       ),
                   ]
                 : []),
         );
+        sub.append(
+            optionRow('To', talkChips),
+            ...(talkPartnerChips.length ? [optionRow('Team up', talkPartnerChips)] : []),
+            text,
+            actionBar,
+        );
     } else if (ui.menu === 'ITEM') {
-        const items = state.inventory.filter((i) => !i.slot).map((i) => i.name);
-        if (!items.length)
+        const usableItems = state.inventory.filter((i) => !i.slot);
+        if (!usableItems.length) {
             sub.append(
                 el(
                     'span',
-                    '',
+                    'momentum-muted',
                     state.inventory.some((i) => i.slot)
                         ? 'No usable items (equip gear in Status ▾)'
                         : 'Inventory empty',
                 ),
             );
-        else {
-            const item = pick('Item', items),
-                target = pick('Recipient', allies);
-            target.value = actor.name;
+        } else {
+            const validNames = usableItems.map((i) => i.name);
+            const chosenItem = validNames.includes(ui.itemPick) ? ui.itemPick : validNames[0];
+            ui.itemPick = chosenItem;
+            const chosenRecipient = allies.includes(ui.itemRecipient) ? ui.itemRecipient : actor.name;
+            ui.itemRecipient = chosenRecipient;
+
+            const itemChips = usableItems.map((entry) => {
+                const active = entry.name === chosenItem;
+                const chip = button(
+                    formatConsumableHint(entry),
+                    `momentum-chip${active ? ' is-selected' : ''}`,
+                    () => {
+                        ui.itemPick = entry.name;
+                        ui.focusKey = `item:${entry.name}`;
+                        refreshHud();
+                    },
+                    { title: `Select ${entry.name}` },
+                );
+                chip.setAttribute('aria-pressed', String(active));
+                chip.dataset.momentumKey = `item:${entry.name}`;
+                return chip;
+            });
+
+            const recipientChips = state.party.map((member) => {
+                const active = member.name === chosenRecipient;
+                const hpNote = member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`;
+                const chip = button(
+                    `🛡 ${member.name} (${hpNote})`,
+                    `momentum-chip is-ally${active ? ' is-selected' : ''}`,
+                    () => {
+                        ui.itemRecipient = member.name;
+                        ui.focusKey = `itemto:${member.name}`;
+                        refreshHud();
+                    },
+                    { title: `Give ${chosenItem} to ${member.name}` },
+                );
+                chip.setAttribute('aria-pressed', String(active));
+                chip.dataset.momentumKey = `itemto:${member.name}`;
+                return chip;
+            });
+
             sub.append(
-                item,
-                target,
-                optionButton('Use', () => sendAndClear('[ITEM → ' + target.value + '] ' + item.value, true)),
+                optionRow('Item', itemChips),
+                optionRow('Ally', recipientChips),
+                optionButton(
+                    `Use ${chosenItem} → ${chosenRecipient}`,
+                    () => sendAndClear(`[${actor.name} ITEM → ${chosenRecipient}] ${chosenItem}`, true),
+                    { className: 'momentum-submit-btn is-ally' },
+                ),
             );
         }
     } else if (ui.menu === 'SKILL') {
@@ -1431,7 +1520,7 @@ function playerMenu(state, actor, send, onFix = null) {
                 : `${m.name} (${unavailableNote})`;
             const chip = button(
                 label,
-                `momentum-chip${selected ? ' is-selected' : ''}`,
+                `momentum-chip is-ally${selected ? ' is-selected' : ''}`,
                 () => {
                     syncDraft();
                     if (ui.teamPartners.includes(m.name)) {
@@ -1460,11 +1549,12 @@ function playerMenu(state, actor, send, onFix = null) {
 
         const nonSingleScopes = ['All enemies', ...allies, 'Party'];
         const activeSkillTarget = nonSingleScopes.includes(ui.skillTarget) ? ui.skillTarget : selectedFoe;
-        const makeSkillTargetChip = (value, label, isEnemyTarget = false) => {
+        const isAllySkillTarget = allies.includes(activeSkillTarget) || activeSkillTarget === 'Party';
+        const makeSkillTargetChip = (value, label, { isEnemyTarget = false, sideClass = '' } = {}) => {
             const selected = isEnemyTarget ? !nonSingleScopes.includes(ui.skillTarget) : ui.skillTarget === value;
             const chip = button(
                 label,
-                `momentum-chip${selected ? ' is-selected' : ''}`,
+                `momentum-chip${sideClass ? ` ${sideClass}` : ''}${selected ? ' is-selected' : ''}`,
                 () => {
                     syncDraft();
                     ui.skillTarget = isEnemyTarget ? null : value;
@@ -1482,20 +1572,44 @@ function playerMenu(state, actor, send, onFix = null) {
             chip.dataset.momentumKey = `sktarget:${isEnemyTarget ? 'enemy' : value}`;
             return chip;
         };
-        const skillTargetChips = [
-            ...(selectedFoe ? [makeSkillTargetChip(selectedFoe, `▸ ${selectedFoe}`, true)] : []),
-            ...(enemies.length > 1 ? [makeSkillTargetChip('All enemies', 'All enemies')] : []),
-            ...allies.map((a) => makeSkillTargetChip(a, a)),
-            ...(allies.length > 1 ? [makeSkillTargetChip('Party', 'Party')] : []),
+        const enemyTargetChips = [
+            ...(selectedFoe
+                ? [makeSkillTargetChip(selectedFoe, `⚔ ${selectedFoe}`, { isEnemyTarget: true, sideClass: 'is-foe' })]
+                : []),
+            ...(enemies.length > 1
+                ? [makeSkillTargetChip('All enemies', '⚔ All enemies', { sideClass: 'is-foe' })]
+                : []),
         ];
+        const allyTargetChips = [
+            ...allies.map((a) => makeSkillTargetChip(a, `🛡 ${a}`, { sideClass: 'is-ally' })),
+            ...(allies.length > 1 ? [makeSkillTargetChip('Party', '🛡 Party', { sideClass: 'is-ally' })] : []),
+        ];
+
+        const targetRow = el('div', 'momentum-option-row');
+        targetRow.append(el('span', 'momentum-option-title', 'Target'));
+        const targetGroups = el('div', 'momentum-target-groups');
+        if (enemyTargetChips.length) {
+            const foeGrp = el('div', 'momentum-target-group is-foe');
+            foeGrp.append(el('span', 'momentum-group-tag is-foe', 'Enemies'), ...enemyTargetChips);
+            targetGroups.append(foeGrp);
+        }
+        if (allyTargetChips.length) {
+            const allyGrp = el('div', 'momentum-target-group is-ally');
+            allyGrp.append(el('span', 'momentum-group-tag is-ally', 'Allies'), ...allyTargetChips);
+            targetGroups.append(allyGrp);
+        }
+        targetRow.append(targetGroups);
+
         text.placeholder = isTeam
             ? `Describe ${teamNames.join(' + ')}'s combined Team SKILL (×${teamMult} power · uses each member's turn)`
-            : 'Describe the skill and its intended effect';
+            : isAllySkillTarget
+              ? `Describe your support, heal, cleanse, or buff on ${activeSkillTarget}…`
+              : `Describe your skill against ${activeSkillTarget}…`;
         const cast = (t, to, desc) =>
             sendAndClear(
                 isTeam
                     ? `[TEAM SKILL ${t.name} (${teamNames.join(' + ')}) → ${to}] ${desc.trim()}`
-                    : '[SKILL ' + t.name + ' → ' + to + '] ' + desc.trim(),
+                    : `[SKILL ${t.name} → ${to}] ${prefixSpeaker(actor.name, desc)}`,
                 true,
             );
         let chosen;
@@ -1505,10 +1619,14 @@ function playerMenu(state, actor, send, onFix = null) {
                 ? `Use Team ${chosen.name} (−${chosen.cost} each · ${teamNames.join(' + ')}) → ${activeSkillTarget}`
                 : `Use ${chosen.name} (−${chosen.cost}) → ${activeSkillTarget}`;
         };
-        const submit = optionButton('Use skill', () => {
-            if (chosen && text.value.trim()) cast(chosen, activeSkillTarget, text.value);
-            else text.focus();
-        });
+        const submit = optionButton(
+            'Use skill',
+            () => {
+                if (chosen && text.value.trim()) cast(chosen, activeSkillTarget, text.value);
+                else text.focus();
+            },
+            { className: `momentum-submit-btn ${isAllySkillTarget ? 'is-ally' : 'is-foe'}` },
+        );
         const actorLv = getMemberLv(actor, state);
         const canTeamAfford = (t) => teamMembers.every((m) => M.affordable(m, getMemberLv(m, state), t));
         const tierBlockReason = (t) => {
@@ -1536,6 +1654,7 @@ function playerMenu(state, actor, send, onFix = null) {
                     updateSubmitLabel();
                 },
                 {
+                    className: 'momentum-tier-btn',
                     disabled: !canTeamAfford(t),
                     title: tierBlockReason(t),
                 },
@@ -1556,10 +1675,14 @@ function playerMenu(state, actor, send, onFix = null) {
                 submit.querySelector('.momentum-opt-label').textContent = `Need 25+ Momentum each (${teamNames.join(' + ')})`;
             }
         }
-        if (partnerChips.length) sub.append(optionRow('Combine with', partnerChips));
-        sub.append(optionRow('Tier', buttons), optionRow('Target', skillTargetChips), text, submit);
-        if (combat.options?.actor === actor.name)
-            sub.append(
+        sub.append(optionRow('Power', buttons), targetRow);
+        if (partnerChips.length) sub.append(optionRow('Team up', partnerChips));
+        sub.append(text, submit);
+
+        const extraRows = [];
+        const hasIdeas = combat.options?.actor === actor.name && combat.options.ideas?.length > 0;
+        if (hasIdeas) {
+            extraRows.push(
                 optionRow(
                     'Ideas',
                     combat.options.ideas.map((idea) =>
@@ -1571,13 +1694,14 @@ function playerMenu(state, actor, send, onFix = null) {
                     ),
                 ),
             );
+        }
         const envEntries = [
             ...(combat.env?.objects ?? []),
             ...(combat.env?.bystanders ?? []),
             ...(combat.env?.factors ?? []),
         ].filter((entry) => typeof entry === 'string' && entry.trim());
-        if (envEntries.length)
-            sub.append(
+        if (envEntries.length) {
+            extraRows.push(
                 optionRow(
                     'Arena (ENV)',
                     envEntries.map((entry) =>
@@ -1597,8 +1721,9 @@ function playerMenu(state, actor, send, onFix = null) {
                     ),
                 ),
             );
-        if (actor.recent.length)
-            sub.append(
+        }
+        if (actor.recent.length) {
+            extraRows.push(
                 optionRow(
                     'Recent',
                     actor.recent.map((r) => {
@@ -1621,13 +1746,40 @@ function playerMenu(state, actor, send, onFix = null) {
                             {
                                 disabled: !canTeamAfford(t) || needsTeamForQuickParty,
                                 title: needsTeamForQuickParty
-                                    ? 'Quick Party skills require a Team SKILL (toggle a teammate in Combine with)'
+                                    ? 'Quick Party skills require a Team SKILL (toggle a teammate in Team up)'
                                     : r.description,
                             },
                         );
                     }),
                 ),
             );
+        }
+        if (extraRows.length) {
+            const isOpen = Boolean(ui.extrasOpen || hasIdeas);
+            const extrasWrap = el('div', 'momentum-extras');
+            const summaryBits = [
+                ...(hasIdeas ? [`${combat.options.ideas.length} ideas`] : []),
+                ...(envEntries.length ? [`${envEntries.length} arena`] : []),
+                ...(actor.recent.length ? [`${actor.recent.length} recent`] : []),
+            ];
+            const toggleBtn = button(
+                `Shortcuts & Arena (${summaryBits.join(' · ')}) ${isOpen ? '▾' : '▸'}`,
+                `momentum-extras-toggle${isOpen ? ' is-selected' : ''}`,
+                () => {
+                    syncDraft();
+                    ui.extrasOpen = !isOpen;
+                    ui.focusKey = 'skextras';
+                    refreshHud();
+                },
+                { title: 'Show or hide Arena (ENV) prompts and recent skills' },
+            );
+            toggleBtn.setAttribute('aria-expanded', String(isOpen));
+            toggleBtn.dataset.momentumKey = 'skextras';
+            const extrasBody = el('div', `momentum-extras-body${isOpen ? ' is-open' : ''}`);
+            extrasBody.append(...extraRows);
+            extrasWrap.append(toggleBtn, extrasBody);
+            sub.append(extrasWrap);
+        }
     }
     if (ui.menu) box.append(sub);
     return box;
@@ -1897,6 +2049,9 @@ export function renderHud(
         ui.teamPartners = [];
         ui.talkPartners = [];
         ui.talkTarget = null;
+        ui.itemPick = null;
+        ui.itemRecipient = null;
+        ui.extrasOpen = false;
         ui.stagedPos = null;
         ui.draftText = '';
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
@@ -1914,6 +2069,9 @@ export function renderHud(
         ui.teamPartners = [];
         ui.talkPartners = [];
         ui.talkTarget = null;
+        ui.itemPick = null;
+        ui.itemRecipient = null;
+        ui.extrasOpen = false;
         ui.stagedPos = null;
         ui.draftText = '';
     }
@@ -1935,11 +2093,14 @@ export function renderHud(
     const canTargetEnemies = Boolean(actor && combat.phase === 'player' && activeFoes.length > 0);
     const selectedEnemy = canTargetEnemies ? resolveSelectedEnemy(state) : null;
     const multiEnemy = activeFoes.length > 1;
+    const foeHead = el('div', 'momentum-side-head is-foe');
+    foeHead.append(el('span', 'momentum-side-tag is-foe', `⚔ ENEMIES (${activeFoes.length})`));
     if (canTargetEnemies && multiEnemy && selectedEnemy) {
-        battle.append(
-            el('div', 'momentum-target-hint', `SELECT TARGET · click an enemy card (${selectedEnemy.name} targeted)`),
+        foeHead.append(
+            el('span', 'momentum-target-hint', `SELECT TARGET · click an enemy card (${selectedEnemy.name} targeted)`),
         );
     }
+    battle.append(foeHead);
 
     const enemies = el('div', 'momentum-enemies');
     combat.enemies.forEach((enemy) =>
@@ -1952,22 +2113,25 @@ export function renderHud(
         ),
     );
     battle.append(enemies);
+
+    const allyHead = el('div', 'momentum-side-head is-ally');
+    allyHead.append(el('span', 'momentum-side-tag is-ally', `🛡 ALLIES (${state.party.length})`));
+    battle.append(allyHead);
     battle.append(partyStrip(state));
 
     if (combat.phase === 'player') {
         if (actor) {
-            battle.append(el('div', 'momentum-turn', `${actor.name.toUpperCase()}'S TURN`));
             battle.append(playerMenu(state, actor, send, writing ? null : onFix));
         }
     } else if (combat.phase === 'enemy') {
-        battle.append(el('div', 'momentum-turn', 'THE ENEMIES ARE ABOUT TO MOVE'));
+        battle.append(el('div', 'momentum-turn is-foe', 'THE ENEMIES ARE ABOUT TO MOVE'));
         const row = el('div', 'momentum-menu');
         row.append(
             commandButton('ENEMY TURN', '', () => send('(Wait for the enemies to make their move.)', true), {}, 'WAIT'),
         );
         battle.append(row);
     } else {
-        battle.append(el('div', 'momentum-turn', 'DEFEND YOURSELF'));
+        battle.append(el('div', 'momentum-turn is-foe', 'DEFEND YOURSELF'));
         battle.append(defenseMenu(state, send));
     }
     markKeys(battle, keyboard);
