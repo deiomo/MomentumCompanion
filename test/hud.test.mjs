@@ -5,10 +5,13 @@ import { applyMessage, createState, replayChat, snapshotState } from '../modules
 import { command } from '../modules/engine/momentum.js';
 import {
     buildStatePrompt,
+    hasHornyEnemiesPrompt,
     SIMPLE_LENGTH_TO_DENSITY,
     WBU_PARAGRAPH_DENSITY_PROMPTS,
     WBU_RESPONSE_LENGTH_PROMPTS,
 } from '../modules/engine/prompt.js';
+import { extractPresetPrompts } from '../modules/engine/planPrefill.js';
+import { NSFW_PARTY_DEBUFFS } from '../modules/engine/rules.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
 function makeDom() {
@@ -1695,4 +1698,68 @@ test('vital-aim redirect, combat [PLAN] lock, premature corpse/loot sanitization
         presetPrompts: [{ identifier: 'momentum-dol', enabled: true, name: '🥵 Horny Enemies / Degrees of Lewdity Mode 🥵' }],
     });
     assert.doesNotMatch(dolPromptOut, /\bbloodied\b/i, 'Horny Enemies preset prompt removes bloodied from prompt & forecast');
+});
+
+test('gunfight with NSFW Battles off never triggers AROUSED / ON-THE-EDGE or false Horny Enemies detection from default preset prompts', () => {
+    // 1. Verify against both real Momentum RPG presets (whose enabled Game Over / Battle / Status prompts mention "horny enemies" in prose)
+    for (const rel of ['../../MomentumRPG/Momentum RPG (Simple).json', '../../MomentumRPG/Momentum RPG Unlimited.json']) {
+        let preset = null;
+        try {
+            preset = JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8'));
+        } catch {
+            continue;
+        }
+        const extracted = extractPresetPrompts(preset);
+        assert.equal(
+            hasHornyEnemiesPrompt(extracted),
+            false,
+            `${rel}: default-enabled prompts mentioning "horny enemies" in rule text must NOT trigger hasHornyEnemiesPrompt`,
+        );
+        const withDolOn = extracted.map((p) => (p.identifier === 'momentum-dol' ? { ...p, enabled: true } : p));
+        assert.equal(hasHornyEnemiesPrompt(withDolOn), true, `${rel}: enabling momentum-dol triggers hasHornyEnemiesPrompt`);
+    }
+
+    // 2. Reproduce exact Stairwell B gunfight (#18 -> #20 -> #22 forgiving auto-defend) with nsfw: false (and even suppressBloodied: true)
+    for (const suppressBloodied of [false, true]) {
+        const { state, events } = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes:
+                        '<!-- RPG_EQUIP {"target":"Aiko","slot":"ranged","item":"Glock 19","atk":3} -->' +
+                        '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Unit Two Pointman","size":"normal","pos":"far"},{"name":"Unit Two Breacher","size":"normal","pos":"cover"}]} -->' +
+                        '<!-- RPG_ENV {"objects":["Concrete half-wall","CO2 fire extinguisher","Steel stairwell door"],"factors":["Dim amber light"]} -->',
+                },
+                { is_user: true, mes: '[Aiko SHOOT → Unit Two Pointman]' },
+                {
+                    is_user: false,
+                    mes:
+                        'Shots ring out!' +
+                        '<!-- RPG_FIGHT {"actor":"Aiko","target":"Unit Two Pointman","verdict":"hit"} -->' +
+                        '<!-- RPG_ATTACK {"attacker":"Unit Two Pointman","name":"Shot","target":"Aiko"} -->' +
+                        '<!-- RPG_ATTACK {"attacker":"Unit Two Breacher","name":"Strike","target":"Aiko"} -->',
+                },
+                { is_user: true, mes: 'Drop flat behind the concrete half-wall!' },
+                {
+                    is_user: false,
+                    mes: 'You drop flat behind the concrete half-wall as rounds chip the landing!',
+                },
+            ],
+            { pcName: 'Aiko', nsfw: false, suppressBloodied, forgiving: true },
+        );
+        const aiko = state.party[0];
+        for (const nsfwDebuff of NSFW_PARTY_DEBUFFS) {
+            assert.ok(!aiko.statuses[nsfwDebuff], `Aiko must never receive ${nsfwDebuff} when nsfw is false`);
+        }
+        const msg4Events = events.get(4) ?? [];
+        assert.equal(
+            msg4Events.some((e) => /AROUSED|ON-THE-EDGE|SENSITIVE|STRIPPED|SHAMED|APHRODISIAC|HYPNOTIZED|EDGED/.test(e.text)),
+            false,
+            'Gunfight glancing hits never roll NSFW party debuffs when nsfw is false',
+        );
+        if (!suppressBloodied) {
+            const promptOut = buildStatePrompt(state);
+            assert.match(promptOut, /Unit Two Breacher \[COVER\] \d+\/\d+ \(unharmed\)/);
+        }
+    }
 });

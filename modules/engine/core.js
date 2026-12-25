@@ -674,6 +674,7 @@ export function createState({
     currency = R.DEFAULT_CURRENCY,
     noGameOver = false,
     nsfw = false,
+    suppressBloodied = false,
     forgiving = false,
     ambushes = false,
     enemyTraits = false,
@@ -696,6 +697,7 @@ export function createState({
         usesEngine: false,
         noGameOver: Boolean(noGameOver || nsfw),
         nsfw: Boolean(nsfw),
+        ...(suppressBloodied || nsfw ? { suppressBloodied: true } : {}),
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
         ...(enemyTraits ? { enemyTraits: true } : {}),
@@ -1214,13 +1216,16 @@ function useUp(entity, status) {
  */
 function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, markFresh = true } = {}) {
     const isEnemy = entity.line !== undefined;
+    if (!state?.nsfw && (R.NSFW_PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_ENEMY_STATUSES.includes(rawStatus))) {
+        rawStatus = isEnemy ? 'FLUSTERED' : 'RATTLED';
+    }
     if (!isEnemy) {
         const directWard = memberResistingGear(entity, rawStatus);
         if (directWard) return { status: rawStatus, escalatedFrom: null, blockedBy: directWard.name };
     }
     let status = rawStatus;
     let escalatedFrom = null;
-    if (status === 'AROUSED' && !isEnemy && hasStatus(entity, 'AROUSED')) {
+    if (status === 'AROUSED' && !isEnemy && state?.nsfw && hasStatus(entity, 'AROUSED')) {
         status = 'ON-THE-EDGE';
         escalatedFrom = 'AROUSED';
     } else if (status === 'CHILLED' && hasStatus(entity, 'CHILLED')) {
@@ -2180,7 +2185,7 @@ export function previewDefenseBreakdown(state) {
 }
 
 function checkBloodiedFury(state, enemy, events) {
-    if (state?.nsfw) return;
+    if (state?.nsfw || state?.suppressBloodied) return;
     if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || enemy.bloodied || enemy.hp * 2 > enemy.maxHp) return;
     enemy.bloodied = true;
     applyStatusEffect(state, enemy, 'ENRAGED', 2, { markFresh: state.combat?.phase === 'defense' });
@@ -7576,6 +7581,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     );
                 if (
                     !state.nsfw &&
+                    !state.suppressBloodied &&
                     phase === 'player' &&
                     acted &&
                     state.combat.cls === 'NORMAL BATTLE' &&
@@ -7786,6 +7792,7 @@ export function replayChat(chat, options = {}) {
         currency,
         noGameOver,
         nsfw,
+        suppressBloodied,
         forgiving,
         ambushes,
         enemyTraits,
@@ -7802,6 +7809,7 @@ export function replayChat(chat, options = {}) {
             currency,
             noGameOver,
             nsfw,
+            suppressBloodied: Boolean(suppressBloodied || nsfw),
             forgiving: Boolean(forgiving),
             ambushes: Boolean(ambushes),
             enemyTraits: Boolean(enemyTraits),

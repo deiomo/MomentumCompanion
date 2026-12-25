@@ -40,19 +40,21 @@ import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
 import { hasParentheticalDirection, nameKey } from './text.js';
 
-const HORNY_ENEMIES_PROMPT_RE = /horny enemies|degrees of lewdity|##\s*rule:\s*dol mode\b/i;
+const HORNY_ENEMIES_NAME_RE = /horny enemies|degrees of lewdity/i;
+const HORNY_ENEMIES_HEADING_RE = /(?:^|\r?\n)\s*##\s*rule:\s*dol mode\b/i;
 
 const VITAL_AIM_RE =
     /\b(head|headshot|skull|forehead|temple|eye|eyes|eyeball|brain|throat|neck|jugular|carotid|windpipe|heart|spine|vitals?|execute|execution|decapitat\w*|behead\w*|kill\s+shot|fatal|lethal|slit\s+(?:his|her|its|their)\s+(?:throat|neck)|snap\s+(?:his|her|its|their)\s+neck|blow\s+(?:his|her|its|their)\s+(?:head|brains?))\b/i;
 
-/** True when the preset's Horny Enemies / Degrees of Lewdity Mode prompt is enabled. */
+/** True when the preset's Horny Enemies / Degrees of Lewdity Mode prompt itself is enabled. */
 export function hasHornyEnemiesPrompt(presetPrompts) {
     if (!Array.isArray(presetPrompts) || !presetPrompts.length) return false;
     return presetPrompts.some(
         (p) =>
             p?.enabled &&
             (String(p.identifier ?? '') === 'momentum-dol' ||
-                HORNY_ENEMIES_PROMPT_RE.test(`${p.name ?? ''}\n${p.content ?? ''}`)),
+                HORNY_ENEMIES_NAME_RE.test(String(p.name ?? '')) ||
+                HORNY_ENEMIES_HEADING_RE.test(String(p.content ?? ''))),
     );
 }
 
@@ -936,7 +938,7 @@ function statePrompt(
     } = {},
 ) {
     if (s.paused) {
-        const pausedNsfw = Boolean(s?.nsfw || hasHornyEnemiesPrompt(presetPrompts));
+        const pausedNsfw = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
         return [
             '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
             'Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies: pausedNsfw })).join(' | '),
@@ -946,7 +948,7 @@ function statePrompt(
     }
     if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
     const c = s.combat;
-    const nsfwEnemies = Boolean(s?.nsfw || hasHornyEnemiesPrompt(presetPrompts));
+    const nsfwEnemies = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
     const scenePlanOn = isScenePlanEnabled(presetPrompts);
     const equipment = s.party.map(formatMemberGear).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);

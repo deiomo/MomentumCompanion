@@ -268,15 +268,16 @@ export function computeEngine(upTo) {
     const choices = chatChoices(context.chatMetadata?.momentum);
     const hornyPromptOn =
         choices.nsfw !== 'off' && hasHornyEnemiesPrompt(extractPresetPrompts(context.chatCompletionSettings));
-    const nsfwActive = Boolean(battles.nsfw?.enabled || hornyPromptOn);
+    const nsfwEnabled = Boolean(battles.nsfw?.enabled);
     const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
     return replayChat(context.chat ?? [], {
         pcName: context.name1,
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         maxCompanions,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
-        noGameOver: Boolean(settings.noGameOver || nsfwActive),
-        nsfw: nsfwActive,
+        noGameOver: Boolean(settings.noGameOver || nsfwEnabled || hornyPromptOn),
+        nsfw: nsfwEnabled,
+        suppressBloodied: Boolean(nsfwEnabled || hornyPromptOn),
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,
