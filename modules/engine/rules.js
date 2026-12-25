@@ -1163,6 +1163,149 @@ export function isRangedEnemyAttack(attackerName, attackName) {
     return BACKLINE_FOE_RE.test(String(attackerName ?? '')) || RANGED_ENEMY_ATTACK_RE.test(String(attackName ?? ''));
 }
 
+const DAMAGING_STRIKE_WORD_RE =
+    /\b(slash\w*|stab\w*|slic\w*|cut\b|cutting|cleav\w*|lung\w*|thrust\w*|impal\w*|shot\b|shoot\w*|firing|volley|barrage|strik\w*|smash\w*|bash\w*|slam\w*|crush\w*|pound\w*|pummel\w*|punch\w*|kick\w*|bit(?:e|es|ing)|claw\w*|maul\w*|gor(?:e|ing)|rend\w*|whip\w*|lash\w*|blast\w*|bolt\w*|beam\w*|ray\b|fireball\w*|flam(?:e|es|ing)|burn\w*|scorch\w*|shock\w*|lightning|thunder\w*|frost\s+(?:bolt|lance|blast|nova|strike)|ice\s+(?:shard|lance|spike|bolt|blast)|acid\w*|venom\w*|sting\w*|spit\w*|stomp\w*|tackl\w*|ram(?:s|ming)?\b|boulder|explosion|detonat\w*)\b/i;
+
+const ENEMY_ALARM_MOVE_RE =
+    /\b(radio(?:\s+(?:call|in|for|check|alert|transmission|request))?|reach(?:ing)?\s+for\s+(?:his\s+|her\s+|their\s+|the\s+|a\s+)?(?:radio|alarm|commlink|horn|whistle|flare)|walkie(?:-talkie)?|transmitt?er|commlink|comms?\b|intercom|call(?:ing)?\s+(?:for\s+|in\s+)?(?:backup|reinforcements?|help|guards?|security|units?|support|patrol)|backup\s+(?:call|signal|request)|distress\s+(?:call|signal|beacon)|(?:sound|trigger|pull|hit|press|raise|ring)(?:ing)?\s+(?:the\s+)?alarm|alarm\s+(?:bell|button|call|switch|panel|siren)|klaxon|signal\s+flare|flare\s+signal|blow(?:ing)?\s+(?:the\s+|a\s+|his\s+|her\s+)?(?:horn|war\s*horn|whistle|bugle)|war\s*horn|summon(?:ing)?\s+(?:backup|reinforcements?|allies|guards?|minions?|thralls?|pack|swarm|help)|alert(?:ing)?\s+(?:security|guards?|backup|patrol|the\s+base))\b/i;
+
+const ENEMY_BUFF_MOVE_RE =
+    /\b(reload(?:ing)?|re-?arm(?:ing)?|guard\s+stance|defensive\s+stance|rais(?:e|ing)\s+(?:his\s+|her\s+|their\s+|a\s+|the\s+)?(?:shield|guard)|brac(?:e|ing)\s+(?:shield|guard|for\s+impact)|hunker(?:ing)?\s+down|fortify(?:ing)?|drink(?:ing)?\s+(?:a\s+|his\s+|her\s+)?(?:potion|elixir|flask|stim|tonic|draught)|quaff(?:ing)?\s+(?:a\s+)?(?:potion|elixir|flask)|inject(?:ing)?\s+stim|self-?heal(?:ing)?|healing\s+(?:prayer|salve|draught|chant|light)|mend(?:ing)?\s+wounds?|bandag(?:e|ing)|power(?:ing)?\s+up|charg(?:e|ing)\s+up|channel(?:ing)?\s+(?:power|mana|ritual|energy|aura)|rally(?:\s+cry|\s+troops|\s+shout)?|battle\s+cry|war\s+cry|focus(?:ing)?\s+stance|(?:take|taking|duck(?:ing)?\s+into|retreat(?:ing)?\s+to)\s+cover)\b/i;
+
+const ENEMY_STATUS_TRICK_RE =
+    /\b(flash\s*bang|stun\s+grenade|smoke\s+(?:bomb|screen|grenade|canister)|tear\s+gas|chaff\s+cloud|pocket\s+sand|throw(?:ing)?\s+(?:sand|dirt|ash|dust)|blinding\s+(?:flash|powder|dust|flare)|entangling\s+net|capture\s+net|throw(?:n|ing)?\s+(?:a\s+)?net|bola\s+toss|web\s+snare|sleep(?:ing)?\s+(?:powder|gas|spores?|mist)|hypnotic\s+(?:gaze|pendulum|whisper|trance|spiral)|mesmeriz(?:e|ing)(?:\s+gaze)?|siren(?:'s)?\s+song|intimidat(?:e|ing|ion)(?:\s+(?:glare|shout|roar|stare))?|menacing\s+(?:taunt|glare)|mocking\s+taunt|taunt(?:ing)?\s+jeer|distract(?:ing|ion)\s+feint)\b/i;
+
+const ENEMY_SKIP_MOVE_RE =
+    /\b((?:weapon|gun|pistol|rifle|crossbow|bow)\s+jam(?:s|med|ming)?|jammed\s+(?:weapon|gun|pistol|rifle|trigger)|misfire[sd]?|cower(?:s|ing)?(?:\s+in\s+(?:fear|terror|corner))?|hesitat(?:e|es|ed|ing)|stagger(?:s|ed|ing)?\s+back|reel(?:s|ed|ing)?\s+back|catch(?:es|ing)?\s+(?:his|her|its|their)\s+breath|gasping\s+for\s+(?:air|breath)|fumble[sd]?\s+(?:weapon|blade|gun|reload))\b/i;
+
+const SKIP_TURN_KINDS = new Set(['skip', 'pass', 'wait', 'none', 'idle', 'hesitate', 'stagger', 'jam', 'fumble']);
+
+const NON_DAMAGING_KINDS = new Set([
+    'tactical',
+    'alarm',
+    'summon',
+    'reinforce',
+    'reinforcement',
+    'backup',
+    'buff',
+    'prep',
+    'prepare',
+    'reload',
+    'heal',
+    'status',
+    'debuff',
+    'utility',
+    'non-damaging',
+    'nondamaging',
+]);
+
+function inferNonDamagingStatus(name, explicitStatus, nsfw = false) {
+    const cleanExp = String(explicitStatus ?? '')
+        .trim()
+        .toUpperCase();
+    if (cleanExp && (PARTY_DEBUFF_SET.has(cleanExp) || (nsfw && NSFW_PARTY_STATUS_SET.has(cleanExp)))) {
+        return cleanExp;
+    }
+    const s = String(name ?? '');
+    if (nsfw && /\b(hypno|mesmer|trance|pendulum|siren|spiral)\b/i.test(s)) return 'HYPNOTIZED';
+    if (/\b(flash\s*bang|smoke|tear\s+gas|chaff|sand|dirt|ash|dust|blinding)\b/i.test(s)) return 'BLINDED';
+    if (/\b(net\b|bola|web\s+snare|entangl|restrain|shackl)\b/i.test(s)) return 'BOUND';
+    if (/\b(sleep|drows|slumber|gas|spore)\b/i.test(s)) return 'EXHAUSTED';
+    if (/\b(silenc|gag|mute)\b/i.test(s)) return 'SILENCED';
+    return 'RATTLED';
+}
+
+/**
+ * Classifies an incoming enemy `RPG_ATTACK` so non-damaging tactical actions (radio calls, alarms,
+ * backup summons, enemy self-buffs/reloads/heals, or 0-damage status tricks like flashbangs/nets)
+ * can be interrupted or countered during Defense without dealing phantom HP damage or flushing cover,
+ * and `"kind":"skip"` turns spend the enemy's turn without forcing a defense phase.
+ */
+export function classifyEnemyMove(attackName, data = {}, { nsfw = false } = {}) {
+    const name = String(attackName ?? '').trim();
+    const rawDamage = data?.damage;
+    const explicitNoDamage =
+        rawDamage === false ||
+        rawDamage === 0 ||
+        /^(false|no|none|0)$/i.test(String(rawDamage ?? '').trim());
+    const explicitHasDamage =
+        rawDamage === true || /^(true|yes)$/i.test(String(rawDamage ?? '').trim());
+    const rawKind = String(data?.kind ?? data?.type ?? data?.category ?? '')
+        .trim()
+        .toLowerCase();
+    const explicitSkip =
+        SKIP_TURN_KINDS.has(rawKind) ||
+        data?.skip === true ||
+        /^(true|yes|1)$/i.test(String(data?.skip ?? '').trim());
+    const hasStrikeWord = DAMAGING_STRIKE_WORD_RE.test(name);
+    if (explicitSkip || (!explicitHasDamage && !hasStrikeWord && ENEMY_SKIP_MOVE_RE.test(name))) {
+        return {
+            nonDamaging: true,
+            skipTurn: true,
+            kind: 'skip',
+            status: null,
+            selfStatus: null,
+            selfHeal: false,
+        };
+    }
+
+    const explicitNonDamagingKind = NON_DAMAGING_KINDS.has(rawKind);
+
+    if (explicitHasDamage && !explicitNonDamagingKind) {
+        return { nonDamaging: false, skipTurn: false, kind: 'attack', status: null, selfStatus: null, selfHeal: false };
+    }
+
+    const isAlarm =
+        ['alarm', 'summon', 'reinforce', 'reinforcement', 'backup'].includes(rawKind) ||
+        (!hasStrikeWord && ENEMY_ALARM_MOVE_RE.test(name));
+    const isBuff =
+        ['buff', 'prep', 'prepare', 'reload', 'heal'].includes(rawKind) ||
+        (!hasStrikeWord && ENEMY_BUFF_MOVE_RE.test(name));
+    const isStatusTrick =
+        ['status', 'debuff'].includes(rawKind) ||
+        (!hasStrikeWord && ENEMY_STATUS_TRICK_RE.test(name));
+
+    if (!explicitNoDamage && !explicitNonDamagingKind && !isAlarm && !isBuff && !isStatusTrick) {
+        return { nonDamaging: false, skipTurn: false, kind: 'attack', status: null, selfStatus: null, selfHeal: false };
+    }
+
+    if (isBuff) {
+        const selfHeal =
+            rawKind === 'heal' ||
+            /\b(potion|elixir|flask|stim|tonic|draught|self-?heal|healing|mend|bandag)\b/i.test(name);
+        const isCoverMove = /\b(take|taking|duck(?:ing)?\s+into|retreat(?:ing)?\s+to)\s+cover\b/i.test(name);
+        const isGuardMove =
+            /\b(guard|shield|brace|bracing|hunker|fortify|defensive)\b/i.test(name) || isCoverMove;
+        const isPowerMove = /\b(power|charg|channel|rally|battle\s+cry|war\s+cry)\b/i.test(name);
+        return {
+            nonDamaging: true,
+            kind: 'buff',
+            status: null,
+            selfStatus: selfHeal ? null : isGuardMove ? 'GUARDED' : isPowerMove ? 'ENRAGED' : 'FOCUSED_FOE',
+            selfHeal,
+            selfCover: isCoverMove,
+        };
+    }
+
+    if (isAlarm) {
+        return {
+            nonDamaging: true,
+            kind: 'alarm',
+            status: 'RATTLED',
+            selfStatus: null,
+            selfHeal: false,
+        };
+    }
+
+    return {
+        nonDamaging: true,
+        kind: isStatusTrick ? 'status' : 'tactical',
+        status: inferNonDamagingStatus(name, data?.status, nsfw),
+        selfStatus: null,
+        selfHeal: false,
+    };
+}
+
 // ---------- Team SKILL Combos ----------
 
 /** Guarded enemy damage multiplier against a combined multi-member Team SKILL (pierces GUARDED better than solo 0.5x before shattering it). */

@@ -11,6 +11,7 @@ import {
     BATTLE_LENGTH_MODES,
     buildStatePrompt,
     fxStateFromEngine,
+    hasHornyEnemiesPrompt,
     isSimplePresetPrompts,
 } from './engine/prompt.js';
 export { BATTLE_DENSITY_LABELS, BATTLE_DENSITY_MODES, BATTLE_LENGTH_LABELS, BATTLE_LENGTH_MODES };
@@ -264,14 +265,18 @@ export function computeEngine(upTo) {
     const context = getContext();
     const settings = engineSettings();
     const battles = chatBattleSettings();
+    const choices = chatChoices(context.chatMetadata?.momentum);
+    const hornyPromptOn =
+        choices.nsfw !== 'off' && hasHornyEnemiesPrompt(extractPresetPrompts(context.chatCompletionSettings));
+    const nsfwActive = Boolean(battles.nsfw?.enabled || hornyPromptOn);
     const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
     return replayChat(context.chat ?? [], {
         pcName: context.name1,
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         maxCompanions,
         currency: settings.currency || ENGINE_DEFAULTS.currency,
-        noGameOver: Boolean(settings.noGameOver || battles.nsfw?.enabled),
-        nsfw: Boolean(battles.nsfw?.enabled),
+        noGameOver: Boolean(settings.noGameOver || nsfwActive),
+        nsfw: nsfwActive,
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,

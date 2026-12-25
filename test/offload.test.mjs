@@ -1225,7 +1225,8 @@ test('15. Built-in Player Guide renders structured sections for extension menu &
     for (const needle of [
         'Momentum RPG (Simple)',
         'Momentum RPG Unlimited',
-        '100% Freeform Chat Box',
+        'Color-coded Battle HUD (Recommended)',
+        'can still be finicky',
         'TEAM SKILL',
         'TALK/ACT',
         'Resolve',
@@ -1241,6 +1242,8 @@ test('15. Built-in Player Guide renders structured sections for extension menu &
 
     const companionReadme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
     assert.match(companionReadme, /## How to Play/);
+    assert.match(companionReadme, /can still be finicky/i);
+    assert.match(companionReadme, /recommend mainly using the Battle HUD/i);
     assert.match(companionReadme, /TEAM SKILL/);
     assert.match(companionReadme, /TALK\/ACT/);
     assert.match(companionReadme, /\/momentum guide/);

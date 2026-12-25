@@ -1307,3 +1307,392 @@ test('Battle prose length & paragraph density inject verbatim WBU V5 prompts, co
     }
 });
 
+test('Tactical non-damaging enemy moves (e.g. Radio Call, alarms, buffs, flashbangs) show INTERRUPT on Defense HUD and never deal HP damage or flush COVER', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    try {
+        // Reproduce exact user scenario: Intake Guard reaches for Radio Call while Aiko is in COVER behind the desk
+        const { state } = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes:
+                        '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Intake Guard"}]} -->' +
+                        '<!-- RPG_ENV {"objects":["Intake Desk","Belt Radio"]} -->' +
+                        '<!-- RPG_POS {"target":"Aiko","pos":"cover"} -->',
+                },
+                { is_user: true, mes: '[Aiko DEFEND]' },
+            ],
+            { pcName: 'Aiko' },
+        );
+        state.party[0].momentum = 50;
+        assert.equal(state.party[0].pos, 'cover');
+
+        // Even WITHOUT explicit "damage":false, "Radio Call" is recognized as a tactical alarm move
+        const atkEvents = applyMessage(
+            state,
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_GUARD {"actor":"Aiko"} -->' +
+                    '<!-- RPG_ATTACK {"attacker":"Intake Guard","name":"Radio Call","target":"Aiko"} -->',
+            },
+            2,
+        );
+        assert.equal(state.combat.phase, 'defense');
+        assert.equal(state.combat.attacks[0].nonDamaging, true);
+        assert.equal(state.combat.attacks[0].moveKind, 'alarm');
+        assert.ok(
+            atkEvents.some((e) => /Radio Call → Aiko \(tactical action — interrupt or counter!\)/.test(e.text)),
+            'Telegraph banner shows tactical action instead of fake HP damage',
+        );
+
+        // Defense prompt tags [TACTICAL · 0 DMG] and instructs AI to judge interruption
+        const defPrompt = buildStatePrompt(state);
+        assert.match(defPrompt, /Intake Guard \/ Radio Call \[TACTICAL · 0 DMG\] → Aiko/);
+        assert.match(defPrompt, /judge whether the party interrupts or foils/);
+
+        // Defense HUD shows [TACTICAL · 0 DMG] and puts INTERRUPT first
+        let prefilled = '';
+        renderHud(state, {
+            enabled: true,
+            collapsed: false,
+            send: (txt) => {
+                prefilled = txt;
+            },
+            onToggle: () => {},
+        });
+        const hud = doc.getElementById('momentum-hud');
+        assert.match(hud.querySelector('.momentum-incoming-row')?.textContent ?? '', /Radio Call \[TACTICAL · 0 DMG\] → Aiko/);
+        const defButtons = hud.findAll((n) => n.classList?.contains('momentum-menu-btn')).map((n) => n.textContent);
+        assert.equal(defButtons[0], 'INTERRUPT', 'Defense HUD leads with INTERRUPT for tactical enemy moves');
+        hud.findAll((n) => n.classList?.contains('momentum-menu-btn'))[0].click();
+        assert.equal(prefilled, 'INTERRUPT: ');
+
+        // Player sends vague "DODGE" -> AI judges "full" (radio call succeeds) + spawns Responding Guard reinforcement:
+        // Aiko takes 0 HP damage, is NOT flushed out of COVER, and is NOT given random EXHAUSTED!
+        const hpBefore = state.party[0].hp;
+        applyMessage(state, { is_user: true, mes: 'DODGE' }, 3);
+        const resEvents = applyMessage(
+            state,
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_DEFEND {"results":[{"attacker":"Intake Guard","target":"Aiko","verdict":"full","move":"dodge"}]} -->' +
+                    '<!-- RPG_ENCOUNTER {"enemies":[{"name":"Responding Guard"}]} -->',
+            },
+            4,
+        );
+        assert.equal(state.party[0].hp, hpBefore, 'Radio Call deals 0 HP damage even on full verdict');
+        assert.equal(state.party[0].pos, 'cover', 'Radio Call never flushes Aiko out of COVER');
+        assert.equal(state.party[0].statuses.EXHAUSTED, undefined, 'No random EXHAUSTED debuff from Radio Call');
+        assert.equal(state.party[0].statuses.RATTLED, 1, 'Completed alarm applies 1t RATTLED morale pressure');
+        assert.equal(resEvents.some((e) => /flushed .* out of COVER/i.test(e.text)), false);
+        assert.equal(state.combat.enemies.length, 2, 'Mid-fight Responding Guard reinforcement joins cleanly');
+
+        // Countering a tactical move foils it cleanly AND deals counter-strike damage back to the enemy!
+        const guardHpBefore = state.combat.enemies[0].hp;
+        applyMessage(state, { is_user: true, mes: '[Aiko DEFEND]' }, 5);
+        applyMessage(
+            state,
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_GUARD {"actor":"Aiko"} -->' +
+                    '<!-- RPG_ATTACK {"attacker":"Intake Guard","name":"Drink Potion","target":"Aiko"} -->',
+            },
+            6,
+        );
+        assert.equal(state.combat.attacks[0].nonDamaging, true);
+        assert.equal(state.combat.attacks[0].moveKind, 'buff');
+        applyMessage(state, { is_user: true, mes: 'INTERRUPT: I shoot the flask right out of his hand!' }, 7);
+        applyMessage(
+            state,
+            {
+                is_user: false,
+                mes: '<!-- RPG_DEFEND {"results":[{"attacker":"Intake Guard","target":"Aiko","verdict":"counter","move":"shoot flask"}]} -->',
+            },
+            8,
+        );
+        assert.equal(state.party[0].hp, hpBefore, '0 damage taken on counter');
+        assert.equal(state.party[0].guard, true, 'Non-damaging move did not consume Aiko DEFEND guard');
+        assert.ok(state.combat.enemies[0].hp < guardHpBefore, 'Counter-strike damaged Intake Guard and foiled potion');
+
+        // Real physical strike with overlapping word ("Radio Bash") still deals normal physical damage
+        applyMessage(state, { is_user: true, mes: '[Aiko SKIP]' }, 9);
+        applyMessage(
+            state,
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_SKIP {} -->' +
+                    '<!-- RPG_ATTACK {"attacker":"Responding Guard","name":"Radio Bash","target":"Aiko"} -->',
+            },
+            10,
+        );
+        assert.equal(Boolean(state.combat.attacks[0].nonDamaging), false, '"Radio Bash" is a real physical strike');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+test('SURVIVAL LOCK warns AI against premature prose kills, and forgiving mode finishes bloodied NORMAL BATTLE mooks instead of making corpses attack', () => {
+    // 1. Reproduce exact debug report (#4 -> #6 -> #8): Intake Guard at 13/19 HP, Aiko has Makarov PM (+2 ATK) at 35 M
+    const { state } = replayChat(
+        [
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Intake Guard"}]} -->' +
+                    '<!-- RPG_EQUIP {"target":"Aiko","slot":"ranged","item":"Makarov PM","atk":2} -->',
+            },
+        ],
+        { pcName: 'Aiko', forgiving: true },
+    );
+    const guard = state.combat.enemies[0];
+    guard.maxHp = 19;
+    guard.hp = 13;
+    state.party[0].momentum = 35;
+
+    applyMessage(state, { is_user: true, mes: '[SKILL Quick → Intake Guard] Aiko: quick draw shoot to head' }, 1);
+    // Force low roll = 1 so max Quick creative damage is round((1 + 1 + 2) * 1.5 * 1.25) = 8 < 13 HP
+    state.combat.pending.roll = 1;
+
+    // Prevention: engine prompt explicitly shows DAMAGE & HP FORECAST (exact dmg + remaining HP per verdict) AND SURVIVAL LOCK
+    const promptBeforeReply = buildStatePrompt(state);
+    assert.match(promptBeforeReply, /DAMAGE & HP FORECAST .*ALLOWED and EXPECTED to keep any enemy with > 0 HP left alive and fighting/);
+    assert.match(
+        promptBeforeReply,
+        /Intake Guard \(now 13\/19 HP\): partial = 3 dmg → 10\/19 HP left \(ALIVE & fighting\) \| clean = 6 dmg → 7\/19 HP left \(ALIVE & fighting, bloodied\) \| clean\+creative = 8 dmg → 5\/19 HP left \(ALIVE & fighting, bloodied\) \| fizzle = 0 dmg → 13\/19 HP left/,
+    );
+    assert.match(promptBeforeReply, /SURVIVAL LOCK: Intake Guard SURVIVES this turn/);
+    assert.match(promptBeforeReply, /NEVER narrate Intake Guard dying, becoming a corpse, or dropping post-fight loot/);
+
+    // Safeguard (existing saved chat #8): AI ignored non-lethal HP, wrote "Guard corpse" + "dead man on the floor" + omitted RPG_ATTACK
+    const ev = applyMessage(
+        state,
+        {
+            is_user: false,
+            mes:
+                'The first round punches through his left eye. Silence from the dead man on the floor.' +
+                '<!-- RPG_SKILL {"actor":"Aiko","name":"quick draw shoot to head","effect":"damage","targets":["Intake Guard"],"verdict":"clean","creative":false} -->' +
+                '<!-- RPG_ENV {"objects":["Steel cell door (open)","Desk with radio","Guard corpse"],"factors":["Cramped cell"]} -->' +
+                '<!-- RPG_GIVE {"item":"Glock 19","qty":1} -->',
+        },
+        2,
+    );
+    assert.equal(state.combat, null, 'Bloodied NORMAL BATTLE mook marked as corpse settles combat in victory instead of corpse-attacking');
+    assert.equal(state.aftermath?.outcome, 'victory');
+    assert.deepEqual(state.aftermath?.recap?.killed, ['Intake Guard']);
+    assert.equal(ev.some((e) => /Intake Guard: Attack → Aiko/.test(e.text)), false, 'Corpse never launches phantom auto-attack');
+
+    // Boss safeguard + FIGHT & DEFENSE DAMAGE & HP FORECAST verification
+    const boss = replayChat(
+        [{ is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Warden"}]} -->' }],
+        { pcName: 'Aiko', forgiving: true },
+    ).state;
+    boss.combat.enemies[0].maxHp = 80;
+    boss.combat.enemies[0].hp = 30; // bloodied (<= 50%), but BOSS class
+    applyMessage(boss, { is_user: true, mes: '[Aiko FIGHT → Warden]' }, 1);
+    boss.combat.pending.roll = 1;
+    const bossFightPrompt = buildStatePrompt(boss);
+    assert.match(
+        bossFightPrompt,
+        /DAMAGE & HP FORECAST .*: Warden \(now 30\/80 HP\): glancing = 1 dmg → 29\/80 HP left .* \| hit = 2 dmg → 28\/80 HP left .* \| critical = 3 dmg → 27\/80 HP left/,
+    );
+    assert.doesNotMatch(bossFightPrompt, /RPG_SKILL/);
+    applyMessage(
+        boss,
+        {
+            is_user: false,
+            mes:
+                'Silence from the dead man on the floor.' +
+                '<!-- RPG_FIGHT {"actor":"Aiko","target":"Warden","verdict":"hit"} -->' +
+                '<!-- RPG_ENV {"objects":["Warden corpse"]} -->',
+        },
+        2,
+    );
+    assert.ok(boss.combat, 'BOSS HP cannot be bypassed by prose corpse markers');
+    assert.ok(boss.combat.enemies[0].hp > 0);
+    assert.deepEqual(boss.combat.env.objects, [], 'Hallucinated "Warden corpse" prop is stripped while Warden is still alive');
+    assert.equal(boss.combat.phase, 'defense');
+    applyMessage(boss, { is_user: true, mes: 'I dive behind the pillar!' }, 3);
+    const bossDefPrompt = buildStatePrompt(boss);
+    assert.match(bossDefPrompt, /DEFENSE DAMAGE & HP FORECAST .*Attack → Aiko \(now 20\/20 HP\): full = \d+ dmg → \d+\/20 HP left/);
+    assert.doesNotMatch(bossDefPrompt, /Warden corpse/);
+    assert.doesNotMatch(bossDefPrompt, /RPG_SKILL/);
+});
+
+test('vital-aim redirect, combat [PLAN] lock, premature corpse/loot sanitization, kind:skip enemy turns, condition tags, and NSFW bloodied suppression', () => {
+    // 1. Enemy physical condition tags (unharmed / wounded / bloodied / critical), VITAL-AIM REDIRECT, and COMBAT [PLAN] LOCK
+    const { state } = replayChat(
+        [
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_ENCOUNTER {"class":"MINI-BOSS","enemies":[{"name":"Vault Captain"}]} -->' +
+                    '<!-- RPG_ENV {"objects":["Ancient skeleton corpse","Concrete pillar"]} -->',
+            },
+        ],
+        { pcName: 'Aiko', forgiving: true },
+    );
+    const cap = state.combat.enemies[0];
+    cap.maxHp = 40;
+    cap.hp = 40;
+    state.party[0].momentum = 50;
+
+    const scenePlanPrompts = [
+        { identifier: '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', enabled: true, content: '## Rule: scene plan' },
+    ];
+    applyMessage(state, { is_user: true, mes: '[SKILL Quick → Vault Captain] Aiko: snap shot to his head' }, 1);
+    assert.match(buildStatePrompt(state), /Vault Captain 40\/40 \(unharmed\)/);
+
+    cap.hp = 28; // 70% -> wounded
+    assert.match(buildStatePrompt(state), /Vault Captain 28\/40 \(wounded\)/);
+
+    cap.hp = 16; // 40% -> bloodied
+    const sfwVitalPrompt = buildStatePrompt(state, {
+        playerMessage: '[SKILL Quick → Vault Captain] Aiko: snap shot to his head',
+        presetPrompts: scenePlanPrompts,
+    });
+    assert.match(sfwVitalPrompt, /Vault Captain 16\/40 \(bloodied\)/);
+    assert.match(sfwVitalPrompt, /COMBAT \[PLAN\] LOCK: before prose, open with a 2-line \[PLAN\]\.\.\.\[\/PLAN\]/);
+    assert.match(sfwVitalPrompt, /VITAL-AIM REDIRECT \(player aimed for "head", but Vault Captain still has HP left and survives\)/);
+    assert.doesNotMatch(buildStatePrompt(state), /COMBAT \[PLAN\] LOCK/, 'Omitted when Scene Plan prompt is off');
+
+    cap.hp = 6; // 15% -> critical (still test high enough vs roll=1 if needed)
+    state.combat.pending.roll = 1;
+    assert.match(buildStatePrompt(state), /Vault Captain 6\/40 \(critical\)/);
+
+    // 2. Sanitize mid-fight hallucinated living-enemy corpse props & block premature RPG_GIVE loot while preserving opening room props
+    cap.hp = 25;
+    const midEv = applyMessage(
+        state,
+        {
+            is_user: false,
+            mes:
+                '[PLAN]\nverdict: clean | post-hit: ALIVE\n[/PLAN]\n' +
+                'The bullet grazes his temple!' +
+                '<!-- RPG_SKILL {"actor":"Aiko","name":"snap shot","effect":"damage","targets":["Vault Captain"],"verdict":"clean"} -->' +
+                '<!-- RPG_ENV {"objects":["Ancient skeleton corpse","Concrete pillar","Vault Captain corpse"]} -->' +
+                '<!-- RPG_GIVE {"item":"Captain Keycard","qty":1} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Vault Captain","name":"Baton Sweep","target":"Aiko"} -->',
+        },
+        2,
+    );
+    assert.deepEqual(
+        state.combat.env.objects,
+        ['Ancient skeleton corpse', 'Concrete pillar'],
+        'Pre-existing room corpse prop stays, while living Vault Captain corpse prop is stripped',
+    );
+    assert.equal(state.inventory.length, 0, 'Premature mid-combat RPG_GIVE loot is blocked');
+    assert.equal(
+        midEv.some((e) => /Blocked premature loot \(Captain Keycard\).*Vault Captain .* is still active and fighting/.test(e.text)),
+        true,
+    );
+    // Defense phase also shows COMBAT [PLAN] LOCK when Scene Plan is enabled
+    applyMessage(state, { is_user: true, mes: 'Duck behind the concrete pillar!' }, 3);
+    assert.match(buildStatePrompt(state, { presetPrompts: scenePlanPrompts }), /COMBAT \[PLAN\] LOCK:.*DEFENSE DAMAGE & HP FORECAST/);
+    applyMessage(
+        state,
+        {
+            is_user: false,
+            mes: 'You duck cleanly! <!-- RPG_DEFEND {"results":[{"attacker":"Vault Captain","target":"Aiko","verdict":"clean","move":"duck behind pillar","varied":true}]} -->',
+        },
+        4,
+    );
+    assert.equal(state.combat.phase, 'player');
+    assert.equal(state.combat.round, 2);
+
+    // 3. First-class non-attacking enemy turns ("kind":"skip" and weapon-jam heuristic) advance straight to next round
+    applyMessage(state, { is_user: true, mes: '[Aiko FIGHT → Vault Captain]' }, 5);
+    const skipEv = applyMessage(
+        state,
+        {
+            is_user: false,
+            mes:
+                'You slash his arm; he stumbles back as his sidearm jams!' +
+                '<!-- RPG_FIGHT {"actor":"Aiko","target":"Vault Captain","verdict":"glancing"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Vault Captain","name":"Jammed Sidearm","kind":"skip"} -->',
+        },
+        6,
+    );
+    assert.equal(state.combat.phase, 'player', 'kind:skip advances straight to next player round without fake defense phase');
+    assert.equal(state.combat.round, 3);
+    assert.equal(skipEv.some((e) => /Vault Captain: Jammed Sidearm \(turn spent — no incoming attack\)/.test(e.text)), true);
+    assert.equal(skipEv.some((e) => /No incoming attack to defend this round — next round/.test(e.text)), true);
+
+    // Multi-enemy mixed skip + real attack: skipped foe stays skipped (no forgiving auto-attack), attacking foe enters defense
+    const duo = replayChat(
+        [{ is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Bandit A"},{"name":"Bandit B"}]} -->' }],
+        { pcName: 'Aiko', forgiving: true },
+    ).state;
+    duo.combat.enemies[0].hp = 18;
+    duo.combat.enemies[1].hp = 18;
+    applyMessage(duo, { is_user: true, mes: '[Aiko FIGHT → Bandit A]' }, 1);
+    applyMessage(
+        duo,
+        {
+            is_user: false,
+            mes:
+                'Bandit A cowers while Bandit B lunges!' +
+                '<!-- RPG_FIGHT {"actor":"Aiko","target":"Bandit A","verdict":"glancing"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Bandit A","name":"Pistol Jammed"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Bandit B","name":"Knife Lunge","target":"Aiko"} -->',
+        },
+        2,
+    );
+    assert.equal(duo.combat.phase, 'defense');
+    assert.equal(duo.combat.attacks.length, 1, 'Only Bandit B enters combat.attacks; Bandit A weapon jam spent turn cleanly');
+    assert.equal(duo.combat.attacks[0].attacker, 'Bandit B');
+
+    // 4. NSFW Battles & Horny Enemies preset prompt remove ALL "bloodied" statuses, labels, and gore forecast tags
+    const nsfwGame = replayChat(
+        [{ is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Incubus"}]} -->' }],
+        { pcName: 'Aiko', nsfw: true, forgiving: true },
+    ).state;
+    const incubus = nsfwGame.combat.enemies[0];
+    incubus.maxHp = 20;
+    incubus.hp = 12;
+    nsfwGame.party[0].momentum = 30;
+    applyMessage(nsfwGame, { is_user: true, mes: '[SKILL Quick → Incubus] Aiko: teasing touch to head' }, 1);
+    nsfwGame.combat.pending.roll = 1;
+    const nsfwPrompt = buildStatePrompt(nsfwGame, { playerMessage: '[SKILL Quick → Incubus] Aiko: teasing touch to head' });
+    assert.doesNotMatch(nsfwPrompt, /\bbloodied\b/i, 'No bloodied label in NSFW enemy state or DAMAGE & HP FORECAST');
+    assert.doesNotMatch(nsfwPrompt, /\(unharmed\)|\(wounded\)|\(critical\)/i);
+    assert.doesNotMatch(nsfwPrompt, /VITAL-AIM REDIRECT/);
+    const nsfwHitEv = applyMessage(
+        nsfwGame,
+        {
+            is_user: false,
+            mes:
+                'He shudders!' +
+                '<!-- RPG_SKILL {"actor":"Aiko","name":"teasing touch","effect":"damage","targets":["Incubus"],"verdict":"clean"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Incubus","name":"Embrace","target":"Aiko"} -->',
+        },
+        2,
+    );
+    assert.ok(incubus.hp > 0 && incubus.hp <= 10, 'Incubus dropped to <= 50% maxHp');
+    assert.ok(!incubus.bloodied, 'NSFW enemies never trigger bloodied flag');
+    assert.ok(!incubus.statuses.ENRAGED, 'NSFW enemies never get bloodied ENRAGED');
+    assert.equal(nsfwHitEv.some((e) => /bloodied/i.test(e.text)), false);
+
+    // Also verify Horny Enemies preset prompt alone suppresses bloodied labels in buildStatePrompt even before state.nsfw
+    const sfwStateWithDolPrompt = replayChat(
+        [{ is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Rogue"}]} -->' }],
+        { pcName: 'Aiko' },
+    ).state;
+    sfwStateWithDolPrompt.combat.enemies[0].maxHp = 20;
+    sfwStateWithDolPrompt.combat.enemies[0].hp = 8;
+    applyMessage(sfwStateWithDolPrompt, { is_user: true, mes: '[Aiko FIGHT → Rogue]' }, 1);
+    sfwStateWithDolPrompt.combat.pending.roll = 1;
+    const dolPromptOut = buildStatePrompt(sfwStateWithDolPrompt, {
+        presetPrompts: [{ identifier: 'momentum-dol', enabled: true, name: '🥵 Horny Enemies / Degrees of Lewdity Mode 🥵' }],
+    });
+    assert.doesNotMatch(dolPromptOut, /\bbloodied\b/i, 'Horny Enemies preset prompt removes bloodied from prompt & forecast');
+});

@@ -48,16 +48,16 @@ export const PLAYER_GUIDE_SECTIONS = [
     },
     {
         id: 'controls',
-        title: '3. Two Ways to Fight — HUD Buttons or Pure Chat Box',
-        summary: 'Use the color-coded RPG menu, type naturally in chat, or mix both.',
+        title: '3. Battle Controls — Battle HUD (Recommended) & Chat Box',
+        summary: 'Mainly use the color-coded Battle HUD for reliable turns (freeform chat works too, with caveats).',
         bullets: [
             {
-                lead: 'Color-coded Battle HUD',
-                body: 'Click any red Enemy card to lock your target; green/teal Party chips show HP, LV, Momentum (M 0–100), and stance; gold badges mark neutral Bystanders. Desktop keys 1–9 trigger commands and menu options.',
+                lead: 'Color-coded Battle HUD (Recommended)',
+                body: 'Recommended for most combat turns so targeting, Momentum costs, and actions stay 100% unambiguous. Click any red Enemy card to lock your target; green/teal Party chips show HP, LV, Momentum (M 0–100), and stance; gold badges mark neutral Bystanders. Desktop keys 1–9 trigger commands and menu options.',
             },
             {
-                lead: '100% Freeform Chat Box',
-                body: 'You never have to press HUD buttons! Type naturally in chat — "I drink a healing potion", "I duck behind the stone pillar and shoot the shaman", or "I unleash a spinning flame slash across all the bandits" — and the engine automatically resolves items, movement, targeting, and skill tiers.',
+                lead: 'Freeform Chat Box (Experimental / Can Be Finicky)',
+                body: 'You can also type actions directly in chat — e.g. "I drink a healing potion" or "I slash across the bandits" — and the engine will infer items, movement, targeting, and skill tiers. Disclaimer: 100% freeform chat-box combat can still be finicky depending on phrasing and AI model behavior, so using the Battle HUD is strongly recommended for main play (save the chat box primarily for Defense turns and custom SKILL / TALK descriptions).',
             },
             {
                 lead: 'Mid-battle Prose Length (⚙)',

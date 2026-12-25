@@ -5,6 +5,9 @@ import {
     canAttack,
     wildAttack,
     previewOutcome,
+    previewSurvival,
+    previewDamageBreakdown,
+    previewDefenseBreakdown,
     equippedItems,
     getMemberLv,
     getMaxCompanions,
@@ -33,9 +36,36 @@ import {
     teamSkillMultiplier,
     canBuildResolve,
 } from './rules.js';
-import { buildPlanPrefill } from './planPrefill.js';
+import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
 import { hasParentheticalDirection, nameKey } from './text.js';
+
+const HORNY_ENEMIES_PROMPT_RE = /horny enemies|degrees of lewdity|##\s*rule:\s*dol mode\b/i;
+
+const VITAL_AIM_RE =
+    /\b(head|headshot|skull|forehead|temple|eye|eyes|eyeball|brain|throat|neck|jugular|carotid|windpipe|heart|spine|vitals?|execute|execution|decapitat\w*|behead\w*|kill\s+shot|fatal|lethal|slit\s+(?:his|her|its|their)\s+(?:throat|neck)|snap\s+(?:his|her|its|their)\s+neck|blow\s+(?:his|her|its|their)\s+(?:head|brains?))\b/i;
+
+/** True when the preset's Horny Enemies / Degrees of Lewdity Mode prompt is enabled. */
+export function hasHornyEnemiesPrompt(presetPrompts) {
+    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return false;
+    return presetPrompts.some(
+        (p) =>
+            p?.enabled &&
+            (String(p.identifier ?? '') === 'momentum-dol' ||
+                HORNY_ENEMIES_PROMPT_RE.test(`${p.name ?? ''}\n${p.content ?? ''}`)),
+    );
+}
+
+/** Physical condition bracket for an active enemy (`unharmed` / `wounded` / `bloodied` / `critical`), omitted when NSFW enemies are active. */
+export function enemyConditionTag(enemy, { nsfwEnemies = false } = {}) {
+    if (nsfwEnemies || !enemy || enemy.line === undefined || enemy.downed || enemy.hp <= 0 || !(enemy.maxHp > 0)) {
+        return '';
+    }
+    if (enemy.hp >= enemy.maxHp) return '(unharmed)';
+    if (enemy.hp * 2 > enemy.maxHp) return '(wounded)';
+    if (enemy.hp * 5 > enemy.maxHp) return '(bloodied)';
+    return '(critical)';
+}
 
 const PARTY_STATUS_CUES = {
     BOUND: "can't move — only block, item, or ally cover works",
@@ -602,16 +632,18 @@ function outcomePreviewLine(outcome, actor) {
     return null;
 }
 
-const brief = (m, s = null) => {
+const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
     const baseLv = s?.level ?? 1;
     const lv = m.line !== undefined ? (m.level ?? baseLv) : getMemberLv(m, s);
     const pos = s?.combat && !m.downed && m.pos && m.pos !== 'near' ? POS_LABELS[m.pos] : '';
+    const cond = enemyConditionTag(m, { nsfwEnemies });
     const res = m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
     return [
         m.name,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
         pos ? `[${pos}]` : '',
         m.downed ? 'down' : m.hp + '/' + m.maxHp,
+        cond,
         res,
         m.momentum != null ? 'M ' + m.momentum : '',
         m.guard ? 'guarded' : '',
@@ -903,21 +935,26 @@ function statePrompt(
         simplePreset = null,
     } = {},
 ) {
-    if (s.paused) return [
-        '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
-        'Party: ' + s.party.map((m) => brief(m, s)).join(' | '),
-        s.combat ? s.combat.phase + ' · ' + activeEnemies(s).map((e) => brief(e, s)).join(' | ') : 'Story',
-        ...(s.combat?.attacks ?? []).map((a) => a.attacker + ' → ' + a.hits.map((h) => h.name).join(', ')),
-    ].join('\n');
+    if (s.paused) {
+        const pausedNsfw = Boolean(s?.nsfw || hasHornyEnemiesPrompt(presetPrompts));
+        return [
+            '[MOMENTUM ENGINE] Play paused. Answer the out-of-character question only. No scene, choices, actions or events.',
+            'Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies: pausedNsfw })).join(' | '),
+            s.combat ? s.combat.phase + ' · ' + activeEnemies(s).map((e) => brief(e, s, { nsfwEnemies: pausedNsfw })).join(' | ') : 'Story',
+            ...(s.combat?.attacks ?? []).map((a) => a.attacker + ' → ' + a.hits.map((h) => h.name).join(', ')),
+        ].join('\n');
+    }
     if (s.gameOver) return '[MOMENTUM ENGINE] Game over. Close the scene. No further actions, menus or tags.';
     const c = s.combat;
+    const nsfwEnemies = Boolean(s?.nsfw || hasHornyEnemiesPrompt(presetPrompts));
+    const scenePlanOn = isScenePlanEnabled(presetPrompts);
     const equipment = s.party.map(formatMemberGear).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
     const lines = [
         '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, levels, and locked gear stats).',
-        'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s)).join(' | '),
+        'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies })).join(' | '),
         'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
         ...(sceneLine ? [sceneLine] : []),
@@ -953,7 +990,7 @@ function statePrompt(
           ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
           : 'Leave injuries, defeat and victory open until confirmed by the engine.';
     lines.push(
-        c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s)).join(' | '),
+        c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s, { nsfwEnemies })).join(' | '),
         'Arena: ' + formatArena(c.env) +
             ' · No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
@@ -980,6 +1017,7 @@ function statePrompt(
         const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true });
         const synAlerts = [];
         for (const attack of c.attacks) {
+            if (attack.nonDamaging) continue;
             for (const hit of attack.hits) {
                 const member = s.party.find((m) => m.name === hit.name);
                 const syn = detectEnemyAttackSynergy({
@@ -1011,9 +1049,35 @@ function statePrompt(
                       target: liveDefItem.target.name,
                   }
                 : null);
+        const hasTacticalIncoming = c.attacks.some((a) => a.nonDamaging);
+        const tacticalDefNote = hasTacticalIncoming
+            ? ` For [TACTICAL · 0 DMG] moves, judge whether the party interrupts or foils the enemy's action (no physical damage lands on any verdict: full = enemy completes the action uninterrupted; glancing = partially disrupted/delayed; clean = cleanly interrupted/foiled; counter = foiled + counter-strike; if an completed alarm/summon brings new foes into the room right now, also emit RPG_ENCOUNTER {"enemies":[{"name":"Distinct Foe"}]} up to ${maxEnemies} active enemies).`
+            : '';
+        const defForecast = previewDefenseBreakdown(s);
+        const defForecastLine = defForecast
+            ? 'DEFENSE DAMAGE & HP FORECAST (keep raw numbers out of prose; keep party members with > 0 HP left alive and fighting — DOWNED only at 0 HP): ' +
+              defForecast
+                  .map(
+                      (r) =>
+                          `${r.attackName} → ${r.target} (now ${r.hp}/${r.maxHp} HP): full = ${r.full.damage} dmg → ${r.full.hpLeft}/${r.maxHp} HP left (${r.full.downed ? 'DOWNED' : 'ALIVE & fighting'}) | glancing = ${r.glancing.damage} dmg → ${r.glancing.hpLeft}/${r.maxHp} HP left (${r.glancing.downed ? 'DOWNED' : 'ALIVE & fighting'}) | clean/counter = 0 dmg → ${r.hp}/${r.maxHp} HP left`,
+                  )
+                  .join(' || ')
+            : '';
         lines.push(
+            ...(scenePlanOn
+                ? [
+                      'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking defense verdict(s) + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn.',
+                  ]
+                : []),
             classCue,
-            'Incoming: ' + c.attacks.map((a) => a.attacker + ' / ' + a.name + ' → ' + a.hits.map((h) => h.name).join(', ')).join(' | '),
+            'Incoming: ' +
+                c.attacks
+                    .map(
+                        (a) =>
+                            `${a.attacker} / ${a.name}${a.nonDamaging ? ' [TACTICAL · 0 DMG]' : ''} → ${a.hits.map((h) => h.name).join(', ')}`,
+                    )
+                    .join(' | '),
+            ...(defForecastLine ? [defForecastLine] : []),
             ...(synAlerts.length
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
                 : []),
@@ -1024,7 +1088,9 @@ function statePrompt(
                   ]
                 : []),
             `Choreograph the defense exchange across the active response length, then append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
-            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal. Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
+            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
+                tacticalDefNote +
+                ' Penalize recycled tactics disguised by new wording. The engine tightens identical moves itself. Mark varied true only for creative variety. Stop before the next action.',
         );
         return lines.join('\n');
     }
@@ -1032,6 +1098,11 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
+        if (scenePlanOn) {
+            lines.push(
+                'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain).',
+            );
+        }
         const isTeamSkill = p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2;
         const isTeamTalk = p.action === 'TALK' && Array.isArray(p.team) && p.team.length >= 2;
         const isTeamAction = isTeamSkill || isTeamTalk;
@@ -1133,8 +1204,51 @@ function statePrompt(
                     : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
+        const dmgForecast = previewDamageBreakdown(s);
+        if (dmgForecast?.targets?.length) {
+            const targetParts = dmgForecast.targets.map((row) =>
+                row.dodged
+                    ? `${row.name} (now ${row.hp}/${row.maxHp} HP): ENEMY READ dodge → 0 dmg, ${row.hp}/${row.maxHp} HP left (ALIVE & fighting)`
+                    : `${row.name} (now ${row.hp}/${row.maxHp} HP): ` +
+                      row.outcomes
+                          .map(
+                              (o) =>
+                                  `${o.verdict} = ${o.damage} dmg → ${o.hpLeft}/${o.maxHp} HP left (${o.defeated ? 'DEFEATED' : !nsfwEnemies && o.bloodied ? 'ALIVE & fighting, bloodied' : 'ALIVE & fighting'})`,
+                          )
+                          .join(' | ') +
+                      ` | ${dmgForecast.zeroVerdict} = 0 dmg → ${row.hp}/${row.maxHp} HP left`,
+            );
+            const forecastGuidance = nsfwEnemies
+                ? 'DAMAGE & HP FORECAST (keep raw numbers out of prose; you are ALLOWED and EXPECTED to keep any enemy with > 0 HP left active and fighting — scale reaction/endurance to remaining HP, defeat ONLY at 0 HP, and omit RPG_GIVE loot while foes remain active): '
+                : 'DAMAGE & HP FORECAST (keep raw numbers out of prose; you are ALLOWED and EXPECTED to keep any enemy with > 0 HP left alive and fighting — scale wound severity to remaining HP, defeat/kill ONLY at 0 HP, and never emit corpse props or RPG_GIVE loot while foes have > 0 HP): ';
+            lines.push(forecastGuidance + targetParts.join(' || '));
+        }
         const previewLine = outcomePreviewLine(outcome, actor);
-        if (previewLine) lines.push(previewLine);
+        if (previewLine) {
+            lines.push(previewLine);
+        } else {
+            const survival = previewSurvival(s);
+            if (survival?.targets?.length) {
+                const who = survival.targets.join(', ');
+                const verb = survival.targets.length > 1 ? 'SURVIVE' : 'SURVIVES';
+                if (nsfwEnemies) {
+                    lines.push(
+                        `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Keep ${who} active in the fight — NEVER narrate ${who} hitting 0 HP climax/defeat, leaving combat early, or dropping post-fight loot!`,
+                    );
+                } else {
+                    lines.push(
+                        `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Even if the player aimed for a vital/lethal spot (head, eye, throat, heart), narrate a grazing, glancing, armor-deflected, or last-second flinch wound — NEVER narrate ${who} dying, becoming a corpse, or dropping post-fight loot!`,
+                    );
+                    const vitalMatch = `${p.description ?? ''} ${playerMessage ?? ''}`.match(VITAL_AIM_RE);
+                    if (vitalMatch && ['FIGHT', 'SHOOT', 'SKILL'].includes(p.action)) {
+                        const vitalAim = vitalMatch[0].trim();
+                        lines.push(
+                            `VITAL-AIM REDIRECT (player aimed for "${vitalAim}", but ${who} still has HP left and survives): choreograph WHY the move fails to kill — e.g., ${who} jerks or twists at the last split-second so it tears a grazing wound across temple/ear/shoulder/cheek, deflects off raised weapon/armor/cover, or strikes non-vital muscle instead of landing a fatal "${vitalAim}" hit.`,
+                        );
+                    }
+                }
+            }
+        }
         if (p.success) return lines.join('\n');
         const actingNames = new Set(isTeamAction ? p.team : [actor.name]);
         const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
@@ -1210,7 +1324,7 @@ function statePrompt(
             targetHint +
             ': ' +
             attackExamples +
-            ' describe each attack path, timing, and target as it closes in, pause before impact while leaving the player to devise their own defense, and update RPG_ENV when surroundings change.',
+            ' (for non-damaging tactical actions like calling backup/radio/alarms, bracing/reloading/healing, or 0-damage status tricks, add "damage":false so the party can try to interrupt it without taking HP damage; if a foe spends its turn without threatening the party — e.g. weapon jam, cowering, barking orders, or staggering back — emit "kind":"skip" so no defense phase is forced). describe each attack or tactical attempt, timing, and target as it begins, pause before completion/impact while leaving the player to devise their own defense or interruption, and update RPG_ENV when surroundings change.',
         );
     } else {
         lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');

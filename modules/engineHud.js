@@ -1890,28 +1890,34 @@ function recentDefenses(state) {
 function defenseMenu(state, send) {
     const box = el('div', 'momentum-menu-box');
     const list = el('div', 'momentum-incoming');
-    for (const attack of state.combat.attacks) {
-        const synLabels = [
-            ...new Set(
-                attack.hits
-                    .map((hit) =>
-                        detectEnemyAttackSynergy({
-                            attackName: attack.name ?? '',
-                            attackerName: attack.attacker ?? '',
-                            member: findMember(state, hit.name),
-                            env: state.combat.env,
-                            scene: state.scene,
-                        })?.label,
-                    )
-                    .filter(Boolean),
-            ),
-        ];
+    const attacks = state.combat.attacks;
+    const anyTactical = attacks.some((a) => a.nonDamaging);
+    const allTactical = attacks.length > 0 && attacks.every((a) => a.nonDamaging);
+    for (const attack of attacks) {
+        const synLabels = attack.nonDamaging
+            ? []
+            : [
+                  ...new Set(
+                      attack.hits
+                          .map((hit) =>
+                              detectEnemyAttackSynergy({
+                                  attackName: attack.name ?? '',
+                                  attackerName: attack.attacker ?? '',
+                                  member: findMember(state, hit.name),
+                                  env: state.combat.env,
+                                  scene: state.scene,
+                              })?.label,
+                          )
+                          .filter(Boolean),
+                  ),
+              ];
+        const tacBadge = attack.nonDamaging ? ' [TACTICAL · 0 DMG]' : '';
         const synSuffix = synLabels.length ? ` · ⚠ ${synLabels.join(', ')}` : '';
         list.append(
             el(
                 'div',
                 'momentum-incoming-row',
-                `${attack.attacker}: ${attack.name} → ${attack.hits.map((hit) => hit.name).join(', ')}${synSuffix}`,
+                `${attack.attacker}: ${attack.name}${tacBadge} → ${attack.hits.map((hit) => hit.name).join(', ')}${synSuffix}`,
             ),
         );
     }
@@ -1919,17 +1925,35 @@ function defenseMenu(state, send) {
     const habits = recentDefenses(state);
     if (habits) box.append(habits);
     const row = el('div', 'momentum-menu');
-    for (const name of ['DODGE', 'BLOCK', 'COUNTER']) {
+    const defCommands = allTactical
+        ? ['INTERRUPT', 'COUNTER', 'DODGE', 'BLOCK']
+        : anyTactical
+          ? ['DODGE', 'BLOCK', 'INTERRUPT', 'COUNTER']
+          : ['DODGE', 'BLOCK', 'COUNTER'];
+    for (const name of defCommands) {
         row.append(
             commandButton(name, '', () => send(`${name}: `, false), {
-                title: 'Describe how; the clearer the answer to the attack, the better',
+                title:
+                    name === 'INTERRUPT'
+                        ? "Describe how you stop or foil the enemy's tactical action before it finishes"
+                        : 'Describe how; the clearer the answer to the attack, the better',
             }),
         );
     }
     row.append(menuToggle('ENV'));
     box.append(row);
     if (ui.menu === 'ENV') box.append(envPanel(state.combat.env, '', send));
-    box.append(el('div', 'momentum-hint', 'Describe how you defend against every part of the attack, then send.'));
+    box.append(
+        el(
+            'div',
+            'momentum-hint',
+            allTactical
+                ? "Describe how you interrupt, foil, or counter the enemy's action, then send."
+                : anyTactical
+                  ? 'Describe how you defend against attacks and interrupt tactical actions, then send.'
+                  : 'Describe how you defend against every part of the attack, then send.',
+        ),
+    );
     return box;
 }
 

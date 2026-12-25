@@ -1525,6 +1525,8 @@ function setOptions(state, data) {
     }
 }
 
+const CORPSE_PROP_RE = /\b(corpse|cadaver|dead\s+body|lifeless\s+body|dead\s+man|dead\s+woman|remains)\b/i;
+
 /** The arena: usable props, bystanders and conditions. Each list replaces the old one when given. */
 function setEnv(state, data, events = null) {
     if (!state.combat) return;
@@ -1544,6 +1546,46 @@ function setEnv(state, data, events = null) {
         factors: pick('factors', 'conditions', 'hazards') ?? old.factors,
     };
     collapsePositions(state, events);
+}
+
+/**
+ * Strips hallucinated mid-fight corpse props (e.g. `"Guard corpse"`) from `combat.env` whenever the
+ * corresponding enemy still has `> 0` HP, while preserving any pre-existing room corpse props recorded
+ * when the encounter opened and any corpses of genuinely defeated enemies.
+ */
+function sanitizeLivingEnemyCorpses(state, events = null) {
+    const combat = state?.combat;
+    if (!combat?.env) return;
+    const living = activeEnemies(state);
+    if (!living.length) return;
+    const slain = (combat.enemies ?? []).filter((e) => e.state === 'killed' || e.state === 'defeated' || e.hp <= 0);
+    const initialSet = new Set((combat.initialCorpseProps ?? []).map((s) => norm(s)));
+    const tokenWords = (name) =>
+        String(name ?? '')
+            .toLowerCase()
+            .match(/[a-z]{3,}/g) ?? [];
+    const livingWords = new Set(living.flatMap((e) => tokenWords(e.name)));
+    const slainWords = new Set(slain.flatMap((e) => tokenWords(e.name)));
+
+    const shouldStrip = (entry) => {
+        if (!CORPSE_PROP_RE.test(entry)) return false;
+        if (initialSet.has(norm(entry))) return false;
+        if (!slain.length) return true;
+        const words = tokenWords(entry).filter(
+            (w) => !['corpse', 'cadaver', 'dead', 'body', 'lifeless', 'man', 'woman', 'remains'].includes(w),
+        );
+        const matchesLiving = words.some((w) => livingWords.has(w));
+        const matchesSlain = words.some((w) => slainWords.has(w));
+        return matchesLiving && !matchesSlain;
+    };
+
+    const prevLen = combat.env.objects?.length ?? 0;
+    combat.env.objects = (combat.env.objects ?? []).filter((entry) => !shouldStrip(entry));
+    combat.env.bystanders = (combat.env.bystanders ?? []).filter((entry) => !shouldStrip(entry));
+    combat.env.factors = (combat.env.factors ?? []).filter((entry) => !shouldStrip(entry));
+    if ((combat.env.objects?.length ?? 0) !== prevLen) {
+        collapsePositions(state, events);
+    }
 }
 
 /** Who is acting: the named member if valid, else whoever is up next. */
@@ -1897,7 +1939,248 @@ export function previewOutcome(state) {
     return null;
 }
 
+/**
+ * Inverse of `previewOutcome`: returns `{ targets: string[] }` when a pending `FIGHT`, `SHOOT`, or
+ * enemy-targeted `SKILL` mathematically CANNOT bring any targeted foe to 0 HP even on the highest
+ * possible verdict (`critical` or `clean` + `"creative":true`), so `[MOMENTUM ENGINE]` can lock out
+ * premature prose deaths (e.g. player writes "shoot him in the head" when the roll leaves 7/19 HP).
+ */
+export function previewSurvival(state) {
+    const c = state?.combat;
+    if (!c || c.phase !== 'player' || state.gameOver) return null;
+    if (previewOutcome(state)) return null;
+    const p = c.pending;
+    const actor = currentActor(state);
+    if (!actor || !p || p.invalid || !p.roll) return null;
+    const foes = activeEnemies(state);
+    if (!foes.length) return null;
+
+    if (p.action === 'FIGHT' || p.action === 'SHOOT') {
+        const target =
+            (p.target && !p.targetFlexible ? findEnemy(c, p.target, { activeOnly: true }) : null) ??
+            (foes.length === 1 ? foes[0] : null);
+        if (!target) return null;
+        return { targets: [target.name] };
+    }
+
+    if (p.action === 'SKILL') {
+        if (p.targetFlexible && foes.length > 1) return null;
+        const t = M.tiers[p.tier];
+        if (!t) return null;
+        const { enemy, enemies, multi, all, persuade, escape } = M.skillScope(state, p);
+        if (!enemy && !all && !multi) return null;
+        // Tier-3 Ultimate can end a fight non-lethally via clean persuade or escape.
+        if (p.tier === 2 && (persuade || escape)) return null;
+        const isSplit = Boolean(all || multi);
+        const targets = all ? foes : multi ? enemies : [enemy];
+        const teamMembers = resolvePendingSkillTeam(state, p, actor);
+        const isTeam = teamMembers.length >= 2;
+        const atkMode = skillAttackMode(actor, p.description);
+        const rolls = isTeam ? teamMembers.map((_, idx) => p.teamRolls?.[idx] ?? p.roll) : [p.roll];
+        const base = calcTeamSkillBase(state, teamMembers, rolls, p.description);
+        const strikeOpts = {
+            state,
+            skillText: p.description,
+            tierIndex: p.tier,
+            mode: atkMode,
+            isAoE: isSplit,
+            teamMembers: isTeam ? teamMembers : null,
+        };
+        const creativeScale = (t.damage * 1.25) / (isSplit ? 2 : 1);
+        if (targets.some((e) => calcSkillStrike(actor, e, base, creativeScale, strikeOpts).amount >= e.hp)) {
+            return null;
+        }
+        return { targets: targets.map((e) => e.name) };
+    }
+    return null;
+}
+
+/**
+ * Computes the exact pre-rolled damage and post-hit remaining HP for every verdict on a pending
+ * `FIGHT`, `SHOOT`, or enemy-targeted `SKILL` (`TEAM SKILL` included), so `[MOMENTUM ENGINE]` can
+ * show the AI how much damage each foe will take and how much HP they will have left.
+ */
+export function previewDamageBreakdown(state) {
+    const c = state?.combat;
+    if (!c || c.phase !== 'player' || state.gameOver) return null;
+    const p = c.pending;
+    const actor = currentActor(state);
+    if (!actor || !p || p.invalid || !p.roll) return null;
+    const foes = activeEnemies(state);
+    if (!foes.length) return null;
+
+    const describeRow = (foe, verdict, damage) => {
+        const hpLeft = Math.max(0, foe.hp - damage);
+        return {
+            verdict,
+            damage,
+            hpLeft,
+            maxHp: foe.maxHp,
+            defeated: hpLeft === 0,
+            bloodied: hpLeft > 0 && hpLeft * 2 <= foe.maxHp,
+        };
+    };
+
+    if (p.action === 'FIGHT' || p.action === 'SHOOT') {
+        const ranged = p.action === 'SHOOT';
+        const locked =
+            (p.target && !p.targetFlexible ? findEnemy(c, p.target, { activeOnly: true }) : null) ??
+            (foes.length === 1 ? foes[0] : null);
+        const targets = locked ? [locked] : foes;
+        const rows = targets.map((target) => {
+            const adapt = p.adaptRoll ? resolveFightAdaptation(state, target, p.adaptRoll) : null;
+            if (adapt?.kind === 'dodge') {
+                return {
+                    name: target.name,
+                    hp: target.hp,
+                    maxHp: target.maxHp,
+                    dodged: true,
+                    outcomes: [],
+                };
+            }
+            const simTarget =
+                adapt?.kind === 'guard' && !hasStatus(target, 'GUARDED')
+                    ? { ...target, statuses: { ...target.statuses, GUARDED: 1 } }
+                    : target;
+            const outcomes = ['glancing', 'hit', 'critical'].map((v) => {
+                const dmg = calcFightDamage(state, actor, simTarget, p.roll, v, { ranged }).damage;
+                return describeRow(target, v, dmg);
+            });
+            return {
+                name: target.name,
+                hp: target.hp,
+                maxHp: target.maxHp,
+                dodged: false,
+                outcomes,
+            };
+        });
+        return { action: p.action, zeroVerdict: 'miss', targets: rows };
+    }
+
+    if (p.action === 'SKILL') {
+        const t = M.tiers[p.tier];
+        if (!t) return null;
+        const { enemy, enemies, multi, all } = M.skillScope(state, p);
+        if (!enemy && !all && !multi) return null;
+        const isSplit = Boolean(all || multi);
+        const targets = all ? foes : multi ? enemies : p.targetFlexible && !p.supportFlexible && foes.length > 1 ? foes : [enemy];
+        const teamMembers = resolvePendingSkillTeam(state, p, actor);
+        const isTeam = teamMembers.length >= 2;
+        const atkMode = skillAttackMode(actor, p.description);
+        const rolls = isTeam ? teamMembers.map((_, idx) => p.teamRolls?.[idx] ?? p.roll) : [p.roll];
+        const base = calcTeamSkillBase(state, teamMembers, rolls, p.description);
+        const strikeOpts = {
+            state,
+            skillText: p.description,
+            tierIndex: p.tier,
+            mode: atkMode,
+            isAoE: isSplit,
+            teamMembers: isTeam ? teamMembers : null,
+        };
+        const rows = targets.filter(Boolean).map((foe) => {
+            const outcomes = [
+                ['partial', 0.5],
+                ['clean', 1],
+                ['clean+creative', 1.25],
+            ].map(([label, mult]) => {
+                const dmg = calcSkillStrike(actor, foe, base, (t.damage * mult) / (isSplit ? 2 : 1), strikeOpts).amount;
+                return describeRow(foe, label, dmg);
+            });
+            return {
+                name: foe.name,
+                hp: foe.hp,
+                maxHp: foe.maxHp,
+                dodged: false,
+                outcomes,
+            };
+        });
+        if (!rows.length) return null;
+        return { action: 'SKILL', zeroVerdict: 'fizzle', targets: rows };
+    }
+
+    return null;
+}
+
+/**
+ * Computes exact incoming damage and remaining HP per verdict (`full`, `glancing`, `clean/counter`)
+ * for each targeted party member during the Defense phase so the AI scales injury prose accurately.
+ */
+export function previewDefenseBreakdown(state) {
+    const c = state?.combat;
+    if (!c || c.phase !== 'defense' || state.gameOver || !Array.isArray(c.attacks) || !c.attacks.length) return null;
+    const rows = [];
+    for (const attack of c.attacks) {
+        if (attack.nonDamaging) continue;
+        const isSweep = attack.hits.length > 1;
+        const isRangedAtk = Boolean(attack.ranged || R.isRangedEnemyAttack(attack.attacker, attack.name));
+        for (const hit of attack.hits) {
+            const member = findMember(state, hit.name);
+            if (!member || member.downed) continue;
+            const calcForVerdict = (verdict) => {
+                const defMult =
+                    verdict === 'glancing' && hasStatus(member, 'SENSITIVE')
+                        ? R.SENSITIVE_GLANCING_MULT
+                        : R.DEFENSE_VERDICTS[verdict];
+                let damage = hit.damage * defMult;
+                const memberPos = member.pos ?? 'near';
+                if (damage > 0 && memberPos === 'cover') {
+                    damage *= isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
+                } else if (
+                    damage > 0 &&
+                    memberPos === 'far' &&
+                    !isRangedAtk &&
+                    !isSweep &&
+                    state.party.some((m) => !m.downed && m !== member && (m.pos ?? 'near') !== 'far')
+                ) {
+                    damage *= R.BACKLINE_SCREENED_MELEE_MULT;
+                }
+                const gearDef = memberDefBonus(member);
+                if (damage > 0 && gearDef > 0) damage *= 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
+                if (damage > 0 && member.guard) damage *= 0.5;
+                if (hasStatus(member, 'SHIELDED')) damage *= 0.5;
+                if (hasStatus(member, 'TAUNTING')) damage *= 0.75;
+                if (damage > 0 && hasStatus(member, 'BRACED')) damage *= 0.5;
+                if (damage > 0 && hasStatus(member, 'SUNDERED')) damage *= 1.35;
+                if (damage > 0 && hasStatus(member, 'AROUSED')) damage *= 1.25;
+                if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) damage *= 1.5;
+                if (damage > 0 && hasStatus(member, 'STRIPPED')) damage *= 1.25;
+                const rawSyn =
+                    damage > 0
+                        ? R.detectEnemyAttackSynergy({
+                              attackName: attack.name ?? '',
+                              attackerName: attack.attacker ?? '',
+                              member,
+                              env: c.env,
+                              scene: state.scene,
+                          })
+                        : null;
+                const synWard = rawSyn?.status ? memberResistingGear(member, rawSyn.status) : null;
+                if (rawSyn && !synWard) damage *= rawSyn.mult;
+                const finalDmg = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
+                const hpLeft = Math.max(0, member.hp - finalDmg);
+                return {
+                    verdict,
+                    damage: finalDmg,
+                    hpLeft,
+                    downed: hpLeft === 0,
+                };
+            };
+            rows.push({
+                attacker: attack.attacker,
+                attackName: attack.name,
+                target: member.name,
+                hp: member.hp,
+                maxHp: member.maxHp,
+                full: calcForVerdict('full'),
+                glancing: calcForVerdict('glancing'),
+            });
+        }
+    }
+    return rows.length ? rows : null;
+}
+
 function checkBloodiedFury(state, enemy, events) {
+    if (state?.nsfw) return;
     if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || enemy.bloodied || enemy.hp * 2 > enemy.maxHp) return;
     enemy.bloodied = true;
     applyStatusEffect(state, enemy, 'ENRAGED', 2, { markFresh: state.combat?.phase === 'defense' });
@@ -4402,21 +4685,38 @@ function doAttack(state, data, rng, events) {
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
         attacker = activeEnemies(state).find(
-            (e) => canAttack(state, e) && !combat.attacks.some((a) => a.attacker === e.name),
+            (e) =>
+                canAttack(state, e) &&
+                !combat.attacks.some((a) => a.attacker === e.name) &&
+                !combat.skippedAttackers?.includes(e.name),
         );
     }
-    if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
+    if (
+        !canAttack(state, attacker) ||
+        combat.attacks.some((a) => a.attacker === attacker.name) ||
+        combat.skippedAttackers?.includes(attacker.name)
+    )
+        return;
 
     const standing = state.party.filter((m) => !m.downed);
     const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
     const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
-    const rangedAttack = R.isRangedEnemyAttack(attacker.name, name);
+    const moveInfo = R.classifyEnemyMove(name, data, { nsfw: Boolean(state.nsfw) });
+    if (moveInfo.skipTurn) {
+        combat.skippedAttackers ??= [];
+        combat.skippedAttackers.push(attacker.name);
+        say(events, 'info', `${attacker.name}: ${name} (turn spent — no incoming attack).`);
+        return;
+    }
+    const rangedAttack = !moveInfo.nonDamaging && R.isRangedEnemyAttack(attacker.name, name);
+    const skipRedirect = moveInfo.nonDamaging && (moveInfo.kind === 'alarm' || moveInfo.kind === 'buff');
     const forcedSingle =
+        moveInfo.nonDamaging ||
         (hasStatus(attacker, 'PROVOKED') &&
             attacker.provokedBy &&
             standing.some((m) => m.name === attacker.provokedBy)) ||
         standing.some((m) => hasStatus(m, 'TAUNTING'));
-    const defaultFrontliner = !rangedAttack ? standing.find((m) => (m.pos ?? 'near') !== 'far') : null;
+    const defaultFrontliner = !rangedAttack && !skipRedirect ? standing.find((m) => (m.pos ?? 'near') !== 'far') : null;
     const defaultTarget =
         attacker.cleave && standing.length > 1 && !forcedSingle ? 'ALL' : (defaultFrontliner?.name ?? 'PC');
     const rawTarget = data.target ?? data.targets ?? defaultTarget;
@@ -4430,8 +4730,8 @@ function doAttack(state, data, rng, events) {
     if (!all && targets.length > 1 && (hasStatus(attacker, 'SLOWED') || hasStatus(attacker, 'SATISFIED'))) {
         targets = targets.slice(0, 1);
     }
-    // Single-target redirection: PROVOKED > TAUNTING > CONCEALED avoidance.
-    if (!all && targets.length === 1) {
+    // Single-target redirection: PROVOKED > TAUNTING > CONCEALED avoidance (skipped on enemy alarms/self-buffs).
+    if (!all && targets.length === 1 && !skipRedirect) {
         const provoker =
             hasStatus(attacker, 'PROVOKED') && attacker.provokedBy
                 ? standing.find((m) => m.name === attacker.provokedBy)
@@ -4445,6 +4745,29 @@ function doAttack(state, data, rng, events) {
                 standing.find((m) => !hasStatus(m, 'CONCEALED'));
             if (visible) targets = [visible];
         }
+    }
+
+    if (moveInfo.nonDamaging) {
+        const hits = targets.map((member) => ({ name: member.name, damage: 0 }));
+        combat.attacks.push({
+            attacker: attacker.name,
+            name,
+            nonDamaging: true,
+            moveKind: moveInfo.kind,
+            ...(moveInfo.status ? { status: moveInfo.status } : {}),
+            ...(moveInfo.selfStatus ? { selfStatus: moveInfo.selfStatus } : {}),
+            ...(moveInfo.selfHeal ? { selfHeal: true } : {}),
+            ...(moveInfo.selfCover ? { selfCover: true } : {}),
+            hits,
+        });
+        combat.phase = 'defense';
+        say(
+            events,
+            'warn',
+            `${attacker.name}: ${name} → ${hits.map((h) => h.name).join(', ')} (tactical action — interrupt or counter!).`,
+            'Non-damaging enemy action (0 direct HP damage). Interrupting cleanly or countering foils it; failing lets it succeed.',
+        );
+        return;
     }
 
     const enemyLv = attacker.level ?? getLv(state);
@@ -4555,6 +4878,7 @@ function doDefend(state, data, rng, events) {
     for (const attack of combat.attacks) {
         const isSweep = attack.hits.length > 1;
         const isRangedAtk = Boolean(attack.ranged || R.isRangedEnemyAttack(attack.attacker, attack.name));
+        let enemyBuffApplied = false;
         for (const hit of attack.hits) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
@@ -4582,6 +4906,85 @@ function doDefend(state, data, rng, events) {
                 M.gain[verdict] + (verdict !== 'full' && !repeated && move && result?.varied === true ? 5 : 0),
                 events,
             );
+            if (attack.nonDamaging) {
+                const tacLabel = {
+                    full: 'uninterrupted (action succeeded, no direct damage)',
+                    glancing: 'partially disrupted, no damage',
+                    clean: 'interrupted cleanly (foiled, no damage)',
+                    counter: 'interrupted & countered (foiled, no damage)',
+                }[verdict];
+                say(
+                    events,
+                    verdict === 'full' ? 'bad' : verdict === 'glancing' ? 'warn' : 'good',
+                    `${attack.name} vs ${member.name}: ${tacLabel}.`,
+                );
+                if (verdict === 'full' || (verdict === 'glancing' && attack.moveKind === 'status')) {
+                    if (attack.moveKind === 'buff') {
+                        const foe = findEnemy(combat, attack.attacker);
+                        if (!enemyBuffApplied && foe && !foe.defeated && !foe.yielded) {
+                            enemyBuffApplied = true;
+                            if (attack.selfCover && R.hasCoverProps(combat.env)) {
+                                foe.pos = 'cover';
+                            }
+                            if (attack.selfHeal) {
+                                const healAmt = Math.max(1, Math.round(foe.maxHp * 0.25));
+                                const prev = foe.hp;
+                                foe.hp = Math.min(foe.maxHp, foe.hp + healAmt);
+                                if (foe.hp > prev) {
+                                    say(events, 'bad', `${foe.name} recovered ${foe.hp - prev} HP (${foe.hp}/${foe.maxHp})!`);
+                                }
+                            } else if (attack.selfStatus === 'GUARDED' || attack.selfStatus === 'ENRAGED') {
+                                applyStatusEffect(state, foe, attack.selfStatus, 2, { markFresh: true });
+                                say(events, 'bad', `${foe.name} gained ${attack.selfStatus} (2 turns)!`);
+                            }
+                        }
+                    } else {
+                        const tacStatus = attack.status || 'RATTLED';
+                        const tacTurns = attack.moveKind === 'status' && verdict === 'full' ? 2 : 1;
+                        const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
+                            state,
+                            member,
+                            tacStatus,
+                            tacTurns,
+                            { markFresh: true },
+                        );
+                        if (blockedBy) {
+                            say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
+                        } else if (attack.moveKind === 'alarm') {
+                            say(
+                                events,
+                                'bad',
+                                `${attack.name} raised the alarm — ${member.name} is ${applied} (${tacTurns} turn${tacTurns > 1 ? 's' : ''})!`,
+                            );
+                        } else {
+                            say(
+                                events,
+                                'bad',
+                                escalatedFrom
+                                    ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${tacTurns} turn${tacTurns > 1 ? 's' : ''})!`
+                                    : `${attack.name} afflicted ${member.name} with ${applied} (${tacTurns} turn${tacTurns > 1 ? 's' : ''})!`,
+                            );
+                        }
+                    }
+                }
+                const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !hasStatus(member, 'HYPNOTIZED');
+                if (verdict === 'counter' || riposteClean) {
+                    const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
+                    if (riposteClean) useUp(member, 'RIPOSTE');
+                    strike(
+                        state,
+                        member,
+                        findEnemy(combat, attack.attacker),
+                        rollInt(rng, 1, 6) +
+                            R.fightPower(getMemberLv(member, state), member.pc) +
+                            memberAtkBonus(member, { mode: 'best' }),
+                        counterMult,
+                        events,
+                        { rng, procMult: 1, fromDefense: true, mode: 'best' },
+                    );
+                }
+                continue;
+            }
             const defMult =
                 verdict === 'glancing' && hasStatus(member, 'SENSITIVE')
                     ? R.SENSITIVE_GLANCING_MULT
@@ -4886,6 +5289,7 @@ function startNextRound(state, rng, events) {
     combat.options = null;
     combat.acted = [];
     combat.attacks = [];
+    delete combat.skippedAttackers;
     delete combat.ambush;
     delete combat.moved;
     combat.phase = 'player';
@@ -6408,14 +6812,25 @@ function settle(state, rng, events) {
     // The enemies' turn has come (or its attacks are in): CONFUSED enemies swing wildly.
     if (state.combat && (state.combat.phase === 'enemy' || state.combat.phase === 'defense'))
         applyWildAttacks(state, events);
-    // Afraid or wildly confused enemies don't attack. If none can, the enemy turn has nothing in
-    // it: next round (otherwise the fight would wait for attacks that are always refused).
-    if (state.combat?.phase === 'enemy' && !activeEnemies(state).some((enemy) => canAttack(state, enemy))) {
-        const allAfraid = activeEnemies(state).every((enemy) => hasStatus(enemy, 'FEAR'));
+    // Afraid, wildly confused, or explicitly skipped (`"kind":"skip"`) enemies don't launch an incoming attack.
+    // If none remain to attack, advance directly to the next round instead of forcing a fake defense phase.
+    if (
+        state.combat?.phase === 'enemy' &&
+        !state.combat.attacks.length &&
+        !activeEnemies(state).some(
+            (enemy) => canAttack(state, enemy) && !state.combat.skippedAttackers?.includes(enemy.name),
+        )
+    ) {
+        const hadExplicitSkip = Boolean(state.combat.skippedAttackers?.length);
+        const allAfraid = !hadExplicitSkip && activeEnemies(state).every((enemy) => hasStatus(enemy, 'FEAR'));
         say(
             events,
             'info',
-            allAfraid ? 'Every enemy is too afraid to attack. Next round.' : 'No enemy can attack this round. Next round.',
+            hadExplicitSkip
+                ? 'No incoming attack to defend this round — next round.'
+                : allAfraid
+                  ? 'Every enemy is too afraid to attack. Next round.'
+                  : 'No enemy can attack this round. Next round.',
         );
         startNextRound(state, rng, events);
         checkPartyWipe();
@@ -6603,6 +7018,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         };
         const deferredPos = [];
         const deferredGear = [];
+        const blockedCombatLoot = [];
         const flushDeferredGear = () => {
             while (deferredGear.length) {
                 const g = deferredGear.shift();
@@ -6952,6 +7368,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     }
                     say(events, 'warn', `${pc.name} survived lethal trauma at 1 HP (No game over mode active).`);
                 }
+            } else if (phase && name === 'GIVE') {
+                const lootName = cleanText(data.item ?? data.name, 40);
+                if (lootName && norm(lootName) && !PLACEHOLDER_NAMES.has(lootName.toLowerCase())) {
+                    blockedCombatLoot.push(lootName);
+                }
             } else if (!phase && name !== 'END') {
                 if (name === 'GIVE') {
                     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
@@ -6994,6 +7415,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
+        if (!phase && state.combat?.env) {
+            state.combat.initialCorpseProps = [
+                ...(state.combat.env.objects ?? []),
+                ...(state.combat.env.bystanders ?? []),
+                ...(state.combat.env.factors ?? []),
+            ].filter((x) => CORPSE_PROP_RE.test(x));
+        }
         while (deferredPos.length) {
             const posData = deferredPos.shift();
             if (!state.gameOver) doPosition(state, posData, events);
@@ -7039,7 +7467,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
             state.combat.phase === 'enemy' &&
             !state.combat.attacks.length
         ) {
-            const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
+            const dueFoes = activeEnemies(state).filter(
+                (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
+            );
             const standing = state.party.filter((m) => !m.downed);
             if (dueFoes.length && standing.length) {
                 for (const foe of dueFoes) {
@@ -7129,9 +7559,40 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 activeEnemies(state).length > 0 &&
                 !waitingMembers(state).length
             ) {
-                const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
+                const dueFoes = activeEnemies(state).filter(
+                    (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
+                );
                 const standing = state.party.filter((m) => !m.downed);
-                if (dueFoes.length && standing.length) {
+                const envCorpse = (state.combat.env?.objects ?? []).some((obj) =>
+                    /\b(corpse|cadaver|dead\s+body|remains)\b/i.test(String(obj ?? '')),
+                );
+                const visibleReply = String(message.mes ?? '')
+                    .replace(THINK_BLOCK, '\n')
+                    .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+                    .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                const proseCorpse =
+                    /\b(dead\s+man|dead\s+woman|dead\s+guard|dead\s+soldier|dead\s+bandit|dead\s+body|lifeless\s+body|corpse|drops?\s+dead|dropped\s+dead|collapses?\s+dead|falls?\s+dead|lies\s+dead|slumps?\s+dead|stops?\s+breathing|blood\s+pools?\s+(?:dark\s+and\s+fast\s+)?beneath\s+(?:his|her|its|their)\s+(?:skull|head))\b/i.test(
+                        visibleReply,
+                    );
+                if (
+                    !state.nsfw &&
+                    phase === 'player' &&
+                    acted &&
+                    state.combat.cls === 'NORMAL BATTLE' &&
+                    ['FIGHT', 'SHOOT', 'SKILL'].includes(pending?.action) &&
+                    !state.combat.skippedAttackers?.length &&
+                    dueFoes.length === 1 &&
+                    dueFoes[0].hp > 0 &&
+                    dueFoes[0].hp * 2 <= dueFoes[0].maxHp &&
+                    (envCorpse || proseCorpse)
+                ) {
+                    const slain = dueFoes[0];
+                    state.usesEngine = true;
+                    tally(state, 'dealt', slain.hp);
+                    slain.hp = 0;
+                    slain.state = 'killed';
+                    say(events, 'bad', `${slain.name} was killed (execution finish).`);
+                } else if (dueFoes.length && standing.length) {
                     state.usesEngine = true;
                     for (const foe of dueFoes) {
                         const autoRng = makeRng(hashString(`${index}|auto-attack|${foe.name}`));
@@ -7144,9 +7605,28 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             }
         }
+        if (phase && state.combat && activeEnemies(state).length > 0) {
+            sanitizeLivingEnemyCorpses(state, events);
+            if (blockedCombatLoot.length) {
+                const livingNames = activeEnemies(state)
+                    .map((e) => `${e.name} (${e.hp}/${e.maxHp} HP)`)
+                    .join(', ');
+                say(
+                    events,
+                    'warn',
+                    `Blocked premature loot (${[...new Set(blockedCombatLoot)].slice(0, 3).join(', ')}) — ${livingNames} is still active and fighting.`,
+                );
+            }
+        }
         flushDeferredGear();
         if (phase === 'defense' && !defended) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
-        if (phase === 'enemy' && state.combat?.phase === 'enemy' && activeEnemies(state).some((e) => canAttack(state, e)))
+        if (
+            phase === 'enemy' &&
+            state.combat?.phase === 'enemy' &&
+            activeEnemies(state).some(
+                (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
+            )
+        )
             say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');
         if (state.combat && pending) {
             if (!acted && !pending.invalid && !pending.cost)

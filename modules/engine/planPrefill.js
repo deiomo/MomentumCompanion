@@ -61,13 +61,21 @@ function pickSuggestedBeats(palette, volatility, seed) {
     return picks;
 }
 
+/** True when the preset's Scene Plan (`[PLAN]...[/PLAN]`) prompt is enabled. */
+export function isScenePlanEnabled(prompts) {
+    if (!Array.isArray(prompts) || !prompts.length) return false;
+    return prompts.some(
+        (p) => p?.enabled && (p.identifier === SCENE_PLAN_ID || /##\s*rule:\s*scene plan/i.test(p.content ?? '')),
+    );
+}
+
 /**
  * Inspects ordered `{identifier, name, content, enabled}` prompts and builds a compact `[PLAN] LOCK`
  * cue with pre-resolved theme/tones, narrator, adherence, pacing/rhythm, vocab, plot momentum,
  * and merged beat palette. Returns `null` when Scene Plan is off or no active values are found.
  */
 export function parsePlanSettings(prompts, { seed = 0 } = {}) {
-    if (!Array.isArray(prompts) || !prompts.length) return null;
+    if (!isScenePlanEnabled(prompts)) return null;
     const planPrompt = prompts.find(
         (p) => p?.enabled && (p.identifier === SCENE_PLAN_ID || /##\s*rule:\s*scene plan/i.test(p.content ?? '')),
     );
