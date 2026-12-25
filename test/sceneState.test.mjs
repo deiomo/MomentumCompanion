@@ -1,0 +1,187 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyMessage, createState, makeRng, parseFixCommand, replayChat } from '../modules/engine/core.js';
+import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { encounterLines, resolveEncounterRules, rollEncounter, sceneEncounterMultiplier } from '../modules/engine/encounters.js';
+import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../modules/engine/rules.js';
+import { cleanScene, parseSheets } from '../modules/trackers/core.js';
+
+const tag = (name, data) => `<!-- RPG_${name} ${JSON.stringify(data)} -->`;
+const ai = (mes, extra) => ({ mes, is_user: false, ...(extra ? { extra } : {}) });
+const user = (mes, send_date = mes) => ({ mes, is_user: true, send_date });
+const encounterTag = tag('ENCOUNTER', { class: 'NORMAL BATTLE', random: false, enemies: [{ name: 'Warden', size: 'weak' }] });
+
+const NORMAL = resolveEncounterRules({ mode: 'normal' });
+const CHAOS = resolveEncounterRules({ mode: 'chaos' });
+const ANYWHERE = resolveEncounterRules({ mode: 'anywhere' });
+// Normal-paced custom rules that always hit, so any roll that is allowed shows up.
+const SURE = resolveEncounterRules({ mode: 'custom', chance: 100, anywhere: false, cooldown: 0 });
+
+test('scene normalizers: zone, primary-focus activity, captive, and copied option lists', () => {
+    assert.equal(normalizeSceneZone('safe'), 'Safe');
+    assert.equal(normalizeSceneZone('Hostile wilds'), 'Dangerous');
+    assert.equal(normalizeSceneActivity('heart-to-heart by the fire'), 'Conversation');
+    assert.equal(normalizeSceneActivity('Making camp'), 'Resting');
+    assert.equal(normalizeSceneActivity('Searching the ruins'), 'Exploring');
+    assert.equal(normalizeSceneActivity('Exploring / Conversation / Resting'), '', 'a copied template list picks nothing');
+    assert.equal(normalizeSceneActivity('gibberish'), '');
+    assert.equal(normalizeSceneCaptive(true), true);
+    assert.equal(normalizeSceneCaptive('Captive'), true);
+    assert.equal(normalizeSceneCaptive('locked up in the brig'), true);
+    assert.equal(normalizeSceneCaptive('Free'), false);
+    assert.equal(normalizeSceneCaptive('escaped'), false);
+    assert.equal(normalizeSceneCaptive('Free / Captive'), false, 'template default reads as Free');
+    assert.equal(normalizeSceneCaptive('maybe'), null);
+});
+
+test('sceneEncounterMultiplier matches the Activity × Mode matrix and Captive rules', () => {
+    const cases = [
+        [{ activity: 'Exploring' }, 1, 1, 1],
+        [{ activity: 'Conversation' }, 0, 0.25, 1],
+        [{ activity: 'Resting' }, 0.25, 0.5, 1],
+        [{ captive: true }, 0, 0, 1],
+        [{ captive: true, activity: 'Resting' }, 0, 0, 1],
+        [{}, 1, 1, 1],
+    ];
+    for (const [scene, normal, chaos, anywhere] of cases) {
+        const label = JSON.stringify(scene);
+        assert.equal(sceneEncounterMultiplier(NORMAL, scene), normal, `Normal ${label}`);
+        assert.equal(sceneEncounterMultiplier(CHAOS, scene), chaos, `Chaos ${label}`);
+        assert.equal(sceneEncounterMultiplier(ANYWHERE, scene), anywhere, `Anywhere ${label}`);
+    }
+    assert.equal(sceneEncounterMultiplier({ ...ANYWHERE, captiveAnywhere: false }, { captive: true }), 0);
+    assert.equal(sceneEncounterMultiplier(NORMAL, null), 1);
+    assert.equal(sceneEncounterMultiplier({ ...NORMAL, chance: 0 }, { activity: 'Exploring' }), 0);
+    // Safe zones keep their old behaviour: the roll can hit and is held, hidden by encounterLines.
+    assert.equal(sceneEncounterMultiplier(NORMAL, { zone: 'Safe' }), 1);
+});
+
+test('rollEncounter stays RNG-identical with no scene or a plain Exploring/Free scene', () => {
+    const a = makeRng(42);
+    const b = makeRng(42);
+    const c = makeRng(42);
+    for (let i = 0; i < 500; i++) {
+        const plain = rollEncounter(CHAOS, a);
+        const exploring = rollEncounter(CHAOS, b, { zone: 'Dangerous', activity: 'Exploring', captive: false });
+        const empty = rollEncounter(CHAOS, c, null);
+        assert.deepEqual(exploring, plain);
+        assert.deepEqual(empty, plain);
+    }
+});
+
+test('rollEncounter rates scale by activity (Resting in Chaos ≈ 25%, Conversation in Normal = 0)', () => {
+    const rng = makeRng(9);
+    let resting = 0;
+    let talking = 0;
+    for (let i = 0; i < 4000; i++) {
+        if (rollEncounter(CHAOS, rng, { activity: 'Resting' }).hit) resting++;
+        if (rollEncounter(NORMAL, rng, { activity: 'Conversation' }).hit) talking++;
+    }
+    assert.ok(resting > 850 && resting < 1150, `resting hits ${resting}`);
+    assert.equal(talking, 0);
+});
+
+test('encounterLines hides held encounters on Safe, Captive, and Normal-mode Conversation', () => {
+    const pending = { foes: '2 enemies', anywhere: false, interrupt: false };
+    assert.ok(encounterLines(pending, { zone: 'Dangerous', activity: 'Exploring' }).length);
+    assert.equal(encounterLines(pending, 'Safe').length, 0);
+    assert.equal(encounterLines(pending, { zone: 'Dangerous', captive: true }).length, 0);
+    assert.equal(encounterLines(pending, { zone: 'Dangerous', activity: 'Conversation' }).length, 0);
+    assert.ok(encounterLines({ ...pending, interrupt: true }, { zone: 'Dangerous', activity: 'Conversation' }).length);
+    assert.ok(encounterLines({ ...pending, anywhere: true, interrupt: true }, { zone: 'Safe', captive: true }).length);
+});
+
+test('a long Normal-mode conversation in a Dangerous zone never rolls; Exploring resumes rolling', () => {
+    const chat = [ai(`The bandit camp is near. ${tag('SCENE', { location: 'Ridge', zone: 'Dangerous', activity: 'Conversation' })}`)];
+    for (let i = 0; i < 60; i++) {
+        chat.push(user(`Tell me more about your past (${i})`), ai(`She keeps talking quietly. (${i})`));
+    }
+    const talking = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
+    assert.equal(talking.scene.activity, 'Conversation');
+    assert.equal(talking.encounter.pending, null, 'no encounter rolled during 60 turns of conversation');
+    assert.equal(talking.combat, null);
+
+    chat.push(ai(`We set off again. ${tag('SCENE', { activity: 'Exploring' })}`), user('We scout the ridge.'));
+    const exploring = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
+    assert.equal(exploring.scene.activity, 'Exploring');
+    assert.ok(exploring.encounter.pending, 'rolling resumes once the party explores');
+    assert.match(buildStatePrompt(exploring, { encounter: { zone: 'Dangerous' } }), /RANDOM ENCOUNTER:/);
+});
+
+test('Captive pauses random encounters but scripted captor/escape fights still open combat', () => {
+    const chat = [
+        ai(`Chains rattle. ${tag('SCENE', { location: 'Cell Block', zone: 'Dangerous', captive: true, activity: 'Resting' })}`),
+    ];
+    for (let i = 0; i < 30; i++) chat.push(user(`I test the bars (${i})`), ai(`The bars hold. (${i})`));
+    const held = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
+    assert.equal(held.scene.captive, true);
+    assert.equal(held.encounter.pending, null);
+    assert.match(buildStatePrompt(held), /CAPTIVE STATE ACTIVE/);
+
+    chat.push(user('I jump the guard when he opens the door!'), ai(`The warden draws steel! ${encounterTag}`));
+    const fight = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
+    assert.ok(fight.combat, 'scripted fight opens even while captive');
+    assert.notEqual(fight.combat.random, true, 'a story fight, not a random roll');
+
+    // Fight Anywhere still rolls while captive.
+    const anywhere = replayChat(chat.slice(0, 3), {
+        pcName: 'Rowan',
+        encounters: resolveEncounterRules({ mode: 'custom', chance: 100, anywhere: true, cooldown: 0 }),
+    }).state;
+    assert.ok(anywhere.encounter.pending);
+});
+
+test('No-Game-Over defeat aftermath offers the capture hook; captive:false clears it', () => {
+    const state = createState({ pcName: 'Rowan' });
+    state.aftermath = { outcome: 'defeat', recap: { yielded: [], defeated: [], killed: [] } };
+    assert.match(buildStatePrompt(state), /emit RPG_SCENE \{"captive":true/);
+    state.aftermath = { outcome: 'victory', recap: { yielded: [], defeated: [], killed: [] } };
+    assert.doesNotMatch(buildStatePrompt(state), /emit RPG_SCENE \{"captive":true/);
+
+    const s = createState({ pcName: 'Rowan' });
+    applyMessage(s, ai(`They drag you to a cell. ${tag('SCENE', { captive: true })}`));
+    assert.equal(s.scene.captive, true);
+    assert.match(buildStatePrompt(s), /CAPTIVE STATE ACTIVE/);
+    applyMessage(s, ai(`You slip the lock and run! ${tag('SCENE', { captive: false, activity: 'Exploring' })}`));
+    assert.equal(s.scene.captive, false);
+    assert.doesNotMatch(buildStatePrompt(s), /CAPTIVE STATE ACTIVE/);
+});
+
+test('scene fixes: /momentum scene commands and badge fixes update state.scene', () => {
+    assert.deepEqual(parseFixCommand('activity resting'), { op: 'scene', activity: 'Resting' });
+    assert.deepEqual(parseFixCommand('zone safe'), { op: 'scene', zone: 'Safe' });
+    assert.deepEqual(parseFixCommand('captive'), { op: 'scene', captive: true });
+    assert.deepEqual(parseFixCommand('freedom'), { op: 'scene', captive: false });
+    assert.deepEqual(parseFixCommand('scene clear'), { op: 'scene', clear: true });
+    const combo = parseFixCommand('scene dangerous conversation');
+    assert.equal(combo.zone, 'Dangerous');
+    assert.equal(combo.activity, 'Conversation');
+
+    const chat = [
+        ai(`Road. ${tag('SCENE', { zone: 'Dangerous' })}`, {
+            momentum_fixes: [
+                { op: 'scene', activity: 'Conversation' },
+                { op: 'scene', captive: true },
+            ],
+        }),
+    ];
+    const s = replayChat(chat, { pcName: 'Rowan' }).state;
+    assert.equal(s.scene.zone, 'Dangerous');
+    assert.equal(s.scene.activity, 'Conversation');
+    assert.equal(s.scene.captive, true);
+});
+
+test('inline scene sheets and tracker JSON carry activity and captive', () => {
+    const s = createState({ pcName: 'Rowan' });
+    applyMessage(s, ai('We camp.\n<!--\n**scene**:\n* location: Pine Hollow\n* zone: Dangerous\n* activity: Resting\n* captive: Free\n-->'));
+    assert.equal(s.scene.location, 'Pine Hollow');
+    assert.equal(s.scene.activity, 'Resting');
+    assert.notEqual(s.scene.captive, true, 'Free is the default and is not stored as noise');
+
+    const sheet = parseSheets('<!--\n**scene**:\n* location: Keep\n* activity: Conversation\n* captive: Captive\n-->');
+    assert.equal(sheet.scene.activity, 'Conversation');
+    assert.equal(sheet.scene.captive, true);
+    const cleaned = cleanScene({ location: 'Keep', activity: 'talking with the duke', captive: false });
+    assert.equal(cleaned.activity, 'Conversation');
+    assert.equal(cleaned.captive, false);
+});

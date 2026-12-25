@@ -641,7 +641,7 @@ function syncPartyFormation(state) {
     }
 }
 
-/** Enforces live combat position invariants: cover requires arena objects, and FAR collapses when no frontline remains. */
+/** Enforces live combat position invariants: cover requires intact arena objects, and FAR collapses when no frontline remains. */
 function collapsePositions(state, events = null, { quiet = false, allowNullEnv = false } = {}) {
     const c = state?.combat;
     if (!c) {
@@ -652,19 +652,61 @@ function collapsePositions(state, events = null, { quiet = false, allowNullEnv =
         for (const m of state.party) {
             if (!m.downed && m.pos === 'cover') {
                 m.pos = 'near';
+                clearCombatSpot(m);
                 if (!quiet && events) say(events, 'info', `${m.name}'s cover is gone — exposed at close range (NEAR).`);
             }
         }
         for (const e of activeEnemies(state)) {
             if (e.pos === 'cover') {
                 e.pos = 'near';
+                clearCombatSpot(e);
                 if (!quiet && events) say(events, 'good', `${e.name}'s cover is gone — exposed at close range (NEAR)!`);
             }
+        }
+    } else if (c.env !== null && R.hasCoverProps(c.env)) {
+        const usable = R.usableCoverProps(c.env);
+        const checkEntityCover = (entity, isEnemy) => {
+            if (entity.pos !== 'cover') return;
+            if (!entity.coverProp) {
+                const bound = R.matchCoverProp(entity.spot, c.env) ?? usable[0] ?? null;
+                if (bound) {
+                    entity.coverProp = bound;
+                    if (!entity.spot) entity.spot = formatCoverSpot('', bound);
+                }
+                return;
+            }
+            const liveProp = R.findIntactCoverProp(entity.coverProp, c.env);
+            if (liveProp) {
+                if (!entity.spot || entity.spot === `behind ${entity.coverProp}`) {
+                    entity.spot = `behind ${liveProp}`;
+                }
+                entity.coverProp = liveProp;
+                return;
+            }
+            const lostProp = entity.coverProp;
+            entity.pos = 'near';
+            clearCombatSpot(entity);
+            if (!quiet && events) {
+                say(
+                    events,
+                    isEnemy ? 'good' : 'warn',
+                    `${entity.name}'s cover (${lostProp}) was destroyed — exposed at close range (NEAR)!`,
+                );
+            }
+        };
+        for (const m of state.party) {
+            if (!m.downed) checkEntityCover(m, false);
+        }
+        for (const e of activeEnemies(state)) {
+            checkEntityCover(e, true);
         }
     }
     const standing = state.party.filter((m) => !m.downed);
     if (standing.length > 0 && !standing.some((m) => (m.pos ?? 'near') !== 'far')) {
-        for (const m of standing) m.pos = 'near';
+        for (const m of standing) {
+            m.pos = 'near';
+            clearCombatSpot(m);
+        }
         if (!quiet && events) {
             const names = standing.map((m) => m.name).join(', ');
             say(events, 'warn', `With no frontline standing, ${names} ${standing.length > 1 ? 'are' : 'is'} pulled into close range (NEAR)!`);
@@ -672,7 +714,10 @@ function collapsePositions(state, events = null, { quiet = false, allowNullEnv =
     }
     const foes = activeEnemies(state);
     if (foes.length > 0 && !foes.some((e) => (e.pos ?? 'near') !== 'far')) {
-        for (const e of foes) e.pos = 'near';
+        for (const e of foes) {
+            e.pos = 'near';
+            clearCombatSpot(e);
+        }
         if (!quiet && events) {
             const names = foes.map((e) => e.name).join(', ');
             say(events, 'good', `With no frontline left, ${names} ${foes.length > 1 ? 'are' : 'is'} exposed at close range (NEAR)!`);
@@ -1224,6 +1269,10 @@ function useUp(entity, status) {
     if (entity?.statuses) delete entity.statuses[status];
     if (status === 'PROVOKED' && entity && 'provokedBy' in entity) delete entity.provokedBy;
     if (status === 'SMITTEN' && entity && 'smittenBy' in entity) delete entity.smittenBy;
+    if (status === 'MOUNTED' && entity && (entity.engagedWith || /^pinned\b/i.test(entity.spot ?? ''))) {
+        delete entity.spot;
+        delete entity.engagedWith;
+    }
 }
 
 /**
@@ -1318,7 +1367,12 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     } else {
         if (status === 'EDGED' && entity.momentum > 75) entity.momentum = 75;
         if (status === 'CONCUSSED' && entity.momentum > 0) entity.momentum = Math.max(0, entity.momentum - 10);
-        if (status === 'MOUNTED') entity.pos = 'near';
+        if (status === 'MOUNTED') {
+            entity.pos = 'near';
+            delete entity.coverProp;
+            entity.spot = actor?.name ? `pinned by ${actor.name}`.slice(0, 48) : 'pinned at close range';
+            entity.engagedWith = actor?.name || '__mounted__';
+        }
     }
     return { status, escalatedFrom, blockedBy: null };
 }
@@ -1436,6 +1490,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         for (const m of state.party) {
             m.momentum = 0;
             m.pos = m.downed ? 'near' : (m.formation ?? 'near');
+            clearCombatSpot(m);
         }
         const standingStart = state.party.filter((m) => !m.downed);
         if (standingStart.length && !standingStart.some((m) => m.pos !== 'far')) {
@@ -1493,6 +1548,9 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         activeEnemies(state).some((e) => (e.pos ?? 'near') !== 'far') ||
         entries.some((rawEntry) => resolveRawEnemyPos(rawEntry) !== 'far');
 
+    const envForSpawn =
+        state.combat.env ?? (data.env && typeof data.env === 'object' && !Array.isArray(data.env) ? data.env : null);
+
     for (const entry of entries) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
         const name = cleanEntityName(entry.name, 40);
@@ -1539,6 +1597,12 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                   : null;
         let foePos = resolveRawEnemyPos(entry);
         if (foePos === 'far' && !batchHasEnemyFront) foePos = 'near';
+        const rawSpot = cleanSpotText(entry?.spot ?? entry?.where ?? entry?.at ?? entry?.prop ?? entry?.location);
+        const spawnCoverProp =
+            foePos === 'cover'
+                ? R.matchCoverProp(rawSpot, envForSpawn) ?? (!rawSpot ? R.usableCoverProps(envForSpawn)[0] ?? null : null)
+                : null;
+        const spawnSpot = foePos === 'cover' ? formatCoverSpot(rawSpot, spawnCoverProp) : rawSpot;
         const noResolve =
             state.combat.surrender === false ||
             state.combat.cls === 'CLIMAX BATTLE' ||
@@ -1559,6 +1623,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             statuses: {},
             pos: foePos,
             state: 'active',
+            ...(spawnCoverProp ? { coverProp: spawnCoverProp } : {}),
+            ...(spawnSpot ? { spot: spawnSpot } : {}),
             ...(noResolve ? { noResolve: true } : {}),
             ...(isArmored ? { armored: true } : {}),
             ...(isCleave ? { cleave: true } : {}),
@@ -1619,6 +1685,19 @@ function setEnv(state, data, events = null) {
         bystanders: pick('bystanders', 'npcs') ?? old.bystanders,
         factors: pick('factors', 'conditions', 'hazards') ?? old.factors,
     };
+    const usable = R.usableCoverProps(state.combat.env);
+    if (usable.length) {
+        const pool = [...state.party.filter((m) => !m.downed), ...activeEnemies(state)];
+        for (const entity of pool) {
+            if (entity.pos === 'cover' && !entity.coverProp) {
+                const matched = R.matchCoverProp(entity.spot, state.combat.env) ?? usable[0];
+                if (matched) {
+                    entity.coverProp = matched;
+                    if (!entity.spot) entity.spot = formatCoverSpot('', matched);
+                }
+            }
+        }
+    }
     collapsePositions(state, events);
 }
 
@@ -1695,6 +1774,7 @@ function useTurn(state, member, events) {
         return;
     }
     if (combat.moved) delete combat.moved[member.name];
+    if (combat.movedSpot) delete combat.movedSpot[member.name];
     combat.acted.push(member.name);
 }
 
@@ -2383,10 +2463,13 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
         const posPinned = hasStatus(actor, 'BOUND') || hasStatus(actor, 'SUPPRESSED') || hasStatus(actor, 'MOUNTED');
         const atkWord = ranged ? 'SHOOTs' : 'FIGHTs';
         if (adapt?.kind === 'dodge') {
-            if (!ranged && (actor.pos ?? 'near') !== 'near' && !posPinned) {
-                const prevPos = actor.pos;
-                actor.pos = 'near';
-                say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+            if (!ranged && !posPinned) {
+                if ((actor.pos ?? 'near') !== 'near') {
+                    const prevPos = actor.pos;
+                    actor.pos = 'near';
+                    say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+                }
+                setEngagementSpot(actor, target.name, 'clashing with');
             }
             M.change(actor, M.gain.miss, events);
             say(
@@ -2417,16 +2500,21 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                 ? c.pending.roll
                 : rollInt(rng, 1, 6);
         const { damage, detail } = calcFightDamage(state, actor, target, roll, verdict, { ranged });
-        if (!ranged && (actor.pos ?? 'near') !== 'near' && !posPinned) {
-            const prevPos = actor.pos;
-            actor.pos = 'near';
-            say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+        if (!ranged && !posPinned) {
+            if ((actor.pos ?? 'near') !== 'near') {
+                const prevPos = actor.pos;
+                actor.pos = 'near';
+                say(events, 'info', `${actor.name} rushes from ${R.POS_LABELS[prevPos]} into close range (NEAR).`);
+            }
+            delete actor.coverProp;
+            if (actor.spot && /^(?:behind|under|inside|beneath)\b/i.test(actor.spot)) clearCombatSpot(actor);
         }
         if (damage > 0 && hasStatus(actor, 'INSPIRED')) useUp(actor, 'INSPIRED');
         if (damage > 0 && hasStatus(actor, 'CONCEALED')) useUp(actor, 'CONCEALED');
         if (ranged && damage > 0 && hasStatus(actor, 'OVERWATCH')) useUp(actor, 'OVERWATCH');
 
         if (!damage) {
+            if (!ranged && !posPinned && target.hp > 0) setEngagementSpot(actor, target.name, 'clashing with');
             say(
                 events,
                 'info',
@@ -2455,14 +2543,19 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
                     target.state = 'defeated';
                     say(events, 'good', `${target.name} was defeated.`);
                 }
+                clearCombatSpot(target);
+                clearEngagementWith(state, target.name);
             } else {
                 if (!ranged) {
+                    if (!posPinned) setEngagementSpot(actor, target.name, 'clashing with');
                     const prevTargetPos = target.pos ?? 'near';
                     if (prevTargetPos === 'far') {
                         target.pos = 'near';
+                        setEngagementSpot(target, actor.name, 'clashing with');
                         say(events, 'good', `${actor.name} forced ${target.name} into close range (NEAR)!`);
                     } else if (prevTargetPos === 'cover') {
                         target.pos = 'near';
+                        setEngagementSpot(target, actor.name, 'clashing with');
                         say(events, 'good', `${actor.name} flanked ${target.name} out of COVER!`);
                     }
                 }
@@ -3756,7 +3849,7 @@ function reserve(state, text, index, events) {
     if (c.pending?.cost || c.pending?.payments?.length) {
         refundPendingSkill(state, c.pending, events);
     }
-    const { pos: prefixPos, invalidPos, rest: strippedText } = M.extractPosPrefix(text);
+    const { pos: prefixPos, spot: prefixSpot, invalidPos, rest: strippedText } = M.extractPosPrefix(text);
     const parsedCmd = M.command(text);
     if (parsedCmd?.commandActor && a) {
         const namedMember = findMember(state, parsedCmd.commandActor);
@@ -3779,16 +3872,35 @@ function reserve(state, text, index, events) {
     }
     let movedPos = null;
     if (prefixPos) {
-        if (doPosition(state, { target: a.name, pos: prefixPos }, events)) movedPos = prefixPos;
+        if (
+            doPosition(
+                state,
+                {
+                    target: a.name,
+                    pos: prefixPos,
+                    ...(prefixSpot ? { spot: prefixSpot } : {}),
+                    contextText: strippedText,
+                },
+                events,
+            )
+        ) {
+            movedPos = prefixPos;
+        }
     } else if (invalidPos) {
         doPosition(state, { target: a.name, pos: invalidPos }, events);
     } else if (!parsedCmd && !MALFORMED_BRACKET_CMD_RE.test(strippedText)) {
         const freeMove = detectFreeformMovePos(strippedText);
-        if (freeMove && (a.pos ?? 'near') !== freeMove) {
-            if (canMoveToPosition(state, a, freeMove).ok) {
-                if (doPosition(state, { target: a.name, pos: freeMove }, events)) movedPos = freeMove;
+        const freeCoverProp = freeMove === 'cover' ? R.matchCoverProp(strippedText, c.env) : null;
+        if (
+            freeMove &&
+            ((a.pos ?? 'near') !== freeMove || (freeCoverProp && freeCoverProp !== a.coverProp))
+        ) {
+            if ((a.pos ?? 'near') === freeMove || canMoveToPosition(state, a, freeMove).ok) {
+                if (doPosition(state, { target: a.name, pos: freeMove, contextText: strippedText }, events)) {
+                    movedPos = freeMove;
+                }
             } else if (!DIRECT_STRIKE_VERB_RE.test(strippedText) && !FREEFORM_SHOOT_RE.test(strippedText)) {
-                doPosition(state, { target: a.name, pos: freeMove }, events);
+                doPosition(state, { target: a.name, pos: freeMove, contextText: strippedText }, events);
             }
         }
     }
@@ -4066,7 +4178,11 @@ function strike(
     });
     tally(state, 'dealt', amount);
     e.hp = Math.max(0, e.hp - amount);
-    if (!e.hp) e.state = 'defeated';
+    if (!e.hp) {
+        e.state = 'defeated';
+        clearCombatSpot(e);
+        clearEngagementWith(state, e.name);
+    }
     if (hasStatus(e, 'MARKED')) {
         for (const m of participants) M.change(m, 10, events);
     }
@@ -4368,8 +4484,14 @@ function skill(state, data, rng, events) {
             for (const m of teamMembers) {
                 const mMode = skillAttackMode(m, p.description);
                 const mPinned = hasStatus(m, 'BOUND') || hasStatus(m, 'SUPPRESSED') || hasStatus(m, 'MOUNTED');
-                if (mMode === 'melee' && !isSplit && (m.pos ?? 'near') !== 'near' && !mPinned) {
-                    m.pos = 'near';
+                if (mMode === 'melee' && !isSplit && !mPinned) {
+                    if ((m.pos ?? 'near') !== 'near') m.pos = 'near';
+                    delete m.coverProp;
+                    if (enemy && enemy.hp > 0 && enemy.state === 'active') {
+                        setEngagementSpot(m, enemy.name, 'clashing with');
+                    } else if (m.spot && /^(?:behind|under|inside|beneath)\b/i.test(m.spot)) {
+                        clearCombatSpot(m);
+                    }
                 }
             }
             const anyMeleeParticipant = teamMembers.some((m) => skillAttackMode(m, p.description) === 'melee');
@@ -4378,9 +4500,12 @@ function skill(state, data, rng, events) {
                 const ePos = e.pos ?? 'near';
                 if (ePos === 'cover' && (anyMeleeParticipant || isTeam || isSplit || arenaHook)) {
                     e.pos = 'near';
+                    if (!isSplit && anyMeleeParticipant) setEngagementSpot(e, a.name, 'clashing with');
+                    else clearCombatSpot(e);
                     say(events, 'good', `${e.name} was flushed out of COVER!`);
                 } else if (ePos === 'far' && anyMeleeParticipant && !isSplit) {
                     e.pos = 'near';
+                    setEngagementSpot(e, a.name, 'clashing with');
                     say(events, 'good', `${e.name} was pulled into close range (NEAR)!`);
                 }
             }
@@ -4499,8 +4624,11 @@ function skill(state, data, rng, events) {
         if (['persuade', 'intimidate', 'persuadeorintimidate'].includes(effect) && persuade) {
             const beforeRes = enemy.resolve ?? 0;
             const alluringBoost = teamMembers.some((m) => hasStatus(m, 'ALLURING'));
-            if (p.tier === 2 && strength === 1) enemy.state = 'yielded';
-            else {
+            if (p.tier === 2 && strength === 1) {
+                enemy.state = 'yielded';
+                clearCombatSpot(enemy);
+                clearEngagementWith(state, enemy.name);
+            } else {
                 if (enemy.line > 0 || M.ordinary(c.cls)) {
                     const lineMult =
                         alluringBoost ||
@@ -4582,7 +4710,11 @@ function demand(state, data, rng, events) {
             (foes.length === 1 ? foes[0] : null);
     }
     if (!enemy || !M.canDemand(enemy) || state.combat.locked) return;
-    if (norm(data.verdict) === 'yields') enemy.state = 'yielded';
+    if (norm(data.verdict) === 'yields') {
+        enemy.state = 'yielded';
+        clearCombatSpot(enemy);
+        clearEngagementWith(state, enemy.name);
+    }
     say(events, 'info', enemy.name + (enemy.state === 'yielded' ? ' yielded.' : ' refused.'));
     useTurn(state, currentActor(state), events);
 }
@@ -5223,6 +5355,13 @@ function doDefend(state, data, rng, events) {
                             enemyBuffApplied = true;
                             if (attack.selfCover && R.hasCoverProps(combat.env)) {
                                 foe.pos = 'cover';
+                                const foeProp =
+                                    R.matchCoverProp(attack.name, combat.env) ?? R.usableCoverProps(combat.env)[0] ?? null;
+                                delete foe.engagedWith;
+                                if (foeProp) {
+                                    foe.coverProp = foeProp;
+                                    foe.spot = formatCoverSpot('', foeProp);
+                                }
                             }
                             if (attack.selfHeal) {
                                 const healAmt = Math.max(1, Math.round(foe.maxHp * 0.25));
@@ -5244,7 +5383,7 @@ function doDefend(state, data, rng, events) {
                             member,
                             tacStatus,
                             tacTurns,
-                            { markFresh: true },
+                            { actor: findEnemy(combat, attack.attacker), markFresh: true },
                         );
                         if (blockedBy) {
                             say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
@@ -5307,6 +5446,25 @@ function doDefend(state, data, rng, events) {
             let damage = hit.damage * defMult;
             const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${glancingLabel}`];
             const memberPos = member.pos ?? 'near';
+            if (
+                memberPos === 'cover' &&
+                isCoverMove &&
+                (verdict === 'clean' || verdict === 'counter') &&
+                R.hasCoverProps(combat.env)
+            ) {
+                const switchedProp = R.matchCoverProp(`${rawMove} ${rawPlayerInput}`, combat.env);
+                if (switchedProp && switchedProp !== member.coverProp) {
+                    delete member.engagedWith;
+                    member.coverProp = switchedProp;
+                    member.spot = formatCoverSpot('', switchedProp);
+                } else if (!member.coverProp) {
+                    const fallbackProp = R.usableCoverProps(combat.env)[0] ?? null;
+                    if (fallbackProp) {
+                        member.coverProp = fallbackProp;
+                        member.spot ||= formatCoverSpot('', fallbackProp);
+                    }
+                }
+            }
             if (damage > 0 && memberPos === 'cover') {
                 const coverMult = isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
                 damage *= coverMult;
@@ -5394,8 +5552,10 @@ function doDefend(state, data, rng, events) {
                 `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
+            const attackerObj = findEnemy(combat, attack.attacker);
             if (damage > 0 && member.hp > 0 && verdict === 'full' && !isRangedAtk && !isSweep && memberPos === 'cover') {
                 member.pos = 'near';
+                setEngagementSpot(member, attackerObj?.name ?? attack.attacker, 'engaged with');
                 say(events, 'warn', `${attack.name} flushed ${member.name} out of COVER!`);
             }
             if (enemySyn && damage > 0 && enemySyn.consumeStatus && hasStatus(member, enemySyn.consumeStatus)) {
@@ -5420,7 +5580,7 @@ function doDefend(state, data, rng, events) {
                         member,
                         enemySyn.status,
                         synTurns,
-                        { markFresh: true },
+                        { actor: attackerObj, markFresh: true },
                     );
                     if (blockedBy) {
                         say(events, 'good', `${member.name}'s ${blockedBy} protected against ${appliedSyn}!`);
@@ -5441,7 +5601,7 @@ function doDefend(state, data, rng, events) {
                         member,
                         hitStatus,
                         statusTurns,
-                        { markFresh: true },
+                        { actor: attackerObj, markFresh: true },
                     );
                     if (blockedBy) {
                         say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
@@ -5468,7 +5628,7 @@ function doDefend(state, data, rng, events) {
                 strike(
                     state,
                     member,
-                    findEnemy(combat, attack.attacker),
+                    attackerObj,
                     rollInt(rng, 1, 6) +
                         R.fightPower(getMemberLv(member, state), member.pc) +
                         memberAtkBonus(member, { mode: 'best' }),
@@ -5480,6 +5640,8 @@ function doDefend(state, data, rng, events) {
             if (member.hp === 0) {
                 member.downed = true;
                 member.wasDowned = true;
+                clearCombatSpot(member);
+                clearEngagementWith(state, member.name);
                 tally(state, 'downs');
                 say(events, 'bad', `${member.name} is DOWNED.`);
             }
@@ -5576,6 +5738,8 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         if (!isEnemy && entity.hp === 0) {
             entity.downed = true;
             entity.wasDowned = true;
+            clearCombatSpot(entity);
+            clearEngagementWith(state, entity.name);
             if (state) tally(state, 'downs');
             say(events, 'bad', `${entity.name} is DOWNED.`);
         }
@@ -5598,6 +5762,8 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         if (!isEnemy && entity.hp === 0) {
             entity.downed = true;
             entity.wasDowned = true;
+            clearCombatSpot(entity);
+            clearEngagementWith(state, entity.name);
             if (state) tally(state, 'downs');
             say(events, 'bad', `${entity.name} is DOWNED.`);
         }
@@ -5623,6 +5789,7 @@ function startNextRound(state, rng, events) {
     delete combat.skippedAttackers;
     delete combat.ambush;
     delete combat.moved;
+    delete combat.movedSpot;
     combat.phase = 'player';
     const fresh = new Set(combat.fresh ?? []);
     combat.fresh = [];
@@ -5732,6 +5899,7 @@ function endCombat(state, outcome, rng, events) {
         const gotKnockedOut = Boolean(member.downed || member.wasDowned);
         const keepWound = outcome !== 'reset' && (gotKnockedOut || Boolean(member.wounded));
         delete member.wasDowned;
+        clearCombatSpot(member);
         member.momentum = 0;
         member.guard = false;
         member.statuses = {};
@@ -6609,16 +6777,98 @@ function doLeave(state, data, events) {
         if (state.combat.moved) delete state.combat.moved[member.name];
     }
     say(events, 'info', `${member.name} left the party.`);
+    clearEngagementWith(state, member.name);
     collapsePositions(state, events);
 }
 
+const INVALID_SPOT_WORDS = new Set([
+    'undefined',
+    'null',
+    'nan',
+    'true',
+    'false',
+    'none',
+    'near',
+    'far',
+    'cover',
+    'front',
+    'back',
+    'short landmark',
+    'landmark',
+    'spot',
+    '...',
+]);
+
+function cleanSpotText(raw) {
+    const s = cleanText(raw, 48).replace(/^[@:·\-—\s]+/, '').trim();
+    if (!s || INVALID_SPOT_WORDS.has(s.toLowerCase())) return '';
+    return s;
+}
+
+function clearCombatSpot(entity) {
+    if (!entity) return;
+    delete entity.spot;
+    delete entity.coverProp;
+    delete entity.engagedWith;
+}
+
+function clearEngagementWith(state, targetName) {
+    const key = norm(targetName);
+    if (!key) return;
+    const pool = [...(state?.party ?? []), ...(state?.combat?.enemies ?? [])];
+    for (const entity of pool) {
+        if (!entity) continue;
+        if (entity.engagedWith && norm(entity.engagedWith) === key) {
+            delete entity.engagedWith;
+            delete entity.spot;
+        }
+    }
+}
+
+function setEngagementSpot(entity, opponentName, verb = 'clashing with') {
+    if (!entity || !opponentName) return;
+    delete entity.coverProp;
+    entity.spot = `${verb} ${opponentName}`.slice(0, 48);
+    entity.engagedWith = opponentName;
+}
+
+function formatCoverSpot(rawSpot, matchedProp) {
+    if (matchedProp) {
+        if (rawSpot && /^(?:under|inside|in|beneath|within)\b/i.test(rawSpot)) return rawSpot;
+        return `behind ${matchedProp}`;
+    }
+    if (!rawSpot) return '';
+    return /^(?:behind|under|inside|in|beneath|within|at|by)\b/i.test(rawSpot) ? rawSpot : `behind ${rawSpot}`;
+}
+
+function extractFreeformLandmark(text, pos) {
+    const s = String(text ?? '');
+    if (pos === 'cover') {
+        const m = s.match(/\b(behind|under|inside|beneath)\s+(?:the\s+|a\s+|an\s+)?([a-z0-9][a-z0-9\s'-]{1,28}?)(?=\s+(?:and|then|before|while|to|as|so)\b|[,.!?;]|$)/i);
+        if (m) return `${m[1].toLowerCase()} ${m[2].trim()}`.slice(0, 44);
+    } else if (pos === 'far') {
+        const m = s.match(/\b(?:onto|up\s+to|up\s+on|toward|to)\s+(?:the\s+)?([a-z0-9][a-z0-9\s'-]{1,26}?(?:catwalk|balcony|ledge|ridge|rafters?|landing|stairs?|stairwell|doorway|corner|alcove|roof))(?:[,.!?;]|\s|$)/i);
+        if (m) return m[1].trim().slice(0, 44);
+    }
+    return '';
+}
+
 function doPosition(state, data, events) {
-    const pos = R.normalizePosition(data?.pos ?? data?.position ?? data?.value);
+    const rawPosVal = data?.pos ?? data?.position ?? data?.value;
+    const rawSpot = cleanSpotText(data?.spot ?? data?.where ?? data?.at ?? data?.prop ?? data?.location);
+    let pos = R.normalizePosition(rawPosVal);
+    if (!pos && state.combat && rawSpot && (rawPosVal === undefined || rawPosVal === null || String(rawPosVal).trim() === '')) {
+        const inferredCover =
+            /^(?:behind|under|inside)\b/i.test(rawSpot) && R.matchCoverProp(rawSpot, state.combat.env) ? 'cover' : null;
+        const fallbackWho = currentActor(state)?.name ?? state.party[0]?.name ?? 'PC';
+        const target = findCombatant(state, cleanQueryName(data?.target, 40) || fallbackWho, { activeEnemiesOnly: true });
+        pos = inferredCover ?? (target?.pos ?? 'near');
+    }
     if (!pos) {
         say(
             events,
             'warn',
-            `POS: unknown position "${cleanQueryName(data?.pos ?? data?.position ?? data?.value, 24) || '?'}" (use near, far, or cover).`,
+            `POS: unknown position "${cleanQueryName(rawPosVal, 24) || '?'}" (use near, far, or cover).`,
         );
         return false;
     }
@@ -6672,7 +6922,49 @@ function doPosition(state, data, events) {
         return false;
     }
     const cur = target.pos ?? 'near';
-    if (cur === pos) return true;
+    const usableProps = R.usableCoverProps(state.combat.env);
+    const matchedProp =
+        pos === 'cover'
+            ? R.matchCoverProp(rawSpot, state.combat.env) ??
+              (data?.contextText ? R.matchCoverProp(data.contextText, state.combat.env) : null) ??
+              (!rawSpot ? usableProps[0] ?? null : null)
+            : null;
+    const nextSpot =
+        pos === 'cover'
+            ? formatCoverSpot(rawSpot, matchedProp)
+            : rawSpot || (data?.contextText ? extractFreeformLandmark(data.contextText, pos) : '');
+
+    if (cur === pos) {
+        const spotChanged =
+            (pos === 'cover' && matchedProp && matchedProp !== target.coverProp) ||
+            Boolean(rawSpot && rawSpot !== (target.spot ?? ''));
+        if (!spotChanged) return true;
+        const pinForShift = ['BOUND', 'SUPPRESSED', 'MOUNTED'].find((st) => hasStatus(target, st));
+        if (pinForShift) {
+            say(events, 'warn', `${target.name} is ${pinForShift} and cannot reposition.`);
+            return false;
+        }
+        delete target.engagedWith;
+        if (pos === 'cover') {
+            if (matchedProp) target.coverProp = matchedProp;
+            target.spot = nextSpot;
+        } else {
+            delete target.coverProp;
+            if (nextSpot) target.spot = nextSpot;
+            else delete target.spot;
+        }
+        if (!isEnemy) {
+            state.combat.moved ??= {};
+            state.combat.moved[target.name] = pos;
+            if (target.spot) {
+                state.combat.movedSpot ??= {};
+                state.combat.movedSpot[target.name] = target.spot;
+            }
+        }
+        const spotBit = target.spot ? ` (${target.spot})` : '';
+        say(events, 'info', `${target.name} shifted ${R.POS_LABELS[pos]}${spotBit}.`);
+        return true;
+    }
     const pinStatus = ['BOUND', 'SUPPRESSED', 'MOUNTED'].find((st) => hasStatus(target, st));
     if (pinStatus) {
         say(events, 'warn', `${target.name} is ${pinStatus} and cannot reposition.`);
@@ -6691,12 +6983,29 @@ function doPosition(state, data, events) {
         }
     }
     target.pos = pos;
+    delete target.engagedWith;
+    if (pos === 'cover') {
+        if (matchedProp) target.coverProp = matchedProp;
+        else delete target.coverProp;
+        if (nextSpot) target.spot = nextSpot;
+        else delete target.spot;
+    } else {
+        delete target.coverProp;
+        if (nextSpot) target.spot = nextSpot;
+        else delete target.spot;
+    }
     if (!isEnemy) {
         state.combat.moved ??= {};
         state.combat.moved[target.name] = pos;
+        if (target.spot) {
+            state.combat.movedSpot ??= {};
+            state.combat.movedSpot[target.name] = target.spot;
+        } else if (state.combat.movedSpot) {
+            delete state.combat.movedSpot[target.name];
+        }
     }
-    const coverProp = pos === 'cover' && state.combat.env?.objects?.[0] ? ` (behind ${state.combat.env.objects[0]})` : '';
-    say(events, 'info', `${target.name} moved to ${R.POS_LABELS[pos]}${coverProp}.`);
+    const spotNote = target.spot ? ` (${target.spot})` : '';
+    say(events, 'info', `${target.name} moved to ${R.POS_LABELS[pos]}${spotNote}.`);
     return true;
 }
 
@@ -6765,21 +7074,96 @@ function doScene(state, data, events) {
         }
     }
     if ('zone' in data) {
-        const rawZone = cleanText(data.zone, 20);
-        const zone = /safe/i.test(rawZone) ? 'Safe' : /danger/i.test(rawZone) ? 'Dangerous' : '';
+        const zone = R.normalizeSceneZone(data.zone);
         if (zone && next.zone !== zone) {
             next.zone = zone;
+            changed = true;
+        }
+    }
+    const rawActivity = data.activity ?? data.focus;
+    if (rawActivity !== undefined) {
+        const activity = R.normalizeSceneActivity(rawActivity);
+        if (activity && next.activity !== activity) {
+            next.activity = activity;
+            changed = true;
+        }
+    }
+    const rawCaptive = data.captive ?? data.freedom ?? data.prisoner;
+    if (rawCaptive !== undefined) {
+        const captive = R.normalizeSceneCaptive(rawCaptive);
+        if (captive !== null && Boolean(next.captive) !== captive) {
+            next.captive = captive;
             changed = true;
         }
     }
     if (!Object.keys(next).length) return;
     state.scene = next;
     if (events && changed) {
-        const summary = [next.location, next.region, next.date, next.time, next.weather, next.zone && `${next.zone} zone`]
+        const summary = [
+            next.location,
+            next.region,
+            next.date,
+            next.time,
+            next.weather,
+            next.zone && `${next.zone} zone`,
+            next.activity,
+            next.captive ? 'Captive' : rawCaptive !== undefined ? 'Free' : '',
+        ]
             .filter(Boolean)
             .join(' · ');
         say(events, 'info', `Scene: ${summary}.`);
     }
+}
+
+const INLINE_SCENE_HEADER_RE = /^\s*(?:[-•]\s+)?\*\*\s*scene\s*:?\s*\*\*\s*:?\s*$/i;
+const INLINE_SCENE_FIELD_RE = /^\s*(?:[-*•]\s*)?\*{0,2}([A-Za-z][A-Za-z \-]{0,24}?)\*{0,2}\s*:\s*(.*)$/;
+
+/** Folds inline `<!-- **scene**: ... -->` sheets and saved World Tracker scene updates into `state.scene` when `RPG_SCENE` did not already supply them on this message. */
+function syncAuxiliaryScene(state, message) {
+    if (!message || message.is_user) return;
+    const explicitSceneData = {};
+    for (const tag of parseTags(message.mes)) {
+        if (tag.name === 'SCENE' && tag.data && typeof tag.data === 'object') {
+            Object.assign(explicitSceneData, tag.data);
+        }
+    }
+    const merged = {};
+    for (const comment of String(message.mes ?? '').matchAll(/<!--([\s\S]*?)-->/g)) {
+        let inScene = false;
+        for (const line of comment[1].split(/\r?\n/)) {
+            if (INLINE_SCENE_HEADER_RE.test(line)) {
+                inScene = true;
+                continue;
+            }
+            if (/^\s*(?:[-•]\s+)?\*\*\s*(a-?life|npc|location|news)\s*:?\s*\*\*\s*:?\s*$/i.test(line)) {
+                inScene = false;
+                continue;
+            }
+            if (!inScene) continue;
+            const m = line.match(INLINE_SCENE_FIELD_RE);
+            if (!m) continue;
+            const key = norm(m[1]);
+            const val = m[2].trim();
+            if (!val) continue;
+            if (['location', 'region', 'date', 'time', 'weather'].includes(key)) merged[key] = val;
+            else if (key === 'zone' || key === 'zonetype') merged.zone = val;
+            else if (key === 'activity' || key === 'sceneactivity' || key === 'focus') merged.activity = val;
+            else if (key === 'captive' || key === 'freedom' || key === 'captivity') merged.captive = val;
+        }
+    }
+    const savedWorld = message.extra?.momentum_world;
+    if (savedWorld && savedWorld.hash === hashString(message.mes ?? '') && savedWorld.update?.scene) {
+        const ws = savedWorld.update.scene;
+        for (const k of ['location', 'region', 'date', 'time', 'weather', 'zone', 'activity', 'captive']) {
+            if (ws[k] !== undefined && ws[k] !== null && ws[k] !== '') merged[k] = ws[k];
+        }
+    }
+    for (const k of Object.keys(explicitSceneData)) {
+        delete merged[k];
+        if (k === 'freedom' || k === 'prisoner') delete merged.captive;
+        if (k === 'focus') delete merged.activity;
+    }
+    if (Object.keys(merged).length) doScene(state, merged, null);
 }
 
 // ---------- manual fixes (from /momentum and HUD buttons) ----------
@@ -6960,18 +7344,74 @@ export function parseFixCommand(input) {
         case 'position':
         case 'move':
         case 'formation': {
-            const rest = words.join(' ').trim();
+            const full = words.join(' ').trim();
+            if (!full) return null;
+            const atIdx = full.indexOf('@');
+            const rest = (atIdx >= 0 ? full.slice(0, atIdx) : full).trim();
+            const spot = atIdx >= 0 ? full.slice(atIdx + 1).trim() : '';
             if (!rest) return null;
             const sep = rest.match(/^([^:|]{1,40})\s*[:|]\s*(.*)$/);
             if (sep) {
                 const pos = R.normalizePosition(sep[2].trim());
-                return pos ? { op: 'pos', target: sep[1].trim() || 'PC', pos } : null;
+                return pos ? { op: 'pos', target: sep[1].trim() || 'PC', pos, ...(spot ? { spot } : {}) } : null;
             }
-            const last = words[words.length - 1];
+            const restWords = rest.split(/\s+/);
+            const last = restWords[restWords.length - 1];
             const pos = R.normalizePosition(last);
             if (!pos) return null;
-            const target = words.slice(0, -1).join(' ').trim() || 'PC';
-            return { op: 'pos', target, pos };
+            const target = restWords.slice(0, -1).join(' ').trim() || 'PC';
+            return { op: 'pos', target, pos, ...(spot ? { spot } : {}) };
+        }
+        case 'scene':
+        case 'zone':
+        case 'activity':
+        case 'captive':
+        case 'freedom': {
+            const rest = words.join(' ').trim();
+            if (op === 'captive' && !rest) return { op: 'scene', captive: true };
+            if (op === 'freedom' && !rest) return { op: 'scene', captive: false };
+            if (!rest) return null;
+            if (op === 'scene' && /^clear$/i.test(rest)) return { op: 'scene', clear: true };
+            if (op === 'zone') {
+                const z = R.normalizeSceneZone(rest);
+                return z ? { op: 'scene', zone: z } : null;
+            }
+            if (op === 'activity') {
+                const act = R.normalizeSceneActivity(rest);
+                return act ? { op: 'scene', activity: act } : null;
+            }
+            if (op === 'captive' || op === 'freedom') {
+                const cap = R.normalizeSceneCaptive(rest);
+                return cap !== null ? { op: 'scene', captive: op === 'freedom' && /^(true|1|yes|y)$/i.test(rest) ? false : cap } : null;
+            }
+            const fix = { op: 'scene' };
+            let matched = false;
+            for (const token of words) {
+                const eq = token.indexOf('=');
+                if (eq > 0) {
+                    const k = token.slice(0, eq).toLowerCase();
+                    const v = token.slice(eq + 1);
+                    if (k === 'zone') {
+                        const z = R.normalizeSceneZone(v);
+                        if (z) { fix.zone = z; matched = true; continue; }
+                    } else if (k === 'activity') {
+                        const act = R.normalizeSceneActivity(v);
+                        if (act) { fix.activity = act; matched = true; continue; }
+                    } else if (k === 'captive' || k === 'freedom') {
+                        const cap = R.normalizeSceneCaptive(v);
+                        if (cap !== null) { fix.captive = cap; matched = true; continue; }
+                    }
+                    return null;
+                }
+                const z = R.normalizeSceneZone(token);
+                if (z) { fix.zone = z; matched = true; continue; }
+                const act = R.normalizeSceneActivity(token);
+                if (act) { fix.activity = act; matched = true; continue; }
+                const cap = R.normalizeSceneCaptive(token);
+                if (cap !== null) { fix.captive = cap; matched = true; continue; }
+                return null;
+            }
+            return matched ? fix : null;
         }
         case 'end':
         case 'revive':
@@ -6995,9 +7435,17 @@ function applyFix(state, fix, rng, events) {
                 if (target.lvBonus !== undefined) target.lvBonus = clamp(target.lvBonus, 0, target.maxHp - 1);
             }
             target.hp = clamp(fix.op === 'hp' ? value : target.hp, 0, target.maxHp);
-            if (target.state === 'active' && !target.hp) target.state = 'defeated';
+            if (target.state === 'active' && !target.hp) {
+                target.state = 'defeated';
+                clearCombatSpot(target);
+                clearEngagementWith(state, target.name);
+            }
             if (target.downed !== undefined) {
                 target.downed = target.hp === 0;
+                if (target.downed) {
+                    clearCombatSpot(target);
+                    clearEngagementWith(state, target.name);
+                }
                 if (target.downed && state.combat) target.wasDowned = true;
             }
             say(events, 'fix', `${target.name} HP set to ${target.hp}/${target.maxHp}.`);
@@ -7089,6 +7537,9 @@ function applyFix(state, fix, rng, events) {
             doPosition(state, fix, events);
             collapsePositions(state, events);
             break;
+        case 'scene':
+            doScene(state, fix, events);
+            break;
         case 'end':
             endCombat(state, 'reset', rng, events);
             break;
@@ -7098,6 +7549,7 @@ function applyFix(state, fix, rng, events) {
                 member.downed = false;
                 delete member.wounded;
                 delete member.wasDowned;
+                clearCombatSpot(member);
                 useUp(member, 'EXHAUSTED');
                 member.hp = Math.max(member.hp, 1);
             }
@@ -7148,6 +7600,7 @@ const HANDLERS = {
             m.downed = false;
             delete m.wounded;
             delete m.wasDowned;
+            clearCombatSpot(m);
             m.statuses = {};
         }
         say(ev, 'good', 'Rested. Party HP restored.');
@@ -7168,6 +7621,7 @@ function settle(state, rng, events) {
                 m.guard = false;
                 delete m.wounded;
                 delete m.wasDowned;
+                clearCombatSpot(m);
                 m.statuses = {};
             }
             state.gameOver = true;
@@ -7743,7 +8197,21 @@ export function applyMessage(state, message, index, tags = null, answered = null
             ) {
                 deferredPos.push(data);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS'].includes(name)) {
-                HANDLERS[name](state, data, rng, events, index, answered);
+                let effectiveData = data;
+                if (name === 'POS' && state.combat && !(data?.spot ?? data?.where ?? data?.at ?? data?.prop ?? data?.location)) {
+                    const whoQuery = cleanQueryName(data?.target, 40);
+                    const defRow =
+                        phase === 'defense'
+                            ? results.find(
+                                  (r) =>
+                                      !whoQuery ||
+                                      (r?.target && norm(cleanQueryName(r.target, 40)) === norm(whoQuery)),
+                              )
+                            : null;
+                    const ctx = [defRow?.move, pendingDefInput, pending?.description].filter(Boolean).join(' ');
+                    if (ctx) effectiveData = { ...data, contextText: ctx };
+                }
+                HANDLERS[name](state, effectiveData, rng, events, index, answered);
                 if ((name === 'ENV' || name === 'ENCOUNTER') && deferredPos.length) {
                     const hasLaterEnv = found.slice(n + 1).some((t) => t.name === 'ENV' && t.data);
                     if (name === 'ENV' || !hasLaterEnv) {
@@ -7762,6 +8230,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         m.guard = false;
                         delete m.wounded;
                         delete m.wasDowned;
+                        clearCombatSpot(m);
                         m.statuses = {};
                     }
                     state.combat = null;
@@ -8006,6 +8475,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     tally(state, 'dealt', slain.hp);
                     slain.hp = 0;
                     slain.state = 'killed';
+                    clearCombatSpot(slain);
+                    clearEngagementWith(state, slain.name);
                     say(events, 'bad', `${slain.name} was killed (execution finish).`);
                 } else if (dueFoes.length && standing.length) {
                     state.usesEngine = true;
@@ -8054,6 +8525,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         const rng = makeRng(hashString(`${index}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
+        syncAuxiliaryScene(state, message);
     }
 
     const fixes = message.extra?.momentum_fixes;
@@ -8107,7 +8579,11 @@ function encounterOnUser(state, message, index, rules) {
     const result =
         stored && typeof stored === 'object'
             ? stored
-            : rollEncounter(liveRules, makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)));
+            : rollEncounter(
+                  liveRules,
+                  makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)),
+                  state.scene,
+              );
     if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
         const eligibleNemeses = state.nemeses.filter(
             (n) => !state.party.some((m) => norm(m.name) === norm(n.name)),
@@ -8229,7 +8705,10 @@ export function replayChat(chat, options = {}) {
         },
         metadata(message) {
             const extra = message?.extra;
-            const hasExtra = Boolean(extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null));
+            const worldScene = extra?.momentum_world?.update?.scene;
+            const hasExtra = Boolean(
+                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || worldScene),
+            );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
             return JSON.stringify([
@@ -8237,6 +8716,7 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_fixes,
                 extra?.momentum_encounter,
                 extra?.momentum_enc_told,
+                worldScene ? [extra.momentum_world.hash, worldScene] : null,
             ]);
         },
         create() {

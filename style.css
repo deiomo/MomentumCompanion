@@ -957,6 +957,107 @@ body[data-momentum-theme="duskfall"].momentum-gameover-dim #momentum-fx-overlay 
     color: #ff7e8c;
 }
 
+/* Scene State: Zone · Activity · Freedom pills (World Bar + HUD) */
+.momentum-scene-badges {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.momentum-scene-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 24px;
+    padding: 1px 8px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--SmartThemeBodyColor);
+    font: inherit;
+    font-size: 0.8em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+button.momentum-scene-pill {
+    cursor: pointer;
+    transition: background-color 0.15s ease, filter 0.15s ease;
+}
+
+button.momentum-scene-pill:hover,
+button.momentum-scene-pill:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+    filter: brightness(1.15);
+}
+
+.momentum-scene-pill[data-zone='safe'] {
+    color: var(--momentum-mint, #7be0b0);
+}
+
+.momentum-scene-pill[data-zone='danger'] {
+    color: #ffa36b;
+}
+
+.momentum-scene-pill[data-zone='unknown'] {
+    opacity: 0.65;
+    border-style: dashed;
+}
+
+.momentum-scene-pill[data-activity='exploring'] {
+    color: #e6d38a;
+}
+
+.momentum-scene-pill[data-activity='conversation'] {
+    color: #79c6ff;
+}
+
+.momentum-scene-pill[data-activity='resting'] {
+    color: #b9a3ff;
+}
+
+.momentum-scene-pill[data-captive='false'] {
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.75;
+}
+
+.momentum-scene-pill[data-captive='true'] {
+    color: #ff6b6b;
+    background: rgba(255, 70, 70, 0.14);
+    box-shadow: 0 0 0 1px rgba(255, 90, 90, 0.35);
+}
+
+.momentum-hud-scene-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 4px 8px;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.momentum-hud-scene-where {
+    font-weight: 700;
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+.momentum-status-scene {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin: 6px 0;
+}
+
+.momentum-hud-captive {
+    color: #ff6b6b;
+    font-weight: 700;
+}
+
 .momentum-world-tools {
     display: flex;
     flex-wrap: wrap;
@@ -1851,6 +1952,30 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     color: #b8f2d0;
     background: rgba(107, 214, 156, 0.15);
 }
+.momentum-spot-badge {
+    display: inline-block;
+    max-width: 14.5em;
+    padding: 0 6px;
+    border-radius: 999px;
+    border: 1px dashed var(--edge);
+    font-size: 0.71em;
+    font-weight: 600;
+    line-height: 1.45;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.9;
+}
+.momentum-spot-badge.is-cover {
+    border-color: rgba(107, 214, 156, 0.55);
+    color: #c8f7dc;
+    background: rgba(107, 214, 156, 0.1);
+}
+.momentum-spot-badge.is-far {
+    border-color: rgba(106, 183, 255, 0.55);
+    color: #cbe5ff;
+    background: rgba(106, 183, 255, 0.1);
+}
 .momentum-pos-bar {
     display: flex;
     align-items: center;
@@ -1860,6 +1985,19 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 }
 .momentum-pos-bar .momentum-option-title {
     margin-right: 2px;
+}
+.momentum-cover-bar {
+    margin: -2px 0 6px;
+    padding: 4px 7px;
+    border-radius: 7px;
+    border: 1px dashed rgba(107, 214, 156, 0.35);
+    background: rgba(107, 214, 156, 0.06);
+}
+#momentum-hud .momentum-chip.is-cover-prop {
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .momentum-formation-btn {
     padding: 1px 7px;

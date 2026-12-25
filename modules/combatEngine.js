@@ -79,6 +79,8 @@ let showGuide = null;
 let onContinue = null;
 let onDebug = null;
 let getZone = () => null;
+let getScene = () => null;
+let onFixSaved = null;
 // The rule phases of the reply being generated (set before each generation).
 let phasesNow = null;
 
@@ -89,6 +91,11 @@ function engineSettings() {
 function worldTrackersActive() {
     const settings = getSettingsRef();
     return Boolean(settings.enabled && settings.world?.enabled);
+}
+
+function worldBarShown() {
+    const settings = getSettingsRef();
+    return Boolean(worldTrackersActive() && settings.world?.showBar !== false);
 }
 
 function skipInlineSheets() {
@@ -313,7 +320,7 @@ export function engineDebug() {
             messageIndex: Math.max(0, upTo),
             battleLength: chatBattleSettings().battleLength,
             battleDensity: chatBattleSettings().battleDensity,
-            encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
+            encounter: mergedScene(upTo, state),
         }),
         events,
     };
@@ -365,9 +372,9 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
     const { state } = computeEngine(dropLast ? upTo : undefined);
     const answering = chat[upTo];
     saveRoll(state, answering, upTo);
-    const zone = safeZone(upTo) ?? state.scene?.zone ?? null;
+    const sceneCtx = mergedScene(upTo, state);
     // Writing as you (impersonate) or quietly is no time to spring an encounter.
-    const encounter = state.paused || type === 'impersonate' || type === 'quiet' || !state.encounter?.pending ? null : { zone };
+    const encounter = state.paused || type === 'impersonate' || type === 'quiet' || !state.encounter?.pending ? null : sceneCtx;
     markEncounterTold(state, answering, encounter);
     const playerMessage = answering?.is_user ? answering.mes : '';
     const lastAiMessage = lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo);
@@ -427,7 +434,7 @@ function saveRoll(state, message, index) {
 function markEncounterTold(state, message, encounter) {
     const pending = state.encounter?.pending;
     if (!encounter || !message || !pending || state.combat) return;
-    const told = Boolean(encounterLine(pending, encounter.zone));
+    const told = Boolean(encounterLine(pending, encounter));
     const before = message.extra?.momentum_enc_told;
     if (told ? before === pending.at : before === undefined) return;
     message.extra ??= {};
@@ -445,6 +452,27 @@ function safeZone(upTo) {
         console.warn('[Momentum Companion] Could not read the zone.', error);
         return null;
     }
+}
+
+function safeWorldScene(upTo) {
+    try {
+        return getScene(upTo) ?? null;
+    } catch (error) {
+        console.warn('[Momentum Companion] Could not read the world scene.', error);
+        return null;
+    }
+}
+
+function mergedScene(upTo, state) {
+    const ws = safeWorldScene(upTo);
+    const ss = state?.scene ?? null;
+    return {
+        ...(ss ?? {}),
+        ...(ws ?? {}),
+        zone: ws?.zone ?? safeZone(upTo) ?? ss?.zone ?? null,
+        activity: ws?.activity ?? ss?.activity ?? null,
+        captive: Boolean(ws?.captive ?? ss?.captive ?? false),
+    };
 }
 
 function sendCommand(text, autoSend) {
@@ -494,6 +522,8 @@ function draw() {
         windowRect: settings.hudWindow,
         onLayout: (mode) => setHudLayout(mode),
         chat: hasChat() ? chatPanelInfo() : null,
+        scene: latest?.state ? mergedScene(undefined, latest.state) : null,
+        worldBarShown: worldBarShown(),
         onContinue: onContinue ? () => onContinue() : null,
         onFix: hasChat()
             ? (fix) => addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'))
@@ -545,7 +575,7 @@ export function refreshEngine() {
         messageIndex: msgIdx,
         battleLength: chatBattleSettings().battleLength,
         battleDensity: chatBattleSettings().battleDensity,
-        encounter: { zone: safeZone(upTo) ?? latest.state.scene?.zone ?? null },
+        encounter: mergedScene(upTo, latest.state),
     }));
     phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx));
     clearTimeout(renderTimer);
@@ -569,6 +599,11 @@ async function addFix(fix) {
         throw new Error('Start a chat first.');
     }
     refreshEngine();
+    onFixSaved?.();
+}
+
+export function applyEngineFix(fix) {
+    return addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'));
 }
 
 /** Docks or floats the HUD (its Float/Dock button). */
@@ -674,7 +709,8 @@ const USAGE = [
     '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
     '/momentum unequip [name:] <weapon|ranged|armor|accessory|all|item>',
     '/momentum join <name> [lv <n>] [maxhp], /momentum leave <name>',
-    '/momentum pos [name:] <near|far|cover>: set formation outside battle or reposition in battle',
+    '/momentum pos [name:] <near|far|cover> [@ spot]: set formation outside battle or reposition in battle',
+    '/momentum scene <safe|dangerous> <exploring|conversation|resting> <free|captive> (or clear)',
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum revive: undo a game over',
     '/momentum check: check the preset and settings for setup problems',
@@ -722,7 +758,7 @@ function registerCommand() {
                     messageIndex: Math.max(0, upTo),
                     battleLength: chatBattleSettings().battleLength,
                     battleDensity: chatBattleSettings().battleDensity,
-                    encounter: { zone: safeZone(upTo) ?? state.scene?.zone ?? null },
+                    encounter: mergedScene(upTo, state),
                 });
                 await context.callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);
                 return prompt;
@@ -749,13 +785,15 @@ function escapeHtml(text) {
     return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 }
 
-export function initEngine(getSettings, { onCheck, onGuide, zone, continueChat, debug } = {}) {
+export function initEngine(getSettings, { onCheck, onGuide, zone, scene, onFixSaved: afterFix, continueChat, debug } = {}) {
     getSettingsRef = getSettings;
     checkSetup = onCheck ?? null;
     showGuide = onGuide ?? null;
     onContinue = continueChat ?? null;
     onDebug = debug ?? null;
     if (zone) getZone = zone;
+    if (scene) getScene = scene;
+    onFixSaved = afterFix ?? null;
     globalThis.momentumEngineInterceptor = engineInterceptor;
     bindWritingEvents();
     // Crossing into or out of the phone layout docks or floats the HUD again.

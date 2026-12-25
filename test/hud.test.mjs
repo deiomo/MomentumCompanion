@@ -1779,3 +1779,160 @@ test('gunfight with NSFW Battles off never triggers AROUSED / ON-THE-EDGE or fal
         }
     }
 });
+
+test('HUD renders Arena spot badges on enemy cards and party chips, and Cover prop picker switches cover objects in live onFix and staged modes', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const chat = [
+            {
+                is_user: false,
+                mes:
+                    '<!-- RPG_EQUIP {"target":"Aiko","slot":"ranged","item":"Glock 19","atk":3} -->' +
+                    '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Unit Two Pointman","pos":"far","spot":"upper doorway"},{"name":"Unit Two Breacher","pos":"cover","spot":"Steel stairwell door"}]} -->' +
+                    '<!-- RPG_ENV {"objects":["Concrete half-wall","Wooden crate (destroyed)","Steel stairwell door"],"factors":["Dim amber light"]} -->',
+            },
+        ];
+        let state = replayChat(chat, { pcName: 'Aiko' }).state;
+        const sent = [];
+        const applyHudFix = (fix) => {
+            chat[chat.length - 1].extra ??= {};
+            chat[chat.length - 1].extra.momentum_fixes ??= [];
+            chat[chat.length - 1].extra.momentum_fixes.push(fix);
+            state = replayChat(chat, { pcName: 'Aiko' }).state;
+            redraw(true);
+        };
+        const redraw = (withFix = true) =>
+            renderHud(state, {
+                enabled: true,
+                send: (text, auto) => sent.push({ text, auto }),
+                collapsed: false,
+                onToggle: () => {},
+                writing: false,
+                keyboard: true,
+                onFix: withFix ? applyHudFix : null,
+            });
+
+        redraw(true);
+        let hud = doc.getElementById('momentum-hud');
+
+        // Enemy spot badges show "@ upper doorway" and "@ Steel stairwell door"
+        const spotTexts = () =>
+            doc
+                .getElementById('momentum-hud')
+                .findAll((n) => n.classList?.contains('momentum-spot-badge'))
+                .map((n) => n.textContent);
+        assert.ok(spotTexts().includes('@ upper doorway'));
+        assert.ok(spotTexts().includes('@ Steel stairwell door'));
+
+        // Cover prop picker lists intact cover objects and excludes destroyed ones ("Wooden crate (destroyed)")
+        assert.ok(hud.querySelector('[data-momentum-key="cover-prop:Concrete half-wall"]'));
+        assert.ok(hud.querySelector('[data-momentum-key="cover-prop:Steel stairwell door"]'));
+        assert.equal(hud.querySelector('[data-momentum-key="cover-prop:Wooden crate (destroyed)"]'), null);
+
+        // Live onFix mode: clicking a specific cover prop moves Aiko into COVER behind that exact prop in 0 turns and preserves draft text
+        hud.querySelector('[data-momentum-key="cmd:SHOOT"]').click();
+        doc.getElementById('momentum-hud').querySelector('.momentum-draft-input').value = 'Lean out and fire twice';
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="cover-prop:Steel stairwell door"]').click();
+        assert.equal(state.party[0].pos, 'cover');
+        assert.equal(state.party[0].coverProp, 'Steel stairwell door');
+        assert.equal(state.party[0].spot, 'behind Steel stairwell door');
+        assert.equal(sent.length, 0);
+        assert.equal(doc.getElementById('momentum-hud').querySelector('.momentum-draft-input').value, 'Lean out and fire twice');
+
+        // Switching to Concrete half-wall in live onFix mode updates Aiko's coverProp & spot badge immediately
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="cover-prop:Concrete half-wall"]').click();
+        assert.equal(state.party[0].coverProp, 'Concrete half-wall');
+        assert.equal(spotTexts().filter((t) => t === '@ Concrete half-wall').length, 1);
+
+        // Staged mode (onFix = null): switching cover from Concrete half-wall -> Steel stairwell door prefixes [POS COVER @ Steel stairwell door]
+        redraw(false);
+        doc.getElementById('momentum-hud').querySelector('[data-momentum-key="cover-prop:Steel stairwell door"]').click();
+        const shootSendBtn = doc.getElementById('momentum-hud').querySelector('.momentum-submit-btn');
+        shootSendBtn.click();
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].text, /^\[POS COVER @ Steel stairwell door\] \[Aiko SHOOT → Unit Two Pointman\]/);
+
+        // Replaying that staged command shifts Aiko's coverProp to Steel stairwell door!
+        chat.push({ is_user: true, mes: sent[0].text });
+        state = replayChat(chat, { pcName: 'Aiko' }).state;
+        assert.equal(state.party[0].pos, 'cover');
+        assert.equal(state.party[0].coverProp, 'Steel stairwell door');
+        assert.equal(state.party[0].spot, 'behind Steel stairwell door');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+
+test('Scene State badges on the story HUD: shown when the World Bar is hidden, clickable, and in Status ▾', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    try {
+        const state = createState({ pcName: 'Rowan' });
+        state.scene = { location: 'Ridge', zone: 'Dangerous', activity: 'Conversation' };
+        const fixes = [];
+        const opts = { enabled: true, collapsed: false, send: () => {}, onToggle: () => {}, onFix: (f) => fixes.push(f) };
+        renderHud(state, { ...opts, worldBarShown: false });
+        let hud = doc.getElementById('momentum-hud');
+        // Close Status ▾ if an earlier test left it open, so the story strip shows.
+        if (hud.querySelector('.momentum-status-card')) hud.querySelector('[data-momentum-key="details"]').click();
+        hud = doc.getElementById('momentum-hud');
+        const bar = hud.querySelector('.momentum-hud-scene-bar');
+        assert.ok(bar, 'scene strip shows on the story HUD when the World Bar is hidden');
+        assert.match(bar.textContent, /Ridge.*🟠 Dangerous.*💬 Conversation.*🔓 Free/);
+
+        hud.querySelector('[data-momentum-key="scene:zone"]').click();
+        hud.querySelector('[data-momentum-key="scene:activity"]').click();
+        hud.querySelector('[data-momentum-key="scene:captive"]').click();
+        assert.deepEqual(fixes, [
+            { op: 'scene', zone: 'Safe' },
+            { op: 'scene', activity: 'Resting' },
+            { op: 'scene', captive: true },
+        ]);
+
+        // No duplicate strip when the World Bar already shows the badges.
+        renderHud(state, { ...opts, worldBarShown: true });
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.querySelector('.momentum-hud-scene-bar'), null);
+
+        // Writing a reply: badges are read-only.
+        renderHud(state, { ...opts, worldBarShown: false, writing: true });
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.querySelector('.momentum-hud-scene-bar').querySelectorAll('button').length, 0);
+
+        // Captive: summary flags it, and Status ▾ always offers the badges (even with no scene yet).
+        const captive = createState({ pcName: 'Rowan' });
+        captive.scene = { captive: true };
+        renderHud(captive, { ...opts, worldBarShown: false });
+        hud = doc.getElementById('momentum-hud');
+        assert.match(hud.querySelector('.momentum-hud-summary').textContent, /🔒 CAPTIVE/);
+
+        const fresh = createState({ pcName: 'Rowan' });
+        renderHud(fresh, { ...opts, worldBarShown: false });
+        hud = doc.getElementById('momentum-hud');
+        assert.equal(hud.querySelector('.momentum-hud-scene-bar'), null, 'no empty strip before any scene is known');
+        hud.querySelector('[data-momentum-key="details"]').click();
+        hud = doc.getElementById('momentum-hud');
+        const sceneRow = hud.querySelector('.momentum-status-scene');
+        assert.ok(sceneRow, 'Status ▾ always offers the scene badges');
+        assert.match(sceneRow.textContent, /⚪ Zone\?.*🧭 Exploring.*🔓 Free/);
+        fixes.length = 0;
+        hud.querySelector('[data-momentum-key="scene:zone"]').click();
+        assert.deepEqual(fixes, [{ op: 'scene', zone: 'Dangerous' }]);
+        hud.querySelector('[data-momentum-key="details"]').click();
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});

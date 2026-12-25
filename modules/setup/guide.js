@@ -44,6 +44,10 @@ export const PLAYER_GUIDE_SECTIONS = [
                 lead: 'Status ▾ & Carry-Over',
                 body: 'Click Status ▾ on the HUD anytime to check HP, individual LV & XP, Momentum, Inventory, 4-slot Equipment (weapon, ranged, armor, accessory), party formation, or "Continue in new chat" to carry your party and world state into a fresh chat.',
             },
+            {
+                lead: 'Scene State (Zone · Activity · Freedom)',
+                body: 'The 🟢 Safe / 🟠 Dangerous, 🧭 Exploring / 💬 Conversation / 💤 Resting and 🔓 Free / 🔒 Captive badges (World Bar, HUD or Status ▾) pace random encounters: Normal mode never interrupts a real Conversation and rarely disturbs Resting, while Captive pauses ordinary encounters until you escape (captor and escape fights still happen). The AI updates them as the story moves; click a badge or use /momentum scene to correct it.',
+            },
         ],
     },
     {
@@ -80,7 +84,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Positioning (Front / Back / Cover)',
-                body: 'Free 0-turn toggle on your turn. Front screens backline allies from melee; Back stays safe from melee while a frontline ally stands (SHOOT and SKILL still reach); Cover halves incoming ranged damage (melee attacks from cover deal reduced damage).',
+                body: 'Free 0-turn toggle on your turn, paired with live Arena spot badges (@ pillar, @ upper catwalk, ⚔ clashing) on enemy and ally cards. Front screens backline allies from melee; Back gives ×1.1 SHOOT vantage while screened; Cover cuts incoming ranged/sweep damage by 35% and lets you pick or switch which Arena object you hide behind (if that specific cover prop is smashed, only whoever hid behind it is flushed out!).',
             },
             {
                 lead: 'ITEM, DEFEND & Defense Phase',
@@ -114,7 +118,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Quick Slash Commands',
-                body: '/momentum check (setup & style picker) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
+                body: '/momentum check (setup & style picker) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
             },
         ],
     },

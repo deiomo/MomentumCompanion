@@ -4,6 +4,7 @@
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
 import { nameKey } from './engine/text.js';
+import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
 
 const BAR_ID = 'momentum-world';
 
@@ -49,6 +50,10 @@ function scenePanel(world) {
     const quick = el('div', 'momentum-world-grid');
     quick.append(field('DATE', scene.date), field('TIME', scene.time), field('WEATHER', scene.weather));
     panel.append(quick);
+    const state = sceneState(scene);
+    const status = el('div', 'momentum-world-grid');
+    status.append(field('ZONE', state.zone ?? ''), field('ACTIVITY', state.activity), field('FREEDOM', state.captive ? 'Captive' : 'Free'));
+    panel.append(status);
     const info = el('div', 'momentum-world-grid momentum-world-grid-2');
     info.append(field('NEARBY NPCS', scene.npcs ?? []), field('CURRENT TASKS', scene.tasks ?? []));
     panel.append(info);
@@ -74,7 +79,7 @@ export function removeWorldBar() {
 }
 
 /** Draws the scene bar (hidden during battles, where the combat HUD takes over). */
-export function renderWorldBar(world, { show, inCombat, status, open, onToggle, onUpdate, onCodex, onShowReply }) {
+export function renderWorldBar(world, { show, inCombat, status, open, onToggle, onUpdate, onCodex, onShowReply, onFix = null }) {
     const host = document.getElementById('form_sheld');
     if (!show || inCombat || !host) {
         removeWorldBar();
@@ -103,11 +108,7 @@ export function renderWorldBar(world, { show, inCombat, status, open, onToggle, 
     row.append(where);
     const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
     if (meta) row.append(el('span', 'momentum-world-meta', meta));
-    if (scene?.zone) {
-        const zone = el('span', 'momentum-world-zone', scene.zone.toUpperCase());
-        zone.dataset.zone = /safe/i.test(scene.zone) ? 'safe' : 'danger';
-        row.append(zone);
-    }
+    if (hasSceneState(scene) || onFix) row.append(renderSceneBadges(scene, { onFix, className: 'momentum-world-scene' }));
     const tools = el('div', 'momentum-world-tools');
     if (status?.text) {
         const note = el('span', `momentum-world-status is-${status.kind}`, status.kind === 'error' ? 'Update failed' : status.text);

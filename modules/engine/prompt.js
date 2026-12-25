@@ -690,6 +690,8 @@ function formatSceneLine(scene) {
         scene.time,
         scene.weather,
         scene.zone ? `${scene.zone} zone` : '',
+        scene.activity || '',
+        scene.captive ? 'Captive' : '',
     ].filter(Boolean);
     return parts.length ? `Scene: ${parts.join(' · ')}` : '';
 }
@@ -953,6 +955,33 @@ function formatArena(env) {
     return entries.length ? JSON.stringify(Object.fromEntries(entries)) : 'open ground';
 }
 
+function formatCombatSpotTag(entity) {
+    const pos = entity?.pos ?? 'near';
+    const label = POS_LABELS[pos] ?? 'NEAR';
+    const raw = String(entity?.spot || (pos === 'cover' && entity?.coverProp ? `behind ${entity.coverProp}` : '')).trim();
+    if (!raw) return label;
+    if (pos === 'cover') {
+        const behindMatch = raw.match(/^behind\s+(.+)$/i);
+        return behindMatch ? `${label} @ ${behindMatch[1]}` : `${label} · ${raw}`;
+    }
+    if (pos === 'far') {
+        return `${label} @ ${raw.replace(/^(?:at|on|in|by)\s+/i, '')}`;
+    }
+    const engageMatch = raw.match(/^(clashing with|engaged with|pinned by|pinned at)\b/i);
+    return engageMatch ? `${label} · ${raw}` : `${label} @ ${raw.replace(/^(?:at|on|in|by)\s+/i, '')}`;
+}
+
+function formatPositionsLine(s) {
+    const c = s?.combat;
+    if (!c) return '';
+    const partyBits = s.party
+        .filter((m) => !m.downed)
+        .map((m) => `${m.name} [${formatCombatSpotTag(m)}]`);
+    const foeBits = activeEnemies(s).map((e) => `${e.name} [${formatCombatSpotTag(e)}]`);
+    if (!partyBits.length && !foeBits.length) return '';
+    return `Positions: ${partyBits.join(' | ')}${partyBits.length && foeBits.length ? ' || ' : ''}${foeBits.join(' | ')}`;
+}
+
 function formatMemberGear(member) {
     const eq = member?.equipment;
     if (!eq || !equippedItems(member).length) return '';
@@ -1005,7 +1034,7 @@ function storyLines(
             ? 'solo limit: 0 companions allowed'
             : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
     lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous"} (only when location, time, weather, or Safe/Dangerous zone changes), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
+        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting","captive":false} (when location, time, weather, Safe/Dangerous zone, primary activity, or captive state changes — pick "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; set "captive":true while imprisoned/detained/bound by foes and false when free), RPG_REST {} (safe full rest), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
             setupHint,
     );
     const hasAnyLoadout = s.inventory.length > 0 || s.party.some((m) => equippedItems(m).length > 0);
@@ -1019,7 +1048,18 @@ function storyLines(
             'No-game-over mode active: NEVER permanently kill the PC or emit <!-- game_over --> — resolve defeats, failed traps, or overwhelming odds through non-lethal injury, knockout, capture, humiliation, or harrowing survival.',
         );
     }
-    const zone = encounter ? (encounter.zone ?? s.scene?.zone ?? null) : null;
+    const encScene = encounter
+        ? {
+              zone: encounter.zone ?? s.scene?.zone ?? null,
+              activity: encounter.activity ?? s.scene?.activity ?? null,
+              captive: encounter.captive ?? s.scene?.captive ?? false,
+          }
+        : null;
+    if (encScene?.captive || s.scene?.captive) {
+        lines.push(
+            'CAPTIVE STATE ACTIVE: party is currently held captive (ordinary random encounters paused). Respect active restraints, cell/bounds, supervision, and any confiscated gear (emit RPG_UNEQUIP / RPG_TAKE only if captors actually strip items, and RPG_GIVE / RPG_EQUIP when recovered); allow negotiation, deception, compliance, resistance, escape attempts, or A-Life companion rescue; captors/guards may still start story-driven fights via RPG_ENCOUNTER {"random":false,...}; emit RPG_SCENE {"captive":false,"activity":"Exploring"} once the party escapes, is rescued, or is released.',
+        );
+    }
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
         const { yielded, defeated, killed } = recap ?? {};
@@ -1035,20 +1075,23 @@ function storyLines(
             'confirmed outcome: ' +
                 JSON.stringify({ yielded, defeated, killed }) +
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
-            'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).',
+            'narrate the immediate aftermath and return smoothly to full story mode (resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS).' +
+                (outcome === 'defeat'
+                    ? ' if foes take the defeated party prisoner, bind, cage, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
+                    : ''),
         );
         if (drop)
             lines.push(
                 'one item is owed. name a plausible local consumable or piece of gear (weapon, ranged weapon, armor, or accessory) and issue RPG_GIVE for it now.',
             );
-        if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
+        if (encounter) lines.push(...encounterLines(s.encounter.pending, encScene));
         return lines;
     }
     lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
             ideas(s.party[0]),
     );
-    if (encounter) lines.push(...encounterLines(s.encounter.pending, zone));
+    if (encounter) lines.push(...encounterLines(s.encounter.pending, encScene));
     return lines;
 }
 
@@ -1124,12 +1167,14 @@ function statePrompt(
         : outcome
           ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
           : 'Leave injuries, defeat and victory open until confirmed by the engine.';
+    const positionsLine = formatPositionsLine(s);
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s, { nsfwEnemies })).join(' | '),
+        ...(positionsLine ? [positionsLine] : []),
         'Arena: ' + formatArena(c.env) +
             ' · No story menus. Show contact or intent and stop at the next decision. ' +
             outcomeRule +
-            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover"} if a combatant repositions into arena cover or backline, and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
+            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
         battleProseLengthBlock(battleLength, {
             battleDensity,
             presetPrompts,
@@ -1249,10 +1294,23 @@ function statePrompt(
         const moveCues = actingNamesList
             .map((who) => {
                 const movedTo = c.moved?.[who];
-                if (movedTo === 'cover')
-                    return `${who} just ducked into COVER${c.env?.objects?.[0] ? ` behind ${c.env.objects[0]}` : ''} before acting`;
-                if (movedTo === 'far') return `${who} just stepped back to range (FAR) before acting`;
-                if (movedTo === 'near') return `${who} just stepped up to close range (NEAR) before acting`;
+                const movedSpot = c.movedSpot?.[who];
+                if (movedTo === 'cover') {
+                    const coverDetail = movedSpot
+                        ? /^(?:behind|under|inside|beneath|in|at|by)\b/i.test(movedSpot)
+                            ? ` ${movedSpot}`
+                            : ` behind ${movedSpot}`
+                        : c.env?.objects?.[0]
+                          ? ` behind ${c.env.objects[0]}`
+                          : '';
+                    return `${who} just ducked into COVER${coverDetail} before acting`;
+                }
+                if (movedTo === 'far') {
+                    return `${who} just stepped back to range (FAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
+                }
+                if (movedTo === 'near') {
+                    return `${who} just stepped up to close range (NEAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
+                }
                 return '';
             })
             .filter(Boolean);
@@ -1563,7 +1621,9 @@ function statePrompt(
                 enemyTacticCues.push(`${m.name} is guarded (BRACED/SHIELDED) → crack with Sunder/heavy slams or bleed/burn/poison DoT`);
             }
             if (m.pos === 'cover' && !st.SUPPRESSED && !st.BLINDED) {
-                enemyTacticCues.push(`${m.name} is in COVER → suppress, flank, flush, or blind them out of cover`);
+                enemyTacticCues.push(
+                    `${m.name} is in COVER${m.coverProp ? ` (${m.coverProp})` : ''} → suppress, flank, flush, blind, or smash their cover`,
+                );
             }
         }
         const multiCoordBit =

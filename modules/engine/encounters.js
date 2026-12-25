@@ -8,6 +8,8 @@ import {
     clampMaxCompanions,
     hordeThresholdForCompanions,
     maxEnemiesForCompanions,
+    normalizeSceneActivity,
+    normalizeSceneCaptive,
 } from './rules.js';
 
 /** The presets' old frequency prompts, as modes. `cooldown` counts story replies after a fight. */
@@ -126,15 +128,17 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
     if (s.mode === 'off') return null;
     const rawCap = maxCompanions ?? settings?.maxCompanions ?? null;
     const capPart = rawCap !== null && rawCap !== undefined ? { maxCompanions: clampMaxCompanions(rawCap) } : {};
+    const resolvedMode = s.mode === 'custom' ? 'custom' : Object.hasOwn(ENCOUNTER_MODES, s.mode) ? s.mode : ENCOUNTER_DEFAULTS.mode;
     const base =
-        s.mode === 'custom'
+        resolvedMode === 'custom'
             ? {
+                  mode: 'custom',
                   chance: clampInt(s.chance, 0, 100, ENCOUNTER_DEFAULTS.chance),
                   anywhere: Boolean(s.anywhere),
                   cooldown: clampInt(s.cooldown, 0, 50, ENCOUNTER_DEFAULTS.cooldown),
                   interrupt: Boolean(s.anywhere),
               }
-            : (Object.hasOwn(ENCOUNTER_MODES, s.mode) ? ENCOUNTER_MODES[s.mode] : ENCOUNTER_MODES[ENCOUNTER_DEFAULTS.mode]);
+            : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode] };
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
         return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart };
@@ -142,10 +146,41 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
     return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50, ...capPart };
 }
 
+/**
+ * Random-encounter probability multiplier for the current Scene State (`activity`, `captive`):
+ * - Safe zone is NOT handled here: rolls still happen there and the encounter is held
+ *   (encounterLines hides it) until the party steps somewhere dangerous, as before.
+ * - Captive: 0 in Normal & Chaos/Frequent; 1 in Fight Anywhere (unless `rules.captiveAnywhere === false`)
+ * - Exploring: 1.0 in all modes
+ * - Conversation: 0 in Normal, 0.25 in Chaos/Frequent, 1.0 in Fight Anywhere
+ * - Resting: 0.25 in Normal, 0.50 in Chaos/Frequent, 1.0 in Fight Anywhere
+ */
+export function sceneEncounterMultiplier(rules, scene = null) {
+    if (!rules || (rules.chance ?? 0) <= 0) return 0;
+    if (!scene || typeof scene !== 'object') return 1;
+    const isAnywhere = Boolean(rules.anywhere);
+    const captive = normalizeSceneCaptive(scene.captive ?? scene.freedom) === true;
+    if (captive) {
+        if (isAnywhere) return rules.captiveAnywhere === false ? 0 : 1;
+        return 0;
+    }
+    if (isAnywhere) return 1;
+    const activity = normalizeSceneActivity(scene.activity) || 'Exploring';
+    const isFrequent =
+        rules.mode === 'chaos' ||
+        Boolean(rules.interrupt) ||
+        (!rules.mode && ((rules.cooldown ?? 5) === 0 || (rules.chance ?? 30) >= 45));
+    if (activity === 'Conversation') return isFrequent ? 0.25 : 0;
+    if (activity === 'Resting') return isFrequent ? 0.5 : 0.25;
+    return 1;
+}
+
 /** One d100 roll and, on a hit, what the encounter is. */
-export function rollEncounter(rules, rng) {
+export function rollEncounter(rules, rng, scene = null) {
     const roll = 1 + Math.floor(rng() * 100);
-    const result = { roll, hit: roll <= rules.chance };
+    const mult = scene ? sceneEncounterMultiplier(rules, scene) : 1;
+    const effectiveChance = Math.round((rules?.chance ?? 0) * mult);
+    const result = { roll, hit: mult > 0 && roll <= effectiveChance };
     if (!result.hit) return result;
     const foeTable =
         rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
@@ -160,17 +195,36 @@ export function rollEncounter(rules, rng) {
     return result;
 }
 
+function unpackSceneContext(zoneOrScene, extraScene = null) {
+    if (zoneOrScene && typeof zoneOrScene === 'object') {
+        return {
+            zone: zoneOrScene.zone ?? extraScene?.zone ?? null,
+            activity: normalizeSceneActivity(zoneOrScene.activity ?? extraScene?.activity),
+            captive: normalizeSceneCaptive(zoneOrScene.captive ?? zoneOrScene.freedom ?? extraScene?.captive) === true,
+        };
+    }
+    return {
+        zone: zoneOrScene ?? extraScene?.zone ?? null,
+        activity: normalizeSceneActivity(extraScene?.activity),
+        captive: normalizeSceneCaptive(extraScene?.captive ?? extraScene?.freedom) === true,
+    };
+}
+
 /**
- * The engine block's line for a rolled encounter, or '' when there is none or the place
- * is known to be safe in a dangerous-places-only mode.
+ * The engine block's line for a rolled encounter, or '' when there is none or the scene
+ * suppresses random encounters (Safe zone, Captive state, or Conversation in Normal mode).
  * @param {object|null} pending state.encounter.pending
- * @param {'Safe'|'Dangerous'|string|null} zone from World Trackers, when they run
+ * @param {'Safe'|'Dangerous'|string|object|null} zoneOrScene zone string or `{zone, activity, captive}`
+ * @param {object|null} [extraScene] optional fallback scene object
  */
-export function encounterLines(pending, zone = null) {
+export function encounterLines(pending, zoneOrScene = null, extraScene = null) {
     if (!pending) return [];
-    const safe = /safe/i.test(zone ?? '');
-    const dangerous = /danger/i.test(zone ?? '');
+    const ctx = unpackSceneContext(zoneOrScene, extraScene);
+    const safe = /safe/i.test(ctx.zone ?? '');
+    const dangerous = /danger/i.test(ctx.zone ?? '');
     if (!pending.anywhere && safe) return [];
+    if (!pending.anywhere && ctx.captive) return [];
+    if (!pending.anywhere && !pending.interrupt && ctx.activity === 'Conversation') return [];
     const details = [
         pending.gender ? `the foe is ${pending.gender}` : '',
         pending.theme ? `theme is "${pending.theme}" throughout` : pending.flavor ? `angle is "${pending.flavor}"` : '',
@@ -197,8 +251,8 @@ export function encounterLines(pending, zone = null) {
 }
 
 /** The encounter instructions as one text (empty when the AI is told nothing). */
-export function encounterLine(pending, zone = null) {
-    return encounterLines(pending, zone).join(' ');
+export function encounterLine(pending, zoneOrScene = null, extraScene = null) {
+    return encounterLines(pending, zoneOrScene, extraScene).join(' ');
 }
 
 /** Per-chat choices (saved in the chat's metadata) that win over the extension settings. */

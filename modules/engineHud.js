@@ -3,8 +3,9 @@ import * as M from './engine/momentum.js';
 // Everything is built with DOM calls and textContent: names come from the AI.
 
 import { activeEnemies, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
-import { canBuildResolve, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier } from './engine/rules.js';
+import { canBuildResolve, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
 import { placeHud } from './hudWindow.js';
+import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
 import { notifyHudCutout } from './visualFx.js';
 
 const HUD_ID = 'momentum-hud';
@@ -32,6 +33,7 @@ const ui = {
     itemRecipient: null,
     extrasOpen: false,
     stagedPos: null,
+    stagedSpot: null,
     draftText: '',
     addGearOpen: false,
     addGearSlot: 'weapon',
@@ -345,7 +347,7 @@ function statusChips(entity, isEnemy) {
     return box;
 }
 
-function renderSummary(state) {
+function renderSummary(state, { captive = false } = {}) {
     const pc = state.party[0];
     const box = el('span', 'momentum-hud-summary');
     box.append(
@@ -353,6 +355,7 @@ function renderSummary(state) {
         el('span', 'momentum-hud-pc', pc.name),
         el('span', 'momentum-hud-hp', `HP ${pc.hp}/${pc.maxHp}`),
         ...(state.gameOver ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-down', 'GAME OVER')] : []),
+        ...(captive ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-hud-captive', '🔒 CAPTIVE')] : []),
         el('span', 'momentum-hud-sep', '·'),
         el('span', 'momentum-hud-mom', `${pc.momentum}M`),
         el('span', 'momentum-hud-sep momentum-long', '·'),
@@ -373,7 +376,15 @@ function gaugeRow(label, readout, value, max, barClass) {
     return wrap;
 }
 
-function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true } = {}) {
+/** Scene State strip on the HUD: Zone · Activity · Freedom (+ location when the World Bar is hidden). */
+function renderSceneStateBar(scene, { onFix = null, showLocation = true } = {}) {
+    const bar = el('div', 'momentum-hud-scene-bar');
+    if (showLocation && scene?.location) bar.append(el('span', 'momentum-hud-scene-where', String(scene.location)));
+    bar.append(renderSceneBadges(scene, { onFix }));
+    return bar;
+}
+
+function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true, scene = null } = {}) {
     const pc = state.party[0];
     const nextXp = 40 * state.level;
     const equipTarget = state.party.find((m) => m.name === ui.equipMember) ?? pc;
@@ -424,6 +435,13 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
     if (state.gold || state.currency) stats.append(el('span', 'momentum-status-gold', money(state.gold, state.currency)));
     head.append(who, stats);
     box.append(head);
+
+    // Scene State (always reachable here, even before the first RPG_SCENE tag)
+    if (!state.combat || hasSceneState(scene)) {
+        const sceneRow = el('div', 'momentum-status-scene');
+        sceneRow.append(el('span', 'momentum-status-caption', '▸ SCENE'), renderSceneBadges(scene, { onFix: state.combat || !canChangeGear ? null : onFix }));
+        box.append(sceneRow);
+    }
 
     // Vitals: HP, Momentum, XP
     const gauges = el('div', 'momentum-status-gauges');
@@ -973,12 +991,13 @@ function levelBadge(lv, pcLv, { isEnemy = false } = {}) {
     return badge;
 }
 
-function posBadge(pos, { isEnemy = false } = {}) {
+function posBadge(pos, { isEnemy = false, spot = '', coverProp = '' } = {}) {
     if (!pos || pos === 'near') return null;
     const label = POS_LABELS[pos];
     if (!label) return null;
     const badge = el('span', `momentum-pos-badge is-${pos}`, label);
-    badge.title =
+    const spotHint = spot || (pos === 'cover' && coverProp ? `behind ${coverProp}` : '');
+    const baseTip =
         pos === 'far'
             ? isEnemy
                 ? 'Backline (FAR): melee FIGHT deals ×0.75 rush damage and pulls to NEAR; SHOOT hits at full power'
@@ -986,7 +1005,40 @@ function posBadge(pos, { isEnemy = false } = {}) {
             : isEnemy
               ? 'In COVER: ranged SHOOT deals ×0.65; melee FIGHT flanks at ×1.0 and flushes out of cover'
               : 'In COVER: −35% ranged/sweep & −15% melee damage taken; using melee FIGHT leaves cover';
+    badge.title = spotHint ? `${baseTip} (${spotHint})` : baseTip;
     return badge;
+}
+
+function spotBadge(entity) {
+    if (!entity) return null;
+    const pos = entity.pos ?? 'near';
+    const raw = String(entity.spot || (pos === 'cover' && entity.coverProp ? `behind ${entity.coverProp}` : '')).trim();
+    if (!raw) return null;
+    let shortText;
+    if (pos === 'cover' && /^behind\s+(.+)$/i.test(raw)) {
+        shortText = `@ ${raw.replace(/^behind\s+/i, '')}`;
+    } else if (/^(?:clashing with|engaged with)\s+(.+)$/i.test(raw)) {
+        shortText = `⚔ ${raw.replace(/^(?:clashing with|engaged with)\s+/i, '')}`;
+    } else if (/^pinned by\s+(.+)$/i.test(raw)) {
+        shortText = `📌 ${raw.replace(/^pinned by\s+/i, '')}`;
+    } else {
+        shortText = `@ ${raw.replace(/^(?:at|on|in|by)\s+/i, '')}`;
+    }
+    const badge = el('span', `momentum-spot-badge is-${pos}`, shortText);
+    badge.title = `Arena spot: ${raw}`;
+    return badge;
+}
+
+function formatStagedPosPrefix(actor, onFix) {
+    if (onFix || !ui.stagedPos) return '';
+    const actorPos = actor?.pos ?? 'near';
+    if (ui.stagedPos === 'cover') {
+        const sameCover = actorPos === 'cover' && (!ui.stagedSpot || ui.stagedSpot === actor?.coverProp);
+        if (sameCover) return '';
+        return ui.stagedSpot ? `[POS COVER @ ${ui.stagedSpot}] ` : `[POS COVER] `;
+    }
+    if (ui.stagedPos === actorPos) return '';
+    return `[POS ${POS_LABELS[ui.stagedPos]}] `;
 }
 
 function enemyRow(enemy, state, send, { selectable = false, selected = false, multiEnemy = false } = {}) {
@@ -1014,7 +1066,8 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         });
     }
     const head = el('div', 'momentum-enemy-head');
-    const foePosNode = isActive ? posBadge(enemy.pos, { isEnemy: true }) : null;
+    const foePosNode = isActive ? posBadge(enemy.pos, { isEnemy: true, spot: enemy.spot, coverProp: enemy.coverProp }) : null;
+    const foeSpotNode = isActive ? spotBadge(enemy) : null;
     if (canPick) {
         const targetBtn = button(
             '',
@@ -1031,6 +1084,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
             el('span', 'momentum-name', enemy.name),
             levelBadge(foeLv, pcLv, { isEnemy: true }),
             ...(foePosNode ? [foePosNode] : []),
+            ...(foeSpotNode ? [foeSpotNode] : []),
         );
         if (multiEnemy) {
             targetBtn.append(el('span', 'momentum-target-badge', selected ? 'TARGET' : 'SELECT'));
@@ -1043,6 +1097,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
             el('span', 'momentum-name', enemy.name),
             levelBadge(foeLv, pcLv, { isEnemy: true }),
             ...(foePosNode ? [foePosNode] : []),
+            ...(foeSpotNode ? [foeSpotNode] : []),
         );
     }
     if (!isActive) head.append(el('span', '', enemy.state));
@@ -1053,17 +1108,15 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
                 'momentum-demand',
                 () => {
                     const actorNow = currentActor(state);
-                    const actorPos = actorNow?.pos ?? 'near';
                     const actorPrefix = actorNow?.name ? `${actorNow.name} ` : '';
-                    let cmd = `[${actorPrefix}DEMAND SURRENDER → ${enemy.name}]`;
-                    if (!lastArgs?.onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
-                        cmd = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmd}`;
-                    }
+                    const posPrefix = formatStagedPosPrefix(actorNow, lastArgs?.onFix);
+                    const cmd = `${posPrefix}[${actorPrefix}DEMAND SURRENDER → ${enemy.name}]`;
                     ui.draftText = '';
                     ui.skillTier = null;
                     ui.teamPartners = [];
                     ui.talkPartners = [];
                     ui.stagedPos = null;
+                    ui.stagedSpot = null;
                     send(cmd, true);
                 },
                 {
@@ -1120,11 +1173,13 @@ function partyStrip(state) {
         if (member === actor) chip.classList.add('is-turn');
         if (member.downed) chip.classList.add('is-down');
         if (state.combat?.phase === 'player' && acted.includes(member.name)) chip.classList.add('is-done');
-        const mPosNode = !member.downed ? posBadge(member.pos) : null;
+        const mPosNode = !member.downed ? posBadge(member.pos, { spot: member.spot, coverProp: member.coverProp }) : null;
+        const mSpotNode = !member.downed ? spotBadge(member) : null;
         chip.append(
             el('span', 'momentum-name', member.name),
             levelBadge(mLv, pcLv),
             ...(mPosNode ? [mPosNode] : []),
+            ...(mSpotNode ? [mSpotNode] : []),
         );
         chip.append(bar(member.hp, member.maxHp, 'momentum-bar-hp'));
         chip.append(el('span', 'momentum-num', member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`));
@@ -1262,7 +1317,9 @@ function playerMenu(state, actor, send, onFix = null) {
                 if (onFix) {
                     if (actorPos !== posKey) onFix({ op: 'pos', target: actor.name, pos: posKey });
                 } else {
-                    ui.stagedPos = posKey === actorPos ? null : posKey;
+                    const nextStaged = posKey === actorPos ? null : posKey;
+                    ui.stagedPos = nextStaged;
+                    if (nextStaged !== 'cover') ui.stagedSpot = null;
                     refreshHud();
                 }
             },
@@ -1276,17 +1333,70 @@ function playerMenu(state, actor, send, onFix = null) {
         posBar.append(chip);
     }
     turnBar.append(posBar);
-    const sendAndClear = (cmdText, autoSend) => {
-        let out = cmdText;
-        if (!onFix && ui.stagedPos && ui.stagedPos !== actorPos) {
-            out = `[POS ${POS_LABELS[ui.stagedPos]}] ${cmdText}`;
+    const coverProps = usableCoverProps(combat.env);
+    const coverMoveCheck = canMoveToPosition(state, actor, 'cover');
+    const pinnedForCoverShift = Boolean(
+        actor.statuses?.BOUND > 0 || actor.statuses?.SUPPRESSED > 0 || actor.statuses?.MOUNTED > 0,
+    );
+    const canPickCoverProp = actorPos === 'cover' ? !pinnedForCoverShift : coverMoveCheck.ok;
+    let coverBar = null;
+    if (coverProps.length > 0 && (effectivePos === 'cover' || (coverProps.length > 1 && canPickCoverProp))) {
+        coverBar = el('div', 'momentum-pos-bar momentum-cover-bar');
+        coverBar.append(el('span', 'momentum-option-title', 'Cover'));
+        const activeProp =
+            !onFix && ui.stagedPos === 'cover'
+                ? ui.stagedSpot || actor.coverProp || coverProps[0] || ''
+                : effectivePos === 'cover'
+                  ? actor.coverProp || coverProps[0] || ''
+                  : '';
+        for (const prop of coverProps) {
+            const isSelectedProp = effectivePos === 'cover' && activeProp === prop;
+            const propChip = button(
+                `🛡 ${prop}`,
+                `momentum-chip is-pos-chip is-cover-prop${isSelectedProp ? ' is-selected' : ''}`,
+                () => {
+                    const openDraft = document.getElementById(HUD_ID)?.querySelector('.momentum-draft-input');
+                    if (openDraft) ui.draftText = openDraft.value;
+                    ui.focusKey = `cover-prop:${prop}`;
+                    if (onFix) {
+                        if (actorPos !== 'cover' || actor.coverProp !== prop) {
+                            onFix({ op: 'pos', target: actor.name, pos: 'cover', spot: `behind ${prop}`, prop });
+                        }
+                    } else {
+                        if (actorPos === 'cover' && actor.coverProp === prop) {
+                            ui.stagedPos = null;
+                            ui.stagedSpot = null;
+                        } else {
+                            ui.stagedPos = 'cover';
+                            ui.stagedSpot = prop;
+                        }
+                        refreshHud();
+                    }
+                },
+                {
+                    disabled: !canPickCoverProp,
+                    title: canPickCoverProp
+                        ? `Take COVER behind ${prop} (if this object is destroyed, you are flushed out of cover)`
+                        : pinnedForCoverShift
+                          ? 'Pinned / bound — cannot shift cover right now'
+                          : coverMoveCheck.reason,
+                },
+            );
+            propChip.setAttribute('aria-pressed', String(isSelectedProp));
+            propChip.dataset.momentumKey = `cover-prop:${prop}`;
+            coverBar.append(propChip);
         }
+    }
+    const sendAndClear = (cmdText, autoSend) => {
+        const posPrefix = formatStagedPosPrefix(actor, onFix);
+        const out = `${posPrefix}${cmdText}`;
         if (autoSend) {
             ui.draftText = '';
             ui.skillTier = null;
             ui.teamPartners = [];
             ui.talkPartners = [];
             ui.stagedPos = null;
+            ui.stagedSpot = null;
         }
         send(out, autoSend);
     };
@@ -1332,7 +1442,7 @@ function playerMenu(state, actor, send, onFix = null) {
                   : 'Cannot flee this fight',
         }),
     );
-    box.append(turnBar, row);
+    box.append(turnBar, ...(coverBar ? [coverBar] : []), row);
     const text = el('textarea', 'text_pole momentum-draft-input');
     text.rows = 2;
     text.maxLength = 600;
@@ -2058,6 +2168,8 @@ export function renderHud(
         choices = null,
         onContinue = null,
         onFix = null,
+        scene = null,
+        worldBarShown = false,
     },
 ) {
     lastArgs = {
@@ -2079,6 +2191,8 @@ export function renderHud(
         choices,
         onContinue,
         onFix,
+        scene,
+        worldBarShown,
     };
     let hud = document.getElementById(HUD_ID);
     const restoreKey = ui.focusKey ?? focusedKey(hud);
@@ -2101,7 +2215,9 @@ export function renderHud(
     hud.replaceChildren();
 
     const top = el('div', 'momentum-hud-top');
-    top.append(renderSummary(state));
+    const activeScene = scene ?? state.scene ?? null;
+    const sceneFix = writing || state.gameOver ? null : onFix;
+    top.append(renderSummary(state, { captive: !worldBarShown && sceneState(activeScene).captive }));
     const toggle = button(collapsed ? 'Show' : 'Hide', 'momentum-hud-toggle', onToggle);
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.dataset.momentumKey = 'hide';
@@ -2185,6 +2301,7 @@ export function renderHud(
                 onContinue: state.combat || state.gameOver || writing ? null : onContinue,
                 onFix,
                 canChangeGear: !writing && !state.gameOver && state.combat?.phase !== 'defense',
+                scene: activeScene,
             }),
         );
     if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat, { inCombat: Boolean(state.combat) }));
@@ -2208,7 +2325,9 @@ export function renderHud(
         ui.itemRecipient = null;
         ui.extrasOpen = false;
         ui.stagedPos = null;
+        ui.stagedSpot = null;
         ui.draftText = '';
+        if (!worldBarShown && !ui.detailsOpen && hasSceneState(activeScene)) hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix }));
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
         if (storyChoices && ui.choicesClosed !== storyChoices.key) hud.append(renderChoices(storyChoices, send));
         return finish();
@@ -2228,6 +2347,7 @@ export function renderHud(
         ui.itemRecipient = null;
         ui.extrasOpen = false;
         ui.stagedPos = null;
+        ui.stagedSpot = null;
         ui.draftText = '';
     }
 

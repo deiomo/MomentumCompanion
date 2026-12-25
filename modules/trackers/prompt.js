@@ -15,7 +15,7 @@ update from the newest message with stated or clearly implied facts, exact names
 * return ONE JSON object only, from { to }, plain json without markdown or commentary.
 
 **fields**:
-* \`scene\`: full current scene. use local dates and times when known. at home or in private sanctuaries use \`Safe\`, elsewhere \`Dangerous\`.
+* \`scene\`: full current scene. use local dates and times when known. at home or in private sanctuaries use \`zone\`: \`Safe\`, elsewhere \`Dangerous\`. determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.
 * \`alife\`: active threads on and off screen (online, offline, goals, relations, factions, developments). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.
 * \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
 * when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
@@ -24,7 +24,7 @@ update from the newest message with stated or clearly implied facts, exact names
 
 **example** :
 {
-"scene":{"region":"","location":"","date":"Day 1, Monday","time":"Morning","weather":"","npcs":["names present"],"tasks":["objectives"],"ooc":"GM intentions and notes","zone":"Safe"},
+"scene":{"region":"","location":"","date":"Day 1, Monday","time":"Morning","weather":"","npcs":["names present"],"tasks":["objectives"],"ooc":"GM intentions and notes","zone":"Safe","activity":"Exploring","captive":false},
 "alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
 "npcs":[{"name":"","nickname":"","tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
 "locations":[{"name":"","nickname":"","region":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
@@ -142,7 +142,17 @@ export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) 
     const scene = world.scene;
     if (scene) {
         const where = [scene.region, scene.location].filter(Boolean).join(' › ');
-        const parts = battle ? [where, scene.time, scene.weather] : [where, scene.date, scene.time, scene.weather, scene.zone && `Zone: ${scene.zone}`];
+        const parts = battle
+            ? [where, scene.time, scene.weather]
+            : [
+                  where,
+                  scene.date,
+                  scene.time,
+                  scene.weather,
+                  scene.zone && `Zone: ${scene.zone}`,
+                  scene.activity && `Activity: ${scene.activity}`,
+                  scene.captive ? 'Freedom: Captive' : '',
+              ];
         if (parts.some(Boolean)) lines.push(`*  Scene: ${parts.filter(Boolean).join(' | ')}`);
         if (scene.npcs?.length) lines.push(`*  Present: ${scene.npcs.join(', ')}`);
         if (!battle && scene.tasks?.length) lines.push(`*  Tasks: ${scene.tasks.join('; ')}`);

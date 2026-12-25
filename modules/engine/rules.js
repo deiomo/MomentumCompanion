@@ -1428,9 +1428,111 @@ export function normalizePosition(raw) {
     return null;
 }
 
+const DESTROYED_PROP_RE =
+    /\b(destroyed|shattered|smashed|splintered|collapsed|ruined|pulverized|blown\s+apart|demolished|obliterated)\b/i;
+
+const COVER_PROP_GENERIC_WORDS = new Set([
+    ...ARENA_STOP_WORDS,
+    'cover',
+    'open',
+    'closed',
+    'metal',
+    'steel',
+    'iron',
+    'stone',
+    'concrete',
+    'wooden',
+    'wood',
+    'brick',
+    'glass',
+    'tall',
+    'low',
+    'wide',
+    'thick',
+    'solid',
+    'sturdy',
+    'overturned',
+    'rusted',
+    'damaged',
+]);
+
+/** True when an arena object string is physical cover and has not been marked destroyed/shattered/collapsed. */
+export function isUsableCoverProp(prop) {
+    const s = String(prop ?? '').trim();
+    if (!s) return false;
+    return !DESTROYED_PROP_RE.test(s);
+}
+
+/** Returns all currently intact/usable cover objects from `combat.env`. */
+export function usableCoverProps(env) {
+    if (!Array.isArray(env?.objects)) return [];
+    return env.objects.map((o) => String(o ?? '').trim()).filter(isUsableCoverProp);
+}
+
 /** True when the arena currently lists at least one physical object usable as cover. */
 export function hasCoverProps(env) {
-    return Boolean(Array.isArray(env?.objects) && env.objects.length > 0);
+    return usableCoverProps(env).length > 0;
+}
+
+function propTokens(text, { dropGeneric = false } = {}) {
+    const raw = (String(text ?? '').toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(
+        (w) => !ARENA_STOP_WORDS.has(w),
+    );
+    if (!dropGeneric) return raw;
+    const specific = raw.filter((w) => !COVER_PROP_GENERIC_WORDS.has(w));
+    return specific.length ? specific : raw;
+}
+
+/**
+ * Matches freeform movement/spot text (e.g. `"behind the desk"` or `"steel pillar"`) against intact
+ * `env.objects` entries, returning the best canonical object string from `env.objects` or `null`.
+ */
+export function matchCoverProp(text, env) {
+    const props = usableCoverProps(env);
+    if (!props.length || !text) return null;
+    const q = String(text).trim().toLowerCase();
+    if (!q) return null;
+
+    for (const p of props) {
+        const pl = p.toLowerCase();
+        if (pl === q || q.includes(pl)) return p;
+    }
+
+    const qSpecific = propTokens(q, { dropGeneric: true });
+    const qAll = propTokens(q, { dropGeneric: false });
+    if (!qAll.length) return null;
+    const qSpecificStems = new Set(qSpecific.map(stemWord));
+    const qAllStems = new Set(qAll.map(stemWord));
+
+    let best = null;
+    let bestScore = 0;
+    for (const p of props) {
+        const pSpecific = propTokens(p, { dropGeneric: true });
+        const pAll = propTokens(p, { dropGeneric: false });
+        const specificHits = pSpecific.filter((w) => qSpecific.includes(w) || qSpecificStems.has(stemWord(w))).length;
+        const allHits = pAll.filter((w) => qAll.includes(w) || qAllStems.has(stemWord(w))).length;
+        const score = specificHits * 10 + allHits;
+        if (specificHits > 0 && score > bestScore) {
+            bestScore = score;
+            best = p;
+        }
+    }
+    return best;
+}
+
+/**
+ * Checks whether a combatant's bound `coverProp` still exists intact in `env.objects`.
+ * Returns the live canonical prop name (tolerating minor AI label edits like `"Desk with radio"` -> `"Desk"`)
+ * or `null` when that specific prop was removed or marked destroyed/shattered/collapsed.
+ */
+export function findIntactCoverProp(coverProp, env) {
+    if (!coverProp) return null;
+    const props = usableCoverProps(env);
+    if (!props.length) return null;
+    const targetLower = String(coverProp).trim().toLowerCase();
+    const exact = props.find((p) => p.toLowerCase() === targetLower);
+    if (exact) return exact;
+    return matchCoverProp(coverProp, env);
 }
 
 /** True when an enemy name matches a dedicated ranged/backline archetype. */
@@ -1719,3 +1821,64 @@ export const BARE_LAZY_COVER_RE = /^(?:i\s+)?(?:take\s+|use\s+)?cover[.!]*$/i;
  */
 export const COVER_COUNTER_ATTACK_RE =
     /\b(flank\w*|surround\w*|encircl\w*|pincer\w*|breach\w*|grenad\w*|frag\w*|explos\w*|flashbang\w*|smoke\w*|gas|molotov\w*|incendiar\w*|mortar\w*|rocket\w*|missil\w*|artiller\w*|flush\w*|rush\w*|charg\w*|tackl\w*|grappl\w*|lung(?:e|es|ed|ing))\b/i;
+
+export const SCENE_ZONES = ['Safe', 'Dangerous'];
+export const SCENE_ACTIVITIES = ['Exploring', 'Conversation', 'Resting'];
+
+export function normalizeSceneZone(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    if (/\bsafe\b/i.test(s)) return 'Safe';
+    if (/\b(danger(?:ous)?|hostile|hazard(?:ous)?|wild(?:erness)?)\b/i.test(s)) return 'Dangerous';
+    return '';
+}
+
+export function normalizeSceneActivity(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    // A copied option list ("Exploring / Conversation / Resting") picks nothing.
+    if (/\b(?:exploring|conversation|resting)\s*[/|]\s*(?:exploring|conversation|resting)\b/i.test(s)) return '';
+    if (
+        /\b(convers\w*|dialog\w*|talk(?:ing)?|chat(?:ting)?|social\w*|negotiat\w*|interrogat\w*|bond(?:ing)?|plan(?:ning)?|parley|council|debate|confess\w*|heart[- ]to[- ]heart)\b/i.test(
+            s,
+        )
+    ) {
+        return 'Conversation';
+    }
+    if (
+        /\b(rest(?:ing)?|camp(?:ing)?|sleep(?:ing)?|slumber\w*|nap(?:ping)?|eat(?:ing)?|meal|dine|dining|recover\w*|recuperat\w*|downtime|relax\w*|heal(?:ing)?\s+up)\b/i.test(
+            s,
+        )
+    ) {
+        return 'Resting';
+    }
+    if (
+        /\b(explor\w*|travel\w*|walk(?:ing)?|march\w*|roam\w*|investigat\w*|search\w*|scaveng\w*|patrol\w*|sneak\w*|infiltrat\w*|scout\w*|climb\w*|trek\w*|delv\w*|navigat\w*)\b/i.test(
+            s,
+        )
+    ) {
+        return 'Exploring';
+    }
+    return '';
+}
+
+export function normalizeSceneCaptive(raw) {
+    if (typeof raw === 'boolean') return raw;
+    if (typeof raw === 'number') return raw === 1 ? true : raw === 0 ? false : null;
+    const s = String(raw ?? '').trim();
+    if (!s) return null;
+    if (/^(true|1|yes|y)$/i.test(s)) return true;
+    if (/^(false|0|no|n)$/i.test(s)) return false;
+    if (/\b(not\s+captiv\w*|not\s+imprison\w*|free|freed|escaped|released|liberty|at\s+large|unrestrained|uncaptured)\b/i.test(s)) {
+        return false;
+    }
+    if (
+        /\b(captiv\w*|prison\w*|imprison\w*|caged|jailed|detain\w*|captured|enslav\w*|hostage|chained|shackled|locked\s+up|in\s+custody|under\s+guard|restrained)\b/i.test(
+            s,
+        )
+    ) {
+        return true;
+    }
+    return null;
+}
+

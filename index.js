@@ -4,14 +4,14 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { showPlayerGuide, showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
-import { WORLD_DEFAULTS, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, worldInterceptor } from './modules/worldTrackers.js';
+import { WORLD_DEFAULTS, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, worldInterceptor } from './modules/worldTrackers.js';
 
 const EXTENSION_NAME = 'momentum-companion';
 
@@ -612,10 +612,16 @@ async function init() {
         onCheck: () => showSetupCheck(getSettings),
         onGuide: () => showPlayerGuide(getSettings),
         zone: getWorldZone,
+        scene: getWorldScene,
+        onFixSaved: refreshWorld,
         continueChat: continueInNewChat,
         debug: () => showDebugInfo(getSettings),
     });
-    initWorld(getSettings, { inCombat: () => Boolean(currentState.inCombat), npcInfo: engineNpcInfo });
+    initWorld(getSettings, {
+        inCombat: () => Boolean(currentState.inCombat),
+        npcInfo: engineNpcInfo,
+        onFix: applyEngineFix,
+    });
     globalThis.momentumInterceptor = momentumInterceptor;
     addStopBattleButton();
 

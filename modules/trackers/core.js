@@ -3,12 +3,13 @@
 // Updates come from a separate AI call (saved on the message they describe)
 // or from sheets the story AI still writes in its replies.
 
-import { hashString } from '../engine/core.js';
+import { hashString, parseTags } from '../engine/core.js';
+import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../engine/rules.js';
 import { splitStoryChoices } from '../engine/choices.js';
 import { replayMessages } from '../replay.js';
 import { isSystemMessage, isOutOfCharacter, nameKey } from '../engine/text.js';
 
-export const SCENE_FIELDS = ['region', 'location', 'date', 'time', 'weather', 'npcs', 'tasks', 'ooc', 'zone'];
+export const SCENE_FIELDS = ['region', 'location', 'date', 'time', 'weather', 'npcs', 'tasks', 'ooc', 'zone', 'activity', 'captive'];
 export const SCENE_LISTS = ['npcs', 'tasks'];
 export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'factions', 'developments'];
 export const NPC_FIELDS = ['name', 'nickname', 'colour', 'physiology', 'sociology', 'psychology', 'irrationality', 'strengths', 'weaknesses', 'traits', 'alife', 'nemesis', 'backstory'];
@@ -48,6 +49,7 @@ function fieldKey(raw) {
         task: 'tasks', objectives: 'tasks', notes: 'ooc', gmnotes: 'ooc', place: 'location',
         nick: 'nickname', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
         relation: 'relations', goal: 'goals', zonetype: 'zone',
+        sceneactivity: 'activity', focus: 'activity', freedom: 'captive', captivity: 'captive', prisoner: 'captive',
     };
     return Object.hasOwn(aliases, key) ? aliases[key] : key;
 }
@@ -83,20 +85,26 @@ function cleanEntity(raw, fields) {
     return entity.name ? entity : null;
 }
 
-function cleanScene(raw) {
+export function cleanScene(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const scene = {};
     for (const [rawKey, value] of Object.entries(raw)) {
         const key = fieldKey(rawKey);
         if (!SCENE_FIELDS.includes(key)) continue;
-        if (SCENE_LISTS.includes(key)) {
+        if (key === 'captive') {
+            const cap = normalizeSceneCaptive(value);
+            if (cap !== null) scene.captive = cap;
+        } else if (key === 'activity') {
+            const act = normalizeSceneActivity(value);
+            if (act) scene.activity = act;
+        } else if (SCENE_LISTS.includes(key)) {
             scene[key] = cleanList(value, key === 'npcs');
         } else {
             const text = cleanText(value, key === 'ooc' ? FIELD_LENGTH : 120);
             if (text && !EMPTY.test(text)) scene[key] = text;
         }
     }
-    if (scene.zone) scene.zone = /safe/i.test(scene.zone) ? 'Safe' : /danger/i.test(scene.zone) ? 'Dangerous' : scene.zone;
+    if (scene.zone) scene.zone = normalizeSceneZone(scene.zone) || scene.zone;
     return Object.keys(scene).length ? scene : null;
 }
 
@@ -562,42 +570,77 @@ export function snapshotWorld(world) {
  * @param {{upTo?: number, readSheets?: boolean, skipStoredAt?: number, sheetCache?: WeakMap, cache?: object, start?: object, tiers?: object}} options
  *   `tiers`: {party, foes, pins} for NPC tiers (see tierNames); minor NPCs are dropped first at the cap
  */
-export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStoredAt = -1, sheetCache = null, cache = null, start = null, tiers = null } = {}) {
+export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStoredAt = -1, sheetCache = null, cache = null, start = null, tiers = null, initialFixes = null } = {}) {
     const names = tierNames(tiers ?? {});
     const last = Math.min(upTo, (chat?.length ?? 0) - 1);
+    const applySceneFixes = (world, fixes) => {
+        if (!Array.isArray(fixes) || !fixes.length) return;
+        for (const fix of fixes) {
+            if (fix?.op !== 'scene') continue;
+            if (fix.clear === true) {
+                world.scene = null;
+                continue;
+            }
+            const cleaned = cleanScene(fix);
+            if (cleaned) world.scene = { ...(world.scene ?? {}), ...cleaned };
+        }
+    };
     return replayMessages(chat, last, {
         cache,
-        settings: { readSheets, start, tiers },
+        settings: {
+            readSheets,
+            start,
+            tiers,
+            initialFixes: Array.isArray(initialFixes) ? initialFixes.filter((f) => f?.op === 'scene') : null,
+        },
         metadata: (message, index) => {
             const w = index === skipStoredAt ? undefined : message?.extra?.momentum_world;
-            return w === undefined ? undefined : JSON.stringify(w);
+            const sceneFixes = Array.isArray(message?.extra?.momentum_fixes)
+                ? message.extra.momentum_fixes.filter((f) => f?.op === 'scene')
+                : [];
+            if (w === undefined && !sceneFixes.length) return undefined;
+            return JSON.stringify([w, sceneFixes]);
         },
         create() {
             const world = createWorld();
             // A carried snapshot is older than every message.
             if (start) applyUpdate(world, normalizeUpdate(start), -1, names);
+            applySceneFixes(world, initialFixes);
             return { world, lastTracked: -1, repliesSince: 0 };
         },
         apply(result, message, index) {
-            if (!message || message.is_user || isSystemMessage(message) || isAside(chat, index)) return;
-            result.repliesSince++;
-            if (readSheets) {
-                let sheets;
-                const cached = sheetCache?.get(message);
-                if (cached && cached.mes === message.mes) {
-                    sheets = cached.sheets;
-                } else {
-                    sheets = parseSheets(message.mes);
-                    sheetCache?.set(message, { mes: message.mes, sheets });
+            if (!message) return;
+            if (!message.is_user && !isSystemMessage(message) && !isAside(chat, index)) {
+                result.repliesSince++;
+                if (readSheets) {
+                    let sheets;
+                    const cached = sheetCache?.get(message);
+                    if (cached && cached.mes === message.mes) {
+                        sheets = cached.sheets;
+                    } else {
+                        sheets = parseSheets(message.mes);
+                        sheetCache?.set(message, { mes: message.mes, sheets });
+                    }
+                    if (sheets) applyUpdate(result.world, structuredClone(sheets), index, names);
                 }
-                if (sheets) applyUpdate(result.world, structuredClone(sheets), index, names);
+                for (const tag of parseTags(message.mes)) {
+                    if (tag.name === 'SCENE' && tag.data && typeof tag.data === 'object') {
+                        if (tag.data.clear === true || /^(true|1|yes)$/i.test(String(tag.data.clear ?? ''))) {
+                            result.world.scene = null;
+                        } else {
+                            const cleanedTagScene = cleanScene(tag.data);
+                            if (cleanedTagScene) result.world.scene = { ...(result.world.scene ?? {}), ...cleanedTagScene };
+                        }
+                    }
+                }
+                const stored = index === skipStoredAt ? null : storedUpdate(message);
+                if (stored) {
+                    applyUpdate(result.world, stored, index, names);
+                    result.lastTracked = index;
+                    result.repliesSince = 0;
+                }
             }
-            const stored = index === skipStoredAt ? null : storedUpdate(message);
-            if (stored) {
-                applyUpdate(result.world, stored, index, names);
-                result.lastTracked = index;
-                result.repliesSince = 0;
-            }
+            applySceneFixes(result.world, message.extra?.momentum_fixes);
         },
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.

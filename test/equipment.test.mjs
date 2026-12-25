@@ -1456,3 +1456,148 @@ test('weapon caliber & weight scaling: shotguns/rifles/2H out-damage pistols and
     assert.equal(findInv('Heavy Breacher Shotgun')?.atk, 8, 'LV 1 explicit +8 ATK shotgun is no longer clamped down to +6');
 });
 
+test('combat positional spot tracker, prop-specific cover destruction, defense context prop binding, and automatic spot syncing', () => {
+    const g = play({ pcName: 'Kai', nsfw: true });
+    g.send(
+        tag('JOIN', { name: 'Mira' }) +
+            tag('POS', { target: 'Mira', pos: 'far' }) +
+            tag('EQUIP', { target: 'Kai', item: 'Iron Sword', slot: 'weapon', atk: 3 }) +
+            tag('EQUIP', { target: 'Mira', item: 'Glock 19', slot: 'ranged', atk: 3 }) +
+            tag('ENCOUNTER', {
+                class: 'MINI-BOSS',
+                enemies: [
+                    { name: 'Pointman', pos: 'far', spot: 'upper catwalk' },
+                    { name: 'Breacher', pos: 'cover', spot: 'Steel stairwell door' },
+                ],
+            }) +
+            tag('ENV', {
+                objects: ['Wooden crate', 'Stone pillar', 'Steel stairwell door'],
+                factors: ['Dim amber light'],
+            }),
+    );
+
+    const kai = g.state.party[0];
+    const mira = g.state.party[1];
+    const [pointman, breacher] = g.state.combat.enemies;
+
+    assert.equal(pointman.spot, 'upper catwalk');
+    assert.equal(breacher.coverProp, 'Steel stairwell door');
+    assert.equal(breacher.spot, 'behind Steel stairwell door');
+
+    let prompt = buildStatePrompt(g.state);
+    assert.match(
+        prompt,
+        /Positions: Kai \[NEAR\] \| Mira \[FAR\] \|\| Pointman \[FAR @ upper catwalk\] \| Breacher \[COVER @ Steel stairwell door\]/,
+    );
+
+    // Bracket [POS COVER @ Prop] binds Kai to Wooden crate and updates moveCue
+    g.send('[POS COVER @ Wooden crate] [Kai DEFEND]', true);
+    assert.equal(kai.pos, 'cover');
+    assert.equal(kai.coverProp, 'Wooden crate');
+    assert.equal(kai.spot, 'behind Wooden crate');
+    prompt = buildStatePrompt(g.state);
+    assert.match(prompt, /Kai just ducked into COVER behind Wooden crate before acting/);
+    g.send(tag('GUARD', { actor: 'Kai' }));
+
+    // /momentum pos fix command supports '@ <spot>' and binds Mira to Stone pillar
+    const parsedFix = parseFixCommand('pos Mira cover @ Stone pillar');
+    assert.deepEqual(parsedFix, { op: 'pos', target: 'Mira', pos: 'cover', spot: 'Stone pillar' });
+    g.send('', false, { momentum_fixes: [parsedFix] });
+    assert.equal(mira.pos, 'cover');
+    assert.equal(mira.coverProp, 'Stone pillar');
+    assert.equal(mira.spot, 'behind Stone pillar');
+
+    prompt = buildStatePrompt(g.state);
+    assert.match(
+        prompt,
+        /Positions: Kai \[COVER @ Wooden crate\] \| Mira \[COVER @ Stone pillar\] \|\| Pointman \[FAR @ upper catwalk\] \| Breacher \[COVER @ Steel stairwell door\]/,
+    );
+
+    // 1. Prop-specific cover destruction: smashing Wooden crate flushes ONLY Kai, leaving Mira & Breacher in COVER!
+    const destroyEv = g.send(
+        tag('ENV', {
+            objects: ['Wooden crate (destroyed)', 'Stone pillar', 'Steel stairwell door'],
+            factors: ['Splintered wood'],
+        }),
+    );
+    assert.equal(kai.pos, 'near', 'Kai is flushed to NEAR when Wooden crate is destroyed');
+    assert.equal(kai.coverProp, undefined);
+    assert.equal(kai.spot, undefined);
+    assert.equal(mira.pos, 'cover', 'Mira remains in COVER behind intact Stone pillar');
+    assert.equal(mira.coverProp, 'Stone pillar');
+    assert.equal(breacher.pos, 'cover', 'Breacher remains in COVER behind intact Steel stairwell door');
+    assert.ok(destroyEv.some((e) => /Kai's cover \(Wooden crate\) was destroyed/.test(e.text)));
+
+    // Removing Steel stairwell door from RPG_ENV flushes ONLY Breacher while Mira stays behind Stone pillar!
+    const foeFlushEv = g.send(tag('ENV', { objects: ['Stone pillar', 'Desk with radio'] }));
+    assert.equal(breacher.pos, 'near', 'Breacher is flushed when Steel stairwell door is removed');
+    assert.equal(breacher.coverProp, undefined);
+    assert.equal(breacher.spot, undefined);
+    assert.equal(mira.pos, 'cover', 'Mira still remains in COVER behind Stone pillar');
+    assert.ok(foeFlushEv.some((e) => /Breacher's cover \(Steel stairwell door\) was destroyed/.test(e.text)));
+
+    // 2. Mira acts -> enemies attack -> RPG_DEFEND move context binds bare RPG_POS {"pos":"cover"} to "Desk with radio" (objects[1])!
+    g.send('[Mira SHOOT → Pointman]', true);
+    g.send(
+        tag('SHOOT', { actor: 'Mira', target: 'Pointman', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Pointman', name: 'Pistol Shot', target: 'Kai' }) +
+            tag('ATTACK', { attacker: 'Breacher', name: 'Pinning Mount', target: 'Mira' }),
+    );
+    g.send('I shove past into desk cover!', true);
+    g.send(
+        tag('DEFEND', {
+            results: [
+                {
+                    attacker: 'Pointman',
+                    target: 'Kai',
+                    verdict: 'clean',
+                    move: 'ducked under sloppy muzzle sweep, shoved to desk cover',
+                    varied: true,
+                },
+                {
+                    attacker: 'Breacher',
+                    target: 'Mira',
+                    verdict: 'full',
+                    move: 'caught in the open',
+                },
+            ],
+        }) + tag('POS', { target: 'Kai', pos: 'cover' }),
+    );
+    assert.equal(kai.pos, 'cover');
+    assert.equal(kai.coverProp, 'Desk with radio', 'Defense move context binds bare RPG_POS cover to Desk with radio instead of objects[0]');
+    assert.equal(kai.spot, 'behind Desk with radio');
+
+    // 3. MOUNTED pin auto-syncs Mira to NEAR + "pinned by Breacher"
+    assert.equal(mira.pos, 'near');
+    assert.equal(mira.coverProp, undefined);
+    assert.equal(mira.spot, 'pinned by Breacher');
+
+    // 4. Melee rush auto-syncs Kai from "behind Desk with radio" -> NEAR "clashing with Breacher"
+    breacher.hp = 20;
+    g.send('[Kai FIGHT → Breacher]', true);
+    g.send(tag('FIGHT', { actor: 'Kai', target: 'Breacher', verdict: 'hit' }));
+    assert.equal(kai.pos, 'near');
+    assert.equal(kai.coverProp, undefined);
+    assert.equal(kai.spot, 'clashing with Breacher');
+
+    // 5. Defeating Breacher clears Breacher's spot AND clears engagement spots referencing Breacher!
+    breacher.hp = 1;
+    g.send('[Mira SHOOT → Breacher]', true);
+    g.send(
+        tag('SHOOT', { actor: 'Mira', target: 'Breacher', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Pointman', name: 'Shot', target: 'Mira' }),
+    );
+    assert.equal(breacher.state, 'defeated');
+    assert.equal(kai.spot, undefined, 'Defeating Breacher clears Kai clashing engagement spot');
+    assert.equal(mira.spot, undefined, 'Defeating Breacher clears Mira pinned engagement spot');
+
+    // Countering breaks MOUNTED cleanly as well, and ending combat clears all remaining spots
+    g.send('Counter the shot!', true);
+    pointman.hp = 1;
+    g.send(tag('DEFEND', { results: [{ attacker: 'Pointman', target: 'Mira', verdict: 'counter', move: 'return fire' }] }));
+    assert.equal(g.state.combat, null, 'Battle ended in victory');
+    assert.equal(kai.spot, undefined);
+    assert.equal(mira.spot, undefined);
+});
+
+

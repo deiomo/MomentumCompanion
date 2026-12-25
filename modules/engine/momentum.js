@@ -74,7 +74,7 @@ export function change(member, delta, events, { raw = false } = {}) {
 export function extractPosPrefix(text) {
     const trimmed = String(text ?? '').trim();
     const head = trimmed.match(/^\[(?:POS|MOVE|POSITION)(?=\s|\]|$)/i);
-    if (!head) return { pos: null, invalidPos: null, rest: trimmed };
+    if (!head) return { pos: null, spot: null, invalidPos: null, rest: trimmed };
     let depth = 1;
     let closeAt = -1;
     for (let i = head[0].length; i < trimmed.length; i++) {
@@ -84,14 +84,25 @@ export function extractPosPrefix(text) {
             break;
         }
     }
-    if (closeAt < 0) return { pos: null, invalidPos: '?', rest: '' };
-    const raw = trimmed.slice(head[0].length, closeAt).trim().toLowerCase();
+    if (closeAt < 0) return { pos: null, spot: null, invalidPos: '?', rest: '' };
+    const rawInside = trimmed.slice(head[0].length, closeAt).trim();
     const rest = trimmed.slice(closeAt + 1).trim();
-    if (['near', 'far', 'cover', 'front', 'back'].includes(raw)) {
-        const pos = raw === 'front' ? 'near' : raw === 'back' ? 'far' : raw;
-        return { pos, invalidPos: null, rest };
+    const sepMatch = rawInside.match(/^([a-z-]+)(?:\s*(?:@|:|—|\bbehind\b)\s*([\s\S]+))?$/i);
+    if (sepMatch) {
+        const rawPos = sepMatch[1].toLowerCase();
+        const rawSpot = (sepMatch[2] ?? '').trim().slice(0, 48);
+        if (['near', 'far', 'cover', 'front', 'back'].includes(rawPos)) {
+            const pos = rawPos === 'front' ? 'near' : rawPos === 'back' ? 'far' : rawPos;
+            const tail = rawInside.slice(sepMatch[1].length).trim();
+            const spot = rawSpot
+                ? pos === 'cover' && /^behind\b/i.test(tail) && !/^behind\b/i.test(rawSpot)
+                    ? `behind ${rawSpot}`
+                    : rawSpot
+                : null;
+            return { pos, spot, invalidPos: null, rest };
+        }
     }
-    return { pos: null, invalidPos: raw || '?', rest };
+    return { pos: null, spot: null, invalidPos: rawInside.toLowerCase() || '?', rest };
 }
 function parseTeamList(rawTeam) {
     let body = String(rawTeam ?? '').trim();

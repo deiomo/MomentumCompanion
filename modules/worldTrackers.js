@@ -31,6 +31,7 @@ export const WORLD_DEFAULTS = {
 let getSettingsRef = () => ({ world: WORLD_DEFAULTS });
 let isInCombat = () => false;
 let npcInfo = () => null;
+let onFixRef = null;
 let pending = null;
 let status = { kind: 'idle', text: '' };
 let latest = null;
@@ -85,8 +86,10 @@ function showCodex() {
 }
 
 function compute(upTo, skipStoredAt) {
-    return replayWorld(getContext().chat ?? [], {
-        start: getContext().chatMetadata?.momentum_carry?.world ?? null,
+    const context = getContext();
+    return replayWorld(context.chat ?? [], {
+        start: context.chatMetadata?.momentum_carry?.world ?? null,
+        initialFixes: context.chatMetadata?.momentum_fixes ?? null,
         tiers: tierInput(),
         upTo,
         skipStoredAt,
@@ -152,6 +155,7 @@ function draw() {
         onUpdate: () => updateWorldNow(),
         onCodex: () => showCodex(),
         onShowReply: lastReply ? () => openReply(lastReply) : null,
+        onFix: onFixRef ? (fix) => onFixRef(fix) : null,
     });
 }
 
@@ -346,6 +350,11 @@ export function getWorldZone(end) {
     return compute(end).world?.scene?.zone || null;
 }
 
+export function getWorldScene(end) {
+    if (!isOn()) return null;
+    return compute(end).world?.scene ?? null;
+}
+
 export function getWorldStatePrompt() {
     return worldBlock(compute().world);
 }
@@ -377,7 +386,7 @@ function registerCommand() {
     }));
 }
 
-export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo }) {
+export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix } = {}) {
     getSettingsRef = getSettings;
     // 1.2.0 allowed 1500 tokens, too little for thinking models: move that default up once.
     const world = getSettings().world;
@@ -388,6 +397,7 @@ export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo }) {
     }
     isInCombat = inCombat;
     if (readNpcInfo) npcInfo = readNpcInfo;
+    onFixRef = onFix ?? null;
     try {
         registerCommand();
     } catch (error) {
