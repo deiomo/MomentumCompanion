@@ -121,8 +121,12 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Enable World Trackers in settings to offload Scene, A-Life, and NPC/Location/News Codex updates to a fast background profile, and optionally use Model Switcher to swap profiles between story and normal battles.',
             },
             {
+                lead: 'Master Control & Prompt Editor',
+                body: 'Open Master Control & Prompts (🎛 Master Control / 📝 Prompt Editor tabs, the wand menu, or /momentum control) to see what deterministic Code vs the AI handles, switch any component between Code and AI, and inspect or customize the extension\'s [MOMENTUM ENGINE] prompts.',
+            },
+            {
                 lead: 'Quick Slash Commands',
-                body: '/momentum check (setup & style picker) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
+                body: '/momentum check (setup & style picker) · /momentum control (Code vs AI switches) · /momentum prompts (prompt editor & live preview) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
             },
         ],
     },

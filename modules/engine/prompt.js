@@ -17,6 +17,8 @@ import {
     matchFreeformItem,
     detectStoryOpeningStrike,
     STALE_ACTIVITY_REPLIES,
+    createState,
+    replayChat,
 } from './core.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
@@ -1044,6 +1046,162 @@ export function isOpenWorldLocation(location) {
     return OPEN_WORLD_LOCATION_RE.test(loc) && !SANCTUARY_LOCATION_RE.test(loc);
 }
 
+export const PROMPT_SECTION_DEFS = [
+    {
+        key: 'header',
+        label: 'Core Engine Header',
+        phase: 'All phases',
+        description: 'Top [MOMENTUM ENGINE] authority rule telling the AI what facts code owns vs prose.',
+    },
+    {
+        key: 'storyRules',
+        label: 'Story State & Tag Reporting',
+        phase: 'Story mode',
+        description: 'Instructions for reporting RPG_SCENE, RPG_JOIN/LEAVE, RPG_GIVE/TAKE, RPG_EQUIP, RPG_ITEM, RPG_GOLD, and RPG_CLOTHING.',
+    },
+    {
+        key: 'combatOpen',
+        label: 'Opening Combat & Encounter Triggers',
+        phase: 'Story mode',
+        description: 'When and how to emit RPG_ENCOUNTER, RPG_ENV, on-field RPG_SPOT/RPG_EVADE, and opening strike tags.',
+    },
+    {
+        key: 'aftermath',
+        label: 'Post-Battle Aftermath Transition',
+        phase: 'Post-battle aftermath',
+        description: 'How the AI closes out a finished battle and returns smoothly to story mode.',
+    },
+    {
+        key: 'combatArena',
+        label: 'Combat Pacing & Mid-Fight Tags',
+        phase: 'Combat — all phases',
+        description: 'Mid-battle pacing, stop-at-decision rule, and mid-fight RPG_JOIN/LEAVE/POS/ENV/CLOTHING rules ({OUTCOME_RULE} inserts live lethal forecast rules).',
+    },
+    {
+        key: 'defenseJudge',
+        label: 'Defense Verdict Rubric',
+        phase: 'Combat — defense phase',
+        description: 'How the AI judges full, glancing, clean, and counter defense verdicts ({TACTICAL_NOTE} inserts 0-DMG tactical interrupt rules when relevant).',
+    },
+    {
+        key: 'enemyTactics',
+        label: 'Enemy Tactics & Status Aggression',
+        phase: 'Combat — enemy attack phase',
+        description: 'How aggressively enemies choose named status-inflicting moves and coordinate combos.',
+    },
+    {
+        key: 'storyExtra',
+        label: 'Custom Story Addendum',
+        phase: 'Story mode (extra)',
+        description: 'Optional extra instructions appended to [MOMENTUM ENGINE] outside combat.',
+        isExtra: true,
+    },
+    {
+        key: 'combatExtra',
+        label: 'Custom Combat Addendum',
+        phase: 'Combat mode (extra)',
+        description: 'Optional extra instructions appended to [MOMENTUM ENGINE] during combat.',
+        isExtra: true,
+    },
+];
+
+const PROMPT_SECTION_KEYS = new Set(PROMPT_SECTION_DEFS.map((d) => d.key));
+
+export function normalizePromptOverrides(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const key of PROMPT_SECTION_KEYS) {
+        if (typeof raw[key] === 'string' && raw[key].trim()) {
+            out[key] = raw[key].replace(/\r\n/g, '\n').trim();
+        }
+    }
+    return out;
+}
+
+function resolveOverride(overrides, key, fallback) {
+    const custom = overrides && typeof overrides[key] === 'string' ? overrides[key].trim() : '';
+    return custom || fallback;
+}
+
+function defaultHeaderLine(s) {
+    const gearClause =
+        s?.codeGearScaling === false
+            ? 'engine owns HP, damage, rolls, healing, Momentum, and levels; AI defines gear and consumable stats via tags'
+            : 'engine owns HP, damage, rolls, healing, Momentum, levels, and locked gear stats';
+    return `[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (${gearClause}).`;
+}
+
+function defaultStoryRulesLine(s) {
+    const maxComp = getMaxCompanions(s);
+    const curComp = Math.max(0, (s?.party?.length ?? 1) - 1);
+    const joinNote =
+        maxComp === 0
+            ? 'solo limit: 0 companions allowed'
+            : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
+    const gearStatNote =
+        s?.codeGearScaling === false
+            ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
+            : 'or omit stats to let the engine scale & lock them by weapon class';
+    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
+}
+
+function defaultAftermathLine(s, { choicesActive = true } = {}) {
+    return `narrate the immediate aftermath and return smoothly to full story mode (${choicesActive ? 'resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS' : 'resume normal story prose and trackers; omit numbered story choice menus, combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS'}).`;
+}
+
+function defaultCombatOpenLine(s) {
+    const maxEnemies = getMaxEnemies(s);
+    const hordeMin = getHordeThreshold(s);
+    return `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage.`;
+}
+
+function defaultCombatArenaLine(s) {
+    const maxComp = getMaxCompanions(s);
+    const maxEnemies = getMaxEnemies(s);
+    const hordeMin = getHordeThreshold(s);
+    return `No story menus. Show contact or intent and stop at the next decision. {OUTCOME_RULE} Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`;
+}
+
+function defaultDefenseJudgeLine(s) {
+    const repeatSentence =
+        s?.codeDefenseHabits === false
+            ? 'Downgrade repeated moves directly in your verdict.'
+            : 'The engine tightens repeated moves itself.';
+    return `Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.{TACTICAL_NOTE} Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). ${repeatSentence} Mark varied true only for creative variety.`;
+}
+
+function defaultEnemyTacticsLine(s, { hasOpenings = false } = {}) {
+    if (s?.codeAutoStatuses === false) {
+        return 'ENEMY TACTICS & COMBOS: fight smart and dirty — automatic status inference is off, so add explicit "status":"STATUS" on RPG_ATTACK (or emit RPG_STATUS) whenever an enemy hit inflicts a debuff or escalates a combo!';
+    }
+    const moveExamples = s?.nsfw
+        ? 'named, status-inflicting moves (e.g. Suppressing Burst, Flashbang, Disarming Sweep, Grapple Pin, Pinning Mount, Skirt Rip, Crop Spank, Siren Gaze, Sweet Spores, Cruel Denial, Humiliating Taunt, Teasing Caress)'
+        : 'named, setting-appropriate moves (e.g. Suppressing Burst, Flashbang/Dust Toss, Disarming Sweep, Concussive Slam, Grapple Pin, Bleeding Slash, Sunder Blow, Choking Hold, Frost/Shock/Venom/Flame Strike)';
+    return hasOpenings
+        ? `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so hits inflict real debuffs, escalate 2-step statuses, counter party buffs, and detonate combos!`
+        : `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so unblocked hits inflict setting-appropriate debuffs and set up combos!`;
+}
+
+export function getPromptSectionDefaults(state, { storyChoices = true, presetPrompts = null } = {}) {
+    const s = state ?? createState({ pcName: 'Hero' });
+    const choicesActive =
+        storyChoices !== null
+            ? Boolean(storyChoices)
+            : !Array.isArray(presetPrompts) ||
+              !presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
+    return {
+        header: defaultHeaderLine(s),
+        storyRules: defaultStoryRulesLine(s),
+        combatOpen: defaultCombatOpenLine(s),
+        aftermath: defaultAftermathLine(s, { choicesActive }),
+        combatArena: defaultCombatArenaLine(s),
+        defenseJudge: defaultDefenseJudgeLine(s),
+        enemyTactics: defaultEnemyTacticsLine(s, { hasOpenings: false }),
+        storyExtra: '',
+        combatExtra: '',
+    };
+}
+
 function storyLines(
     s,
     {
@@ -1053,8 +1211,10 @@ function storyLines(
         presetPrompts = null,
         messageIndex = 0,
         storyChoices = null,
+        promptOverrides = null,
     } = {},
 ) {
+    const overrides = normalizePromptOverrides(promptOverrides);
     const choicesActive =
         storyChoices !== null
             ? Boolean(storyChoices)
@@ -1083,18 +1243,7 @@ function storyLines(
         );
     }
 
-    const maxComp = getMaxCompanions(s);
-    const curComp = Math.max(0, s.party.length - 1);
-    const maxEnemies = getMaxEnemies(s);
-    const hordeMin = getHordeThreshold(s);
-    const joinNote =
-        maxComp === 0
-            ? 'solo limit: 0 companions allowed'
-            : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
-    lines.push(
-        `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — or omit stats to let the engine scale & lock them by weapon class; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).` +
-            setupHint,
-    );
+    lines.push(resolveOverride(overrides, 'storyRules', defaultStoryRulesLine(s)) + setupHint);
     if (!choicesActive) {
         lines.push(
             'CYOA story choices disabled: end story replies naturally on an open beat or dialogue — do NOT append "What will you do?" or a numbered 1–5 choice menu.',
@@ -1156,26 +1305,26 @@ function storyLines(
                 defeat: 'DEFEAT (the party was overwhelmed; no game over)',
                 surrender: 'SURRENDER (the party laid down their arms and yielded)',
             }[outcome] ?? String(outcome).toUpperCase();
+        const aftermathBase = resolveOverride(overrides, 'aftermath', defaultAftermathLine(s, { choicesActive }));
+        const captiveAftermathNote =
+            outcome === 'defeat' || outcome === 'surrender'
+                ? ' if foes take the party prisoner, bind, cage, disarm, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
+                : '';
         lines.push(
             `BATTLE OVER — ${label}. combat has ended; leave battle turns behind and ignore any unfinished enemy attack cue from the final combat reply.`,
             'confirmed outcome: ' +
                 JSON.stringify({ yielded, defeated, killed }) +
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
-            `narrate the immediate aftermath and return smoothly to full story mode (${choicesActive ? 'resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS' : 'resume normal story prose and trackers; omit numbered story choice menus, combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS'}).` +
-                (outcome === 'defeat' || outcome === 'surrender'
-                    ? ' if foes take the party prisoner, bind, cage, disarm, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
-                    : ''),
+            aftermathBase + captiveAftermathNote,
         );
         if (drop)
             lines.push(
                 'one item is owed. name a plausible local consumable or piece of gear (weapon, ranged weapon, armor, or accessory) and issue RPG_GIVE for it now.',
             );
+        if (overrides.storyExtra) lines.push(overrides.storyExtra);
         return lines;
     }
-    lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage. ` +
-            ideas(s.party[0]),
-    );
+    lines.push(resolveOverride(overrides, 'combatOpen', defaultCombatOpenLine(s)) + ' ' + ideas(s.party[0]));
     const openingStrike = detectStoryOpeningStrike(s, playerMessage);
     if (openingStrike) {
         const strikerName = openingStrike.actor || s.party[0].name;
@@ -1190,6 +1339,7 @@ function storyLines(
     if (encounter && (!openingStrike || s.encounter?.pending?.spotted)) {
         lines.push(...encounterLines(s.encounter.pending, encScene));
     }
+    if (overrides.storyExtra) lines.push(overrides.storyExtra);
     return lines;
 }
 
@@ -1210,8 +1360,10 @@ function statePrompt(
         battleDensity = 'match',
         simplePreset = null,
         storyChoices = null,
+        promptOverrides = null,
     } = {},
 ) {
+    const overrides = normalizePromptOverrides(promptOverrides);
     if (s.paused) {
         const pausedNsfw = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
         return [
@@ -1229,8 +1381,10 @@ function statePrompt(
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
+    const rawHeader = resolveOverride(overrides, 'header', defaultHeaderLine(s));
+    const headerLine = rawHeader.startsWith('[MOMENTUM ENGINE]') ? rawHeader : `[MOMENTUM ENGINE] ${rawHeader}`;
     const lines = [
-        '[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (engine owns HP, damage, rolls, healing, Momentum, levels, and locked gear stats).',
+        headerLine,
         'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies })).join(' | '),
         'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
@@ -1243,14 +1397,22 @@ function statePrompt(
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
     if (!c) {
         return lines
-            .concat(storyLines(s, { encounter, playerMessage, lastAiMessage, presetPrompts, messageIndex, storyChoices }))
+            .concat(
+                storyLines(s, {
+                    encounter,
+                    playerMessage,
+                    lastAiMessage,
+                    presetPrompts,
+                    messageIndex,
+                    storyChoices,
+                    promptOverrides: overrides,
+                }),
+            )
             .join('\n');
     }
 
     const foes = activeEnemies(s), p = c.pending;
-    const maxComp = getMaxCompanions(s);
     const maxEnemies = getMaxEnemies(s);
-    const hordeMin = getHordeThreshold(s);
     const outcome = previewOutcome(s);
     const endsBattle = Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
     const isPeakTurn = Boolean(
@@ -1266,14 +1428,15 @@ function statePrompt(
         : outcome
           ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
           : 'Leave injuries, defeat and victory open until confirmed by the engine.';
+    const arenaTemplate = resolveOverride(overrides, 'combatArena', defaultCombatArenaLine(s));
+    const arenaSuffix = arenaTemplate.includes('{OUTCOME_RULE}')
+        ? arenaTemplate.replace('{OUTCOME_RULE}', outcomeRule)
+        : `${arenaTemplate} ${outcomeRule}`;
     const positionsLine = formatPositionsLine(s);
     lines.push(
         c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + foes.map((e) => brief(e, s, { nsfwEnemies })).join(' | '),
         ...(positionsLine ? [positionsLine] : []),
-        'Arena: ' + formatArena(c.env) +
-            ' · No story menus. Show contact or intent and stop at the next decision. ' +
-            outcomeRule +
-            ` Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`,
+        'Arena: ' + formatArena(c.env) + ' · ' + arenaSuffix,
         battleProseLengthBlock(battleLength, {
             battleDensity,
             presetPrompts,
@@ -1301,23 +1464,25 @@ function statePrompt(
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
         const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true, attacks: c.attacks });
         const synAlerts = [];
-        for (const attack of c.attacks) {
-            if (attack.nonDamaging) continue;
-            for (const hit of attack.hits) {
-                const member = s.party.find((m) => m.name === hit.name);
-                const syn = detectEnemyAttackSynergy({
-                    attackName: attack.name ?? '',
-                    attackerName: attack.attacker ?? '',
-                    member,
-                    env: c.env,
-                    scene: s.scene,
-                    nsfw: Boolean(s.nsfw),
-                });
-                if (syn) {
-                    const effectBit = syn.status
-                        ? `×${syn.mult} damage + ${syn.status}`
-                        : `shatters ${syn.consumeStatus} for ×${syn.mult} damage`;
-                    synAlerts.push(`${attack.name} → ${hit.name}: ${syn.label} (${effectBit})`);
+        if (s.codeAutoStatuses !== false) {
+            for (const attack of c.attacks) {
+                if (attack.nonDamaging) continue;
+                for (const hit of attack.hits) {
+                    const member = s.party.find((m) => m.name === hit.name);
+                    const syn = detectEnemyAttackSynergy({
+                        attackName: attack.name ?? '',
+                        attackerName: attack.attacker ?? '',
+                        member,
+                        env: c.env,
+                        scene: s.scene,
+                        nsfw: Boolean(s.nsfw),
+                    });
+                    if (syn) {
+                        const effectBit = syn.status
+                            ? `×${syn.mult} damage + ${syn.status}`
+                            : `shatters ${syn.consumeStatus} for ×${syn.mult} damage`;
+                        synAlerts.push(`${attack.name} → ${hit.name}: ${syn.label} (${effectBit})`);
+                    }
                 }
             }
         }
@@ -1352,6 +1517,10 @@ function statePrompt(
                   })
                   .join(' || ')
             : '';
+        const judgeTemplate = resolveOverride(overrides, 'defenseJudge', defaultDefenseJudgeLine(s));
+        const judgeLine = judgeTemplate.includes('{TACTICAL_NOTE}')
+            ? judgeTemplate.replace('{TACTICAL_NOTE}', tacticalDefNote)
+            : judgeTemplate + tacticalDefNote;
         lines.push(
             ...(scenePlanOn
                 ? [
@@ -1371,9 +1540,7 @@ function statePrompt(
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
                 : []),
             ...(habits ? [habits] : []),
-            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
-                tacticalDefNote +
-                ' Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). The engine tightens repeated moves itself. Mark varied true only for creative variety.',
+            judgeLine,
             ...(defItemSpec
                 ? [
                       `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
@@ -1381,13 +1548,15 @@ function statePrompt(
                 : []),
             `Choreograph the defense exchange across the active response length and stop before the next action, then append ${defItemSpec ? 'this required defense event' : 'only this required event'} at the very end after prose with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` +
                 event('DEFEND', { results: incoming }),
+            ...(overrides.combatExtra ? [overrides.combatExtra] : []),
         );
         return lines.join('\n');
     }
+    const finishCombat = (arr) => (overrides.combatExtra ? arr.concat(overrides.combatExtra).join('\n') : arr.join('\n'));
     let surrenderNote = null;
     if (c.phase === 'player') {
         const actor = currentActor(s);
-        if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
+        if (!actor || !p || p.invalid) return finishCombat(lines.concat('Await a valid player command. No events.'));
         if (scenePlanOn) {
             lines.push(
                 'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain), and still append required <!-- RPG_... --> tag(s) at the very end after prose.',
@@ -1565,17 +1734,17 @@ function statePrompt(
                 }
             }
         }
-        if (p.success) return lines.join('\n');
+        if (p.success) return finishCombat(lines);
         const actingNames = new Set(isTeamAction ? p.team : [actor.name]);
         const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
-        if (next) return lines.concat(
+        if (next) return finishCombat(lines.concat(
             (p.action === 'YIELD'
                 ? 'Only if the enemy refused surrender ("verdict":"refused") and the fight continues, '
                 : endsBattle
                   ? 'Only if the fight continues (battle did not end on the OUTCOME PREVIEW above), '
                   : 'If the fight continues, ') + next.name + ' acts next. ' + ideas(next),
             'Stop here. No enemy actions.',
-        ).join('\n');
+        ));
         if (p.action === 'SURRENDER') surrenderNote = { target, others };
     }
     const attackerFoes = foes.filter((e) => canAttack(s, e));
@@ -1757,12 +1926,16 @@ function statePrompt(
             attackerFoes.length >= 2
                 ? ` With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, ${s.nsfw ? 'strips' : 'disarms'}, or rattles while another detonates the combo).`
                 : '';
-        const moveExamples = s.nsfw
-            ? 'named, status-inflicting moves (e.g. Suppressing Burst, Flashbang, Disarming Sweep, Grapple Pin, Pinning Mount, Skirt Rip, Crop Spank, Siren Gaze, Sweet Spores, Cruel Denial, Humiliating Taunt, Teasing Caress)'
-            : 'named, setting-appropriate moves (e.g. Suppressing Burst, Flashbang/Dust Toss, Disarming Sweep, Concussive Slam, Grapple Pin, Bleeding Slash, Sunder Blow, Choking Hold, Frost/Shock/Venom/Flame Strike)';
-        const tacticCueLine = enemyTacticCues.length
-            ? `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so hits inflict real debuffs, escalate 2-step statuses, counter party buffs, and detonate combos!${multiCoordBit} Active openings: ${enemyTacticCues.slice(0, 6).join('; ')}.`
-            : `ENEMY TACTICS & COMBOS: fight smart and dirty — use ${moveExamples} in RPG_ATTACK "name" instead of generic "Strike"/"Shot" so unblocked hits inflict setting-appropriate debuffs and set up combos!${multiCoordBit}`;
+        const openingsBit =
+            s.codeAutoStatuses !== false && enemyTacticCues.length
+                ? ` Active openings: ${enemyTacticCues.slice(0, 6).join('; ')}.`
+                : '';
+        const tacticBase = resolveOverride(
+            overrides,
+            'enemyTactics',
+            defaultEnemyTacticsLine(s, { hasOpenings: enemyTacticCues.length > 0 }),
+        );
+        const tacticCueLine = `${tacticBase}${multiCoordBit}${openingsBit}`;
         lines.push(
             tacticCueLine,
             attackLead +
@@ -1776,8 +1949,74 @@ function statePrompt(
     } else {
         lines.push(statusNotes.length ? 'no other foe attacks the party this round. pause here.' : 'no foe attacks this round. pause here.');
     }
-    return lines.join('\n');
+    return finishCombat(lines);
 }
+
+/**
+ * Builds a deterministic sample `[MOMENTUM ENGINE]` preview for Story, Combat Action, Combat Defense, or Aftermath
+ * so users can inspect and test prompt overrides in any phase even when no chat or battle is active.
+ */
+export function buildSamplePreviewPrompt(
+    mode = 'story',
+    {
+        pcName = 'Hero',
+        stateOptions = {},
+        promptOptions = {},
+    } = {},
+) {
+    const baseOpts = {
+        pcName: pcName || 'Hero',
+        currency: stateOptions.currency || 'Gold',
+        ...stateOptions,
+    };
+    const chats = {
+        story: [
+            {
+                is_user: false,
+                mes: `The road stretches ahead.<!-- RPG_SCENE {"location":"Ashwood Trail","time":"4:15 PM","weather":"Crisp wind","zone":"Dangerous","activity":"Exploring"} --><!-- RPG_GOLD {"amount":50} -->`,
+            },
+        ],
+        combat_action: [
+            {
+                is_user: false,
+                mes: `A brigand blocks the path!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Ashwood Brigand"}]} --><!-- RPG_ENV {"objects":["Fallen log"],"bystanders":[],"factors":["Dusk shadows"]} -->`,
+            },
+            { is_user: true, mes: `[ACTION: FIGHT | Target: Ashwood Brigand]` },
+        ],
+        combat_defense: [
+            {
+                is_user: false,
+                mes: `A brigand blocks the path!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Ashwood Brigand"}]} --><!-- RPG_ENV {"objects":["Fallen log"],"bystanders":[],"factors":["Dusk shadows"]} -->`,
+            },
+            { is_user: true, mes: `[ACTION: FIGHT | Target: Ashwood Brigand]` },
+            {
+                is_user: false,
+                mes: `You clash blades, and he swings back!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"hit"} --><!-- RPG_ATTACK {"attacker":"Ashwood Brigand","name":"Bleeding Slash","target":"${baseOpts.pcName}"} -->`,
+            },
+            { is_user: true, mes: 'I duck under the slash and vault behind the fallen log!' },
+        ],
+        aftermath: [
+            {
+                is_user: false,
+                mes: `A brigand blocks the path!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Ashwood Brigand","size":"weak"}]} --><!-- RPG_ENV {"objects":["Fallen log"],"bystanders":[],"factors":["Dusk shadows"]} -->`,
+                extra: { momentum_fixes: [{ op: 'hp', target: 'Ashwood Brigand', value: 2 }] },
+            },
+            { is_user: true, mes: `[ACTION: FIGHT | Target: Ashwood Brigand]` },
+            {
+                is_user: false,
+                mes: `Your critical strike drops him!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"critical"} -->`,
+            },
+        ],
+    };
+    const sampleChat = chats[mode] ?? chats.story;
+    const { state } = replayChat(sampleChat, baseOpts);
+    const lastMsg = sampleChat[sampleChat.length - 1];
+    return buildStatePrompt(state, {
+        ...promptOptions,
+        playerMessage: lastMsg?.is_user ? lastMsg.mes : '',
+    });
+}
+
 export function fxStateFromEngine(state) {
     const combat = state.combat;
     const outcome = combat || state.gameOver ? null : (state.aftermath?.outcome ?? null);

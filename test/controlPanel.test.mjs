@@ -1,0 +1,286 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { replayChat } from '../modules/engine/core.js';
+import {
+    PROMPT_SECTION_DEFS,
+    buildSamplePreviewPrompt,
+    buildStatePrompt,
+    getPromptSectionDefaults,
+    normalizePromptOverrides,
+} from '../modules/engine/prompt.js';
+import {
+    CONTROL_PRESETS,
+    buildOwnershipRows,
+    formatControlPanelText,
+    renderControlPanelHtml,
+    renderPromptEditorHtml,
+} from '../modules/setup/controlPanel.js';
+
+test('codeDefenseHabits switch toggles deterministic defense repetition downgrade vs AI verdict authority', () => {
+    const chat = [
+        {
+            is_user: false,
+            mes: 'Duel!<!-- RPG_ENCOUNTER {"class":"BOSS","ambush":true,"enemies":[{"name":"Duelist"}]} --><!-- RPG_ATTACK {"attacker":"Duelist","name":"Rapier Lunge","target":"Sol"} -->',
+        },
+        { is_user: true, mes: 'I sidestep left!' },
+        {
+            is_user: false,
+            mes: 'Clean dodge!<!-- RPG_DEFEND {"results":[{"attacker":"Duelist","target":"Sol","verdict":"clean","move":"sidestep left"}]} -->',
+        },
+        { is_user: true, mes: '[ACTION: FIGHT | Target: Duelist]' },
+        {
+            is_user: false,
+            mes: 'Clash, and he lunges again!<!-- RPG_FIGHT {"actor":"Sol","target":"Duelist","verdict":"miss"} --><!-- RPG_ATTACK {"attacker":"Duelist","name":"Rapier Lunge","target":"Sol"} -->',
+        },
+        { is_user: true, mes: 'I sidestep left again!' },
+        {
+            is_user: false,
+            mes: 'Repeated sidestep!<!-- RPG_DEFEND {"results":[{"attacker":"Duelist","target":"Sol","verdict":"clean","move":"sidestep left"}]} -->',
+        },
+    ];
+
+    const cache = {};
+    const codeEnforced = replayChat(chat, { pcName: 'Sol', codeDefenseHabits: true, cache });
+    assert.ok(codeEnforced.state.party[0].hp < 20, 'Code mode downgrades recycled clean dodge to glancing damage');
+
+    const aiOwned = replayChat(chat, { pcName: 'Sol', codeDefenseHabits: false, cache });
+    assert.equal(aiOwned.state.party[0].hp, 20, 'AI mode respects the AI verdict without auto-downgrading');
+
+    // Verify prompt rubric reflects who enforces repeated moves
+    const midFight = replayChat(chat.slice(0, 6), { pcName: 'Sol', codeDefenseHabits: false });
+    const defPromptAi = buildStatePrompt(midFight.state, { playerMessage: 'I sidestep left again!' });
+    assert.match(defPromptAi, /Downgrade repeated moves directly in your verdict\./);
+    assert.doesNotMatch(defPromptAi, /The engine tightens repeated moves itself\./);
+});
+
+test('codeEnemyAdapt switch toggles SKILL approach adaptation and consecutive FIGHT/SHOOT reads', () => {
+    const skillChat = [
+        {
+            is_user: false,
+            mes: 'Battle!<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Archmage"}]} -->',
+        },
+        // Build Momentum via two counter defenses or /momentum fix
+        {
+            is_user: true,
+            mes: '[ACTION: FIGHT | Target: Archmage]',
+            extra: { momentum_fixes: [{ op: 'maxhp', target: 'Archmage', value: 200 }, { op: 'hp', target: 'Archmage', value: 200 }] },
+        },
+        {
+            is_user: false,
+            mes: 'Hit!<!-- RPG_FIGHT {"actor":"Sol","target":"Archmage","verdict":"critical"} --><!-- RPG_ATTACK {"attacker":"Archmage","name":"Arcane Bolt","target":"Sol"} -->',
+        },
+        { is_user: true, mes: 'I deflect with my bracer!' },
+        {
+            is_user: false,
+            mes: 'Counter!<!-- RPG_DEFEND {"results":[{"attacker":"Archmage","target":"Sol","verdict":"counter","move":"bracer parry","varied":true}]} -->',
+        },
+        { is_user: true, mes: '[ACTION: SKILL | Tier: Quick | Cost: 25 | Target: Archmage] Fireball blast' },
+        {
+            is_user: false,
+            mes: 'Fire 1!<!-- RPG_SKILL {"actor":"Sol","tier":"quick","name":"Fireball","effect":"damage","targets":["Archmage"],"verdict":"clean"} --><!-- RPG_ATTACK {"attacker":"Archmage","name":"Arcane Bolt","target":"Sol"} -->',
+        },
+        { is_user: true, mes: 'I vault over the bolt!' },
+        {
+            is_user: false,
+            mes: 'Clean!<!-- RPG_DEFEND {"results":[{"attacker":"Archmage","target":"Sol","verdict":"counter","move":"vault over","varied":true}]} -->',
+        },
+        { is_user: true, mes: '[ACTION: SKILL | Tier: Quick | Cost: 25 | Target: Archmage] Flame lance' },
+        {
+            is_user: false,
+            mes: 'Fire 2!<!-- RPG_SKILL {"actor":"Sol","tier":"quick","name":"Flame Lance","effect":"damage","targets":["Archmage"],"verdict":"clean"} -->',
+        },
+    ];
+
+    const withAdapt = replayChat(skillChat, { pcName: 'Sol', codeEnemyAdapt: true });
+    assert.equal(withAdapt.state.combat.enemies[0].adapt?.active, true, 'Code mode activates ADAPTED after 2 fire skills');
+
+    const withoutAdapt = replayChat(skillChat, { pcName: 'Sol', codeEnemyAdapt: false });
+    assert.equal(withoutAdapt.state.combat.enemies[0].adapt, undefined, 'AI mode leaves enemy skill adaptation off');
+
+    // Also verify consecutive basic-attack streak reads never trigger when codeEnemyAdapt is false
+    const spamChat = [
+        {
+            is_user: false,
+            mes: 'Battle!<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Swordmaster"}]} -->',
+            extra: { momentum_fixes: [{ op: 'maxhp', target: 'Swordmaster', value: 300 }, { op: 'hp', target: 'Swordmaster', value: 300 }] },
+        },
+    ];
+    for (let i = 0; i < 8; i++) {
+        spamChat.push({ is_user: true, mes: '[ACTION: FIGHT | Target: Swordmaster]' });
+        spamChat.push({
+            is_user: false,
+            mes: 'Strike!<!-- RPG_FIGHT {"actor":"Sol","target":"Swordmaster","verdict":"hit"} --><!-- RPG_ATTACK {"attacker":"Swordmaster","name":"Quick Cut","target":"Sol"} -->',
+        });
+        spamChat.push({ is_user: true, mes: `Dodge ${i}` });
+        spamChat.push({
+            is_user: false,
+            mes: `Dodge!<!-- RPG_DEFEND {"results":[{"attacker":"Swordmaster","target":"Sol","verdict":"clean","move":"dodge ${i}"}]} -->`,
+        });
+    }
+    const spamNoAdapt = replayChat(spamChat, { pcName: 'Sol', codeEnemyAdapt: false });
+    const allEvents = [...spamNoAdapt.events.values()].flat().map((e) => e.text).join('\n');
+    assert.doesNotMatch(allEvents, /read Sol's repeated FIGHTs/);
+});
+
+test('codeAutoStatuses switch disables keyword-inferred status/combo procs while preserving explicit AI status tags', () => {
+    const autoChat = [
+        {
+            is_user: false,
+            mes: 'Ambush!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","ambush":true,"enemies":[{"name":"Pyromancer"}]} --><!-- RPG_ATTACK {"attacker":"Pyromancer","name":"Flame Breath","target":"Sol"} -->',
+        },
+        { is_user: true, mes: 'I try to duck!' },
+        {
+            is_user: false,
+            mes: 'Hit!<!-- RPG_DEFEND {"results":[{"attacker":"Pyromancer","target":"Sol","verdict":"full","move":"late duck"}]} -->',
+        },
+    ];
+
+    const codeStatuses = replayChat(autoChat, { pcName: 'Sol', codeAutoStatuses: true });
+    assert.ok(codeStatuses.state.party[0].statuses.BURNING > 0, 'Code mode auto-infers BURNING from Flame Breath');
+
+    const aiStatusesNoTag = replayChat(autoChat, { pcName: 'Sol', codeAutoStatuses: false });
+    assert.equal(
+        Object.keys(aiStatusesNoTag.state.party[0].statuses).length,
+        0,
+        'AI mode does not auto-infer BURNING when no explicit status field or RPG_STATUS tag is present',
+    );
+
+    // When AI explicitly adds "status":"POISONED" on RPG_ATTACK or emits RPG_STATUS, it applies in AI mode!
+    const explicitChat = [
+        {
+            is_user: false,
+            mes: 'Ambush!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","ambush":true,"enemies":[{"name":"Assassin"}]} --><!-- RPG_ATTACK {"attacker":"Assassin","name":"Hidden Strike","target":"Sol","status":"POISONED"} -->',
+        },
+        { is_user: true, mes: 'I brace!' },
+        {
+            is_user: false,
+            mes: 'Hit!<!-- RPG_DEFEND {"results":[{"attacker":"Assassin","target":"Sol","verdict":"full","move":"brace"}]} --><!-- RPG_STATUS {"target":"Assassin","status":"EXPOSED","turns":2} -->',
+        },
+        { is_user: true, mes: '[ACTION: FIGHT | Target: Assassin]' },
+    ];
+    const aiExplicit = replayChat(explicitChat, { pcName: 'Sol', codeAutoStatuses: false });
+    assert.equal(aiExplicit.state.party[0].statuses.POISONED, 2);
+    assert.equal(aiExplicit.state.combat.enemies[0].statuses.EXPOSED, 2);
+    assert.match(buildStatePrompt(aiExplicit.state), /automatic status inference is off/);
+});
+
+test('codeGearScaling switch toggles class/LV stat clamping vs uncapped AI gear and heal stats', () => {
+    const lootChat = [
+        {
+            is_user: false,
+            mes: 'Relics!<!-- RPG_GIVE {"item":"Godslayer Blade","slot":"weapon","tier":"epic","atk":25,"equip":true} --><!-- RPG_GIVE {"item":"Elixir of Life","heal":50} -->',
+        },
+    ];
+
+    const codeLocked = replayChat(lootChat, { pcName: 'Sol', baseMaxHp: 20, codeGearScaling: true });
+    assert.equal(codeLocked.state.party[0].equipment.weapon.atk, 10, 'LV 1 weapon ATK is clamped to 10 in Code mode');
+    const lockedPotion = codeLocked.state.inventory.find((i) => i.name === 'Elixir of Life');
+    assert.equal(lockedPotion.heal, 10, 'Consumable heal is clamped to half PC max HP (10) in Code mode');
+
+    const aiUncapped = replayChat(lootChat, { pcName: 'Sol', baseMaxHp: 20, codeGearScaling: false });
+    assert.equal(aiUncapped.state.party[0].equipment.weapon.atk, 25, 'Explicit AI ATK 25 is respected in AI mode');
+    const uncappedPotion = aiUncapped.state.inventory.find((i) => i.name === 'Elixir of Life');
+    assert.equal(uncappedPotion.heal, 50, 'Explicit AI heal 50 is respected in AI mode');
+    assert.match(buildStatePrompt(aiUncapped.state), /AI defines gear and consumable stats via tags/);
+});
+
+test('promptOverrides customize every [MOMENTUM ENGINE] section and preserve dynamic tags across all phases', () => {
+    assert.equal(PROMPT_SECTION_DEFS.length, 9);
+    const overrides = normalizePromptOverrides({
+        header: 'Custom Engine Header Rule.',
+        storyRules: 'Custom story tag instructions.',
+        combatOpen: 'Custom combat open trigger.',
+        aftermath: 'Custom aftermath transition instruction.',
+        combatArena: 'Custom arena pacing. {OUTCOME_RULE} Custom midfight note.',
+        defenseJudge: 'Custom defense rubric.{TACTICAL_NOTE}',
+        enemyTactics: 'Custom enemy aggression rule!',
+        storyExtra: 'EXTRA STORY RULE: emphasize campfire atmosphere.',
+        combatExtra: 'EXTRA COMBAT RULE: keep swordplay grounded.',
+    });
+
+    const storyPreview = buildSamplePreviewPrompt('story', {
+        pcName: 'Kou',
+        promptOptions: { promptOverrides: overrides },
+    });
+    assert.match(storyPreview, /^\[MOMENTUM ENGINE\] Custom Engine Header Rule\./);
+    assert.match(storyPreview, /Custom story tag instructions\./);
+    assert.match(storyPreview, /Custom combat open trigger\./);
+    assert.match(storyPreview, /RPG_OPTIONS \{"actor":"Kou"/, 'Dynamic RPG_OPTIONS tag remains intact');
+    assert.match(storyPreview, /EXTRA STORY RULE: emphasize campfire atmosphere\./);
+
+    const actionPreview = buildSamplePreviewPrompt('combat_action', {
+        pcName: 'Kou',
+        promptOptions: { promptOverrides: overrides },
+    });
+    assert.match(actionPreview, /Custom arena pacing\./);
+    assert.match(actionPreview, /Custom enemy aggression rule!/);
+    assert.match(actionPreview, /EXTRA COMBAT RULE: keep swordplay grounded\./);
+
+    const defPreview = buildSamplePreviewPrompt('combat_defense', {
+        pcName: 'Kou',
+        promptOptions: { promptOverrides: overrides },
+    });
+    assert.match(defPreview, /Custom defense rubric\./);
+    assert.match(defPreview, /RPG_DEFEND \{"results":/, 'Required RPG_DEFEND tag remains intact');
+    assert.match(defPreview, /EXTRA COMBAT RULE: keep swordplay grounded\./);
+
+    const aftermathPreview = buildSamplePreviewPrompt('aftermath', {
+        pcName: 'Kou',
+        promptOptions: { promptOverrides: overrides },
+    });
+    assert.match(aftermathPreview, /BATTLE OVER — VICTORY\./);
+    assert.match(aftermathPreview, /Custom aftermath transition instruction\./);
+    assert.match(aftermathPreview, /EXTRA STORY RULE: emphasize campfire atmosphere\./);
+
+    // Blank / whitespace overrides normalize away cleanly so built-in defaults return
+    const cleared = normalizePromptOverrides({ header: '   ', storyExtra: '\n' });
+    assert.deepEqual(cleared, {});
+});
+
+test('controlPanel ownership matrix, presets, and HTML renderers report accurate badges and escape XSS', () => {
+    const defaultRows = buildOwnershipRows({
+        settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
+    });
+    assert.equal(defaultRows.length, 13);
+    assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'code');
+    assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');
+
+    // Apply Hybrid preset fixes to a fresh settings object and verify ownership flips
+    const hybridSettings = { enabled: true, engine: { enabled: true, encounters: {} }, world: { enabled: false } };
+    const hybridPreset = CONTROL_PRESETS.find((p) => p.id === 'hybrid_light');
+    for (const fix of hybridPreset.fixes) {
+        const parts = fix.setting.split('.');
+        let cur = hybridSettings;
+        for (const k of parts.slice(0, -1)) cur = cur[k];
+        cur[parts[parts.length - 1]] = fix.value;
+    }
+    const hybridRows = buildOwnershipRows({ settings: hybridSettings });
+    assert.equal(hybridRows.find((r) => r.id === 'core_engine')?.owner, 'hybrid');
+    assert.equal(hybridRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
+    assert.equal(hybridRows.find((r) => r.id === 'enemy_adapt')?.owner, 'ai');
+    assert.equal(hybridRows.find((r) => r.id === 'auto_statuses')?.owner, 'ai');
+    assert.equal(hybridRows.find((r) => r.id === 'gear_scaling')?.owner, 'ai');
+
+    const cpHtml = renderControlPanelHtml({ settings: hybridSettings });
+    assert.match(cpHtml, /Code \/ Hybrid/);
+    assert.match(cpHtml, /AI-Owned/);
+
+    const defaults = getPromptSectionDefaults(null);
+    const peHtml = renderPromptEditorHtml({
+        overrides: { storyExtra: '<script>alert("xss")</script>' },
+        defaults,
+        previewPrompt: '[MOMENTUM ENGINE] <img onerror=alert(1)>',
+        previewMode: 'live',
+        phaseLabel: 'Live Chat · Story mode',
+    });
+    assert.doesNotMatch(peHtml, /<script>alert/);
+    assert.doesNotMatch(peHtml, /<img onerror/);
+    assert.match(peHtml, /&lt;script&gt;alert/);
+    assert.match(peHtml, /CUSTOMIZED/);
+
+    const summaryText = formatControlPanelText({
+        settings: { ...hybridSettings, engine: { ...hybridSettings.engine, promptOverrides: { storyExtra: 'hi' } } },
+    });
+    assert.match(summaryText, /Prompt overrides \(1\): storyExtra/);
+});

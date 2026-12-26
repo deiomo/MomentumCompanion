@@ -9,8 +9,10 @@ import {
     BATTLE_DENSITY_MODES,
     BATTLE_LENGTH_LABELS,
     BATTLE_LENGTH_MODES,
+    buildSamplePreviewPrompt,
     buildStatePrompt,
     fxStateFromEngine,
+    getPromptSectionDefaults,
     hasHornyEnemiesPrompt,
     isSimplePresetPrompts,
 } from './engine/prompt.js';
@@ -52,6 +54,13 @@ export const ENGINE_DEFAULTS = {
     // Enable surprise enemy Ambush rounds (~30%) and Armored/Cleave enemy spawn traits (~30%).
     ambushes: true,
     enemyTraits: true,
+    // Modular Code ↔ AI ownership switches (default true = Code enforces; false = AI decides via verdicts/tags).
+    codeDefenseHabits: true,
+    codeEnemyAdapt: true,
+    codeAutoStatuses: true,
+    codeGearScaling: true,
+    // Optional per-section prompt overrides for [MOMENTUM ENGINE] ({ key: customString }).
+    promptOverrides: {},
     // Numbered choices at the end of a story reply become buttons in the HUD.
     storyChoices: true,
     // While the AI writes, shrink the HUD to its top row: 'phone', 'always' or 'never'.
@@ -76,6 +85,8 @@ let renderTimer = null;
 let writing = false;
 let checkSetup = null;
 let showGuide = null;
+let showControl = null;
+let showPrompts = null;
 let onContinue = null;
 let onDebug = null;
 let getZone = () => null;
@@ -297,6 +308,10 @@ export function computeEngine(upTo) {
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,
+        codeDefenseHabits: settings.codeDefenseHabits !== false,
+        codeEnemyAdapt: settings.codeEnemyAdapt !== false,
+        codeAutoStatuses: settings.codeAutoStatuses !== false,
+        codeGearScaling: settings.codeGearScaling !== false,
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw, {
             maxCompanions,
             ambushes: settings.ambushes !== false,
@@ -335,8 +350,99 @@ export function engineDebug() {
             battleDensity: chatBattleSettings().battleDensity,
             storyChoices: storyChoicesActive(presetPrompts),
             encounter: mergedScene(upTo, state),
+            promptOverrides: engineSettings().promptOverrides,
         }),
         events,
+    };
+}
+
+/**
+ * Computes live `[MOMENTUM ENGINE]` prompt text and dynamic section defaults for the Master Control / Prompt Editor modal.
+ * Supports `mode`: `'live'` (current open chat, falling back to `'story'` when no chat is open) or sample phases
+ * (`'story'`, `'combat_action'`, `'combat_defense'`, `'aftermath'`).
+ */
+export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = undefined } = {}) {
+    const context = getContext();
+    const settings = engineSettings();
+    const battles = chatBattleSettings();
+    const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
+    const hornyPromptOn = hasHornyEnemiesPrompt(presetPrompts);
+    const nsfwEnabled = Boolean(battles.nsfw?.enabled);
+    const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
+    const overrides = promptOverrides !== undefined ? promptOverrides : settings.promptOverrides;
+    const choicesOn = storyChoicesActive(presetPrompts);
+    const openChat = hasChat();
+    const engineActive = isOn();
+
+    const stateOptions = {
+        pcName: context.name1 || 'Hero',
+        baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
+        maxCompanions,
+        currency: settings.currency || 'Gold',
+        noGameOver: Boolean(settings.noGameOver || nsfwEnabled || hornyPromptOn),
+        nsfw: nsfwEnabled,
+        suppressBloodied: Boolean(nsfwEnabled || hornyPromptOn),
+        forgiving: settings.forgiving !== false,
+        ambushes: settings.ambushes !== false,
+        enemyTraits: settings.enemyTraits !== false,
+        codeDefenseHabits: settings.codeDefenseHabits !== false,
+        codeEnemyAdapt: settings.codeEnemyAdapt !== false,
+        codeAutoStatuses: settings.codeAutoStatuses !== false,
+        codeGearScaling: settings.codeGearScaling !== false,
+    };
+    const promptOptions = {
+        tagPrefix: settings.tagPrefix,
+        presetPrompts,
+        battleLength: battles.battleLength,
+        battleDensity: battles.battleDensity,
+        storyChoices: choicesOn,
+        promptOverrides: overrides,
+    };
+
+    if (mode === 'live' && openChat) {
+        const chat = context.chat ?? [];
+        const upTo = chat.length - 1;
+        const answering = chat[upTo];
+        const playerMessage = answering?.is_user ? answering.mes : '';
+        const { state } = computeEngine();
+        const phaseLabel = state.combat
+            ? `Live Chat · ${state.combat.cls} (${state.combat.phase} phase, round ${state.combat.round})`
+            : state.aftermath
+              ? `Live Chat · Post-battle aftermath (${state.aftermath.outcome})`
+              : 'Live Chat · Story mode';
+        return {
+            prompt: buildStatePrompt(state, {
+                ...promptOptions,
+                playerMessage,
+                lastAiMessage: lastAiReplyBefore(chat, answering?.is_user ? upTo - 1 : upTo),
+                messageIndex: Math.max(0, upTo),
+                encounter: mergedScene(upTo, state),
+            }),
+            defaults: getPromptSectionDefaults(state, { storyChoices: choicesOn, presetPrompts }),
+            phaseLabel,
+            hasOpenChat: true,
+            engineActive,
+        };
+    }
+
+    const sampleMode = mode === 'live' ? 'story' : mode;
+    const sampleLabels = {
+        story: openChat ? 'Sample Preview · Story mode' : 'Sample Preview · Story mode (no chat open)',
+        combat_action: 'Sample Preview · Combat (Player Action & Enemy Turn)',
+        combat_defense: 'Sample Preview · Combat (Defense Phase)',
+        aftermath: 'Sample Preview · Post-Battle Aftermath',
+    };
+    const sampleResult = replayChat([], stateOptions);
+    return {
+        prompt: buildSamplePreviewPrompt(sampleMode, {
+            pcName: stateOptions.pcName,
+            stateOptions,
+            promptOptions,
+        }),
+        defaults: getPromptSectionDefaults(sampleResult.state, { storyChoices: choicesOn, presetPrompts }),
+        phaseLabel: sampleLabels[sampleMode] ?? sampleLabels.story,
+        hasOpenChat: openChat,
+        engineActive,
     };
 }
 
@@ -405,6 +511,7 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
             battleDensity: chatBattleSettings().battleDensity,
             storyChoices: storyChoicesActive(presetPrompts),
             encounter,
+            promptOverrides: engineSettings().promptOverrides,
         }),
     );
     phasesNow = rulePhases(state, playerMessage, liveRuleOptions(playerMessage, msgIdx, presetPrompts));
@@ -593,6 +700,7 @@ export function refreshEngine() {
         battleDensity: chatBattleSettings().battleDensity,
         storyChoices: storyChoicesActive(presetPrompts),
         encounter: mergedScene(upTo, latest.state),
+        promptOverrides: engineSettings().promptOverrides,
     }));
     phasesNow = rulePhases(latest.state, playerMessage, liveRuleOptions(playerMessage, msgIdx, presetPrompts));
     clearTimeout(renderTimer);
@@ -742,6 +850,8 @@ const USAGE = [
     '/momentum clothing [name:] <outfit> (or clear)',
     '/momentum end: stop the current battle, /momentum evade: dismiss a spotted encounter, /momentum revive: undo a game over',
     '/momentum check: check the preset and settings for setup problems',
+    '/momentum control: open the Master Control Panel (Code vs AI switches & prompt editor)',
+    '/momentum prompts: open the Extension Prompt Editor & Live Preview',
     '/momentum guide: open the How to Play player guide',
     '/momentum continue: start a new chat with the party, items and trackers carried over',
     '/momentum debug: copy a report to paste into a bug report',
@@ -761,6 +871,8 @@ function registerCommand() {
             const text = String(value ?? '').trim();
             const low = text.toLowerCase();
             if (low === 'check' && checkSetup) return await checkSetup();
+            if ((low === 'control' || low === 'master') && showControl) return await showControl();
+            if ((low === 'prompts' || low === 'prompt') && showPrompts) return await showPrompts();
             if ((low === 'guide' || low === 'help') && showGuide) return await showGuide();
             if (low === 'debug' && onDebug) return await onDebug();
             if (low === 'continue' && onContinue) {
@@ -768,7 +880,7 @@ function registerCommand() {
                 return '';
             }
             if (!isOn()) {
-                toastr.warning('Turn on the combat engine in Extensions → Momentum Companion first.');
+                toastr.warning('Turn on the combat engine in Extensions → Momentum Companion (or /momentum control) first.');
                 return '';
             }
             if (!text || low === 'state') {
@@ -789,6 +901,7 @@ function registerCommand() {
                     battleDensity: chatBattleSettings().battleDensity,
                     storyChoices: storyChoicesActive(presetPrompts),
                     encounter: mergedScene(upTo, state),
+                    promptOverrides: engineSettings().promptOverrides,
                 });
                 await context.callGenericPopup(`<pre class="momentum-state-popup">${escapeHtml(prompt)}</pre>`, 1);
                 return prompt;
@@ -815,10 +928,15 @@ function escapeHtml(text) {
     return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
 }
 
-export function initEngine(getSettings, { onCheck, onGuide, zone, scene, onFixSaved: afterFix, continueChat, debug } = {}) {
+export function initEngine(
+    getSettings,
+    { onCheck, onGuide, onControl, onPrompts, zone, scene, onFixSaved: afterFix, continueChat, debug } = {},
+) {
     getSettingsRef = getSettings;
     checkSetup = onCheck ?? null;
     showGuide = onGuide ?? null;
+    showControl = onControl ?? null;
+    showPrompts = onPrompts ?? null;
     onContinue = continueChat ?? null;
     onDebug = debug ?? null;
     if (zone) getZone = zone;

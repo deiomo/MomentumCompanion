@@ -27,7 +27,8 @@ Allow the preset's bundled regexes (which format WBU trackers/scene plans and hi
 Open a fresh character chat and click **Check my setup** (or run `/momentum check`) in **Extensions → Momentum Companion**:
 - **On Simple:** Pick your **Campaign Theme** (up to 2), **Narrator**, **Narrative Mode**, **Response Length**, **PoV**, **Tense**, and **Battle Response Length** with 1-click buttons — no Prompt Manager digging needed.
 - **On Unlimited:** Verifies your Story/World Tones, Narrator tags, NSFW sync, and exposes **Battle Response Length** and **Battle Paragraph Density**.
-- **Built-in Player Guide:** Click **How to play (Player guide)** in the extension menu, switch to the **📖 How to Play (Player Guide)** tab inside **Check my setup**, or run `/momentum guide` anytime in chat.
+- **Built-in Player Guide:** Click **How to play (Player guide)** in the extension menu, switch to the **📖 How to Play** tab inside **Check my setup**, or run `/momentum guide` anytime in chat.
+- **Master Control & Prompt Editor (`🎛 Master Control` / `📝 Prompt Editor`):** Open **Master control & prompts** in the extension drawer, the Wand menu, or `/momentum control` (`/momentum prompts`) to see every subsystem's live **Code vs AI** ownership badge, flip individual components between deterministic **Code** and **AI** judgment (or 1-click **Full Code**, **Hybrid**, and **Pure AI** presets), and inspect or customize the live `[MOMENTUM ENGINE]` system prompt sections.
 
 Keep **Send only the rules each reply needs** enabled so story rules pause during combat and combat rules stay out of story turns.
 
@@ -70,10 +71,11 @@ A deterministic, replayable turn-based RPG engine driven by the extension while 
 - **A-Life & Nemesis Simulation:** Autonomous off-screen world simulation, recurring rivals/nemeses, persistent clothing tracking, and **Scene Sheet**, **A-Life World Tracker**, and **NPC / Location / News Codex** sheets — either in-reply or offloaded to a background model via **World Trackers**.
 
 ### Presentation & Utilities
+- **Master Control Panel & Prompt Editor:** Live ownership dashboard showing every subsystem handled by deterministic **Code** vs the **AI**, modular per-feature Code ↔ AI switches (defense repetition, enemy adaptation, automatic status/combo procs, gear stat locking, tag recovery, ambushes, spawn traits, random encounters, scene deltas, World Trackers, CYOA menus, and phase rule trimming), and an in-app **Prompt Editor & Live Preview** for `[MOMENTUM ENGINE]` instructions.
 - **Combat Visual FX & HUD Skins:** `Classic`, `Slate`, and `Duskfall` HUD skins (docked or draggable/resizable floating window) with encounter cut-ins, defense screen shake & slash impact, class-scaled ambient overlays and particles, black side bars, HUD cutout, and result banners.
 - **Battle Audio:** Per-class looping tracks and one-shot cues (encounter, victory, escape, truce, game over) with local uploads and a floating volume/mute pill.
 - **Model Switcher:** Automatically swap SillyTavern Connection Profiles between story and combat (with per-class keep-story overrides for Boss/Climax fights).
-- **Slash Commands & Menu Tools:** `/momentum check`, `/momentum guide`, `/momentum state`, `/momentum hp`, `/momentum maxhp`, `/momentum lv`, `/momentum gold`, `/momentum give`, `/momentum take`, `/momentum equip`, `/momentum unequip`, `/momentum join`, `/momentum leave`, `/momentum pos`, `/momentum scene`, `/momentum clothing`, `/momentum end`, `/momentum revive`, `/momentum continue` (carry party, levels, equipment, inventory, and World Trackers into a fresh chat), `/momentum debug`, plus wand-menu controls for **Stop / Reset Battle** and **This Chat's Battles**.
+- **Slash Commands & Menu Tools:** `/momentum check`, `/momentum control`, `/momentum prompts`, `/momentum guide`, `/momentum state`, `/momentum hp`, `/momentum maxhp`, `/momentum lv`, `/momentum gold`, `/momentum give`, `/momentum take`, `/momentum equip`, `/momentum unequip`, `/momentum join`, `/momentum leave`, `/momentum pos`, `/momentum scene`, `/momentum clothing`, `/momentum end`, `/momentum evade`, `/momentum revive`, `/momentum continue` (carry party, levels, equipment, inventory, and World Trackers into a fresh chat), `/momentum debug`, plus wand-menu controls for **Stop / Reset Battle**, **This Chat's Battles**, and **Master Control & Prompts**.
 
 ## Verification
 

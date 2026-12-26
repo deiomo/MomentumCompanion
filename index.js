@@ -7,7 +7,7 @@ import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFx
 import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
-import { setPrompts, showPlayerGuide, showSetupCheck } from './modules/setupCheck.js';
+import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
@@ -184,6 +184,17 @@ function addStopBattleButton() {
     chat.addEventListener('click', () => openChatBattles().catch((error) => console.error('[Momentum Companion]', error)));
     menu.appendChild(chat);
 
+    const control = document.createElement('button');
+    control.id = 'momentum-master-control';
+    control.type = 'button';
+    control.className = 'flex-container flexGap5';
+    control.innerHTML = `
+        <i class="fa-solid fa-microchip fa-fw" aria-hidden="true"></i>
+        <span>Momentum: Master Control &amp; Prompts</span>
+    `;
+    control.addEventListener('click', () => showControlPanel(getSettings).catch((error) => console.error('[Momentum Companion]', error)));
+    menu.appendChild(control);
+
     const carry = document.createElement('button');
     carry.id = 'momentum-continue-chat';
     carry.type = 'button';
@@ -297,6 +308,7 @@ function bindSettingsUI() {
     // Master toggle
     bindCheckbox('#momentum_enabled', () => settings.enabled, (v) => { settings.enabled = v; }, evaluateState);
     document.getElementById('momentum_check')?.addEventListener('click', () => showSetupCheck(getSettings));
+    document.getElementById('momentum_control')?.addEventListener('click', () => showControlPanel(getSettings));
     document.getElementById('momentum_guide')?.addEventListener('click', () => showPlayerGuide(getSettings));
     document.getElementById('momentum_debug')?.addEventListener('click', () => showDebugInfo(getSettings).catch((error) => console.error('[Momentum Companion]', error)));
 
@@ -619,6 +631,8 @@ async function init() {
     migrateDefaults(getSettings());
     initEngine(getSettings, {
         onCheck: () => showSetupCheck(getSettings),
+        onControl: () => showControlPanel(getSettings),
+        onPrompts: () => showPromptEditor(getSettings),
         onGuide: () => showPlayerGuide(getSettings),
         zone: getWorldZone,
         scene: getWorldScene,

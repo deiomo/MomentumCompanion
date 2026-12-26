@@ -6,9 +6,17 @@ import { getContext } from '../../../../extensions.js';
 import { promptManager } from '../../../../openai.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
 import { checkSetup } from './setup/check.js';
-import { setChatChoice } from './combatEngine.js';
+import { getLiveEnginePromptPreview, refreshEngine, setChatChoice } from './combatEngine.js';
 import { extractPresetPrompts } from './engine/planPrefill.js';
+import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from './engine/prompt.js';
 import { formatPlayerGuideText, renderPlayerGuideHtml } from './setup/guide.js';
+import {
+    CONTROL_PRESETS,
+    buildOwnershipRows,
+    formatControlPanelText,
+    renderControlPanelHtml,
+    renderPromptEditorHtml,
+} from './setup/controlPanel.js';
 
 // Chat Completion presets keep the global prompt order under this dummy character id.
 const GLOBAL_ORDER_ID = '100001';
@@ -21,13 +29,19 @@ const SETTING_INPUTS = {
     'engine.enabled': '#momentum_engine_enabled',
     'engine.noGameOver': '#momentum_engine_nogameover',
     'engine.storyChoices': '#momentum_engine_choices',
+    'engine.trimRules': '#momentum_engine_trim_rules',
+    'engine.deltaScene': '#momentum_engine_deltascene',
+    'engine.forgiving': '#momentum_engine_forgiving',
     'engine.battleLength': '#momentum_engine_battlelength',
     'engine.battleDensity': '#momentum_engine_battledensity',
     'engine.encounters.mode': '#momentum_enc_mode',
+    'engine.encounters.onField': '#momentum_enc_onfield',
     'engine.nsfw.enabled': '#momentum_nsfw_enabled',
     'world.enabled': '#momentum_world_enabled',
     'modelSwitcher.enabled': '#momentum_ms_enabled',
 };
+
+const VALID_TABS = new Set(['setup', 'control', 'prompts', 'guide']);
 
 function globalOrder(oai) {
     const orders = Array.isArray(oai?.prompt_order) ? oai.prompt_order : [];
@@ -76,15 +90,21 @@ function setSetting(getSettings, path, value) {
         input.dispatchEvent(new Event('change', { bubbles: true }));
         return;
     }
-    // No settings panel (it failed to load): change the value directly.
+    // Setting without a drawer input (or drawer not mounted): update directly and refresh engine.
     const keys = path.split('.');
     let target = getSettings();
-    for (const key of keys.slice(0, -1)) target = target?.[key];
+    for (const key of keys.slice(0, -1)) {
+        if (target && (target[key] === undefined || target[key] === null || typeof target[key] !== 'object')) {
+            target[key] = {};
+        }
+        target = target?.[key];
+    }
     if (target) target[keys[keys.length - 1]] = value;
     saveSettingsDebounced();
+    refreshEngine();
 }
 
-/** Runs one fix from checkSetup(). Returns true if it touched the preset's prompts. */
+/** Runs one fix from checkSetup() or Master Control. Returns true if it touched the preset's prompts. */
 async function applyFix(getSettings, fix) {
     let touchedPrompts = false;
     if (fix.prompts) touchedPrompts = setPrompts(fix.prompts);
@@ -110,20 +130,36 @@ export function runCheck(getSettings) {
 const ICON = { ok: '✔', warn: '⚠', info: 'ℹ' };
 
 /**
- * Runs the check on the live setup and shows it in a popup with "Fix it" buttons and a built-in Player Guide tab.
- * Returns the plain-text list (for /momentum check) or guide text (for /momentum guide).
+ * Shows the unified Setup Check / Master Control / Prompt Editor / Player Guide modal.
  * @param {() => object} getSettings the extension settings (read again after every fix)
- * @param {{initialTab?: 'setup'|'guide'}} [options]
+ * @param {{initialTab?: 'setup'|'control'|'prompts'|'guide'}} [options]
  */
 export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {}) {
     const read = typeof getSettings === 'function' ? getSettings : () => getSettings;
     const context = getContext();
     const box = document.createElement('div');
     box.className = 'momentum-check';
-    let activeTab = initialTab === 'guide' ? 'guide' : 'setup';
+    let activeTab = VALID_TABS.has(initialTab) ? initialTab : 'setup';
+    let previewMode = 'live';
     let promptsChanged = false;
     let busy = false;
     let results = [];
+    let controlRows = [];
+    const openPromptCards = new Set();
+
+    const readSavedOverrides = () => normalizePromptOverrides(read()?.engine?.promptOverrides);
+    let draftOverrides = { ...readSavedOverrides() };
+
+    const persistOverrides = (nextOverrides, toastText = '') => {
+        const clean = normalizePromptOverrides(nextOverrides);
+        const settings = read();
+        settings.engine ??= {};
+        settings.engine.promptOverrides = clean;
+        draftOverrides = { ...clean };
+        saveSettingsDebounced();
+        refreshEngine();
+        if (toastText) toastr.success(toastText, 'Momentum');
+    };
 
     const fixAndRedraw = async (fixes) => {
         if (busy) return;
@@ -170,7 +206,34 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
             </li>`;
     };
 
+    function syncDraftFromInputs(defaults) {
+        const next = { ...draftOverrides };
+        box.querySelectorAll('textarea.momentum-pe-input[data-pe-key]').forEach((ta) => {
+            const key = ta.dataset.peKey;
+            const def = PROMPT_SECTION_DEFS.find((d) => d.key === key);
+            if (!key || !def) return;
+            const val = ta.value.replace(/\r\n/g, '\n').trim();
+            const defaultVal = String(defaults[key] ?? '').replace(/\r\n/g, '\n').trim();
+            if (!val || (!def.isExtra && val === defaultVal)) {
+                delete next[key];
+            } else {
+                next[key] = val;
+            }
+        });
+        draftOverrides = next;
+    }
+
+    function captureOpenCards() {
+        box.querySelectorAll('details.momentum-pe-card[data-section-key]').forEach((el) => {
+            const key = el.dataset.sectionKey;
+            if (!key) return;
+            if (el.open) openPromptCards.add(key);
+            else openPromptCards.delete(key);
+        });
+    }
+
     function draw() {
+        captureOpenCards();
         results = runCheck(read);
         const problems = results.filter((r) => r.level === 'warn');
         const oneFix = problems.filter((r) => r.fixes?.length === 1);
@@ -181,14 +244,22 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
             ...systemRows.filter(({ r }) => r.level === 'warn'),
             ...systemRows.filter(({ r }) => r.level !== 'warn'),
         ];
+        const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
+        const customPromptCount = Object.keys(readSavedOverrides()).length;
 
         const tabsHtml = `
-            <div class="momentum-modal-tabs" role="tablist" aria-label="Momentum Setup and Player Guide">
+            <div class="momentum-modal-tabs" role="tablist" aria-label="Momentum Setup, Master Control, and Player Guide">
                 <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'setup' ? ' is-active' : ''}" data-tab="setup" aria-selected="${activeTab === 'setup' ? 'true' : 'false'}">
                     ⚙ Setup Check${problems.length ? ` (${problems.length})` : ''}
                 </button>
+                <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'control' ? ' is-active' : ''}" data-tab="control" aria-selected="${activeTab === 'control' ? 'true' : 'false'}">
+                    🎛 Master Control
+                </button>
+                <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'prompts' ? ' is-active' : ''}" data-tab="prompts" aria-selected="${activeTab === 'prompts' ? 'true' : 'false'}">
+                    📝 Prompt Editor${customPromptCount ? ` (${customPromptCount})` : ''}
+                </button>
                 <button type="button" role="tab" class="menu_button momentum-modal-tab${activeTab === 'guide' ? ' is-active' : ''}" data-tab="guide" aria-selected="${activeTab === 'guide' ? 'true' : 'false'}">
-                    📖 How to Play (Player Guide)
+                    📖 How to Play
                 </button>
             </div>`;
 
@@ -200,8 +271,116 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 </div>
                 ${renderPlayerGuideHtml()}
                 <div class="momentum-guide-footer">
-                    <button type="button" class="menu_button momentum-modal-tab" data-tab="setup">⚙ Go to Setup Check &amp; Style Picker</button>
+                    <button type="button" class="menu_button momentum-modal-tab" data-tab="control">🎛 Open Master Control</button>
+                    <button type="button" class="menu_button momentum-modal-tab" data-tab="setup">⚙ Go to Setup Check</button>
                 </div>`;
+        } else if (activeTab === 'control') {
+            controlRows = buildOwnershipRows({ settings: read(), prompts: presetPrompts });
+            box.innerHTML = `
+                <div class="momentum-modal-head">
+                    <h3>Master Control — Code vs AI</h3>
+                    ${tabsHtml}
+                </div>
+                ${renderControlPanelHtml({ settings: read(), prompts: presetPrompts })}
+                ${promptsChanged ? '<p class="momentum-check-note">Prompt changes are live now. To keep them in the preset file too, press "Update current preset" (the save icon) in Chat Completion presets.</p>' : ''}
+                <div class="momentum-guide-footer">
+                    <button type="button" class="menu_button momentum-modal-tab" data-tab="prompts">📝 Customize Extension Prompts →</button>
+                </div>`;
+        } else if (activeTab === 'prompts') {
+            const preview = getLiveEnginePromptPreview({
+                mode: previewMode,
+                promptOverrides: draftOverrides,
+            });
+            box.innerHTML = `
+                <div class="momentum-modal-head">
+                    <h3>Extension Prompt Editor</h3>
+                    ${tabsHtml}
+                </div>
+                ${renderPromptEditorHtml({
+                    overrides: draftOverrides,
+                    defaults: preview.defaults,
+                    previewPrompt: preview.prompt,
+                    previewMode,
+                    phaseLabel: preview.phaseLabel,
+                    engineActive: preview.engineActive,
+                })}`;
+            box.querySelectorAll('details.momentum-pe-card[data-section-key]').forEach((el) => {
+                if (openPromptCards.has(el.dataset.sectionKey)) el.open = true;
+            });
+
+            box.querySelector('.momentum-pe-mode')?.addEventListener('change', (ev) => {
+                syncDraftFromInputs(preview.defaults);
+                previewMode = ev.target.value || 'live';
+                draw();
+            });
+            box.querySelector('.momentum-pe-copy')?.addEventListener('click', async (ev) => {
+                const btn = ev.currentTarget;
+                const pre = box.querySelector('.momentum-pe-preview-pre');
+                try {
+                    await navigator.clipboard.writeText(pre?.textContent ?? preview.prompt);
+                    const oldText = btn.textContent;
+                    btn.textContent = '✓ Copied!';
+                    setTimeout(() => {
+                        btn.textContent = oldText;
+                    }, 1400);
+                } catch {
+                    toastr.info('Select the preview text and copy manually.', 'Momentum');
+                }
+            });
+            box.querySelectorAll('textarea.momentum-pe-input[data-pe-key]').forEach((ta) => {
+                ta.addEventListener('input', () => {
+                    syncDraftFromInputs(preview.defaults);
+                    const live = getLiveEnginePromptPreview({
+                        mode: previewMode,
+                        promptOverrides: draftOverrides,
+                    });
+                    const pre = box.querySelector('.momentum-pe-preview-pre');
+                    if (pre) pre.textContent = live.prompt;
+                    const key = ta.dataset.peKey;
+                    const badge = box.querySelector(`[data-pe-status="${key}"]`);
+                    const def = PROMPT_SECTION_DEFS.find((d) => d.key === key);
+                    const isCustom = Object.prototype.hasOwnProperty.call(draftOverrides, key);
+                    if (badge) {
+                        badge.textContent = isCustom ? 'UNSAVED EDIT' : def?.isExtra ? 'NONE' : 'DEFAULT';
+                        badge.className = `momentum-cp-badge ${isCustom ? 'is-ai' : 'is-code'}`;
+                    }
+                });
+            });
+            box.querySelectorAll('.momentum-pe-save[data-pe-save]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const key = btn.dataset.peSave;
+                    if (!key) return;
+                    syncDraftFromInputs(preview.defaults);
+                    const next = { ...readSavedOverrides() };
+                    if (Object.prototype.hasOwnProperty.call(draftOverrides, key)) next[key] = draftOverrides[key];
+                    else delete next[key];
+                    openPromptCards.add(key);
+                    persistOverrides(next, 'Prompt section saved.');
+                    draw();
+                });
+            });
+            box.querySelectorAll('.momentum-pe-reset[data-pe-reset]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const key = btn.dataset.peReset;
+                    if (!key) return;
+                    const next = { ...readSavedOverrides() };
+                    delete next[key];
+                    delete draftOverrides[key];
+                    openPromptCards.add(key);
+                    persistOverrides(next, 'Section reset to default.');
+                    draw();
+                });
+            });
+            box.querySelector('.momentum-pe-save-all')?.addEventListener('click', () => {
+                syncDraftFromInputs(preview.defaults);
+                persistOverrides(draftOverrides, 'Saved all prompt edits.');
+                draw();
+            });
+            box.querySelector('.momentum-pe-reset-all')?.addEventListener('click', () => {
+                openPromptCards.clear();
+                persistOverrides({}, 'Reset all extension prompts to default.');
+                draw();
+            });
         } else {
             const sectionsHtml = styleRows.length
                 ? `<div class="momentum-check-section">
@@ -229,17 +408,31 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
 
         box.querySelectorAll('.momentum-modal-tab').forEach((node) =>
             node.addEventListener('click', () => {
-                const nextTab = node.dataset.tab === 'guide' ? 'guide' : 'setup';
+                const rawTab = node.dataset.tab;
+                const nextTab = VALID_TABS.has(rawTab) ? rawTab : 'setup';
                 if (nextTab !== activeTab) {
+                    if (activeTab === 'prompts') draftOverrides = { ...readSavedOverrides() };
                     activeTab = nextTab;
                     draw();
                 }
             }),
         );
-        box.querySelectorAll('.momentum-check-fix').forEach((node) =>
+        box.querySelectorAll('.momentum-check-fix:not(.momentum-cp-choice)').forEach((node) =>
             node.addEventListener('click', () => {
                 const fix = results[Number(node.dataset.item)]?.fixes?.[Number(node.dataset.fix)];
                 if (fix) fixAndRedraw([fix]);
+            }),
+        );
+        box.querySelectorAll('.momentum-cp-choice').forEach((node) =>
+            node.addEventListener('click', () => {
+                const choice = controlRows[Number(node.dataset.cpRow)]?.choices?.[Number(node.dataset.cpChoice)];
+                if (choice?.fixes?.length) fixAndRedraw(choice.fixes);
+            }),
+        );
+        box.querySelectorAll('.momentum-cp-preset').forEach((node) =>
+            node.addEventListener('click', () => {
+                const preset = CONTROL_PRESETS[Number(node.dataset.preset)];
+                if (preset?.fixes?.length) fixAndRedraw(preset.fixes);
             }),
         );
         box.querySelectorAll('.momentum-check-toggle').forEach((node) =>
@@ -256,9 +449,24 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
 
     draw();
     await context.callGenericPopup(box, context.POPUP_TYPE?.TEXT ?? 1, '', { allowVerticalScrolling: true, okButton: 'Close' });
-    return initialTab === 'guide'
-        ? formatPlayerGuideText()
-        : results.map((r) => `${ICON[r.level]} ${r.text}`).join('\n');
+    if (initialTab === 'guide') return formatPlayerGuideText();
+    if (initialTab === 'control' || initialTab === 'prompts') {
+        return formatControlPanelText({
+            settings: read(),
+            prompts: extractPresetPrompts(context.chatCompletionSettings),
+        });
+    }
+    return results.map((r) => `${ICON[r.level]} ${r.text}`).join('\n');
+}
+
+/** Opens the modal directly on the Master Control Panel tab. */
+export async function showControlPanel(getSettings) {
+    return showSetupCheck(getSettings, { initialTab: 'control' });
+}
+
+/** Opens the modal directly on the Extension Prompt Editor tab. */
+export async function showPromptEditor(getSettings) {
+    return showSetupCheck(getSettings, { initialTab: 'prompts' });
 }
 
 /** Opens the Setup Check / Guide popup directly on the Player Guide tab. */

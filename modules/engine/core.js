@@ -738,6 +738,10 @@ export function createState({
     forgiving = false,
     ambushes = false,
     enemyTraits = false,
+    codeDefenseHabits = true,
+    codeEnemyAdapt = true,
+    codeAutoStatuses = true,
+    codeGearScaling = true,
     maxCompanions = R.MAX_COMPANIONS,
 } = {}) {
     const maxHp = clamp(toInt(baseMaxHp) ?? R.DEFAULT_PC_MAX_HP, 1, 999);
@@ -761,6 +765,10 @@ export function createState({
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
         ...(enemyTraits ? { enemyTraits: true } : {}),
+        ...(codeDefenseHabits === false ? { codeDefenseHabits: false } : {}),
+        ...(codeEnemyAdapt === false ? { codeEnemyAdapt: false } : {}),
+        ...(codeAutoStatuses === false ? { codeAutoStatuses: false } : {}),
+        ...(codeGearScaling === false ? { codeGearScaling: false } : {}),
         ...(companionCap !== R.MAX_COMPANIONS ? { maxCompanions: companionCap } : {}),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
         encounter: { calm: 99, pending: null },
@@ -2024,9 +2032,12 @@ function calcSkillStrike(
     const participants = team ?? [actor];
     const teamMult = team ? R.teamSkillMultiplier(team.length) : 1;
     const approach = !fromDefense && skillText ? R.classifySkillApproach(skillText) : null;
-    const adapted = !team && Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+    const adapted =
+        state?.codeEnemyAdapt !== false &&
+        !team &&
+        Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
     const synergy =
-        !fromDefense && !adapted && approach && state
+        state?.codeAutoStatuses !== false && !fromDefense && !adapted && approach && state
             ? R.detectSkillSynergy({
                   approach,
                   tierIndex,
@@ -2096,6 +2107,7 @@ function calcSkillStrike(
  * `enemy.adapt.active` turns on (`×0.7` damage & 1t max status) until broken by any different approach.
  */
 function advanceEnemySkillAdaptation(state, actor, enemy, approach, events) {
+    if (state?.codeEnemyAdapt === false) return;
     if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || !approach || !R.isSmartEnemy(enemy)) return;
     const prev = enemy.adapt;
     if (prev && prev.key === approach.key) {
@@ -2127,6 +2139,7 @@ function advanceEnemySkillAdaptation(state, actor, enemy, approach, events) {
  * so the AI knows before writing whether a verdict defeats the target and ends the battle.
  */
 function canEnemyAdaptFight(state, foe) {
+    if (state?.codeEnemyAdapt === false) return false;
     if (!foe || foe.state !== 'active') return false;
     if (hasStatus(foe, 'STUNNED') || hasStatus(foe, 'FEAR') || hasStatus(foe, 'CONFUSED')) return false;
     if (M.ordinary(state.combat?.cls) && hasStatus(foe, 'ENTHRALLED')) return false;
@@ -2477,8 +2490,9 @@ export function previewDefenseBreakdown(state) {
                 if (damage > 0 && hasStatus(sim, 'ON-THE-EDGE')) damage *= 1.5;
                 if (damage > 0 && hasStatus(sim, 'STRIPPED')) damage *= 1.25;
                 if (damage > 0 && hasStatus(sim, 'MOUNTED')) damage *= 1.35;
+                const autoStatuses = state.codeAutoStatuses !== false;
                 const rawSyn =
-                    damage > 0
+                    autoStatuses && damage > 0
                         ? R.detectEnemyAttackSynergy({
                               attackName: attack.name ?? '',
                               attackerName: attack.attacker ?? '',
@@ -2501,12 +2515,20 @@ export function previewDefenseBreakdown(state) {
                     useUp(sim, enemySyn.consumeStatus);
                 }
                 if (finalDmg > 0 && sim.hp > 0) {
-                    if (!synWard && enemySyn?.status) {
-                        const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
-                        applyStatusEffect(simState, sim, enemySyn.status, synTurns, { markFresh: false });
-                    } else if (!synWard) {
-                        const hitStatus = inferEnemyHitStatus(state, attack);
-                        applyStatusEffect(simState, sim, hitStatus, verdict === 'full' ? 2 : 1, { markFresh: false });
+                    if (attack.explicitStatus) {
+                        if (!memberResistingGear(sim, attack.explicitStatus)) {
+                            applyStatusEffect(simState, sim, attack.explicitStatus, verdict === 'full' ? 2 : 1, {
+                                markFresh: false,
+                            });
+                        }
+                    } else if (autoStatuses) {
+                        if (!synWard && enemySyn?.status) {
+                            const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
+                            applyStatusEffect(simState, sim, enemySyn.status, synTurns, { markFresh: false });
+                        } else if (!synWard) {
+                            const hitStatus = inferEnemyHitStatus(state, attack);
+                            applyStatusEffect(simState, sim, hitStatus, verdict === 'full' ? 2 : 1, { markFresh: false });
+                        }
                     }
                 }
                 return {
@@ -2561,17 +2583,19 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false, consum
         if (consumeTurn) c.fightStreaks[actor.name] = priorFights + 1;
 
         let adapt = null;
-        if ((c.pending?.action === 'FIGHT' || c.pending?.action === 'SHOOT') && c.pending.actor === actor.name) {
-            adapt = c.pending.adaptRoll ? resolveFightAdaptation(state, target, c.pending.adaptRoll) : null;
-        } else {
-            const chance = R.fightStreakAdaptChance(priorFights);
-            if (chance > 0 && rng() < chance) {
-                adapt = resolveFightAdaptation(state, target, {
-                    hit: true,
-                    preferGuard: rng() < 0.5,
-                    streak: priorFights + 1,
-                    chance: Math.round(chance * 100),
-                });
+        if (state.codeEnemyAdapt !== false) {
+            if ((c.pending?.action === 'FIGHT' || c.pending?.action === 'SHOOT') && c.pending.actor === actor.name) {
+                adapt = c.pending.adaptRoll ? resolveFightAdaptation(state, target, c.pending.adaptRoll) : null;
+            } else {
+                const chance = R.fightStreakAdaptChance(priorFights);
+                if (chance > 0 && rng() < chance) {
+                    adapt = resolveFightAdaptation(state, target, {
+                        hit: true,
+                        preferGuard: rng() < 0.5,
+                        streak: priorFights + 1,
+                        chance: Math.round(chance * 100),
+                    });
+                }
             }
         }
 
@@ -4312,7 +4336,7 @@ function reserve(state, text, index, events) {
             );
         }
     }
-    if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT')) {
+    if (state.codeEnemyAdapt !== false && !p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT')) {
         const priorFights = c.fightStreaks?.[a.name] ?? 0;
         const chance = R.fightStreakAdaptChance(priorFights);
         if (chance > 0) {
@@ -4597,7 +4621,7 @@ function skill(state, data, rng, events) {
                     ? explicitRider
                     : '';
             const inferredRider =
-                !validExplicitRider && (aiCreative || Boolean(arenaHook))
+                state.codeAutoStatuses !== false && !validExplicitRider && (aiCreative || Boolean(arenaHook))
                     ? R.inferSkillStatus(`${p.description ?? ''} ${name}`, {
                           isBuff: false,
                           nsfw: state.nsfw,
@@ -5434,10 +5458,17 @@ function doAttack(state, data, rng, events) {
         const gapNote = lvGapMult !== 1 ? ` · LV ${enemyLv} vs LV ${memberLv} ${times(lvGapMult)}` : '';
         return { name: member.name, damage, why: `${member.name}: base max HP ${baseHp}${gapNote} → up to ${damage}` };
     });
+    const explicitHitStatusRaw = cleanText(data.status ?? data.debuff ?? data.inflict, 24);
+    const allowedPartyDebuffs = state.nsfw ? [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS] : R.PARTY_DEBUFFS;
+    const normalizedHitStatus = explicitHitStatusRaw
+        ? R.normalizeStatusName(explicitHitStatusRaw, { isEnemy: false, isBuff: false, nsfw: state.nsfw })
+        : '';
+    const explicitHitStatus = allowedPartyDebuffs.includes(normalizedHitStatus) ? normalizedHitStatus : '';
     combat.attacks.push({
         attacker: attacker.name,
         name,
         ...(rangedAttack ? { ranged: true } : {}),
+        ...(explicitHitStatus ? { explicitStatus: explicitHitStatus } : {}),
         hits: hits.map(({ why: _why, ...hit }) => hit),
     });
     combat.phase = 'defense';
@@ -5551,7 +5582,7 @@ function doDefend(state, data, rng, events) {
             const exactInputRepeat = Boolean(
                 curPlayerInput && priorForMember.some((x) => x.playerInput && norm(x.playerInput) === curPlayerInput),
             );
-            const repeated = Boolean(!exemptLogicalCover && exactMoveRepeat);
+            const repeated = Boolean(state.codeDefenseHabits !== false && !exemptLogicalCover && exactMoveRepeat);
             if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
             if (verdict === 'counter' && counterBlocked) verdict = 'clean';
@@ -5773,8 +5804,9 @@ function doDefend(state, data, rng, events) {
                 damage *= 1.35;
                 why.push('MOUNTED ×1.35');
             }
+            const autoStatuses = state.codeAutoStatuses !== false;
             const rawEnemySyn =
-                damage > 0
+                autoStatuses && damage > 0
                     ? R.detectEnemyAttackSynergy({
                           attackName: attack.name ?? '',
                           attackerName: attack.attacker ?? '',
@@ -5817,39 +5849,12 @@ function doDefend(state, data, rng, events) {
                 );
             }
             if (damage > 0 && member.hp > 0) {
-                if (synWard) {
-                    say(
-                        events,
-                        'good',
-                        `${member.name}'s ${synWard.name} warded off ${rawEnemySyn.label} (${rawEnemySyn.status})!`,
-                    );
-                } else if (enemySyn?.status) {
-                    const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
-                    const { status: appliedSyn, escalatedFrom, blockedBy } = applyStatusEffect(
-                        state,
-                        member,
-                        enemySyn.status,
-                        synTurns,
-                        { actor: attackerObj, markFresh: true },
-                    );
-                    if (blockedBy) {
-                        say(events, 'good', `${member.name}'s ${blockedBy} protected against ${appliedSyn}!`);
-                    } else {
-                        say(
-                            events,
-                            'bad',
-                            escalatedFrom
-                                ? `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name}: ${escalatedFrom} escalated to ${appliedSyn} (${synTurns} turn${synTurns > 1 ? 's' : ''})!`
-                                : `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name} (${times(enemySyn.mult)} damage + ${appliedSyn} for ${synTurns} turn${synTurns > 1 ? 's' : ''})!`,
-                        );
-                    }
-                } else {
-                    const hitStatus = inferEnemyHitStatus(state, attack);
+                if (attack.explicitStatus) {
                     const statusTurns = verdict === 'full' ? 2 : 1;
                     const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
                         state,
                         member,
-                        hitStatus,
+                        attack.explicitStatus,
                         statusTurns,
                         { actor: attackerObj, markFresh: true },
                     );
@@ -5863,6 +5868,55 @@ function doDefend(state, data, rng, events) {
                                 ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`
                                 : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
                         );
+                    }
+                } else if (autoStatuses) {
+                    if (synWard) {
+                        say(
+                            events,
+                            'good',
+                            `${member.name}'s ${synWard.name} warded off ${rawEnemySyn.label} (${rawEnemySyn.status})!`,
+                        );
+                    } else if (enemySyn?.status) {
+                        const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
+                        const { status: appliedSyn, escalatedFrom, blockedBy } = applyStatusEffect(
+                            state,
+                            member,
+                            enemySyn.status,
+                            synTurns,
+                            { actor: attackerObj, markFresh: true },
+                        );
+                        if (blockedBy) {
+                            say(events, 'good', `${member.name}'s ${blockedBy} protected against ${appliedSyn}!`);
+                        } else {
+                            say(
+                                events,
+                                'bad',
+                                escalatedFrom
+                                    ? `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name}: ${escalatedFrom} escalated to ${appliedSyn} (${synTurns} turn${synTurns > 1 ? 's' : ''})!`
+                                    : `SYNERGY · ${enemySyn.label}! ${attack.name} detonated on ${member.name} (${times(enemySyn.mult)} damage + ${appliedSyn} for ${synTurns} turn${synTurns > 1 ? 's' : ''})!`,
+                            );
+                        }
+                    } else {
+                        const hitStatus = inferEnemyHitStatus(state, attack);
+                        const statusTurns = verdict === 'full' ? 2 : 1;
+                        const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
+                            state,
+                            member,
+                            hitStatus,
+                            statusTurns,
+                            { actor: attackerObj, markFresh: true },
+                        );
+                        if (blockedBy) {
+                            say(events, 'good', `${member.name}'s ${blockedBy} protected against ${applied}!`);
+                        } else {
+                            say(
+                                events,
+                                'bad',
+                                escalatedFrom
+                                    ? `${attack.name} afflicted ${member.name}: ${escalatedFrom} escalated to ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`
+                                    : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
+                            );
+                        }
                     }
                 }
             }
@@ -6580,7 +6634,12 @@ function inferResistFromName(name, nsfw) {
  * (clamped to level/slot balance limits) and deterministically rolls missing values via rng,
  * scaling weapon rolls by both rarity tier and physical weapon caliber/weight class.
  */
-function buildGearItem(state, data, rng, { uncapped = false, forceGear = false, dropTier = null, ownerLv = null } = {}) {
+function buildGearItem(
+    state,
+    data,
+    rng,
+    { uncapped = state?.codeGearScaling === false, forceGear = false, dropTier = null, ownerLv = null } = {},
+) {
     const name = cleanItemName(data.item ?? data.name, 40);
     if (!name) return null;
     const slot = resolveGearSlot(data, name, { forceGear });
@@ -6718,7 +6777,12 @@ function resolveEquipTarget(state, data) {
     return state.party[0];
 }
 
-function doGive(state, data, events, { uncapped = false, rng = null, dropTier = null } = {}) {
+function doGive(
+    state,
+    data,
+    events,
+    { uncapped = state?.codeGearScaling === false, rng = null, dropTier = null } = {},
+) {
     const name = cleanItemName(data.item ?? data.name, 40);
     if (!name) return;
     const dice = rng ?? makeRng(hashString(`give|${name}|${state.level}`));
@@ -6778,7 +6842,13 @@ function doGive(state, data, events, { uncapped = false, rng = null, dropTier = 
     }
 }
 
-function doEquip(state, data, rng, events, { uncapped = false, dropTier = null } = {}) {
+function doEquip(
+    state,
+    data,
+    rng,
+    events,
+    { uncapped = state?.codeGearScaling === false, dropTier = null } = {},
+) {
     const targetName = cleanQueryName(data.target ?? data.member ?? data.actor, 40);
     const target = targetName ? findMember(state, targetName) : state.party[0];
     if (!target) {
@@ -8850,6 +8920,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
             } else if (!phase && name !== 'END') {
                 if (name === 'GIVE') {
                     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
+                    const explicitHealInt =
+                        typeof data.heal === 'boolean' || /^(true|false|yes|no)$/i.test(String(data.heal ?? '').trim())
+                            ? null
+                            : toInt(data.heal);
+                    const resolvedHeal = wantsHeal
+                        ? state.codeGearScaling === false && explicitHealInt && explicitHealInt > 0
+                            ? explicitHealInt
+                            : itemHealCap(state)
+                        : 0;
                     const namedEquipTarget =
                         typeof data.equip === 'string' && !/^(true|yes|1|false|no|0|none|null)$/i.test(data.equip.trim())
                             ? data.equip.trim()
@@ -8857,7 +8936,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                               ? String(data.target).trim()
                               : '';
                     if (namedEquipTarget && awaitsJoin(namedEquipTarget)) {
-                        doGive(state, { ...data, equip: false, heal: wantsHeal ? itemHealCap(state) : 0 }, events, {
+                        doGive(state, { ...data, equip: false, heal: resolvedHeal }, events, {
                             rng,
                             dropTier,
                         });
@@ -8867,7 +8946,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             run: () => doEquip(state, { item: itemName, target: namedEquipTarget }, rng, events),
                         });
                     } else {
-                        doGive(state, { ...data, heal: wantsHeal ? itemHealCap(state) : 0 }, events, { rng, dropTier });
+                        doGive(state, { ...data, heal: resolvedHeal }, events, { rng, dropTier });
                     }
                 } else if (name === 'TAKE' && answered?.is_user) {
                     // Story-mode safeguard: if the player drank/used a consumable ("I drink the potion") and a model
@@ -9431,6 +9510,10 @@ export function replayChat(chat, options = {}) {
         forgiving,
         ambushes,
         enemyTraits,
+        codeDefenseHabits = true,
+        codeEnemyAdapt = true,
+        codeAutoStatuses = true,
+        codeGearScaling = true,
         maxCompanions,
         encounters,
         carry,
@@ -9448,6 +9531,10 @@ export function replayChat(chat, options = {}) {
             forgiving: Boolean(forgiving),
             ambushes: Boolean(ambushes),
             enemyTraits: Boolean(enemyTraits),
+            codeDefenseHabits: codeDefenseHabits !== false,
+            codeEnemyAdapt: codeEnemyAdapt !== false,
+            codeAutoStatuses: codeAutoStatuses !== false,
+            codeGearScaling: codeGearScaling !== false,
             maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
