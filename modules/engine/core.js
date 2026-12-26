@@ -1548,18 +1548,24 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
+        const playerAmbush = Boolean(
+            isBoolTrue(data.playerAmbush) || isBoolTrue(data.preemptive) || isBoolTrue(data.surprise),
+        );
         let ambush = false;
-        if (isBoolTrue(data.ambush)) ambush = true;
-        else if (isBoolFalse(data.ambush)) ambush = false;
-        else if (hasToldPending && typeof pendingEnc.ambush === 'boolean') ambush = pendingEnc.ambush;
-        else if (state.ambushes === true && M.ordinary(cls))
-            ambush = makeRng(hashString(`ambush|${seed}|${index}`))() < R.AMBUSH_CHANCE;
+        if (!playerAmbush) {
+            if (isBoolTrue(data.ambush)) ambush = true;
+            else if (isBoolFalse(data.ambush)) ambush = false;
+            else if (hasToldPending && typeof pendingEnc.ambush === 'boolean') ambush = pendingEnc.ambush;
+            else if (state.ambushes === true && M.ordinary(cls))
+                ambush = makeRng(hashString(`ambush|${seed}|${index}`))() < R.AMBUSH_CHANCE;
+        }
 
         state.combat = {
             cls,
             round: 1,
             phase: ambush ? 'enemy' : 'player',
             ...(ambush ? { ambush: true } : {}),
+            ...(playerAmbush ? { playerAmbush: true } : {}),
             ...(hasToldPending && pcLv >= 2 && pendingEnc?.tier ? { randomTier: pendingEnc.tier } : {}),
             enemies: [],
             acted: ambush ? state.party.filter((m) => !m.downed).map((m) => m.name) : [],
@@ -1578,6 +1584,10 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         state.aftermath = null;
         say(events, 'info', `${cls} begins!`);
         if (ambush) say(events, 'bad', 'AMBUSH! The enemy strikes first!');
+        if (playerAmbush) {
+            for (const m of standingStart) M.change(m, 25, events);
+            say(events, 'good', 'PLAYER AMBUSH! Caught the enemy off-guard (+25 Momentum; foes start OFF-BALANCE)!');
+        }
     } else if (data.class || data.cls) {
         state.combat.cls = cls;
         if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
@@ -1711,10 +1721,14 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             if (state.combat.phase !== 'player') giveStatus(state, foeObj, 'GUARDED', 2);
             else foeObj.statuses.GUARDED = 2;
         }
+        if (state.combat.playerAmbush && state.combat.round === 1 && !state.combat.acted.length) {
+            foeObj.statuses['OFF-BALANCE'] = 1;
+        }
         const traitTags = [
             foePos !== 'near' ? R.POS_LABELS[foePos] : '',
             isArmored ? 'Armored: GUARDED' : '',
             isCleave ? 'Cleave' : '',
+            foeObj.statuses['OFF-BALANCE'] ? 'OFF-BALANCE' : '',
         ].filter(Boolean);
         if (state.combat.random) logNpc(state, 'foes', name);
         const lvNote = foeLv !== pcLv ? `LV ${foeLv} · ` : '';
@@ -2502,7 +2516,7 @@ function checkBloodiedFury(state, enemy, events) {
     say(events, 'bad', `${enemy.name} is bloodied and becomes ENRAGED (×1.25 attack)!`);
 }
 
-function doFight(state, data, rng, events, { ranged: forceRanged = false } = {}) {
+function doFight(state, data, rng, events, { ranged: forceRanged = false, consumeTurn = true } = {}) {
     if (!canTakeTurn(state, forceRanged ? 'SHOOT' : 'FIGHT', events)) return;
     const actor = resolveActor(state, data, events);
     if (!actor) return;
@@ -2520,7 +2534,7 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
         c.lastTargets[actor.name] = target.name;
         c.fightStreaks ??= {};
         const priorFights = c.fightStreaks[actor.name] ?? 0;
-        c.fightStreaks[actor.name] = priorFights + 1;
+        if (consumeTurn) c.fightStreaks[actor.name] = priorFights + 1;
 
         let adapt = null;
         if ((c.pending?.action === 'FIGHT' || c.pending?.action === 'SHOOT') && c.pending.actor === actor.name) {
@@ -2644,11 +2658,38 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false } = {})
             }
         }
     }
-    useTurn(state, actor, events);
+    if (consumeTurn) useTurn(state, actor, events);
 }
 
 const DIRECT_STRIKE_VERB_RE =
     /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|sweep|sweeps|sweeping|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
+
+const STORY_OPENING_STRIKE_RE =
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|snipe|stab|stabs|stabbed|slash|slashes|slashed|strike|strikes|struck|punch|punches|punched|kick|kicks|kicked|swing\s+at|attack|attacks|attacked|tackle|tackles|tackled|ambush|ambushes|ambushed|backstab|blindside|sucker[- ]punch|knock\s+(?:him|her|them|it|the\s+\w+)\s+out|bash|smash|cleave|impale|blast|throw\s+\S+\s+at|hurl\s+\S+\s+at)\b/i;
+const STORY_RANGED_STRIKE_RE =
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|snipe|gun|pistol|rifle|shotgun|revolver|carbine|smg|glock|makarov|bow|arrow|crossbow|bolt|throw\s+\S+\s+at|hurl\s+\S+\s+at)\b/i;
+const STORY_PLAYER_AMBUSH_RE =
+    /\b(ambush|sneak(?:ing)?\s+up|from\s+behind|from\s+(?:cover|the\s+shadows?|concealment|hiding|stealth)|catch(?:ing)?\s+(?:him|her|them|it|the\s+\w+)\s+off[- ]?guard|off[- ]?guard|before\s+(?:he|she|they|it)\s+(?:notices?|sees?|turns?|can\s+react|spots?)|backstab|blindside|sucker[- ]punch|surprise\s+(?:attack|strike|shot)|unaware|silenced\s+shot|get\s+the\s+drop\s+on)\b/i;
+const STORY_NEGATED_STRIKE_RE =
+    /\b(?:don'?t|do\s+not|won'?t|will\s+not|refuse\s+to|stop\s+(?:myself\s+)?from|hold\s+(?:my|our)\s+fire|avoid|not\s+(?:going\s+to\s+)?(?:shoot|attack|strike|fire|ambush))\b/i;
+
+/**
+ * Detects when a story-mode player message initiates combat with a direct shot, strike, or ambush.
+ * Returns `{ ranged: boolean, ambush: boolean }` or `null`.
+ */
+export function detectStoryOpeningStrike(state, text) {
+    const raw = String(text ?? '').trim();
+    if (!raw || isOutOfCharacter({ mes: raw })) return null;
+    if (STORY_NEGATED_STRIKE_RE.test(raw)) return null;
+    if (!STORY_OPENING_STRIKE_RE.test(raw)) return null;
+    const pc = state?.party?.[0];
+    const rangedGearName = ensureEquipment(pc ?? {}).ranged?.name ?? '';
+    const hasRangedGear = Boolean(rangedGearName);
+    const mentionsRangedGear = Boolean(rangedGearName && raw.toLowerCase().includes(rangedGearName.toLowerCase()));
+    const ranged = Boolean(hasRangedGear && (STORY_RANGED_STRIKE_RE.test(raw) || mentionsRangedGear));
+    const ambush = STORY_PLAYER_AMBUSH_RE.test(raw);
+    return { ranged, ambush };
+}
 
 const RECRUIT_INTENT_RE =
     /\b(join\s+(me|us|my\s+party|our\s+party|the\s+party|my\s+side|our\s+side|my\s+team|our\s+team|in)|team\s+up|fight\s+(with|alongside|beside|for)\s+(me|us)|help\s+(me|us)(\s+fight)?|come\s+with\s+(me|us)|ally\s+with|recruit|switch\s+sides|be\s+my\s+companion|on\s+(my|our)\s+side)\b/i;
@@ -8288,6 +8329,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         acted = true;
                         doFight(state, { ...data, actor: data.actor || a.name }, rng, events, {
                             ranged: name === 'SHOOT',
+                            consumeTurn: !state.combat.playerAmbush,
                         });
                     }
                     return;
@@ -8498,6 +8540,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 );
                 flushDeferredGear();
             } else if (name === 'ATTACK') {
+                if (!phase && state.combat?.playerAmbush) return;
                 if (
                     phase === 'enemy' ||
                     (!phase && (state.combat?.phase === 'enemy' || state.combat?.ambush)) ||
@@ -8741,6 +8784,48 @@ export function applyMessage(state, message, index, tags = null, answered = null
         // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
         // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
         if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
+            if (!phase && !acted && !state.combat.ambush && state.combat.phase === 'player' && answered?.is_user) {
+                const opening = detectStoryOpeningStrike(state, answered.mes);
+                if (opening) {
+                    const visibleOpenProse = String(message.mes ?? '')
+                        .replace(THINK_BLOCK, '\n')
+                        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+                        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                    const pausedOrMissed =
+                        /\b(miss(?:es|ed)?\s+wide|whiff(?:s|ed)|jam(?:s|med)|click(?:s|ed)\s+empty|paus(?:es?|ed)\s+before\s+(?:the\s+)?(?:shot|blow|strike))\b/i.test(
+                            visibleOpenProse,
+                        );
+                    const pc = currentActor(state);
+                    const foesNow = activeEnemies(state);
+                    if (pc && foesNow.length && !pausedOrMissed) {
+                        if (opening.ambush && !state.combat.playerAmbush) {
+                            state.combat.playerAmbush = true;
+                            for (const m of state.party.filter((x) => !x.downed)) M.change(m, 25, events);
+                            for (const f of foesNow) f.statuses['OFF-BALANCE'] = 1;
+                            say(events, 'good', 'PLAYER AMBUSH! Caught the enemy off-guard (+25 Momentum; foes start OFF-BALANCE)!');
+                        }
+                        const proseTarget =
+                            matchFreeformEnemies(state, `${answered.mes} ${visibleOpenProse}`)[0] ?? foesNow[0];
+                        acted = true;
+                        state.usesEngine = true;
+                        doFight(
+                            state,
+                            {
+                                actor: pc.name,
+                                target: proseTarget.name,
+                                verdict: inferForgivingActionVerdict(message.mes, 'FIGHT'),
+                            },
+                            makeRng(hashString(`${index}|auto-opening-strike`)),
+                            events,
+                            {
+                                ranged: opening.ranged,
+                                consumeTurn: Boolean(hasAttackTag && !state.combat.playerAmbush),
+                            },
+                        );
+                        flushDeferredGear();
+                    }
+                }
+            }
             if (phase === 'player' && state.combat.phase === 'player' && !acted && pending && !pending.invalid) {
                 const a = currentActor(state);
                 let proseTargets = null;

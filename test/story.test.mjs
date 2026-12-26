@@ -918,4 +918,62 @@ test('Roleplay narrative mode stays enforced during combat in both presets and [
     }
 });
 
+test('Player Ambush & story opening strikes: prompt cue, playerAmbush bonus + free opening shot, and forgiving damage when AI omits RPG_SHOOT', () => {
+    // 1. Prompt cue fires for direct story shots/ambushes and ignores negated intents
+    const base = createState({ pcName: 'Aiko', forgiving: true });
+    applyMessage(base, { is_user: false, mes: tag('GIVE', { item: 'Makarov PM', slot: 'ranged', atk: 3, equip: true }) }, 0);
+    const shotPrompt = buildStatePrompt(base, { playerMessage: 'I ambush the facility guard from cover and shoot him.' });
+    assert.match(shotPrompt, /OPENING STRIKE DETECTED: Aiko initiated combat with a direct shot/);
+    assert.match(shotPrompt, /RPG_SHOOT \{"actor":"Aiko","target":"Enemy","verdict":"hit"\}/);
+    assert.match(shotPrompt, /Add `"playerAmbush":true` on `RPG_ENCOUNTER`/);
+    assert.doesNotMatch(
+        buildStatePrompt(base, { playerMessage: "I don't shoot the guard; I stay hidden." }),
+        /OPENING STRIKE DETECTED/,
+    );
+
+    // 2. Explicit playerAmbush:true + opening RPG_SHOOT: +25M (+15M hit = 40M), OFF-BALANCE, real damage, free Round 1 turn, stray RPG_ATTACK blocked
+    const amb = replayChat(
+        [
+            { is_user: false, mes: tag('GIVE', { item: 'Makarov PM', slot: 'ranged', atk: 3, equip: true }) },
+            { is_user: true, mes: 'I ambush the guard from behind cover and shoot him!' },
+            {
+                is_user: false,
+                mes:
+                    'Your round punches into his shoulder before he can turn!' +
+                    tag('ENCOUNTER', { class: 'NORMAL BATTLE', playerAmbush: true, enemies: [{ name: 'Facility Guard', size: 'strong' }] }) +
+                    tag('SHOOT', { actor: 'Aiko', target: 'Facility Guard', verdict: 'hit' }) +
+                    tag('ATTACK', { attacker: 'Facility Guard', target: 'Aiko', name: 'Stray Shot' }),
+            },
+        ],
+        { pcName: 'Aiko', forgiving: true },
+    ).state;
+    const guard = amb.combat.enemies[0];
+    assert.equal(amb.combat.playerAmbush, true);
+    assert.equal(amb.combat.phase, 'player', 'Player Ambush keeps Round 1 on player phase and blocks stray opening RPG_ATTACK');
+    assert.equal(amb.combat.acted.length, 0, 'Pre-emptive opening shot is free (does not spend Round 1 turn)');
+    assert.ok(guard.hp < guard.maxHp, `Opening shot dealt real damage (${guard.hp}/${guard.maxHp})`);
+    assert.equal(guard.statuses['OFF-BALANCE'], 1, 'Surprised guard starts OFF-BALANCE');
+    assert.equal(amb.party[0].momentum, 40, 'Aiko gained +25 ambush Momentum + 15 hit Momentum = 40');
+
+    // 3. Forgiving fallback: player shoots a facility guard in story, AI narrates the hit + RPG_ENCOUNTER but forgets RPG_SHOOT -> guard still takes real damage instead of full HP!
+    const fg = replayChat(
+        [
+            { is_user: false, mes: tag('GIVE', { item: 'Makarov PM', slot: 'ranged', atk: 3, equip: true }) },
+            { is_user: true, mes: 'I shoot the guard in the hallway.' },
+            {
+                is_user: false,
+                mes:
+                    'The Makarov barks and the bullet clips the Facility Guard across the ribs, staggering him back against the concrete wall!' +
+                    tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Facility Guard', size: 'strong' }] }),
+            },
+        ],
+        { pcName: 'Aiko', forgiving: true },
+    ).state;
+    const fgGuard = fg.combat.enemies[0];
+    assert.ok(fgGuard.hp < fgGuard.maxHp, `Forgiving opening shot damaged Facility Guard (${fgGuard.hp}/${fgGuard.maxHp})`);
+    assert.equal(fg.combat.phase, 'player', 'Stays cleanly on player turn when no RPG_ATTACK was emitted');
+    assert.ok(fg.party[0].momentum >= 15, 'Aiko still earned opening hit Momentum');
+});
+
+
 
