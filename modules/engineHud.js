@@ -404,8 +404,18 @@ function renderSpottedEncounterBar(spotted, state, { send = null, writing = fals
         ? `Encounter Spotted (${spotted.label}): ${turnText}`
         : `Encounter Spotted: ${turnText}`;
     main.append(el('span', 'momentum-hud-spotted-title', labelText));
-    if (spotted.cls === 'MINI-BOSS' && getLv(state) >= 2) {
-        main.append(el('span', 'momentum-hud-spotted-tier', 'MINI-BOSS'));
+    if (getLv(state) >= 2) {
+        if (spotted.cls === 'MINI-BOSS') {
+            main.append(el('span', 'momentum-hud-spotted-tier', 'MINI-BOSS'));
+        }
+        const tierBadge = {
+            veteran: ['VETERAN +2 LV', 'is-veteran'],
+            seasoned: ['SEASONED +1 LV', 'is-seasoned'],
+            rookie: ['ROOKIE -1 LV', 'is-rookie'],
+        }[spotted.tier];
+        if (tierBadge) {
+            main.append(el('span', `momentum-hud-spotted-tier ${tierBadge[1]}`, tierBadge[0]));
+        }
     }
     bar.append(main);
 
@@ -413,10 +423,12 @@ function renderSpottedEncounterBar(spotted, state, { send = null, writing = fals
     const targetWords = spotted.label || 'the spotted foes';
     const pc = state.party[0];
     const eq = ensureEquipment(pc ?? {});
-    const ambushDraft =
-        eq.ranged && !eq.weapon
-            ? `From cover, I ambush ${targetWords} and open fire before they spot us!`
-            : `From cover, I ambush ${targetWords} and strike first before they spot us!`;
+    const preferRanged = Boolean(eq.ranged && (!eq.weapon || (eq.ranged.atk ?? 0) >= (eq.weapon.atk ?? 0)));
+    const ambushDraft = preferRanged
+        ? `From cover, I ambush ${targetWords} with ${eq.ranged.name} and open fire before they spot us!`
+        : eq.weapon
+          ? `From cover, I ambush ${targetWords} with ${eq.weapon.name} and strike first before they spot us!`
+          : `From cover, I ambush ${targetWords} and strike first before they spot us!`;
     const quick = (label, draft, key, title) => {
         const btn = button(label, 'momentum-hud-toggle momentum-spotted-btn', () => send?.(draft, false), {
             disabled: writing || !send,

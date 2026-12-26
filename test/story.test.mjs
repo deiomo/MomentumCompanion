@@ -923,7 +923,7 @@ test('Player Ambush & story opening strikes: prompt cue, playerAmbush bonus + fr
     const base = createState({ pcName: 'Aiko', forgiving: true });
     applyMessage(base, { is_user: false, mes: tag('GIVE', { item: 'Makarov PM', slot: 'ranged', atk: 3, equip: true }) }, 0);
     const shotPrompt = buildStatePrompt(base, { playerMessage: 'I ambush the facility guard from cover and shoot him.' });
-    assert.match(shotPrompt, /OPENING STRIKE DETECTED: Aiko initiated combat with a direct shot/);
+    assert.match(shotPrompt, /OPENING STRIKE DETECTED: if Aiko's direct shot opens combat against a foe/);
     assert.match(shotPrompt, /RPG_SHOOT \{"actor":"Aiko","target":"Enemy","verdict":"hit"\}/);
     assert.match(shotPrompt, /Add `"playerAmbush":true` on `RPG_ENCOUNTER`/);
     assert.doesNotMatch(
@@ -974,6 +974,135 @@ test('Player Ambush & story opening strikes: prompt cue, playerAmbush bonus + fr
     assert.equal(fg.combat.phase, 'player', 'Stays cleanly on player turn when no RPG_ATTACK was emitted');
     assert.ok(fg.party[0].momentum >= 15, 'Aiko still earned opening hit Momentum');
 });
+
+test('Opening-strike & On-Field blindspot guards: idioms/quotes ignored, solo face-to-face stays in player phase, trailing RPG_GIVE equips before shot, one-shot kills clear spotted encounters, and Chaos aftermath never rolls', () => {
+    // 1. Everyday idioms & dialogue quotes never false-trigger OPENING STRIKE DETECTED
+    const barState = createState({ pcName: 'Aiko', forgiving: true });
+    applyMessage(
+        barState,
+        {
+            is_user: false,
+            mes:
+                tag('GIVE', { item: 'Glock 19', slot: 'ranged', atk: 3, equip: true }) +
+                tag('JOIN', { name: 'Hana Kuroda', level: 2 }) +
+                tag('EQUIP', { item: 'Heavy Iron Crowbar', slot: 'weapon', atk: 3, target: 'Hana Kuroda' }),
+        },
+        0,
+    );
+    for (const mundane of [
+        'I sit at the counter, kick off my boots, and order a shot of whiskey while I strike up a conversation.',
+        'I shoot Hana a quick glance and punch in the keypad code.',
+        'We had a blast at the market, though we stay careful in case of an ambush.',
+        '"What if they ambush us or shoot at us?" I whisper while holding still.',
+    ]) {
+        assert.doesNotMatch(
+            buildStatePrompt(barState, { playerMessage: mundane }),
+            /OPENING STRIKE DETECTED/,
+            `Mundane prose must not trigger opening strike: ${mundane}`,
+        );
+    }
+
+    // Multi-word projectiles and companion-led attacks ARE detected cleanly
+    const grenadePrompt = buildStatePrompt(barState, { playerMessage: 'From cover, I throw a frag grenade at the patrol!' });
+    assert.match(grenadePrompt, /OPENING STRIKE DETECTED: if Aiko's direct shot opens combat/);
+    const compPrompt = buildStatePrompt(barState, { playerMessage: 'Hana swings at the bandit with her crowbar!' });
+    assert.match(compPrompt, /OPENING STRIKE DETECTED: if Hana Kuroda's direct strike opens combat/);
+
+    // 2. Solo face-to-face opening RPG_SHOOT (no playerAmbush, no RPG_ATTACK) deals weapon damage & stays in player phase; trailing RPG_GIVE equips BEFORE shot!
+    const soloFace = replayChat(
+        [
+            { is_user: true, mes: 'I grab the shotgun off the rack and shoot the mercenary!' },
+            {
+                is_user: false,
+                mes:
+                    'You rack a shell and blast him back!' +
+                    tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Mercenary', size: 'strong' }] }) +
+                    tag('SHOOT', { actor: 'Aiko', target: 'Mercenary', verdict: 'hit' }) +
+                    tag('GIVE', { item: 'Pump Shotgun', slot: 'ranged', atk: 5, equip: true }) +
+                    tag('OPTIONS', { actor: 'Aiko', options: ['Follow up', 'Duck behind rack'] }),
+            },
+        ],
+        { pcName: 'Aiko', forgiving: true },
+    );
+    assert.equal(soloFace.state.combat.phase, 'player', 'Solo face-to-face opening strike without RPG_ATTACK stays in player phase');
+    assert.ok(
+        soloFace.events.get(1).some((e) => /shot Mercenary with Pump Shotgun/.test(e.text)),
+        'Trailing RPG_GIVE equipped Pump Shotgun before opening RPG_SHOOT rolled damage',
+    );
+
+    // 3. Player-initiated opening strike does NOT roll a colliding random encounter, and Chaos mode (cooldown:0) does NOT roll on BATTLE OVER aftermath
+    const alwaysRoll = resolveEncounterRules({ mode: 'custom', chance: 100, anywhere: true, cooldown: 0, themes: 'Tentacle Trap' });
+    const noCollide = replayChat(
+        [
+            { is_user: false, mes: tag('SCENE', { location: 'Hallway', zone: 'Dangerous', activity: 'Exploring' }) },
+            { is_user: true, mes: 'I punch the facility guard in the jaw!' },
+        ],
+        { pcName: 'Aiko', encounters: alwaysRoll },
+    ).state;
+    assert.equal(noCollide.encounter.pending, null, 'Opening-strike turn does not roll a colliding random encounter');
+
+    // 4. One-shot opening kill on a spotted On-Field Encounter clears pending spotted radar, logs foe, resets calm, and suppresses Chaos aftermath roll
+    const oneShotChat = [
+        {
+            is_user: false,
+            mes:
+                tag('SCENE', { location: 'Roof', zone: 'Dangerous', activity: 'Exploring' }) +
+                tag('GIVE', { item: 'Anti-Materiel Rifle', slot: 'ranged', atk: 10, equip: true }),
+        },
+        {
+            is_user: true,
+            mes: 'We scan the opposing roof.',
+            extra: {
+                momentum_encounter: {
+                    roll: 3,
+                    hit: true,
+                    foes: '1 enemy',
+                    theme: 'Sniper Duel',
+                    onField: true,
+                    lurkTurns: 3,
+                    ambush: false,
+                    tracked: true,
+                },
+                momentum_enc_told: 1,
+            },
+        },
+        { is_user: false, mes: 'A lone lookout paces below. ' + tag('SPOT', { foes: 'Roof Lookout' }) },
+        { is_user: true, mes: 'From hiding, I snipe the Roof Lookout!' },
+        {
+            is_user: false,
+            mes:
+                'One clean shot drops him instantly!' +
+                tag('ENCOUNTER', { class: 'NORMAL BATTLE', playerAmbush: true, enemies: [{ name: 'Roof Lookout', size: 'weak' }] }) +
+                tag('SHOOT', { actor: 'Aiko', target: 'Roof Lookout', verdict: 'critical' }),
+        },
+    ];
+    const oneShot = replayChat(oneShotChat, { pcName: 'Aiko', encounters: alwaysRoll });
+    assert.equal(oneShot.state.combat, null, 'One-shot critical ended combat immediately');
+    assert.equal(oneShot.state.aftermath?.outcome, 'victory');
+    assert.equal(oneShot.state.encounter.pending, null, 'Spotted encounter cleared on one-shot opening victory');
+    assert.ok(oneShot.state.npcLog.foes.includes('Roof Lookout'), 'Random foe logged even on one-shot victory');
+    assert.equal(oneShot.battle.get(4), 'reply', 'One-shot battle reply marked in battle map');
+
+    // Immediate aftermath message in Chaos mode (cooldown:0) does NOT roll a new encounter while BATTLE OVER is active
+    oneShotChat.push({ is_user: true, mes: 'I reload and check the rooftop.' });
+    const postOneShot = replayChat(oneShotChat, { pcName: 'Aiko', encounters: alwaysRoll }).state;
+    assert.equal(postOneShot.encounter.pending, null, 'No random roll during BATTLE OVER aftermath turn');
+    assert.doesNotMatch(buildStatePrompt(postOneShot, { encounter: { zone: 'Dangerous' } }), /RANDOM ENCOUNTER:/);
+
+    // 5. Alternate RPG_SPOT clear forms (turns:0, left:true, foes:"none") clear active spotted state
+    for (const clearPayload of [{ turns: 0 }, { left: true }, { foes: 'none' }]) {
+        const spotClear = replayChat(
+            [
+                { is_user: false, mes: tag('SPOT', { foes: 'Night Patrol', turns: 3 }) },
+                { is_user: true, mes: 'I bribe them to look the other way.' },
+                { is_user: false, mes: 'They pocket the coins and leave. ' + tag('SPOT', clearPayload) },
+            ],
+            { pcName: 'Aiko' },
+        ).state;
+        assert.equal(spotClear.encounter.pending, null, `RPG_SPOT ${JSON.stringify(clearPayload)} clears spotted state`);
+    }
+});
+
 
 
 

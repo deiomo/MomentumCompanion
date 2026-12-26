@@ -1170,24 +1170,26 @@ function storyLines(
             lines.push(
                 'one item is owed. name a plausible local consumable or piece of gear (weapon, ranged weapon, armor, or accessory) and issue RPG_GIVE for it now.',
             );
-        if (encounter) lines.push(...encounterLines(s.encounter.pending, encScene));
         return lines;
     }
     lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage. ` +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage. ` +
             ideas(s.party[0]),
     );
     const openingStrike = detectStoryOpeningStrike(s, playerMessage);
     if (openingStrike) {
+        const strikerName = openingStrike.actor || s.party[0].name;
         const tagKind = openingStrike.ranged ? 'SHOOT' : 'FIGHT';
         const ambushBit = openingStrike.ambush
             ? ' Add `"playerAmbush":true` on `RPG_ENCOUNTER` (gives the party +25 Momentum, starts surprised foes OFF-BALANCE, makes this opening strike free, and omit `RPG_ATTACK`).'
             : ' If catching foes off-guard/from stealth/cover, also add `"playerAmbush":true` on `RPG_ENCOUNTER` (+25 Momentum, foes start OFF-BALANCE, free opening strike, omit `RPG_ATTACK`).';
         lines.push(
-            `OPENING STRIKE DETECTED: ${s.party[0].name} initiated combat with a direct ${openingStrike.ranged ? 'shot' : 'strike'} — after \`RPG_ENCOUNTER\` and \`RPG_ENV\`, immediately append ${event(tagKind, { actor: s.party[0].name, target: 'Enemy', verdict: 'hit' })} (with exact foe name & verdict) so the hit deals real HP damage instead of leaving the target at full HP.${ambushBit}`,
+            `OPENING STRIKE DETECTED: if ${strikerName}'s direct ${openingStrike.ranged ? 'shot' : 'strike'} opens combat against a foe, right after \`RPG_ENCOUNTER\` and \`RPG_ENV\` immediately append ${event(tagKind, { actor: strikerName, target: 'Enemy', verdict: 'hit' })} (with exact foe name & verdict) so the hit deals real HP damage instead of leaving the target at full HP.${ambushBit}`,
         );
     }
-    if (encounter) lines.push(...encounterLines(s.encounter.pending, encScene));
+    if (encounter && (!openingStrike || s.encounter?.pending?.spotted)) {
+        lines.push(...encounterLines(s.encounter.pending, encScene));
+    }
     return lines;
 }
 

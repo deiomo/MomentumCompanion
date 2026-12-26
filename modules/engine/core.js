@@ -1550,17 +1550,16 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
-        const answeredText = answered?.is_user ? String(answered.mes ?? '') : '';
+        const answeredAction = answered?.is_user ? scrubStoryActionText(answered.mes) : '';
         const onFieldPlayerAmbush = Boolean(
             !isBoolFalse(data.playerAmbush) &&
                 !isBoolTrue(data.ambush) &&
                 hasToldPending &&
                 pendingEnc?.onField &&
                 pendingEnc?.spotted &&
-                answeredText &&
-                !isOutOfCharacter({ mes: answeredText }) &&
-                STORY_PLAYER_AMBUSH_RE.test(answeredText) &&
-                !STORY_NEGATED_STRIKE_RE.test(answeredText),
+                answeredAction &&
+                STORY_PLAYER_AMBUSH_RE.test(answeredAction) &&
+                !STORY_NEGATED_STRIKE_RE.test(answeredAction),
         );
         const playerAmbush = Boolean(
             isBoolTrue(data.playerAmbush) ||
@@ -1577,13 +1576,17 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                 ambush = makeRng(hashString(`ambush|${seed}|${index}`))() < R.AMBUSH_CHANCE;
         }
 
+        const isRolledStart = Boolean(hasToldPending && !pendingEnc?.storySpot);
         state.combat = {
             cls,
             round: 1,
             phase: ambush ? 'enemy' : 'player',
             ...(ambush ? { ambush: true } : {}),
             ...(playerAmbush ? { playerAmbush: true } : {}),
-            ...(hasToldPending && pcLv >= 2 && pendingEnc?.tier ? { randomTier: pendingEnc.tier } : {}),
+            ...(isRolledStart ? { random: true } : {}),
+            ...(isRolledStart && pendingEnc?.theme ? { theme: pendingEnc.theme } : {}),
+            ...(isRolledStart && pendingEnc?.gender ? { foeGender: pendingEnc.gender } : {}),
+            ...(isRolledStart && pcLv >= 2 && pendingEnc?.tier ? { randomTier: pendingEnc.tier } : {}),
             enemies: [],
             acted: ambush ? state.party.filter((m) => !m.downed).map((m) => m.name) : [],
             attacks: [],
@@ -1607,7 +1610,11 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
     } else if (data.class || data.cls) {
         state.combat.cls = cls;
-        if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
+        if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) {
+            state.combat.random = false;
+            delete state.combat.theme;
+            delete state.combat.foeGender;
+        }
     }
 
     const isRandom = Boolean((hasToldPending && !pendingEnc?.storySpot) || state.combat.random);
@@ -2682,30 +2689,71 @@ const DIRECT_STRIKE_VERB_RE =
     /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|sweep|sweeps|sweeping|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
 
 const STORY_OPENING_STRIKE_RE =
-    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|snipe|stab|stabs|stabbed|slash|slashes|slashed|strike|strikes|struck|punch|punches|punched|kick|kicks|kicked|swing\s+at|attack|attacks|attacked|tackle|tackles|tackled|ambush|ambushes|ambushed|backstab|blindside|sucker[- ]punch|knock\s+(?:him|her|them|it|the\s+\w+)\s+out|bash|smash|cleave|impale|blast|throw\s+\S+\s+at|hurl\s+\S+\s+at)\b/i;
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|stab|stabs|stabbed|slash|slashes|slashed|strike|strikes|struck|punch|punches|punched|kick|kicks|kicked|swing(?:s)?\s+at|attack|attacks|attacked|tackle|tackles|tackled|ambush|ambushes|ambushed|backstab|blindside|sucker[- ]punch|knock\s+(?:him|her|them|it|the\s+\w+)\s+out|bash|smash|cleave|impale|blast|cast(?:s|ing)?\s+[^,.!?]{1,32}\s+(?:at|on|into|against)|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
 const STORY_RANGED_STRIKE_RE =
-    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|snipe|gun|pistol|rifle|shotgun|revolver|carbine|smg|glock|makarov|bow|arrow|crossbow|bolt|throw\s+\S+\s+at|hurl\s+\S+\s+at)\b/i;
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|gun|pistol|rifle|shotgun|revolver|carbine|smg|glock|makarov|bow|arrow|crossbow|bolt|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
 const STORY_PLAYER_AMBUSH_RE =
     /\b(ambush|sneak(?:ing)?\s+up|from\s+behind|from\s+(?:cover|the\s+shadows?|concealment|hiding|stealth)|catch(?:ing)?\s+(?:him|her|them|it|the\s+\w+)\s+off[- ]?guard|off[- ]?guard|before\s+(?:he|she|they|it)\s+(?:notices?|sees?|turns?|can\s+react|spots?)|backstab|blindside|sucker[- ]punch|surprise\s+(?:attack|strike|shot)|unaware|silenced\s+shot|get\s+the\s+drop\s+on)\b/i;
 const STORY_NEGATED_STRIKE_RE =
-    /\b(?:don'?t|do\s+not|won'?t|will\s+not|refuse\s+to|stop\s+(?:myself\s+)?from|hold\s+(?:my|our)\s+fire|avoid|not\s+(?:going\s+to\s+)?(?:shoot|attack|strike|fire|ambush))\b/i;
+    /\b(?:don'?t|do\s+not|won'?t|will\s+not|refuse\s+to|stop\s+(?:myself\s+)?from|hold\s+(?:my|our|your)\s+fire|avoid|not\s+(?:going\s+to\s+)?(?:shoot|attack|strike|fire|ambush)|what\s+if|in\s+case(?:\s+of)?|watch(?:ing)?\s+(?:out\s+)?for|guard(?:ing)?\s+against|look(?:ing)?\s+out\s+for|afraid\s+of|worried\s+about|warn(?:ing)?\s+(?:about|of)|(?:was|were|got|get|getting|been)\s+(?:ambushed|attacked|shot|stabbed))\b/i;
+const STORY_NONCOMBAT_IDIOM_RE = new RegExp(
+    [
+        /\b(?:shoot|shoots|shot|shooting)\s+(?:(?:him|her|them|you|me|us|[a-z]+)\s+)?a\s+(?:quick\s+|sharp\s+|dirty\s+|brief\s+|warm\s+|wry\s+)?(?:look|glance|glare|smile|grin|wink|nod|smirk|scowl|text|message|signal)\b/.source,
+        /\b(?:give|gave|worth|take|took|have|had|pour|pours|poured|order|orders|ordered|drink|drinks|drank|down|downs|downed|gulp|sip|grab|buy|bought|offer)\s+(?:(?:it|him|her|them|me|us|another)\s+)?(?:a|one|two|another)?\s*shots?(?:\s+of\b|\b)/.source,
+        /\bshots?\s+of\s+(?:whiskey|whisky|bourbon|rum|vodka|tequila|gin|brandy|liquor|booze|sake|ale|espresso|caffeine|adrenaline|courage)\b/.source,
+        /\b(?:shot\s+in\s+the\s+dark|long\s+shot|nice\s+shot|good\s+shot|cheap\s+shot|mug\s+shot|earshot|bloodshot|slingshot|gunshot\s+wound|shoot\s+the\s+(?:breeze|shit|crap|messenger))\b/.source,
+        /\b(?:strike|strikes|struck|striking)\s+(?:up\b|a\s+(?:deal|bargain|match|pose|balance|chord|note|camp|conversation|nerve)|out\b|gold\b|it\s+rich\b)/.source,
+        /\bstruck\s+(?:me|him|her|them|us|you)?\s*(?:as\b|dumb\b|speechless\b|by\s+(?:how|the)\b)/.source,
+        /\b(?:kick|kicks|kicked|kicking)\s+(?:back\b|off\b|in\b|up\s+(?:dust|dirt|leaves)\b|rocks\b|the\s+(?:habit|bucket|tires|can)\b|open\s+(?:the|a)\s+door\b)/.source,
+        /\bfor\s+kicks\b/.source,
+        /\b(?:punch|punches|punched|punching)\s+(?:in\b|out\b|(?:in\s+)?(?:the\s+)?(?:code|pin|numbers?|coordinates|keypad|button|elevator|clock|ticket))\b/.source,
+        /\b(?:have|had|having|what)\s+a\s+blast\b|\b(?:a|the|full)\s+blast(?:\s+of\b|\b)/.source,
+        /\b(?:the|an|their|his|her|enemy|bandit|recent|last|yesterday'?s|under)\s+(?:ambush|attack)s?\b/.source,
+    ].join('|'),
+    'gi',
+);
+
+function scrubStoryActionText(text) {
+    const raw = String(text ?? '').trim();
+    if (!raw || isOutOfCharacter({ mes: raw })) return '';
+    return raw
+        .replace(/"[^"\r\n]*"|“[^”\r\n]*”/g, ' ')
+        .replace(STORY_NONCOMBAT_IDIOM_RE, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
 
 /**
  * Detects when a story-mode player message initiates combat with a direct shot, strike, or ambush.
- * Returns `{ ranged: boolean, ambush: boolean }` or `null`.
+ * Returns `{ actor: string, ranged: boolean, ambush: boolean }` or `null`.
  */
 export function detectStoryOpeningStrike(state, text) {
-    const raw = String(text ?? '').trim();
-    if (!raw || isOutOfCharacter({ mes: raw })) return null;
-    if (STORY_NEGATED_STRIKE_RE.test(raw)) return null;
-    if (!STORY_OPENING_STRIKE_RE.test(raw)) return null;
-    const pc = state?.party?.[0];
-    const rangedGearName = ensureEquipment(pc ?? {}).ranged?.name ?? '';
+    const cleaned = scrubStoryActionText(text);
+    if (!cleaned) return null;
+    if (STORY_NEGATED_STRIKE_RE.test(cleaned)) return null;
+    if (!STORY_OPENING_STRIKE_RE.test(cleaned)) return null;
+    const standing = (state?.party ?? []).filter((m) => !m.downed);
+    const pc = standing.find((m) => m.pc) ?? state?.party?.[0];
+    let opener = pc;
+    const firstPersonLead =
+        /\b(?:i|we)\s+(?:draw|pull|aim|shoot|fire|stab|slash|strike|punch|kick|swing|attack|tackle|ambush|throw|hurl|lob|toss|cast|loose|snipe|bash|smash|cleave|blast)\b/i.test(
+            cleaned,
+        );
+    if (!firstPersonLead && standing.length > 1) {
+        const namedComp = standing.find((m) => {
+            if (m.pc) return false;
+            const full = escapeRegExp(m.name);
+            const first = escapeRegExp(m.name.split(/\s+/)[0] ?? '');
+            return new RegExp(`\\b(?:${full}${first.length >= 3 ? `|${first}` : ''})\\b`, 'i').test(cleaned);
+        });
+        if (namedComp) opener = namedComp;
+    }
+    const rangedGearName = ensureEquipment(opener ?? {}).ranged?.name ?? '';
     const hasRangedGear = Boolean(rangedGearName);
-    const mentionsRangedGear = Boolean(rangedGearName && raw.toLowerCase().includes(rangedGearName.toLowerCase()));
-    const ranged = Boolean(hasRangedGear && (STORY_RANGED_STRIKE_RE.test(raw) || mentionsRangedGear));
-    const ambush = STORY_PLAYER_AMBUSH_RE.test(raw);
-    return { ranged, ambush };
+    const mentionsRangedGear = Boolean(rangedGearName && cleaned.toLowerCase().includes(rangedGearName.toLowerCase()));
+    const ranged = Boolean(hasRangedGear && (STORY_RANGED_STRIKE_RE.test(cleaned) || mentionsRangedGear));
+    const ambush = STORY_PLAYER_AMBUSH_RE.test(cleaned);
+    return { actor: opener?.name ?? 'You', ranged, ambush };
 }
 
 const RECRUIT_INTENT_RE =
@@ -6000,6 +6048,7 @@ function startNextRound(state, rng, events) {
     combat.attacks = [];
     delete combat.skippedAttackers;
     delete combat.ambush;
+    delete combat.playerAmbush;
     delete combat.moved;
     delete combat.movedSpot;
     combat.phase = 'player';
@@ -7855,10 +7904,6 @@ function doEvade(state, _data, events, index = 0) {
 
 function doSpot(state, data, events, index = 0) {
     if (state.combat) return;
-    if (isBoolTrue(data?.clear) || isBoolTrue(data?.evaded) || isBoolTrue(data?.escaped) || isBoolTrue(data?.gone)) {
-        doEvade(state, data, events, index);
-        return;
-    }
     const rawFoes = data?.foes ?? data?.name ?? data?.enemy ?? data?.enemies ?? data?.label ?? data?.threat;
     const rawText = Array.isArray(rawFoes)
         ? rawFoes
@@ -7866,11 +7911,31 @@ function doSpot(state, data, events, index = 0) {
               .filter(Boolean)
               .join(', ')
         : rawFoes;
+    const explicitTurns =
+        data && (data.turns !== undefined || data.lurkTurns !== undefined || data.turnsLeft !== undefined)
+            ? toInt(data.turns ?? data.lurkTurns ?? data.turnsLeft)
+            : null;
+    const placeholderClear =
+        Boolean(state.encounter?.pending) &&
+        rawText !== undefined &&
+        PLACEHOLDER_NAMES.has(String(rawText ?? '').trim().toLowerCase());
+    if (
+        isBoolTrue(data?.clear) ||
+        isBoolTrue(data?.evaded) ||
+        isBoolTrue(data?.escaped) ||
+        isBoolTrue(data?.gone) ||
+        isBoolTrue(data?.left) ||
+        isBoolTrue(data?.departed) ||
+        explicitTurns === 0 ||
+        placeholderClear
+    ) {
+        doEvade(state, data, events, index);
+        return;
+    }
     const label = cleanText(rawText, 60);
     if (state.encounter?.pending?.onField) {
         if (label) state.encounter.pending.label = label;
         state.encounter.pending.spottedByTag = true;
-        const explicitTurns = toInt(data?.turns ?? data?.lurkTurns);
         if (explicitTurns !== null && !state.encounter.pending.spotted) {
             const clamped = clamp(explicitTurns, 1, 8);
             state.encounter.pending.lurkTurns = clamped;
@@ -8366,12 +8431,33 @@ export function applyMessage(state, message, index, tags = null, answered = null
         };
         const deferredPos = [];
         const deferredGear = [];
+        let deferredOpeningStrike = null;
         const blockedCombatLoot = [];
         const flushDeferredGear = () => {
             while (deferredGear.length) {
                 const g = deferredGear.shift();
                 if (!state.gameOver) HANDLERS[g.name](state, g.data, g.rng, events);
             }
+        };
+        const runOpeningStrike = (strikeName, strikeData, strikeRng) => {
+            if (!state.combat || state.gameOver) return;
+            const a = currentActor(state);
+            if (!a) return;
+            acted = true;
+            const shouldConsumeTurn = Boolean(
+                !state.combat.playerAmbush && (hasAttackTag || waitingMembers(state).length > 1),
+            );
+            doFight(state, { ...strikeData, actor: strikeData.actor || a.name }, strikeRng, events, {
+                ranged: strikeName === 'SHOOT',
+                consumeTurn: shouldConsumeTurn,
+            });
+            flushDeferredGear();
+        };
+        const flushDeferredOpeningStrike = () => {
+            if (!deferredOpeningStrike) return;
+            const pendingStrike = deferredOpeningStrike;
+            deferredOpeningStrike = null;
+            runOpeningStrike(pendingStrike.name, pendingStrike.data, pendingStrike.rng);
         };
         found.forEach((tag, n) => {
             if (!tag.data) {
@@ -8409,14 +8495,14 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     }
                     return;
                 }
-                if (!phase && state.combat && (name === 'FIGHT' || name === 'SHOOT') && !acted) {
-                    const a = currentActor(state);
-                    if (a) {
-                        acted = true;
-                        doFight(state, { ...data, actor: data.actor || a.name }, rng, events, {
-                            ranged: name === 'SHOOT',
-                            consumeTurn: !state.combat.playerAmbush,
-                        });
+                if (!phase && state.combat && (name === 'FIGHT' || name === 'SHOOT') && !acted && !deferredOpeningStrike) {
+                    const hasLaterLoadout = found
+                        .slice(n + 1)
+                        .some((t) => ['GIVE', 'EQUIP', 'JOIN'].includes(t.name) && t.data);
+                    if (hasLaterLoadout) {
+                        deferredOpeningStrike = { name, data, rng };
+                    } else {
+                        runOpeningStrike(name, data, rng);
                     }
                     return;
                 }
@@ -8626,6 +8712,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 );
                 flushDeferredGear();
             } else if (name === 'ATTACK') {
+                flushDeferredOpeningStrike();
                 if (!phase && state.combat?.playerAmbush) return;
                 if (
                     phase === 'enemy' ||
@@ -8845,6 +8932,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             }
         }
+        flushDeferredOpeningStrike();
         // Opening Ambush Round: if combat just began as an ambush and the reply didn't supply RPG_ATTACK,
         // automatically trigger opening enemy attacks so Round 1 lands directly in defense phase.
         if (
@@ -8881,9 +8969,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         /\b(miss(?:es|ed)?\s+wide|whiff(?:s|ed)|jam(?:s|med)|click(?:s|ed)\s+empty|paus(?:es?|ed)\s+before\s+(?:the\s+)?(?:shot|blow|strike))\b/i.test(
                             visibleOpenProse,
                         );
-                    const pc = currentActor(state);
+                    const opener = (opening.actor && findMember(state, opening.actor)) || currentActor(state);
                     const foesNow = activeEnemies(state);
-                    if (pc && foesNow.length && !pausedOrMissed) {
+                    if (opener && !opener.downed && foesNow.length && !pausedOrMissed) {
                         if (opening.ambush && !state.combat.playerAmbush) {
                             state.combat.playerAmbush = true;
                             for (const m of state.party.filter((x) => !x.downed)) M.change(m, 25, events);
@@ -8892,12 +8980,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         }
                         const proseTarget =
                             matchFreeformEnemies(state, `${answered.mes} ${visibleOpenProse}`)[0] ?? foesNow[0];
+                        const shouldConsumeTurn = Boolean(
+                            !state.combat.playerAmbush && (hasAttackTag || waitingMembers(state).length > 1),
+                        );
                         acted = true;
                         state.usesEngine = true;
                         doFight(
                             state,
                             {
-                                actor: pc.name,
+                                actor: opener.name,
                                 target: proseTarget.name,
                                 verdict: inferForgivingActionVerdict(message.mes, 'FIGHT'),
                             },
@@ -8905,7 +8996,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             events,
                             {
                                 ranged: opening.ranged,
-                                consumeTurn: Boolean(hasAttackTag && !state.combat.playerAmbush),
+                                consumeTurn: shouldConsumeTurn,
                             },
                         );
                         flushDeferredGear();
@@ -9139,10 +9230,11 @@ function storedRoll(saved) {
 /** Your message outside a fight: roll, unless one is already waiting or the party is resting. */
 function encounterOnUser(state, message, index, rules, { ambushes = true } = {}) {
     const enc = state.encounter;
-    if (enc.pending || enc.calm < rules.cooldown) return;
+    if (enc.pending || state.aftermath || enc.calm < rules.cooldown) return;
     // A roll saved on the message when the AI was told about it wins, so changing the theme
     // list or the settings later can't change a fight already under way.
     const stored = storedRoll(message.extra?.momentum_encounter);
+    if (!stored && detectStoryOpeningStrike(state, message?.mes)) return;
     // Otherwise tied to the message (not the reply), so swipes don't reroll; resending does.
     const withCap =
         rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
@@ -9229,6 +9321,12 @@ function encounterAfter(state, message, wasFighting, answered = null, events = n
     if (enc.evadedAt === index) {
         delete enc.evadedAt;
         applyFieldBreather();
+        return;
+    }
+    const oneShotOpeningFight = Boolean(!wasFighting && !state.combat && state.aftermath?.at === index);
+    if (oneShotOpeningFight) {
+        enc.pending = null;
+        enc.calm = 0;
         return;
     }
     if (!wasFighting && state.combat) {
@@ -9410,7 +9508,7 @@ export function replayChat(chat, options = {}) {
             if (message && !paused && !isSystemMessage(message)) {
                 if (message.is_user) {
                     if (fighting) battle.set(index, 'command');
-                } else if (fighting || state.combat) {
+                } else if (fighting || state.combat || state.aftermath?.at === index) {
                     battle.set(index, 'reply');
                 }
             }

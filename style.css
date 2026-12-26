@@ -1120,6 +1120,18 @@ button.momentum-scene-pill:focus-visible {
     border: 1px solid rgba(255, 110, 110, 0.4);
 }
 
+.momentum-hud-spotted-tier.is-seasoned {
+    color: #ffd37a;
+    background: rgba(245, 185, 66, 0.18);
+    border-color: rgba(245, 185, 66, 0.42);
+}
+
+.momentum-hud-spotted-tier.is-rookie {
+    color: #b4edc2;
+    background: rgba(110, 210, 140, 0.16);
+    border-color: rgba(130, 210, 150, 0.38);
+}
+
 .momentum-hud-spotted-actions {
     display: flex;
     flex-wrap: wrap;

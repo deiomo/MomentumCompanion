@@ -2094,10 +2094,38 @@ test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions,
             'Encounter Spotted (Unit Two Patrol): 3 turns until leaving',
         );
 
-        // Quick-draft buttons populate chat box with auto=false so player can edit or send
+        // Equip weaker melee weapon alongside stronger Glock 19 -> Ambush draft picks Glock 19 (+3 > +2)
+        applyMessage(
+            s,
+            { is_user: false, mes: '<!-- RPG_GIVE {"item":"Combat Knife","slot":"weapon","atk":2,"equip":true} -->' },
+            1,
+        );
+        s.level = 2;
+        s.party[0].level = 2;
+        s.encounter.pending.spotted = true;
+        s.encounter.pending.turnsLeft = 3;
+        s.encounter.pending.cls = 'MINI-BOSS';
+        s.encounter.pending.tier = 'veteran';
+        renderHud(s, {
+            enabled: true,
+            collapsed: false,
+            worldBarShown: true,
+            send: (txt, auto) => {
+                drafted = { txt, auto };
+            },
+            onFix: (fix) => {
+                fixed = fix;
+            },
+            onToggle: () => {},
+        });
+        hud = doc.getElementById('momentum-hud');
+        const tierBadges = hud.findAll((n) => n.classList?.contains('momentum-hud-spotted-tier')).map((n) => n.textContent);
+        assert.deepEqual(tierBadges, ['MINI-BOSS', 'VETERAN +2 LV']);
+
+        // Quick-draft buttons populate chat box with auto=false and name Aiko's stronger Glock 19
         hud.querySelector('[data-momentum-key="spot:ambush"]').click();
         assert.equal(drafted.auto, false);
-        assert.match(drafted.txt, /ambush Unit Two Patrol and open fire/i);
+        assert.match(drafted.txt, /ambush Unit Two Patrol with Glock 19 and open fire/i);
 
         hud.querySelector('[data-momentum-key="spot:sneak"]').click();
         assert.equal(drafted.auto, false);
