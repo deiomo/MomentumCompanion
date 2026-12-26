@@ -311,3 +311,77 @@ test('random encounter foe counts and horde threshold scale 1:1 with maxCompanio
     );
 });
 
+test('uncapped story enemy levels (LV 1 PC vs LV 20 NPC), outnumbered party-size HP scaling, random encounter level variance, and stone/construct GUARDED traits', () => {
+    // 1. Story enemy levels are uncapped: a LV 1 PC can encounter a LV 20 Royal Captain NPC!
+    const storyChat = [
+        ai('The Royal Captain blocks the gate. ' + tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Royal Captain', level: 20 }] })),
+        user('[SKIP]'),
+        ai('He swings lazily! ' + tag('SKIP', {}) + tag('ATTACK', { attacker: 'Royal Captain', target: 'Rowan', name: 'Pommel Check' })),
+    ];
+    const storyFight = replayChat(storyChat, { pcName: 'Rowan' }).state;
+    const captain = storyFight.combat.enemies[0];
+    assert.equal(storyFight.level, 1);
+    assert.equal(captain.level, 20, 'Story enemy keeps uncapped LV 20 against LV 1 PC');
+    assert.ok(captain.maxHp >= 52 && captain.maxHp <= 104, `LV 20 NORMAL BATTLE HP scales to [52, 104], got ${captain.maxHp}`);
+    assert.match(buildStatePrompt(storyFight), /Royal Captain \[LV 20\]/);
+    // Incoming full-hit damage reflects +19 LV gap (×2.52 on 6 base = 15 dmg)
+    assert.equal(storyFight.combat.attacks[0].hits[0].damage, 15, 'LV 20 vs LV 1 (+19 LV = ×2.52) deals 15 full-hit damage');
+
+    // 2. Outnumbered solo enemy HP scales up against multi-member parties (2v1 -> ×1.25, 4v1 -> ×1.75) while 1v1 stays ×1.0
+    const soloCrag = replayChat(
+        [ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Cragsworth', size: 'strong', level: 2 }] }))],
+        { pcName: 'Kou' },
+    ).state.combat.enemies[0];
+    const duoCrag = replayChat(
+        [
+            ai(tag('JOIN', { name: 'Hana Kuroda', level: 2 })),
+            ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Cragsworth', size: 'strong', level: 2 }] })),
+        ],
+        { pcName: 'Kou' },
+    ).state.combat.enemies[0];
+    assert.ok(soloCrag.maxHp >= 17 && soloCrag.maxHp <= 34, `1v1 LV 2 strong HP in [17, 34]: ${soloCrag.maxHp}`);
+    assert.ok(duoCrag.maxHp >= 21 && duoCrag.maxHp <= 43, `2v1 LV 2 strong HP in [21, 43]: ${duoCrag.maxHp}`);
+
+    // Stone-plated construct names automatically gain Armored: GUARDED
+    const golem = replayChat(
+        [ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Stoneclad Golem' }] }))],
+        { pcName: 'Kou', enemyTraits: false },
+    ).state.combat.enemies[0];
+    assert.equal(golem.armored, true);
+    assert.equal(golem.statuses.GUARDED, 2);
+
+    // 3. Random encounters roll rookie / seasoned / veteran level variance & occasional solo MINI-BOSS, and engine enforces them from LV 2+ even if AI omits "tier"/"class"
+    const rng = makeRng(42);
+    const seenTiers = new Set();
+    let miniBossCount = 0;
+    for (let i = 0; i < 600; i++) {
+        const r = rollEncounter(always(), rng);
+        seenTiers.add(r.tier ?? 'peer');
+        if (r.cls === 'MINI-BOSS') miniBossCount++;
+    }
+    assert.deepEqual([...seenTiers].sort(), ['peer', 'rookie', 'seasoned', 'veteran']);
+    assert.ok(miniBossCount > 10 && miniBossCount < 80, `solo MINI-BOSS rolls ${miniBossCount}/600`);
+
+    const savedVeteranMini = rolled({ tier: 'veteran', cls: 'MINI-BOSS', foes: '1 enemy' });
+    const promptVet = encounterLine(savedVeteranMini, 'Dangerous');
+    assert.match(promptVet, /RANDOM ENCOUNTER: open a MINI-BOSS in this reply with 1 enemy/);
+    assert.match(promptVet, /threat tier is "veteran"/);
+
+    // Fresh LV 1 PC stays protected on Turn 1, while LV 2+ PC gets the rolled MINI-BOSS at PC LV + 2 (LV 4)!
+    const lv1Safe = play(
+        [ai('Hello.'), userRolled(true, savedVeteranMini), ai(tag('ENCOUNTER', { enemies: [{ name: 'Wandering Boulder' }] }))],
+        never(),
+    ).state;
+    assert.equal(lv1Safe.combat.cls, 'NORMAL BATTLE');
+    assert.equal(lv1Safe.combat.enemies[0].level, 1);
+
+    const enforced = replayChat(
+        [ai('Hello.'), userRolled(true, savedVeteranMini), ai(tag('ENCOUNTER', { enemies: [{ name: 'Wandering Boulder' }] }))],
+        { pcName: 'Rowan', encounters: never(), carry: { v: 1, level: 2, xp: 0 } },
+    ).state;
+    assert.equal(enforced.combat.random, true);
+    assert.equal(enforced.combat.cls, 'MINI-BOSS');
+    assert.equal(enforced.combat.enemies[0].level, 4, 'Rolled veteran random encounter spawns at PC LV 2 + 2 = LV 4');
+});
+
+

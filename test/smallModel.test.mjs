@@ -214,3 +214,112 @@ test('Scene Plan and Custom CoTs pause during combat, inline sheets gate out whe
         assert.match(gateText(replyStruct.content, storyWorldTrackersOn), /follow with story prose/);
     }
 });
+
+test('forgiving defense recovers per-member verdicts from [PLAN] and spotless prose instead of forcing glancing, and Gravel Grind / Spear Thrust do not false-trigger AROUSED', () => {
+    const setupCragsworth = () => {
+        const s = createState({ pcName: 'Kou', forgiving: true, nsfw: true });
+        applyMessage(s, { is_user: false, mes: tag('JOIN', { name: 'Hana Kuroda', level: 2 }) }, 0);
+        s.level = 2;
+        s.party[0].level = 2;
+        s.party[0].maxHp = 24;
+        s.party[0].lvBonus = 4;
+        s.party[0].hp = 21;
+        s.party[1].maxHp = 22;
+        s.party[1].lvBonus = 4;
+        s.party[1].hp = 19;
+        applyMessage(
+            s,
+            { is_user: false, mes: tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Cragsworth', size: 'strong' }] }) },
+            1,
+        );
+        s.party[0].momentum = 15;
+        s.party[1].momentum = 15;
+        s.combat.acted = ['Kou', 'Hana Kuroda'];
+        s.combat.phase = 'enemy';
+        applyMessage(
+            s,
+            { is_user: false, mes: tag('ATTACK', { attacker: 'Cragsworth', name: 'Gravel Grind Sweep', target: 'ALL' }) },
+            2,
+        );
+        applyMessage(s, { is_user: true, mes: 'Kou and Hana split apart and dive clear to either side!' }, 3);
+        return s;
+    };
+
+    // 1. Defense prompt places <!-- RPG_DEFEND ... --> at the very end so models do not stop early
+    const defPrompt = buildStatePrompt(setupCragsworth(), {
+        presetPrompts: [{ identifier: '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', enabled: true, content: '## rule: scene plan' }],
+    });
+    assert.match(defPrompt.trim(), /<!-- RPG_DEFEND \{.*\} -->$/);
+
+    // 2. Exact Swipe 0 reproduction: [PLAN] + spotless prose say clean dodge, RPG_DEFEND tag omitted -> BOTH resolve clean (0 dmg, no AROUSED)
+    const swipe0 = setupCragsworth();
+    applyMessage(
+        swipe0,
+        {
+            is_user: false,
+            mes:
+                '[PLAN]\n' +
+                'Verdicts: clean dodge for Kou (21/24 HP left — ALIVE & fighting) and clean dodge for Hana Kuroda (19/22 HP left — ALIVE & fighting).\n' +
+                'Next: Cragsworth skids past in a cloud of dust; stop cleanly before the next player turn.\n' +
+                '[/PLAN]\n' +
+                'You throw yourself left in a tight, nimble dive across the packed dirt road, rolling clear of the boulder. ' +
+                'Hana dives sideways, landing cleanly beside her dropped notepad without a single scratch as Cragsworth barrels right through the empty space between you both.',
+        },
+        4,
+    );
+    assert.equal(swipe0.party[0].hp, 21, 'Kou took 0 damage on clean dodge');
+    assert.equal(swipe0.party[1].hp, 19, 'Hana Kuroda took 0 damage on clean dodge');
+    assert.equal(swipe0.party[0].momentum, 30, 'Kou gained +15 Momentum for clean dodge');
+    assert.equal(swipe0.party[1].momentum, 30, 'Hana gained +15 Momentum for clean dodge');
+    assert.equal(swipe0.party[0].statuses.AROUSED, undefined);
+    assert.equal(swipe0.party[1].statuses.AROUSED, undefined);
+
+    // 3. Tagless spotless prose WITHOUT [PLAN] also recovers clean instead of glancing
+    const proseClean = setupCragsworth();
+    applyMessage(
+        proseClean,
+        {
+            is_user: false,
+            mes:
+                'You roll clear of the heavy curve while Hana lands cleanly beside her notepad without a single scratch, ' +
+                'and Cragsworth barrels right through the empty space between you both.',
+        },
+        4,
+    );
+    assert.equal(proseClean.party[0].hp, 21);
+    assert.equal(proseClean.party[1].hp, 19);
+
+    // 4. Exact Swipe 1 reproduction: grazing prose (and "stop cleanly" in [PLAN] must not pollute glancing!) -> glancing 3 dmg, BLINDED (from Gravel/dust) instead of false AROUSED on "Grind"
+    const swipe1 = setupCragsworth();
+    applyMessage(
+        swipe1,
+        {
+            is_user: false,
+            mes:
+                '[PLAN]\n' +
+                'Verdicts: glancing graze for Kou (18/24 HP left) and glancing graze for Hana (16/22 HP left); stop cleanly before next turn.\n' +
+                '[/PLAN]\n' +
+                'His warm sandstone flanks graze straight past both of you on the follow-through—rough grit scraping against your hoodie.',
+        },
+        4,
+    );
+    assert.equal(swipe1.party[0].hp, 18);
+    assert.equal(swipe1.party[1].hp, 16);
+    assert.equal(swipe1.party[0].statuses.AROUSED, undefined, 'Gravel Grind Sweep no longer false-matches AROUSED');
+    assert.equal(swipe1.party[0].statuses.BLINDED, 1, 'Gravel Grind Sweep inflicts BLINDED instead of AROUSED');
+
+    // 5. Mixed per-member [PLAN] verdicts (Kou clean, Hana glancing) resolve individually
+    const mixed = setupCragsworth();
+    applyMessage(
+        mixed,
+        {
+            is_user: false,
+            mes:
+                '[PLAN]\nKou: clean dodge (21/24 HP left) | Hana Kuroda: glancing hit (16/22 HP left). Clean stop.\n[/PLAN]\n' +
+                'Kou vaults clear while the boulder clips Hana on the turn.',
+        },
+        4,
+    );
+    assert.equal(mixed.party[0].hp, 21, 'Kou resolved as clean');
+    assert.equal(mixed.party[1].hp, 16, 'Hana resolved as glancing');
+});

@@ -75,6 +75,23 @@ export const ENCOUNTER_FLAVORS = [
     { text: 'petty or absurd provocation', weight: 2 },
 ];
 
+/** Natural level-tier distribution for random encounters so wild threats aren't always locked to exact PC LV. */
+export const RANDOM_ENCOUNTER_TIERS = [
+    { text: 'peer', weight: 55 },
+    { text: 'rookie', weight: 15 },
+    { text: 'seasoned', weight: 20 },
+    { text: 'veteran', weight: 10 },
+];
+
+/** Chance that a non-ambush solo ("1 enemy") random encounter spawns as a wandering MINI-BOSS elite/monster. */
+export const SOLO_MINIBOSS_CHANCE = 0.12;
+
+const RANDOM_TIER_NOTES = {
+    rookie: 'threat tier is "rookie" (-1 LV lesser/green foe — add `"tier":"rookie"`)',
+    seasoned: 'threat tier is "seasoned" (+1 LV tougher foe — add `"tier":"seasoned"`)',
+    veteran: 'threat tier is "veteran" (+2 LV hardened threat — add `"tier":"veteran"`)',
+};
+
 /** How many replies the AI may hold a rolled encounter (for a scene it shouldn't break). */
 export const HOLD_REPLIES = 2;
 
@@ -192,6 +209,11 @@ export function rollEncounter(rules, rng, scene = null) {
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
     result.ambush = rng() < 0.3;
     if (!result.theme) result.flavor = pickWeighted(ENCOUNTER_FLAVORS, rng);
+    const rolledTier = pickWeighted(RANDOM_ENCOUNTER_TIERS, rng);
+    if (rolledTier && rolledTier !== 'peer') result.tier = rolledTier;
+    if (result.foes === '1 enemy' && !result.ambush && rng() < SOLO_MINIBOSS_CHANCE) {
+        result.cls = 'MINI-BOSS';
+    }
     return result;
 }
 
@@ -201,12 +223,14 @@ function unpackSceneContext(zoneOrScene, extraScene = null) {
             zone: zoneOrScene.zone ?? extraScene?.zone ?? null,
             activity: normalizeSceneActivity(zoneOrScene.activity ?? extraScene?.activity),
             captive: normalizeSceneCaptive(zoneOrScene.captive ?? zoneOrScene.freedom ?? extraScene?.captive) === true,
+            pcLv: zoneOrScene.pcLv ?? extraScene?.pcLv ?? null,
         };
     }
     return {
         zone: zoneOrScene ?? extraScene?.zone ?? null,
         activity: normalizeSceneActivity(extraScene?.activity),
         captive: normalizeSceneCaptive(extraScene?.captive ?? extraScene?.freedom) === true,
+        pcLv: extraScene?.pcLv ?? null,
     };
 }
 
@@ -225,15 +249,22 @@ export function encounterLines(pending, zoneOrScene = null, extraScene = null) {
     if (!pending.anywhere && safe) return [];
     if (!pending.anywhere && ctx.captive) return [];
     if (!pending.anywhere && !pending.interrupt && ctx.activity === 'Conversation') return [];
+    const allowEscalation = ctx.pcLv === null || ctx.pcLv >= 2;
+    const encClass = allowEscalation && pending.cls === 'MINI-BOSS' ? 'MINI-BOSS' : 'NORMAL BATTLE';
+    const tierNote =
+        allowEscalation && pending.tier && Object.hasOwn(RANDOM_TIER_NOTES, pending.tier)
+            ? RANDOM_TIER_NOTES[pending.tier]
+            : '';
     const details = [
         pending.gender ? `the foe is ${pending.gender}` : '',
         pending.theme ? `theme is "${pending.theme}" throughout` : pending.flavor ? `angle is "${pending.flavor}"` : '',
+        tierNote,
         pending.ambush ? 'AMBUSH ("ambush":true — enemy strikes first!)' : '',
     ].filter(Boolean);
     const lines = [
         pending.ambush
-            ? `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}; ${details.join('; ')}. fit foes to the scene, write \`RPG_ENCOUNTER\` (with \`"ambush":true\`), \`RPG_ENV\`, and opening \`RPG_ATTACK\` tag(s) pausing right before impact so the party defends first.`
-            : `RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
+            ? `RANDOM ENCOUNTER: open a ${encClass} in this reply with ${pending.foes}; ${details.join('; ')}. fit foes to the scene, write \`RPG_ENCOUNTER\` (with \`"ambush":true\`), \`RPG_ENV\`, and opening \`RPG_ATTACK\` tag(s) pausing right before impact so the party defends first.`
+            : `RANDOM ENCOUNTER: open a ${encClass} in this reply with ${pending.foes}${details.length ? `; ${details.join('; ')}` : ''}. fit foes to the scene (hostile, playful, competitive, or absurd). write \`RPG_ENCOUNTER\`${encClass === 'MINI-BOSS' ? ' (`"class":"MINI-BOSS"`)' : ''}, \`RPG_ENV\` and \`RPG_OPTIONS\`.`,
         'when the player starts a fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.',
     ];
     if (pending.nemesis?.name) {

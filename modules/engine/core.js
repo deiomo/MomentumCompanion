@@ -1487,18 +1487,21 @@ function earnXp(state, count, events, underdogMult = 1) {
 
 // ---------- combat flow ----------
 
-function enemyMaxHp(state, cls, entry, rng, enemyLv = getLv(state)) {
+function enemyMaxHp(state, cls, entry, rng, enemyLv = getLv(state), { partyCount = 1, enemyCount = 1 } = {}) {
     const [min, max] = R.ENEMY_HP[cls];
     const scale = 1 + R.ENEMY_GROWTH_PER_LV[cls].hp * (Math.max(1, enemyLv) - 1);
     const sizeKey = String(entry?.size ?? '').toLowerCase();
     const size = Object.hasOwn(R.ENEMY_SIZE, sizeKey) ? R.ENEMY_SIZE[sizeKey] : 1;
-    const lo = Math.round(min * scale * size);
-    const hi = Math.round(max * scale * size);
+    const outnumbered = R.outnumberedEnemyHpMult(cls, partyCount, enemyCount);
+    const lo = Math.round(min * scale * size * outnumbered);
+    const hi = Math.round(max * scale * size * outnumbered);
     return rollInt(rng, lo, hi);
 }
 
-const ARMORED_NAME_RE = /\b(armored|armoured|shielded|shieldbearer|plated|juggernaut|sentinel|colossus|ironclad|shell)\b/i;
-const CLEAVE_NAME_RE = /\b(cleave|cleaver|whirlwind|hydra|swarm|horde|dragon|wyvern|wyrm|giant|titan|behemoth)\b/i;
+const ARMORED_NAME_RE =
+    /\b(armored|armoured|shielded|shieldbearer|plated|juggernaut|sentinel|colossus|ironclad|stoneclad|rockclad|shell|carapace)\b/i;
+const CLEAVE_NAME_RE =
+    /\b(cleave|cleaver|whirlwind|hydra|swarm|horde|dragon|wyvern|wyrm|giant|titan|behemoth|colossus|mammoth|leviathan|ogre|troll|cyclops|rex)\b/i;
 
 function startOrJoinEncounter(state, data, rng, events, index = 0, answered = null) {
     if (state.gameOver) {
@@ -1506,7 +1509,9 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         return;
     }
     syncPcLevel(state);
-    let cls = R.normalizeClass(data.class ?? data.cls);
+    const pcLv = getLv(state);
+    const rawCls = data.class ?? data.cls;
+    let cls = R.normalizeClass(rawCls);
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
         .map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
@@ -1521,6 +1526,9 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             !notRandom &&
             (!pendingEnc.tracked || !answered || encounterWasTold(pendingEnc, answered)),
     );
+    if (hasToldPending && pcLv >= 2 && pendingEnc?.cls === 'MINI-BOSS' && (!rawCls || cls === 'NORMAL BATTLE')) {
+        cls = 'MINI-BOSS';
+    }
 
     if (!state.combat) {
         if (!entries.length) {
@@ -1551,6 +1559,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             round: 1,
             phase: ambush ? 'enemy' : 'player',
             ...(ambush ? { ambush: true } : {}),
+            ...(hasToldPending && pcLv >= 2 && pendingEnc?.tier ? { randomTier: pendingEnc.tier } : {}),
             enemies: [],
             acted: ambush ? state.party.filter((m) => !m.downed).map((m) => m.name) : [],
             attacks: [],
@@ -1573,12 +1582,30 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
     }
 
-    const pcLv = getLv(state);
-    const encLv = R.parseEntityLevel(data.level ?? data.lv, pcLv);
     const isRandom = Boolean(hasToldPending || state.combat.random);
+    const uncappedEnemyLv = !isRandom;
+    const encLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, {
+        uncapped: uncappedEnemyLv,
+    });
+    const rolledRandomLv =
+        isRandom && pcLv >= 2
+            ? R.parseEntityLevel(pendingEnc?.tier ?? state.combat?.randomTier, pcLv, { uncapped: false })
+            : null;
     const maxEnemies = getMaxEnemies(state);
     const hordeMin = getHordeThreshold(state);
     let droppedForCap = 0;
+    const existingActive = activeEnemies(state);
+    const seenSpawnKeys = new Set(state.combat.enemies.map((e) => norm(e.name)));
+    let incomingUniqueCount = 0;
+    for (const entry of entries) {
+        const nm = cleanEntityName(entry?.name, 40);
+        const key = nm ? norm(nm) : '';
+        if (!key || seenSpawnKeys.has(key)) continue;
+        seenSpawnKeys.add(key);
+        incomingUniqueCount += 1;
+    }
+    const standingPartyCount = Math.max(1, state.party.filter((m) => !m.downed).length);
+    const activeGroupCount = Math.max(1, Math.min(maxEnemies, existingActive.length + incomingUniqueCount));
     const resolveRawEnemyPos = (rawEntry) => {
         const exp = R.normalizePosition(rawEntry?.pos ?? rawEntry?.position ?? data.pos ?? data.position);
         if (exp) return exp;
@@ -1586,7 +1613,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         return R.isBacklineEnemyName(nm) ? 'far' : 'near';
     };
     const batchHasEnemyFront =
-        activeEnemies(state).some((e) => (e.pos ?? 'near') !== 'far') ||
+        existingActive.some((e) => (e.pos ?? 'near') !== 'far') ||
         entries.some((rawEntry) => resolveRawEnemyPos(rawEntry) !== 'far');
 
     const envForSpawn =
@@ -1600,13 +1627,20 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             droppedForCap += 1;
             continue;
         }
-        const entryLv = R.parseEntityLevel(entry?.level ?? entry?.lv ?? entry?.tier ?? entry?.rank, pcLv);
+        const entryLv = R.parseEntityLevel(entry?.level ?? entry?.lv ?? entry?.tier ?? entry?.rank, pcLv, {
+            uncapped: uncappedEnemyLv,
+        });
         const explicitLv = entryLv ?? encLv;
         const remembered = !isRandom ? findNpcLevel(state, name) : null;
-        const foeLv = remembered ? Math.max(remembered.level, explicitLv ?? 0) : (explicitLv ?? pcLv);
+        const foeLv = remembered
+            ? Math.max(remembered.level, explicitLv ?? 0)
+            : (explicitLv ?? rolledRandomLv ?? pcLv);
         if ((explicitLv !== null || remembered) && !isRandom) rememberNpcLevel(state, name, foeLv);
 
-        const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng, foeLv);
+        const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng, foeLv, {
+            partyCount: standingPartyCount,
+            enemyCount: activeGroupCount,
+        });
         const rawTrait = cleanText(entry?.trait, 24).toLowerCase();
         const sizeKey = String(entry?.size ?? '').toLowerCase();
         const isArmored =
@@ -5301,7 +5335,19 @@ function inferEnemyHitStatus(state, attack) {
         if (/\b(hypno|trance|gaze|stare|spiral|pendulum|whisper|siren|mesmer)/i.test(cue)) return 'HYPNOTIZED';
         if (/\b(edge|edging|deny|denial|teas|withhold)/i.test(cue)) return 'EDGED';
         if (/\b(mock|taunt|jeer|humiliat|sham|expos|collar|leash|kneel|beg\b|crowd)/i.test(cue)) return 'SHAMED';
-        if (/\b(caress|fondl|strok|lick|tongue|grop|grind|thrust|hump|tentacl|succub|incub|seduc|pleasur|lust|embrac|rub\b|rubb)/i.test(cue))
+        if (
+            /\b(caress|fondl|strok|lick|tongue|grop|hump|tentacl|succub|incub|seduc|pleasur|lust|embrac|rub\b|rubb)/i.test(
+                cue,
+            ) ||
+            (/\bgrind/i.test(cue) &&
+                !/\b(gravel|stone|rock|boulder|gear|metal|iron|steel|blade|sword|axe|rail|teeth|jaw|bone|dust|sand|earth)\b/i.test(
+                    cue,
+                )) ||
+            (/\bthrust/i.test(cue) &&
+                !/\b(spear|sword|blade|rapier|dagger|knife|lance|pike|halberd|bayonet|horn|tusk|fang|claw|stinger|shield)\b/i.test(
+                    cue,
+                ))
+        )
             return 'AROUSED';
         if (/\b(mount|straddl|pin(?:ned)?\s+down|hold\s+down|wrestl)/i.test(cue)) return 'MOUNTED';
         if (/\b(heel\b|obey|submit|dominat|master|mistress)/i.test(cue)) return 'SUBMISSIVE';
@@ -5313,9 +5359,9 @@ function inferEnemyHitStatus(state, attack) {
     if (/\b(frost|ice\b|icy|chill|freez|frozen|blizzard|rime|glaci|cryo|snow|cold|wraith)/i.test(cue)) return 'CHILLED';
     if (/\b(shock|lightning|volt|taser|stun\s+baton|electro|thunder|concuss|grenade|explos|sonic)/i.test(cue))
         return 'CONCUSSED';
-    if (/\b(claw|slash|cut\b|cutt|slic|bleed|bite|biting|rend|gore|cleav|blade|sword|dagger|knife|knives|spear|arrow|bolt|thorn|spik|talon)/i.test(cue))
+    if (/\b(claw|slash|cut\b|cutt|slic|bleed|bite|biting|rend|gore|cleav|blade|sword|dagger|knife|knives|spear|rapier|lance|pike|halberd|bayonet|arrow|bolt|thorn|spik|talon)/i.test(cue))
         return 'BLEEDING';
-    if (/\b(blind|flash|sand|dust|smok|ink\b|mud\b|dazzl|flar|shadow|dark)/i.test(cue)) return 'BLINDED';
+    if (/\b(blind|flash|sand|gravel|dust|smok|ink\b|mud\b|dazzl|flar|shadow|dark)/i.test(cue)) return 'BLINDED';
     if (/\b(silenc|mute|chok|throat|strangl|hex|curs|cultist|banshee|scream|shriek|gag\b|gagg)/i.test(cue))
         return 'SILENCED';
     if (/\b(bind|bound|web\b|webb|net\b|nett|vine|chain|rope|grappl|pin\b|pinn|snar|root|grab|coil|constrict|shackl)/i.test(cue))
@@ -7867,6 +7913,139 @@ function hasVisibleCombatProse(mes) {
     return cleanText(stripped, 40).length > 0;
 }
 
+const PLAN_STOP_CLEAN_RE = /\b(?:clean(?:ly)?\s+(?:stop|break|cut|end|handoff|transition)|stop\s+clean(?:ly)?)\b/gi;
+const PROSE_DEFENSE_HIT_RE =
+    /\b(graz(?:es?|ed|ing)|scrap(?:es?|ed|ing)|clip(?:s|ped|ping)|nick(?:s|ed|ing)|sting(?:s|ing)?|stung|bruis(?:es?|ed|ing)|cut(?:s|ting)?|slash(?:es|ed|ing)?|burn(?:s|ed|ing)|scorch(?:es|ed|ing)?|slam(?:s|med|ming)?\s+into|smash(?:es|ed|ing)?\s+into|crash(?:es|ed|ing)?\s+into|catch(?:es)?\s+(?:you|your|her|his|their|the\s+hem)|caught\s+(?:you|your|her|his|their)|knock(?:s|ed)\s+(?:you|her|him|them)\s+(?:back|down|flat|off)|blood|bleed(?:s|ing)?|wound(?:s|ed)?|pain|jar(?:s|red)|rattl(?:es|ed)\s+(?:straight\s+)?through\s+(?:your|her|his)\s+ribs|tingling\s+all\s+over)\b/i;
+const PROSE_DEFENSE_CLEAN_RE =
+    /\b(without\s+a\s+(?:single\s+)?scratch|not\s+a\s+(?:single\s+)?scratch|unscathed|untouched|unharmed|completely\s+clear|cleanly\s+(?:clear|past|out\s+of\s+reach|away|beside|over|under|around)|(?:roll|rolls|rolled|dive|dives|dived|dove|leap|leaps|leapt|step|steps|stepped|slip|slips|slipped|duck|ducks|ducked|twist|twists|twisted|vault|vaults|vaulted)\s+clear\b|barrels?\s+(?:right\s+|straight\s+)?through\s+the\s+empty\s+space|misses?\s+(?:you|her|him|them|both|you\s+both|both\s+of\s+you|completely|entirely|wide)|(?:whips?|sails?|passes?|flies|sweeps?)\s+harmlessly)\b/i;
+
+function extractCombatPlanText(mes) {
+    const noThink = String(mes ?? '').replace(THINK_BLOCK, '\n');
+    const chunks = [];
+    for (const m of noThink.matchAll(/\[PLAN\]([\s\S]*?)\[\/PLAN\]/gi)) {
+        chunks.push(m[1]);
+    }
+    for (const m of noThink.matchAll(/<details\b[^>]*>\s*<summary\b[^>]*>[\s\S]*?\bplan\b[\s\S]*?<\/summary>([\s\S]*?)<\/details>/gi)) {
+        chunks.push(m[1].replace(/<[^>]+>/g, ' '));
+    }
+    if (!chunks.length) {
+        const header = noThink.match(/^\s*(?:verdicts?\s*[:=][^\r\n]+(?:\r?\n\s*next\s*[:=][^\r\n]+)?)/i);
+        if (header) chunks.push(header[0]);
+    }
+    if (!chunks.length) return '';
+    return chunks.join('\n').replace(PLAN_STOP_CLEAN_RE, ' ');
+}
+
+function mapForgivingDefVerdictWord(word) {
+    const w = String(word ?? '').toLowerCase();
+    if (w.startsWith('counter')) return 'counter';
+    if (w === 'clean' || w === 'unscathed') return 'clean';
+    if (w === 'glancing' || w === 'partial' || w.startsWith('graz')) return 'glancing';
+    if (w === 'full') return 'full';
+    return null;
+}
+
+function inferForgivingDefenseVerdict(state, mes, attack, hit) {
+    const member = findMember(state, hit?.name);
+    const plan = extractCombatPlanText(mes);
+    if (plan) {
+        const nameCandidates = [];
+        if (member?.name) {
+            nameCandidates.push(escapeRegExp(member.name));
+            const firstToken = member.name.trim().split(/\s+/)[0];
+            if (
+                firstToken &&
+                firstToken.length >= 2 &&
+                firstToken.toLowerCase() !== member.name.trim().toLowerCase() &&
+                state.party.filter((m) => m.name.trim().split(/\s+/)[0].toLowerCase() === firstToken.toLowerCase()).length === 1
+            ) {
+                nameCandidates.push(escapeRegExp(firstToken));
+            }
+        }
+        for (const namePat of nameCandidates) {
+            const beforeMatch = plan.match(
+                new RegExp(
+                    `\\b(counter(?:ed|attack)?|clean|unscathed|glancing|grazed?|partial|full)\\b(?:\\s+[\\w-]+){0,3}?\\s+(?:for|on|by|to|vs\\.?|against)\\s+${namePat}\\b`,
+                    'i',
+                ),
+            );
+            if (beforeMatch) {
+                const v = mapForgivingDefVerdictWord(beforeMatch[1]);
+                if (v) return v;
+            }
+            const afterMatch = plan.match(
+                new RegExp(
+                    `\\b${namePat}\\b(?:\\s*\\([^)\\n]{0,60}\\))?\\s*(?:[:=—–-]|\\s+(?:verdict|is|gets|takes|earns|lands|dodges|avoids|blocks|parries|counters)\\b)(?:(?!\\band\\s+[A-Z])[^,;\\n|]){0,40}?\\b(counter(?:ed|attack)?|clean|unscathed|glancing|grazed?|partial|full)\\b`,
+                    'i',
+                ),
+            );
+            if (afterMatch) {
+                const v = mapForgivingDefVerdictWord(afterMatch[1]);
+                if (v) return v;
+            }
+            const parenMatch = plan.match(
+                new RegExp(
+                    `\\b${namePat}\\b\\s*\\([^)\\n]{0,50}?\\b(counter(?:ed|attack)?|clean|unscathed|glancing|grazed?|partial|full)\\b[^)\\n]*\\)`,
+                    'i',
+                ),
+            );
+            if (parenMatch) {
+                const v = mapForgivingDefVerdictWord(parenMatch[1]);
+                if (v) return v;
+            }
+            if (member && !attack?.nonDamaging && (hit?.damage ?? 0) > 0) {
+                const hpMatch = plan.match(
+                    new RegExp(
+                        `\\b${namePat}\\b(?:(?!\\band\\s+[A-Z])[^,;\\n|]){0,45}?(\\d+)\\s*\\/\\s*(\\d+)\\s*HP\\s*(?:left|remaining)?`,
+                        'i',
+                    ),
+                );
+                if (hpMatch && Number(hpMatch[2]) === member.maxHp) {
+                    const hpLeft = Number(hpMatch[1]);
+                    if (hpLeft >= member.hp) return 'clean';
+                    const taken = member.hp - hpLeft;
+                    const glanceDmg = Math.max(1, Math.round(hit.damage * R.DEFENSE_VERDICTS.glancing));
+                    return Math.abs(taken - hit.damage) < Math.abs(taken - glanceDmg) ? 'full' : 'glancing';
+                }
+            }
+        }
+        const allPlanTokens = [...plan.matchAll(/\b(counter(?:ed|attack)?|clean|unscathed|glancing|grazed?|partial|full)\b/gi)]
+            .map((m) => mapForgivingDefVerdictWord(m[1]))
+            .filter(Boolean);
+        if (allPlanTokens.length && new Set(allPlanTokens).size === 1) {
+            return allPlanTokens[0];
+        }
+    }
+
+    const visibleProse = String(mes ?? '')
+        .replace(THINK_BLOCK, '\n')
+        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n')
+        .replace(LINE_TAG, '\n')
+        .replace(/^\s*verdicts?\s*[:=][^\r\n]+(?:\r?\n\s*next\s*[:=][^\r\n]+)?/i, '\n');
+    if (PROSE_DEFENSE_CLEAN_RE.test(visibleProse) && !PROSE_DEFENSE_HIT_RE.test(visibleProse)) {
+        return 'clean';
+    }
+    return 'glancing';
+}
+
+function inferForgivingActionVerdict(mes, kind) {
+    const plan = extractCombatPlanText(mes);
+    if (!plan) return kind === 'SKILL' ? 'partial' : 'hit';
+    if (kind === 'SKILL') {
+        const exp = plan.match(/\bverdicts?\s*[:=]?\s*(clean|partial|fizzle)\b/i);
+        if (exp) return exp[1].toLowerCase();
+        const tokens = [...plan.matchAll(/\b(clean|partial|fizzle)\b/gi)].map((m) => m[1].toLowerCase());
+        if (tokens.length && new Set(tokens).size === 1) return tokens[0];
+        return 'partial';
+    }
+    const exp = plan.match(/\bverdicts?\s*[:=]?\s*(critical|hit|glancing|miss)\b/i);
+    if (exp) return exp[1].toLowerCase();
+    const tokens = [...plan.matchAll(/\b(critical|hit|glancing|miss)\b/gi)].map((m) => m[1].toLowerCase());
+    if (tokens.length && new Set(tokens).size === 1) return tokens[0];
+    return 'hit';
+}
+
 export function applyMessage(state, message, index, tags = null, answered = null) {
     const events = [];
     if (!message) return events;
@@ -8543,7 +8722,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                     proseTargets?.[0] ||
                                     pending.target ||
                                     activeEnemies(state)[0]?.name,
-                                verdict: 'hit',
+                                verdict: inferForgivingActionVerdict(message.mes, 'FIGHT'),
                             },
                             makeRng(hashString(`${index}|auto-fight`)),
                             events,
@@ -8559,7 +8738,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         {
                             actor: a.name,
                             name: pending.description,
-                            verdict: 'partial',
+                            verdict: inferForgivingActionVerdict(message.mes, 'SKILL'),
                             ...(proseTargets ? { targets: proseTargets } : {}),
                         },
                         makeRng(hashString(`${index}|auto-skill`)),
@@ -8579,10 +8758,19 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             } else if (phase === 'defense' && state.combat.phase === 'defense' && !defended && !defenses.length) {
                 const autoResults = state.combat.attacks.flatMap((att) =>
-                    att.hits.map((h) => ({ attacker: att.attacker, target: h.name, verdict: 'glancing' })),
+                    att.hits.map((h) => ({
+                        attacker: att.attacker,
+                        target: h.name,
+                        verdict: inferForgivingDefenseVerdict(state, message.mes, att, h),
+                    })),
                 );
                 state.usesEngine = true;
-                doDefend(state, { results: autoResults }, makeRng(hashString(`${index}|auto-defend`)), events);
+                doDefend(
+                    state,
+                    { results: autoResults, playerInput: pendingDefInput },
+                    makeRng(hashString(`${index}|auto-defend`)),
+                    events,
+                );
                 defended = true;
                 flushDeferredGear();
             }
@@ -8693,6 +8881,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
 
 // ---------- random encounters ----------
 
+const STORED_RANDOM_TIERS = new Set(['rookie', 'seasoned', 'veteran']);
+
 /** A roll saved on a message, checked (a hand-edited chat file can hold anything); null if unusable. */
 function storedRoll(saved) {
     if (!saved || typeof saved !== 'object' || Array.isArray(saved) || typeof saved.hit !== 'boolean') return null;
@@ -8707,6 +8897,8 @@ function storedRoll(saved) {
         gender: ['male', 'female'].includes(saved.gender) ? saved.gender : null,
         theme: cleanText(saved.theme, 200) || null,
         ...(saved.flavor ? { flavor: cleanText(saved.flavor, 80) } : {}),
+        ...(STORED_RANDOM_TIERS.has(saved.tier) ? { tier: saved.tier } : {}),
+        ...(saved.cls === 'MINI-BOSS' ? { cls: 'MINI-BOSS' } : {}),
         ...(nemName ? { nemesis: { name: nemName, outcome: nemOutcome } } : {}),
         ...(typeof saved.ambush === 'boolean' ? { ambush: saved.ambush } : {}),
         ...(typeof saved.anywhere === 'boolean' ? { anywhere: saved.anywhere } : {}),
@@ -8755,7 +8947,7 @@ function encounterOnUser(state, message, index, rules) {
         result: { ...result, anywhere: stored?.anywhere ?? rules.anywhere, interrupt: stored?.interrupt ?? rules.interrupt },
     };
     if (!result.hit) return;
-    const { roll, foes, gender, theme, flavor, nemesis, ambush } = result;
+    const { roll, foes, gender, theme, flavor, nemesis, ambush, tier, cls } = result;
     enc.pending = {
         at: index,
         roll,
@@ -8763,6 +8955,8 @@ function encounterOnUser(state, message, index, rules) {
         gender: gender ?? null,
         theme: theme ?? null,
         ...(flavor ? { flavor } : {}),
+        ...(tier ? { tier } : {}),
+        ...(cls === 'MINI-BOSS' ? { cls: 'MINI-BOSS' } : {}),
         ...(nemesis ? { nemesis } : {}),
         ambush: Boolean(ambush),
         tracked: stored?.tracked === true,

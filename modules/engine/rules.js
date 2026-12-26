@@ -36,16 +36,34 @@ export function money(amount, currency) {
 
 /**
  * How much enemies grow per LV above 1, by class: max HP and attack damage.
- * Bosses grow faster so they stay dangerous for a high-LV PC.
+ * Keeps mid/high-LV foes and uncapped story veterans sturdy against PC +2 ATK/LV + weapon scaling.
  */
 export const ENEMY_GROWTH_PER_LV = {
-    'NORMAL BATTLE': { hp: 0.1, attack: 0 },
-    'MINI-BOSS': { hp: 0.15, attack: 0.03 },
-    BOSS: { hp: 0.2, attack: 0.05 },
-    'CLIMAX BATTLE': { hp: 0.2, attack: 0.05 },
+    'NORMAL BATTLE': { hp: 0.22, attack: 0 },
+    'MINI-BOSS': { hp: 0.25, attack: 0.03 },
+    BOSS: { hp: 0.28, attack: 0.05 },
+    'CLIMAX BATTLE': { hp: 0.28, attack: 0.05 },
 };
 
-/** Enemy max HP range at LV 1, scaled up by the party's LV. */
+/** Extra max HP per standing party member that outnumbers the active enemy group (capped at MAX_OUTNUMBERED_HP_MULT). */
+export const OUTNUMBERED_HP_PER_ALLY = {
+    'NORMAL BATTLE': 0.25,
+    'MINI-BOSS': 0.2,
+    BOSS: 0,
+    'CLIMAX BATTLE': 0,
+};
+export const MAX_OUTNUMBERED_HP_MULT = 2;
+
+export function outnumberedEnemyHpMult(cls, standingPartyCount = 1, enemyGroupCount = 1) {
+    const bonus = OUTNUMBERED_HP_PER_ALLY[cls] ?? 0;
+    if (bonus <= 0) return 1;
+    const partyN = Math.max(1, Math.floor(Number(standingPartyCount) || 1));
+    const foeN = Math.max(1, Math.floor(Number(enemyGroupCount) || 1));
+    if (partyN <= foeN) return 1;
+    return Math.min(MAX_OUTNUMBERED_HP_MULT, 1 + (partyN - foeN) * bonus);
+}
+
+/** Enemy max HP range at LV 1, scaled up by the enemy's LV and party outnumbering. */
 export const ENEMY_HP = {
     'NORMAL BATTLE': [10, 20],
     'MINI-BOSS': [30, 45],
@@ -204,7 +222,7 @@ export const DEFENSE_LOG_SIZE = 12;
 export const RANDOM_ENCOUNTER_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS'];
 export const MAX_STATUS_TURNS = 3;
 
-/** Maximum levels above the PC that AI-tagged companions or enemies may be assigned. */
+/** Maximum levels above the PC that fresh AI-tagged companions or random-encounter foes may be assigned (story foes are uncapped). */
 export const MAX_RELATIVE_LV_OFFSET = 10;
 /** Per-level damage bonus (+8%/LV) when an enemy outlevels the defending party member. */
 export const ENEMY_LV_ADVANTAGE_PER_LV = 0.08;
@@ -223,6 +241,10 @@ const LEVEL_TIER_OFFSETS = {
     trainee: -1,
     squire: -1,
     weak: -1,
+    minion: -1,
+    lesser: -1,
+    young: -1,
+    juvenile: -1,
     normal: 0,
     standard: 0,
     regular: 0,
@@ -238,18 +260,27 @@ const LEVEL_TIER_OFFSETS = {
     grizzled: 2,
     mercenary: 2,
     knight: 2,
+    dire: 2,
+    alpha: 2,
     captain: 3,
+    monstrous: 3,
     elite: 4,
     champion: 4,
     commander: 4,
     master: 4,
     inquisitor: 4,
+    apex: 4,
+    colossal: 4,
+    elder: 5,
     legendary: 6,
     mythic: 6,
     grandmaster: 6,
     archmage: 6,
     warlord: 6,
     ancient: 6,
+    overwhelming: 10,
+    calamity: 12,
+    demigod: 15,
 };
 
 /**

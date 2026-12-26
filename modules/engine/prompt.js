@@ -1101,6 +1101,7 @@ function storyLines(
               zone: encounter.zone ?? s.scene?.zone ?? null,
               activity: encounter.activity ?? s.scene?.activity ?? null,
               captive: encounter.captive ?? s.scene?.captive ?? false,
+              pcLv: s.level ?? 1,
           }
         : null;
     if (encScene?.captive || s.scene?.captive) {
@@ -1157,7 +1158,7 @@ function storyLines(
         return lines;
     }
     lines.push(
-        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N or "tier":"rookie"|"veteran"|"elite"|"legendary" on story foes that outlevel or underlevel pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool, "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
+        `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or RANDOM ENCOUNTER is due: pause before blows and emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. ` +
             ideas(s.party[0]),
     );
     if (encounter) lines.push(...encounterLines(s.encounter.pending, encScene));
@@ -1320,7 +1321,7 @@ function statePrompt(
         lines.push(
             ...(scenePlanOn
                 ? [
-                      'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking defense verdict(s) + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn.',
+                      'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking defense verdict(s) + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn (and still append required <!-- RPG_DEFEND ... --> at the very end after prose).',
                   ]
                 : []),
             classCue,
@@ -1336,15 +1337,16 @@ function statePrompt(
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
                 : []),
             ...(habits ? [habits] : []),
+            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
+                tacticalDefNote +
+                ' Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). The engine tightens repeated moves itself. Mark varied true only for creative variety.',
             ...(defItemSpec
                 ? [
                       `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
                   ]
                 : []),
-            `Choreograph the defense exchange across the active response length, then append ${defItemSpec ? 'this defense event' : 'only this event'} with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` + event('DEFEND', { results: incoming }),
-            'Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.' +
-                tacticalDefNote +
-                ' Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). The engine tightens repeated moves itself. Mark varied true only for creative variety. Stop before the next action.',
+            `Choreograph the defense exchange across the active response length and stop before the next action, then append ${defItemSpec ? 'this required defense event' : 'only this required event'} at the very end after prose with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` +
+                event('DEFEND', { results: incoming }),
         );
         return lines.join('\n');
     }
@@ -1354,7 +1356,7 @@ function statePrompt(
         if (!actor || !p || p.invalid) return lines.concat('Await a valid player command. No events.').join('\n');
         if (scenePlanOn) {
             lines.push(
-                'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain).',
+                'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain), and still append required <!-- RPG_... --> tag(s) at the very end after prose.',
             );
         }
         const isTeamSkill = p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2;

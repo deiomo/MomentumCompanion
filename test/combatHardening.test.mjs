@@ -120,10 +120,10 @@ test('2. sharper ATTACK_POWER and tighter glancing multipliers (0.65 / 0.85 SENS
         'CLIMAX BATTLE': [120, 165],
     });
     assert.deepEqual(R.ENEMY_GROWTH_PER_LV, {
-        'NORMAL BATTLE': { hp: 0.1, attack: 0 },
-        'MINI-BOSS': { hp: 0.15, attack: 0.03 },
-        BOSS: { hp: 0.2, attack: 0.05 },
-        'CLIMAX BATTLE': { hp: 0.2, attack: 0.05 },
+        'NORMAL BATTLE': { hp: 0.22, attack: 0 },
+        'MINI-BOSS': { hp: 0.25, attack: 0.03 },
+        BOSS: { hp: 0.28, attack: 0.05 },
+        'CLIMAX BATTLE': { hp: 0.28, attack: 0.05 },
     });
 
     // Verify exact glancing math: baseMaxHp 100 in NORMAL BATTLE -> full hit 30, glancing round(30 * 0.65) = 20, SENSITIVE glancing round(30 * 0.85) = 26
@@ -595,7 +595,8 @@ test('2,500-message full combat-hardening stress simulation (ambushes + enemyTra
             }
             chat.push({ is_user: false, mes: `Steel clashes! ${aiTags.join(' ')}` });
             const after = replayChat(chat, { ...opts, cache }).state;
-            if (preview && chosenVerdict && aiTags.length > 0) {
+            const emittedActionTag = aiTags.some((t) => t.includes('RPG_FIGHT') || t.includes('RPG_SKILL'));
+            if (preview && chosenVerdict && emittedActionTag) {
                 if (preview.action === 'FIGHT' && preview.endsFight && preview.killsOn.includes(chosenVerdict)) {
                     assert.equal(after.combat, null, `step ${step}: previewOutcome endsFight mismatch`);
                 }
