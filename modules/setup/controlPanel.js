@@ -261,9 +261,10 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             owner: !engineOn ? 'ai' : codeDef ? 'code' : 'ai',
             badge: !engineOn ? 'AI (ENGINE OFF)' : codeDef ? 'CODE' : 'AI',
             dimmed: !engineOn,
-            detail: codeDef
-                ? 'Code tracks recent defense moves and auto-downgrades recycled dodges by 1 tier (exempting logical hard cover vs gunfire).'
-                : 'Code never overrides the AI\'s defense verdict; the AI judges repetitive tactics directly in RPG_DEFEND.',
+            detail: (codeDef
+                ? 'Code applies one downgrade for a confirmed repeat among each defender’s last three responses. Effective held protection is exempt.'
+                : 'The AI includes repetition in its verdict. Code still withholds the +5 variety bonus on repeats.') +
+                ' New defenses remember this mode. Switching can recalculate older chats without a saved mode.',
             choices: [
                 {
                     label: 'Code (Auto-Downgrade)',

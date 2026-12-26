@@ -245,13 +245,13 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
     // Round 2 defense: exact / near-identical move -> REPEATED tactic verdict
     send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Lunge' }));
     const repeatPrompt = buildStatePrompt(s, { playerMessage: 'I sidestep left again!' });
-    assert.match(repeatPrompt, /Habit check: REPEATED tactic matching "sidestep left" \(round 1\) — judge strictly and set "varied":false\./);
+    assert.match(repeatPrompt, /Habit check: REPEATED tactic matching "sidestep left" \(round 1\) — engine applies one downgrade, return the physical verdict and set "varied":false\./);
 
     // Rewording the same physical direction/move ("I throw myself off toward my left side to evade") is ALSO caught as a disguised repeat!
     const disguisedLeft = buildStatePrompt(s, { playerMessage: 'I throw myself off toward my left side to evade' });
     assert.match(
         disguisedLeft,
-        /Habit check: REPEATED tactic matching "sidestep left" \(round 1, same move\/direction disguised in new wording\) — penalize predictable habits strictly/,
+        /Habit check: REPEATED tactic matching "sidestep left" \(round 1, same move\/direction disguised in new wording\) — engine applies one downgrade/,
     );
 
     // Record a second dodge in Round 2, then try a 3rd dodge in Round 3 -> recycled dodge habit penalized!
@@ -261,7 +261,7 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
     send(tag('ATTACK', { attacker: 'Duelist', target: 'Sol', name: 'Overhead Cleave' }));
 
     const familyRepeat = analyzeDefenseHabits(s.combat, { targetNames: ['Sol'], playerMessage: 'I weave and evade away from the blade', isDefense: true });
-    assert.match(familyRepeat, /Habit check: recycled dodge habit \(2 of last 2 defenses\) — penalize predictable habits/);
+    assert.match(familyRepeat, /Habit check: recycled dodge habit \(2 of last 2 defenses\) — flag "predictable":true only for a genuinely repeated tell/);
 
     // Switching to an environmental counter or shield block -> fresh approach eligible for varied:true
     const freshPrompt = buildStatePrompt(s, { playerMessage: 'I kick the brazier into his shins to trip his lunge' });
@@ -316,7 +316,7 @@ test('3. JS defense habit detector replaces raw JSON arrays and emits explicit H
     gunfight.send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Rifleman', target: 'Aiko', name: 'Frag Grenade' }));
     gunfight.user('I stay tucked behind the steel pillar');
     const nadePrompt = buildStatePrompt(gunfight.state, { playerMessage: 'I stay tucked behind the steel pillar' });
-    assert.match(nadePrompt, /Habit check: recycled cover habit/, 'explosive/flank removes the firefight static-cover exemption');
+    assert.match(nadePrompt, /Habit check: REPEATED tactic matching "duck behind cover \(Steel pillar\)"/, 'explosive/flank removes the firefight static-cover exemption');
     gunfight.send(tag('DEFEND', { results: [{ attacker: 'Rifleman', target: 'Aiko', verdict: 'clean', move: 'duck behind cover', varied: false }] }));
     assert.ok(gunfight.state.party[0].hp < 20, 'static cover against a Frag Grenade lost exemption and tightened');
 });

@@ -492,6 +492,16 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
     const { state } = computeEngine(dropLast ? upTo : undefined);
     const answering = chat[upTo];
     saveRoll(state, answering, upTo);
+    // Like an encounter roll, bind a defense to the mode used for its original
+    // prompt. Swipes and replays of that turn must use the same contract.
+    if (type !== 'quiet' && type !== 'impersonate' && !state.paused && state.combat?.phase === 'defense' &&
+        answering?.is_user && answering.extra?.momentum_defense_code == null) {
+        answering.extra ??= {};
+        answering.extra.momentum_defense_code = state.codeDefenseHabits !== false;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => getContext().saveChat?.().catch?.((error) =>
+            console.warn('[Momentum Companion] Could not save defense mode.', error)), 500);
+    }
     const sceneCtx = mergedScene(upTo, state);
     // Writing as you (impersonate) or quietly is no time to spring an encounter.
     const encounter = state.paused || type === 'impersonate' || type === 'quiet' || !state.encounter?.pending ? null : sceneCtx;

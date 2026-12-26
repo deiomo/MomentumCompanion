@@ -3,6 +3,9 @@
 
 import * as M from './momentum.js';
 import * as R from './rules.js';
+import {
+    assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
+} from './defense.js';
 import { replayMessages } from '../replay.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
 import { isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
@@ -2404,33 +2407,124 @@ export function previewDamageBreakdown(state) {
     return null;
 }
 
-/**
- * Computes exact incoming damage and remaining HP per verdict (`full`, `glancing`, `clean/counter`)
- * for each targeted party member during the Defense phase, simulating multi-attacker one-hit shields
- * (`DEFEND`, `BRACED`, `WARDED`), cover flushes, and status escalations step-by-step across `c.attacks`.
- */
-export function previewDefenseBreakdown(state) {
-    const c = state?.combat;
-    if (!c || c.phase !== 'defense' || state.gameOver || !Array.isArray(c.attacks) || !c.attacks.length) return null;
-    const simState = { ...state, combat: null };
-    const cloneSimMember = (m) => ({
-        ...m,
-        statuses: { ...(m.statuses ?? {}) },
-    });
-    const tracks = new Map();
-    const getTrack = (member) => {
-        let tr = tracks.get(member.name);
-        if (!tr) {
-            tr = {
-                full: cloneSimMember(member),
-                glancing: cloneSimMember(member),
-                priorHits: 0,
-            };
-            tracks.set(member.name, tr);
-        }
-        return tr;
-    };
+// Applies mitigation and consumes one-hit guards on the supplied member (a copy during preview).
+function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep) {
+    const combat = state.combat;
+    const glancingLabel =
+        verdict === 'glancing'
+            ? hasStatus(member, 'SENSITIVE')
+                ? ' (SENSITIVE)'
+                : hasStatus(member, 'SUBMISSIVE')
+                  ? ' (SUBMISSIVE)'
+                  : ''
+            : '';
+    const defMult =
+        verdict === 'glancing'
+            ? hasStatus(member, 'SENSITIVE')
+                ? R.SENSITIVE_GLANCING_MULT
+                : hasStatus(member, 'SUBMISSIVE')
+                  ? R.SUBMISSIVE_GLANCING_MULT
+                  : R.DEFENSE_VERDICTS.glancing
+            : R.DEFENSE_VERDICTS[verdict];
+    let damage = hit.damage * defMult;
+    const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${glancingLabel}`];
+    const memberPos = member.pos ?? 'near';
+    if (damage > 0 && memberPos === 'cover') {
+        const coverMult = isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
+        damage *= coverMult;
+        why.push(`COVER ${times(coverMult)}`);
+    } else if (
+        damage > 0 &&
+        memberPos === 'far' &&
+        !isRangedAtk &&
+        !isSweep &&
+        state.party.some((m) => !m.downed && m.name !== member.name && (m.pos ?? 'near') !== 'far')
+    ) {
+        damage *= R.BACKLINE_SCREENED_MELEE_MULT;
+        why.push(`FAR backline ${times(R.BACKLINE_SCREENED_MELEE_MULT)}`);
+    }
+    const gearDef = memberDefBonus(member);
+    if (damage > 0 && gearDef > 0) {
+        const mit = 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
+        damage *= mit;
+        why.push(`Gear DEF +${gearDef} ${times(mit)}`);
+    }
+    if (damage && member.guard) {
+        damage *= 0.5;
+        member.guard = false;
+        why.push('DEFEND ×0.5');
+    }
+    if (hasStatus(member, 'SHIELDED')) {
+        damage *= 0.5;
+        why.push('Shielded ×0.5');
+    }
+    if (hasStatus(member, 'TAUNTING')) {
+        damage *= 0.75;
+        why.push('TAUNTING ×0.75');
+    }
+    if (damage > 0 && hasStatus(member, 'BRACED')) {
+        damage *= 0.5;
+        why.push(`BRACED ${times(0.5)}`);
+        useUp(member, 'BRACED');
+    }
+    if (damage > 0 && hasStatus(member, 'SUNDERED')) {
+        damage *= 1.35;
+        why.push('SUNDERED ×1.35');
+    }
+    if (damage > 0 && hasStatus(member, 'AROUSED')) {
+        damage *= 1.25;
+        why.push('AROUSED ×1.25');
+    }
+    if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) {
+        damage *= 1.5;
+        why.push('ON-THE-EDGE ×1.5');
+    }
+    if (damage > 0 && hasStatus(member, 'STRIPPED')) {
+        damage *= 1.25;
+        why.push('STRIPPED ×1.25');
+    }
+    if (damage > 0 && hasStatus(member, 'MOUNTED')) {
+        damage *= 1.35;
+        why.push('MOUNTED ×1.35');
+    }
+    const autoStatuses = state.codeAutoStatuses !== false;
+    const rawEnemySyn =
+        autoStatuses && damage > 0
+            ? R.detectEnemyAttackSynergy({
+                  attackName: attack.name ?? '',
+                  attackerName: attack.attacker ?? '',
+                  member,
+                  env: combat.env,
+                  scene: state.scene,
+                  nsfw: Boolean(state.nsfw),
+              })
+            : null;
+    const synWard = rawEnemySyn?.status ? memberResistingGear(member, rawEnemySyn.status) : null;
+    const enemySyn = rawEnemySyn && !synWard ? rawEnemySyn : null;
+    if (enemySyn) {
+        damage *= enemySyn.mult;
+        why.push(`${enemySyn.label} ${times(enemySyn.mult)}`);
+    }
+    damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
+    return { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn };
+}
 
+/**
+ * Follow each possible submitted verdict through the whole incoming volley.
+ * Use the same repeat, guard, mitigation and status rules as replay.
+ */
+export function previewDefenseBreakdown(state, playerMessage = state?.combat?.lastDefenseInput) {
+    const c = state?.combat;
+    if (!c || c.phase !== 'defense' || state.gameOver || !c.attacks?.length) return null;
+    const inputs = defenseInputs(c, playerMessage, state.party);
+    // A frontliner downed by an earlier hit can no longer screen a backliner.
+    // Give each possible submission its own copy of the whole formation.
+    const trajectory = () => ({
+        ...state,
+        party: state.party.map((m) => ({ ...m, statuses: { ...m.statuses } })),
+    });
+    const tracks = { full: trajectory(), glancing: trajectory(), clean: trajectory(), counter: trajectory() };
+    const priorHits = new Map();
     const rows = [];
     for (const attack of c.attacks) {
         const isSweep = attack.hits.length > 1;
@@ -2438,76 +2532,28 @@ export function previewDefenseBreakdown(state) {
         for (const hit of attack.hits) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
-            const tr = getTrack(member);
-            if (attack.nonDamaging) {
-                if (attack.moveKind !== 'buff') {
-                    const tacStatus = attack.status || 'RATTLED';
-                    applyStatusEffect(simState, tr.full, tacStatus, attack.moveKind === 'status' ? 2 : 1, {
-                        markFresh: false,
-                    });
-                    if (attack.moveKind === 'status') {
-                        applyStatusEffect(simState, tr.glancing, tacStatus, 1, { markFresh: false });
+            const index = state.party.indexOf(member);
+            const habit = assessDefense(c, member, attack, inputs);
+            const downgrade = shouldDowngrade(state, habit);
+            const stepTrajectory = (base) => {
+                const simState = tracks[base];
+                const sim = simState.party[index];
+                const counterBlocked = hasStatus(sim, 'HYPNOTIZED') || hasStatus(sim, 'CONCUSSED');
+                const verdict = resolveDefenseVerdict(base, downgrade, counterBlocked);
+                if (!sim.hp) return { verdict, damage: 0, hpLeft: 0, downed: true };
+                if (attack.nonDamaging) {
+                    if (attack.moveKind !== 'buff' && (verdict === 'full' || (attack.moveKind === 'status' && verdict === 'glancing'))) {
+                        applyStatusEffect(simState, sim, attack.status || 'RATTLED',
+                            attack.moveKind === 'status' && verdict === 'full' ? 2 : 1, { markFresh: false });
                     }
+                    return;
                 }
-                continue;
-            }
-            const stepTrajectory = (sim, verdict) => {
-                const defMult =
-                    verdict === 'glancing'
-                        ? hasStatus(sim, 'SENSITIVE')
-                            ? R.SENSITIVE_GLANCING_MULT
-                            : hasStatus(sim, 'SUBMISSIVE')
-                              ? R.SUBMISSIVE_GLANCING_MULT
-                              : R.DEFENSE_VERDICTS.glancing
-                        : R.DEFENSE_VERDICTS[verdict];
-                let damage = hit.damage * defMult;
                 const memberPos = sim.pos ?? 'near';
-                if (damage > 0 && memberPos === 'cover') {
-                    damage *= isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
-                } else if (
-                    damage > 0 &&
-                    memberPos === 'far' &&
-                    !isRangedAtk &&
-                    !isSweep &&
-                    state.party.some((m) => !m.downed && m.name !== sim.name && (m.pos ?? 'near') !== 'far')
-                ) {
-                    damage *= R.BACKLINE_SCREENED_MELEE_MULT;
-                }
-                const gearDef = memberDefBonus(sim);
-                if (damage > 0 && gearDef > 0) damage *= 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
-                if (damage > 0 && sim.guard) {
-                    damage *= 0.5;
-                    sim.guard = false;
-                }
-                if (hasStatus(sim, 'SHIELDED')) damage *= 0.5;
-                if (hasStatus(sim, 'TAUNTING')) damage *= 0.75;
-                if (damage > 0 && hasStatus(sim, 'BRACED')) {
-                    damage *= 0.5;
-                    useUp(sim, 'BRACED');
-                }
-                if (damage > 0 && hasStatus(sim, 'SUNDERED')) damage *= 1.35;
-                if (damage > 0 && hasStatus(sim, 'AROUSED')) damage *= 1.25;
-                if (damage > 0 && hasStatus(sim, 'ON-THE-EDGE')) damage *= 1.5;
-                if (damage > 0 && hasStatus(sim, 'STRIPPED')) damage *= 1.25;
-                if (damage > 0 && hasStatus(sim, 'MOUNTED')) damage *= 1.35;
-                const autoStatuses = state.codeAutoStatuses !== false;
-                const rawSyn =
-                    autoStatuses && damage > 0
-                        ? R.detectEnemyAttackSynergy({
-                              attackName: attack.name ?? '',
-                              attackerName: attack.attacker ?? '',
-                              member: sim,
-                              env: c.env,
-                              scene: state.scene,
-                              nsfw: Boolean(state.nsfw),
-                          })
-                        : null;
-                const synWard = rawSyn?.status ? memberResistingGear(sim, rawSyn.status) : null;
-                const enemySyn = rawSyn && !synWard ? rawSyn : null;
-                if (enemySyn) damage *= enemySyn.mult;
-                const finalDmg = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
+                const { damage: finalDmg, autoStatuses, synWard, enemySyn } =
+                    defenseDamage(simState, sim, attack, hit, verdict, isRangedAtk, isSweep);
                 const hpLeft = Math.max(0, sim.hp - finalDmg);
                 sim.hp = hpLeft;
+                sim.downed = !hpLeft;
                 if (finalDmg > 0 && sim.hp > 0 && verdict === 'full' && !isRangedAtk && !isSweep && memberPos === 'cover') {
                     sim.pos = 'near';
                 }
@@ -2538,17 +2584,25 @@ export function previewDefenseBreakdown(state) {
                     downed: hpLeft === 0,
                 };
             };
+            const full = stepTrajectory('full');
+            const glancing = stepTrajectory('glancing');
+            const clean = stepTrajectory('clean');
+            const counter = stepTrajectory('counter');
+            if (attack.nonDamaging) continue;
             rows.push({
                 attacker: attack.attacker,
                 attackName: attack.name,
                 target: member.name,
                 hp: member.hp,
                 maxHp: member.maxHp,
-                priorHits: tr.priorHits,
-                full: stepTrajectory(tr.full, 'full'),
-                glancing: stepTrajectory(tr.glancing, 'glancing'),
+                priorHits: priorHits.get(member) ?? 0,
+                downgrade,
+                full,
+                glancing,
+                clean,
+                counter,
             });
-            tr.priorHits += 1;
+            priorHits.set(member, (priorHits.get(member) ?? 0) + 1);
         }
     }
     return rows.length ? rows : null;
@@ -5543,6 +5597,8 @@ function doDefend(state, data, rng, events) {
         return;
     }
     const results = Array.isArray(data.results) ? data.results : [data];
+    const inputs = defenseInputs(combat, data.playerInput, state.party);
+    const resolved = [];
     const lookup = (attack, member) => {
         const forMember = results.filter((r) => r?.target && findMember(state, r.target) === member);
         return (
@@ -5568,37 +5624,24 @@ function doDefend(state, data, rng, events) {
                 say(events, 'warn', `No defense verdict for ${member.name} against ${attack.name}; counted as a full hit.`);
                 verdict = 'full';
             }
-            const rawMove = cleanText(result?.move, 80);
-            const move = rawMove && !PLACEHOLDER_MOVE_RE.test(rawMove) ? norm(rawMove) : '';
-            const rawPlayerInput = cleanText(data.playerInput, 240);
-            const curPlayerInput = norm(rawPlayerInput);
-            const priorForMember = combat.defenses.filter((x) => x.name === member.name).slice(-3);
-            const isCoverMove =
-                R.COVER_MOVE_RE.test(`${rawMove} ${rawPlayerInput}`) &&
-                (!rawPlayerInput || !R.BARE_LAZY_COVER_RE.test(rawPlayerInput.trim()));
-            const isFlankedOrExplosive = R.COVER_COUNTER_ATTACK_RE.test(attack.name ?? '');
-            const exemptLogicalCover = isCoverMove && isRangedAtk && !isFlankedOrExplosive;
-            const exactMoveRepeat = Boolean(move && priorForMember.some((x) => norm(x.move) === move));
-            const exactInputRepeat = Boolean(
-                curPlayerInput && priorForMember.some((x) => x.playerInput && norm(x.playerInput) === curPlayerInput),
-            );
-            const repeated = Boolean(state.codeDefenseHabits !== false && !exemptLogicalCover && exactMoveRepeat);
-            if (repeated) verdict = { counter: 'clean', clean: 'glancing', glancing: 'full', full: 'full' }[verdict];
+            const rawMove = cleanText(result?.move ?? result?.defense ?? result?.action, 80);
+            const move = PLACEHOLDER_MOVE_RE.test(rawMove) ? '' : rawMove;
+            const habit = assessDefense(combat, member, attack, inputs, { move, predictable: result?.predictable });
+            const downgrade = shouldDowngrade(state, habit);
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
-            if (verdict === 'counter' && counterBlocked) verdict = 'clean';
-            M.change(
-                member,
-                M.gain[verdict] +
-                    (verdict !== 'full' &&
-                    !repeated &&
-                    !exactMoveRepeat &&
-                    !exactInputRepeat &&
-                    move &&
-                    result?.varied === true
-                        ? 5
-                        : 0),
-                events,
-            );
+            const baseVerdict = verdict;
+            verdict = resolveDefenseVerdict(baseVerdict, downgrade, counterBlocked);
+            const change = baseVerdict !== verdict
+                ? ` (${downgrade ? 'repeat' : 'counter blocked'}: ${baseVerdict} → ${verdict})`
+                : '';
+            if (move) {
+                resolved.push({
+                    round: combat.round, name: member.name, attacker: attack.attacker, move,
+                    playerInput: habit.playerInput, tactic: habit.tactic, baseVerdict, verdict, downgrade,
+                });
+            }
+            const creative = verdict !== 'full' && move && !habit.repeated && result?.varied === true;
+            M.change(member, M.gain[verdict] + (creative ? 5 : 0), events);
             const triggerAlluringTease = () => {
                 if (!state.nsfw || isSweep || !hasStatus(member, 'ALLURING') || (verdict !== 'clean' && verdict !== 'counter')) {
                     return;
@@ -5627,7 +5670,7 @@ function doDefend(state, data, rng, events) {
                 say(
                     events,
                     verdict === 'full' ? 'bad' : verdict === 'glancing' ? 'warn' : 'good',
-                    `${attack.name} vs ${member.name}: ${tacLabel}.`,
+                    `${attack.name} vs ${member.name}: ${tacLabel}${change}.`,
                 );
                 if (verdict === 'full' || (verdict === 'glancing' && attack.moveKind === 'status')) {
                     if (attack.moveKind === 'buff') {
@@ -5708,32 +5751,14 @@ function doDefend(state, data, rng, events) {
                 }
                 continue;
             }
-            const glancingLabel =
-                verdict === 'glancing'
-                    ? hasStatus(member, 'SENSITIVE')
-                        ? ' (SENSITIVE)'
-                        : hasStatus(member, 'SUBMISSIVE')
-                          ? ' (SUBMISSIVE)'
-                          : ''
-                    : '';
-            const defMult =
-                verdict === 'glancing'
-                    ? hasStatus(member, 'SENSITIVE')
-                        ? R.SENSITIVE_GLANCING_MULT
-                        : hasStatus(member, 'SUBMISSIVE')
-                          ? R.SUBMISSIVE_GLANCING_MULT
-                          : R.DEFENSE_VERDICTS.glancing
-                    : R.DEFENSE_VERDICTS[verdict];
-            let damage = hit.damage * defMult;
-            const why = [`up to ${hit.damage}`, `${verdict} ${times(defMult)}${glancingLabel}`];
             const memberPos = member.pos ?? 'near';
             if (
                 memberPos === 'cover' &&
-                isCoverMove &&
+                habit.tactic.protection === 'cover' &&
                 (verdict === 'clean' || verdict === 'counter') &&
                 R.hasCoverProps(combat.env)
             ) {
-                const switchedProp = R.matchCoverProp(`${rawMove} ${rawPlayerInput}`, combat.env);
+                const switchedProp = R.matchCoverProp(habit.playerInput || move, combat.env);
                 if (switchedProp && switchedProp !== member.coverProp) {
                     delete member.engagedWith;
                     member.coverProp = switchedProp;
@@ -5746,83 +5771,8 @@ function doDefend(state, data, rng, events) {
                     }
                 }
             }
-            if (damage > 0 && memberPos === 'cover') {
-                const coverMult = isRangedAtk || isSweep ? R.COVER_RANGED_TAKE_MULT : R.COVER_MELEE_TAKE_MULT;
-                damage *= coverMult;
-                why.push(`COVER ${times(coverMult)}`);
-            } else if (
-                damage > 0 &&
-                memberPos === 'far' &&
-                !isRangedAtk &&
-                !isSweep &&
-                state.party.some((m) => !m.downed && m !== member && (m.pos ?? 'near') !== 'far')
-            ) {
-                damage *= R.BACKLINE_SCREENED_MELEE_MULT;
-                why.push(`FAR backline ${times(R.BACKLINE_SCREENED_MELEE_MULT)}`);
-            }
-            const gearDef = memberDefBonus(member);
-            if (damage > 0 && gearDef > 0) {
-                const mit = 1 - gearDef * R.DEF_MITIGATION_PER_POINT;
-                damage *= mit;
-                why.push(`Gear DEF +${gearDef} ${times(mit)}`);
-            }
-            if (damage && member.guard) {
-                damage *= 0.5;
-                member.guard = false;
-                why.push('DEFEND ×0.5');
-            }
-            if (hasStatus(member, 'SHIELDED')) {
-                damage *= 0.5;
-                why.push('Shielded ×0.5');
-            }
-            if (hasStatus(member, 'TAUNTING')) {
-                damage *= 0.75;
-                why.push('TAUNTING ×0.75');
-            }
-            if (damage > 0 && hasStatus(member, 'BRACED')) {
-                damage *= 0.5;
-                why.push(`BRACED ${times(0.5)}`);
-                useUp(member, 'BRACED');
-            }
-            if (damage > 0 && hasStatus(member, 'SUNDERED')) {
-                damage *= 1.35;
-                why.push('SUNDERED ×1.35');
-            }
-            if (damage > 0 && hasStatus(member, 'AROUSED')) {
-                damage *= 1.25;
-                why.push('AROUSED ×1.25');
-            }
-            if (damage > 0 && hasStatus(member, 'ON-THE-EDGE')) {
-                damage *= 1.5;
-                why.push('ON-THE-EDGE ×1.5');
-            }
-            if (damage > 0 && hasStatus(member, 'STRIPPED')) {
-                damage *= 1.25;
-                why.push('STRIPPED ×1.25');
-            }
-            if (damage > 0 && hasStatus(member, 'MOUNTED')) {
-                damage *= 1.35;
-                why.push('MOUNTED ×1.35');
-            }
-            const autoStatuses = state.codeAutoStatuses !== false;
-            const rawEnemySyn =
-                autoStatuses && damage > 0
-                    ? R.detectEnemyAttackSynergy({
-                          attackName: attack.name ?? '',
-                          attackerName: attack.attacker ?? '',
-                          member,
-                          env: combat.env,
-                          scene: state.scene,
-                          nsfw: Boolean(state.nsfw),
-                      })
-                    : null;
-            const synWard = rawEnemySyn?.status ? memberResistingGear(member, rawEnemySyn.status) : null;
-            const enemySyn = rawEnemySyn && !synWard ? rawEnemySyn : null;
-            if (enemySyn) {
-                damage *= enemySyn.mult;
-                why.push(`${enemySyn.label} ${times(enemySyn.mult)}`);
-            }
-            damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
+            const { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn } =
+                defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep);
             tally(state, 'taken', damage);
             member.hp = Math.max(0, member.hp - damage);
             const label = { full: 'full hit', glancing: 'glancing', clean: 'clean avoid', counter: 'creative counter' }[
@@ -5831,7 +5781,7 @@ function doDefend(state, data, rng, events) {
             say(
                 events,
                 damage ? 'bad' : 'good',
-                `${attack.name} vs ${member.name}: ${label}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
+                `${attack.name} vs ${member.name}: ${label}${change}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
                 `${why.join(' · ')} → ${damage}`,
             );
             const attackerObj = findEnemy(combat, attack.attacker);
@@ -5951,34 +5901,11 @@ function doDefend(state, data, rng, events) {
             }
         }
     }
-    logDefenses(state, results, data.playerInput);
+    logDefenses(combat, resolved);
+    delete combat.defenseMode;
     combat.attacks = [];
     if (!activeEnemies(state).length || !state.party.some((m) => !m.downed)) return;
     startNextRound(state, rng, events);
-}
-
-/** Remembers what each member did to defend ("move" + actual player text), so later rounds can spot copy-pasted habits without penalizing generic AI summaries. */
-function logDefenses(state, results, rawPlayerInput = '') {
-    const combat = state.combat;
-    combat.defenses ??= [];
-    const playerInput = cleanText(rawPlayerInput, 240);
-    for (const result of results) {
-        const member = result?.target ? findMember(state, result.target) : null;
-        const move = cleanText(result?.move ?? result?.defense ?? result?.action, 80);
-        if (!member || !move || PLACEHOLDER_MOVE_RE.test(move)) continue;
-        if (combat.defenses.some((entry) => entry.round === combat.round && entry.name === member.name)) continue;
-        const rawVerdict = String(result?.verdict ?? '').trim();
-        combat.defenses.push({
-            round: combat.round,
-            name: member.name,
-            move,
-            ...(playerInput ? { playerInput } : {}),
-            verdict: PLACEHOLDER_DEF_VERDICT_RE.test(rawVerdict)
-                ? 'glancing'
-                : R.normalizeVerdict(result.verdict, R.DEFENSE_VERDICTS, null),
-        });
-    }
-    combat.defenses = combat.defenses.slice(-R.DEFENSE_LOG_SIZE);
 }
 
 /** A CONFUSED enemy's wild swing: a miss, or a hit on itself or another enemy (never below 1 HP). */
@@ -8345,7 +8272,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
 
     if (message.is_user && !state.paused && currentActor(state)) reserve(state, message.mes, index, events);
     if (message.is_user && !state.paused && state.combat?.phase === 'defense') {
-        state.combat.lastDefenseInput = cleanText(message.mes, 240);
+        state.combat.lastDefenseInput = defenseText(message.mes);
+        const savedMode = message.extra?.momentum_defense_code;
+        state.combat.defenseMode = typeof savedMode === 'boolean' ? savedMode : state.codeDefenseHabits !== false;
         const defTargets = new Set(state.combat.attacks.flatMap((att) => att.hits.map((h) => h.name)));
         const defaultDefActor =
             state.party.find((m) => !m.downed && defTargets.has(m.name)) ??
@@ -8373,6 +8302,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         let acted = false;
         const found = tags ?? parseTags(message.mes);
+        const defenseByMember = phase === 'defense' && pendingDefInput && found.some((t) => t.name === 'POS')
+            ? defenseInputs(state.combat, pendingDefInput, state.party)
+            : null;
         // Some models return a separate comment for each targeted defender.
         const defenses = found.filter((t) => t.name === 'DEFEND' && t.data);
         const results = defenses.flatMap((t) => (Array.isArray(t.data.results) ? t.data.results : [t.data]));
@@ -8869,7 +8801,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                       (r?.target && norm(cleanQueryName(r.target, 40)) === norm(whoQuery)),
                               )
                             : null;
-                    const ctx = [defRow?.move, pendingDefInput, pending?.description].filter(Boolean).join(' ');
+                    const ctx = [defRow?.move, defenseByMember?.get(findMember(state, whoQuery)?.name), pending?.description].filter(Boolean).join(' ');
                     if (ctx) effectiveData = { ...data, contextText: ctx };
                 }
                 HANDLERS[name](state, effectiveData, rng, events, index, answered);
@@ -9544,7 +9476,7 @@ export function replayChat(chat, options = {}) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
             const hasExtra = Boolean(
-                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || worldScene),
+                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || worldScene),
             );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
@@ -9553,6 +9485,7 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_fixes,
                 extra?.momentum_encounter,
                 extra?.momentum_enc_told,
+                extra?.momentum_defense_code,
                 worldScene ? [extra.momentum_world.hash, worldScene] : null,
             ]);
         },

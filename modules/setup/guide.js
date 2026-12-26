@@ -92,7 +92,11 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'ITEM, DEFEND, FLEE/SURRENDER & Defense Phase',
-                body: 'Click ITEM chips to heal, cure, or buff allies; DEFEND grants +20 M and halves the next hit; FLEE/SURRENDER lets you either roll to escape (Flee) or lay down arms and yield to the enemy (Surrender — ends combat immediately if accepted, even in Boss fights or while pinned). When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters — vary your defense tactics so enemies don\'t read your habits!',
+                body: 'Click ITEM chips to heal, cure, or buff allies; DEFEND grants +20 M and halves the next hit; FLEE/SURRENDER lets you either roll to escape (Flee) or lay down arms and yield to the enemy (Surrender — ends combat immediately if accepted, even in Boss fights or while pinned). When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters.',
+            },
+            {
+                lead: 'Defending as a party',
+                body: 'Name each defender and their action. For example, “I dodge right. Mira holds her shield against the arrows.” Changing direction matters. Holding a sound defense can keep normal Momentum, but a flank or a guard break can defeat it. Repeating a tactic loses the +5 variety bonus. The HUD shows each member’s last three results and explains downgrades.',
             },
         ],
     },

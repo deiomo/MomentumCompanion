@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { applyMessage, createState, replayChat, snapshotState } from '../modules/engine/core.js';
+import { gateText } from '../modules/engine/ruleGate.js';
 import { command } from '../modules/engine/momentum.js';
 import {
     buildStatePrompt,
@@ -194,6 +195,9 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
         assert.match(hud.textContent, /✦.*Rowan.*HP 24\/26.*50M.*LV 3.*145 Gold/);
 
         // Click Status button to expand the VOHAD-style Player Status card.
+        // Another file may have left the drawer open in a shared-process run.
+        if (hud.querySelector('.momentum-status-card')) hud.querySelector('[data-momentum-key="details"]').click();
+        assert.equal(hud.querySelector('.momentum-status-card'), null);
         const statusBtn = hud.querySelector('[data-momentum-key="details"]');
         assert.ok(statusBtn);
         statusBtn.click();
@@ -1150,7 +1154,11 @@ test('Battle prose length & paragraph density inject verbatim WBU V5 prompts, co
     const unlimUrl = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
     const refUrl = existsSync(wbuUrl) ? wbuUrl : existsSync(unlimUrl) ? unlimUrl : null;
     const wbuById = refUrl
-        ? Object.fromEntries((JSON.parse(readFileSync(refUrl, 'utf8')).prompts ?? []).map((p) => [p.identifier, p.content]))
+        ? Object.fromEntries((JSON.parse(readFileSync(refUrl, 'utf8')).prompts ?? []).map((p) => [
+              p.identifier,
+              // Unlimited wraps the same prose in phase markers that live generation removes.
+              refUrl === unlimUrl ? gateText(p.content, null)?.trim() : p.content,
+          ]))
         : {
               '3640a447-f687-4477-9954-9126cde01cbe': WBU_RESPONSE_LENGTH_PROMPTS.short,
               'c8ed6bc6-3c44-4371-bba2-9b2d3264315a': WBU_RESPONSE_LENGTH_PROMPTS.adaptive_short,
@@ -2164,3 +2172,34 @@ test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions,
 });
 
 
+test('defense HUD shows the applied verdict, actor and reason for a repeat, retaining three turns', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    try {
+        const state = createState({ pcName: 'Aiko' });
+        let i = 0;
+        const send = (mes, is_user = false) => applyMessage(state, { mes, is_user }, i++);
+        send('<!-- RPG_ENCOUNTER {"enemies":["Rifleman"]} -->');
+        const incoming = '<!-- RPG_SKIP {} --><!-- RPG_ATTACK {"attacker":"Rifleman","target":"Aiko","name":"Rifle Burst"} -->';
+        for (const move of ['I roll right.', 'I dodge left.', 'I dodge left.']) {
+            send('[SKIP]', true);
+            send(incoming);
+            send(move, true);
+            send('<!-- RPG_DEFEND {"target":"Aiko","move":"dodge","verdict":"clean"} -->');
+        }
+        send('[SKIP]', true);
+        send(incoming);
+        renderHud(state, { enabled: true, collapsed: false, send: () => {}, onToggle: () => {} });
+        const history = doc.getElementById('momentum-hud').querySelector('.momentum-habits');
+        assert.match(history.textContent, /dodge right \(R1 vs Rifleman, clean\)/);
+        assert.match(history.textContent, /dodge left \(R2 vs Rifleman, clean\)/);
+        assert.match(history.textContent, /dodge left \(R3 vs Rifleman, repeat clean → glancing\)/);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});

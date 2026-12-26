@@ -4,6 +4,7 @@ import * as M from './engine/momentum.js';
 
 import { activeEnemies, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
 import { canBuildResolve, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
+import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { placeHud } from './hudWindow.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
 import { notifyHudCutout } from './visualFx.js';
@@ -2156,13 +2157,13 @@ function recentDefenses(state) {
     const targets = new Set(combat.attacks.flatMap((attack) => attack.hits.map((hit) => hit.name)));
     const rows = [...targets]
         .map((name) => {
-            const recent = (combat.defenses ?? []).filter((entry) => entry.name === name).slice(-2);
+            const recent = defenseHistory(combat, name);
             return recent.length ? [name, recent] : null;
         })
         .filter(Boolean);
     if (!rows.length) return null;
     const box = el('div', 'momentum-habits');
-    box.title = 'The AI sees this list too: repeating a defense is judged harsher, a new idea on its own merit.';
+    box.title = 'Each defender’s last three results. Arrows show how a submitted verdict changed. Holding effective protection keeps normal Momentum.';
     box.append(el('div', 'momentum-hud-label', 'YOUR LAST DEFENSES'));
     for (const [name, recent] of rows) {
         const line = el('div', 'momentum-habit-row');
@@ -2172,7 +2173,14 @@ function recentDefenses(state) {
                 'span',
                 'momentum-habit-moves',
                 recent
-                    .map((entry) => `${entry.move} (R${entry.round}${entry.verdict ? `, ${entry.verdict}` : ''})`)
+                    .map((entry) => {
+                        const adjusted = entry.baseVerdict && entry.baseVerdict !== entry.verdict;
+                        const label = adjusted
+                            ? `${entry.downgrade ? 'repeat' : 'counter blocked'} ${entry.baseVerdict} → ${entry.verdict}`
+                            : entry.verdict;
+                        const foe = entry.attacker ? ` vs ${entry.attacker}` : '';
+                        return `${describeDefense(entry)} (R${entry.round}${foe}${label ? ', ' + label : ''})`;
+                    })
                     .join(' · '),
             ),
         );

@@ -88,6 +88,7 @@ test('1. automatic on-hit enemy statuses: thematic SFW/NSFW mapping, 1t glancing
     ]) {
         lewd.party[0].hp = 80;
         lewd.party[0].statuses = {};
+        lewd.combat.defenses = []; // Each independent status case needs an unmodified glancing hit.
         lSend('[SKIP]', true);
         lSend(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Succubus', target: 'Kai', name: moveName }));
         lSend('falter', true);
@@ -133,15 +134,15 @@ test('2. sharper ATTACK_POWER and tighter glancing multipliers (0.65 / 0.85 SENS
     send(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Duelist'] }));
     send('[SKIP]', true);
     send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Duelist', target: 'Kai', name: 'Mock Jab' }));
-    send('graze', true);
-    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Kai', verdict: 'glancing', move: 'step1' }] }));
+    send('I step left', true);
+    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Kai', verdict: 'glancing', move: 'step left' }] }));
     assert.equal(s.party[0].hp, 80, 'glancing took round(30 * 0.65) = 20 damage');
 
     send(tag('STATUS', { target: 'Kai', status: 'SENSITIVE', turns: 2 }));
     send('[SKIP]', true);
     send(tag('SKIP', {}) + tag('ATTACK', { attacker: 'Duelist', target: 'Kai', name: 'Mock Thrust' }));
-    send('graze', true);
-    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Kai', verdict: 'glancing', move: 'step2' }] }));
+    send('I step right', true);
+    send(tag('DEFEND', { results: [{ attacker: 'Duelist', target: 'Kai', verdict: 'glancing', move: 'step right' }] }));
     assert.equal(s.party[0].hp, 54, 'SENSITIVE glancing took round(30 * 0.85) = 26 damage');
 });
 
@@ -677,8 +678,10 @@ test('8. consecutive FIGHT spam without SKILL escalates enemy dodge and GUARDED 
     let sawDodge = false;
     let sawGuard = false;
     for (let round = 0; round < 30 && (!sawDodge || !sawGuard); round++) {
-        send('parry', true);
-        send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: `parry-${round}` }] }));
+        // Vary the declared defense too, to isolate offensive adaptation.
+        const move = ['parry high', 'sidestep left', 'duck low', 'dodge right'][round % 4];
+        send(move, true);
+        send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move }] }));
         // Clear GUARDED when we already saw guard so we can observe both outcomes cleanly
         if (sawGuard && foe.statuses.GUARDED) delete foe.statuses.GUARDED;
 
@@ -710,7 +713,7 @@ test('8. consecutive FIGHT spam without SKILL escalates enemy dodge and GUARDED 
     assert.ok((s.combat.fightStreaks?.Kai ?? 0) >= 3);
 
     // 3. Using a SKILL resets the FIGHT streak back to 0 (and shatters GUARDED)
-    send('parry', true);
+    send('step-aside', true);
     send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: 'step-aside' }] }));
     foe.statuses.GUARDED = 2;
     s.party[0].momentum = 50;
@@ -720,8 +723,8 @@ test('8. consecutive FIGHT spam without SKILL escalates enemy dodge and GUARDED 
     assert.equal(foe.statuses.GUARDED, undefined, 'SKILL damage shatters GUARDED');
 
     // Immediately next FIGHT is back to streak 0 -> 0% adaptation chance
-    send('parry', true);
-    send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: 'duck-low' }] }));
+    send('lean back', true);
+    send(tag('DEFEND', { results: [{ attacker: 'Blade Master', target: 'Kai', verdict: 'clean', move: 'lean back' }] }));
     send('[FIGHT → Blade Master]', true);
     assert.equal(s.combat.pending?.adaptation, undefined);
 

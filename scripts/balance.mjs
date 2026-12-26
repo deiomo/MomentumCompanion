@@ -21,8 +21,10 @@ function fight(cls, n, skills, seed) {
             send(result + (c.acted.length === n - 1 ? tag('ATTACK', { attacker: 'Guard', target }) : ''));
         } else {
             const target = c.attacks[0].hits[0].name;
-            send('Dodge', true);
-            send(tag('DEFEND', { target, verdict: 'clean', move: 'step ' + c.round }));
+            // Keep this offense benchmark at clean defense without recycling the same declaration.
+            const move = ['parry high', 'sidestep left', 'duck low', 'dodge right'][c.round % 4];
+            send(move, true);
+            send(tag('DEFEND', { target, verdict: 'clean', move }));
         }
         assert.ok(state.party.every((m) => m.momentum >= 0 && m.momentum <= 100 && m.hp >= 0 && m.hp <= m.maxHp));
     }

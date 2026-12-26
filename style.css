@@ -2168,6 +2168,18 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 .momentum-battle-head {
     justify-content: space-between;
 }
+#momentum-hud .momentum-habit-row {
+    display: flex;
+    gap: 0.5em;
+    margin-block: 0.25em;
+    font-size: 0.9em;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+#momentum-hud .momentum-habit-row .momentum-name {
+    flex: 0 0 auto;
+    max-width: 30%;
+}
 .momentum-key {
     margin-left: 7px;
     opacity: 0.6;

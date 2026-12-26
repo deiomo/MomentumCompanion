@@ -215,8 +215,8 @@ export const CONFUSED_ODDS = { miss: 0.3, self: 0.2, ally: 0.2 };
 /** A wild hit takes this share of the target's max HP (never below 1 HP). */
 export const CONFUSED_DAMAGE = [0.1, 0.2];
 
-/** Defenses remembered per fight (the engine block shows the last 3 per member). */
-export const DEFENSE_LOG_SIZE = 12;
+/** Number of resolved defenses remembered independently for each party member. */
+export const DEFENSE_LOG_SIZE = 3;
 
 /** Classes a random encounter may be; a stronger fight starting at the same time is the story's own. */
 export const RANDOM_ENCOUNTER_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS'];
@@ -1451,7 +1451,9 @@ const BACKLINE_FOE_RE =
     /\b(archer|sniper|gunner|rifleman|marksman|crossbow(?:man)?|bowman|pistoleer|sharpshooter|turret|artillerist|slinger)\b/i;
 
 const RANGED_ENEMY_ATTACK_RE =
-    /\b(shot|shoot|arrow|bolt|bullet|volley|beam|blast|fireball|ray|throw|hurl|spit|jet|spray|grenade|bomb|missile|orb|dart|laser|plasma|acid\s+stream|flame\s+jet|breath)\b/i;
+    /\b(shots?|shoot\w*|arrows?|bolts?|bullets?|volley|burst|gunfire|beams?|blast|fireball|ray|throw\w*|hurl\w*|spit|jet|spray|grenade|bomb|missile|orb|darts?|laser|plasma|acid\s+stream|flame\s+jet|breath)\b/i;
+const MELEE_ENEMY_ATTACK_RE =
+    /\b(melee|bayonet|rifle\s+butt|pistol[- ]whip|stabs?|thrusts?|slash\w*|punch\w*|jabs?|kicks?|grappl\w*|tackl\w*|headbutt\w*|uppercut\w*|bashes|bash|swing\w*|lung(?:e|es|ing))\b/i;
 
 /** Normalizes a raw position token to 'near', 'far', or 'cover' (or null if unrecognized; flying is omitted). */
 export function normalizePosition(raw) {
@@ -1580,7 +1582,10 @@ export function isBacklineEnemyName(name) {
 
 /** True when an incoming enemy attack is ranged (either from a ranged attacker or a projectile/beam/spray move). */
 export function isRangedEnemyAttack(attackerName, attackName) {
-    return BACKLINE_FOE_RE.test(String(attackerName ?? '')) || RANGED_ENEMY_ATTACK_RE.test(String(attackName ?? ''));
+    // The named move takes priority. Even a sniper can use a bayonet at close range.
+    const move = String(attackName ?? '');
+    if (RANGED_ENEMY_ATTACK_RE.test(move)) return true;
+    return !MELEE_ENEMY_ATTACK_RE.test(move) && isBacklineEnemyName(attackerName);
 }
 
 const DAMAGING_STRIKE_WORD_RE =
@@ -1845,13 +1850,6 @@ export function canBuildResolve(combat, enemy) {
     if (isTrapHazardName(enemy.name) && combat.surrender !== true) return false;
     return true;
 }
-
-/** Matches defensive cover movements and hard-cover props (singular & plural) in player input or AI move labels. */
-export const COVER_MOVE_RE =
-    /\b(cover\w*|behind|pillars?|columns?|crates?|tables?|desks?|doors?|walls?|trees?|rocks?|boulders?|hid(?:e|es|ing)|barriers?|barricad\w*|corners?|ledges?|trench\w*|bunkers?|sandbags?|vehicles?|cars?|trucks?|parapets?|alcoves?|doorframes?|half-walls?|banisters?|stairwells?)\b/i;
-
-/** Bare 1-2 word lazy cover stubs ("cover", "take cover") without naming a concrete cover position or prop. */
-export const BARE_LAZY_COVER_RE = /^(?:i\s+)?(?:take\s+|use\s+)?cover[.!]*$/i;
 
 /**
  * Enemy attack terms (including inflected forms like "Flanking", "Breaching", "Explosive", "Flushing")

@@ -475,7 +475,7 @@ test('obscure edge cases: exact SKILL survival lock boundary and multi-attacker 
     assert.equal(forecastFull[0].priorHits, 0);
     assert.equal(forecastFull[1].priorHits, 1);
     const defPrompt = buildStatePrompt(fullRun.st);
-    assert.match(defPrompt, /cumulative if prior hit also land/);
+    assert.match(defPrompt, /cumulative for the same submitted verdict/);
 
     fullRun.step('Stand there', true);
     fullRun.step(
@@ -994,12 +994,12 @@ test('4,800-message multi-chapter SFW/NSFW stress test exercises all 65 statuses
                 }
 
                 if (c.phase === 'defense') {
-                    const defForecast = previewDefenseBreakdown(state);
                     const uniformMode = rng() < 0.3 ? 'full' : rng() < 0.5 ? 'glancing' : null;
                     const coverDefense = rng() < 0.4;
                     const userDefText = coverDefense
                         ? `I drop behind cover angle #${chat.length} to block the fire!`
                         : `I weave and parry pattern #${chat.length}!`;
+                    const defForecast = previewDefenseBreakdown(state, userDefText);
                     pushMsg(true, userDefText);
                     if (chat.length >= 300) break;
 
@@ -1020,10 +1020,7 @@ test('4,800-message multi-chapter SFW/NSFW stress test exercises all 65 statuses
                         }
                     }
 
-                    const hasBacklineShiftRisk =
-                        state.party.filter((m) => !m.downed).length > 1 &&
-                        state.party.some((m) => !m.downed && m.pos === 'far');
-                    const canVerifyExactDef = Boolean(uniformMode && defForecast?.length && !hasBacklineShiftRisk);
+                    const canVerifyExactDef = Boolean(uniformMode && defForecast?.length);
 
                     const defEvents = pushMsg(false, `The exchange clashes across the room! ${tag('DEFEND', { results })}`);
 

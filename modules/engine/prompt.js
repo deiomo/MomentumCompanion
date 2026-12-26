@@ -20,6 +20,7 @@ import {
     createState,
     replayChat,
 } from './core.js';
+import { assessDefense, codeOwnsDefense, defenseInputs, describeDefense, recentDefenses } from './defense.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import {
@@ -41,12 +42,8 @@ import {
     hasTacticalSkillIntent,
     hasWetArena,
     isBacklineEnemyName,
-    isRangedEnemyAttack,
     teamSkillMultiplier,
     canBuildResolve,
-    COVER_MOVE_RE,
-    BARE_LAZY_COVER_RE,
-    COVER_COUNTER_ATTACK_RE,
 } from './rules.js';
 import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -457,210 +454,64 @@ function battleProseLengthBlock(
 }
 
 
-const HABIT_FAMILIES = [
-    ['item', /\b(potion|drink|salve|herb|tonic|item|elixir|bandage|medkit)\b/i],
-    ['counter', /\b(counter|trip|kick|throw(?!\s+(?:my|your|him|her|them|it|one)self\b)|sand|bash|shove|yank|sweep|slam|riposte|disarm|hook)\b/i],
-    ['cover', COVER_MOVE_RE],
-    ['block', /\b(block|blocking|parry|parrying|guard|brace|shield|buckler|deflect|catch|absorb|ward)\b/i],
-    ['dodge', /\b(dodge|dodging|roll|rolling|sidestep|duck|leap|jump|weave|dive|evade|step|backstep|dash|slide|slip|throw\s+(?:my|your|him|her|them|it|one)self)\b/i],
-];
-
-function classifyMoveFamily(text) {
-    const raw = String(text ?? '');
-    for (const [family, re] of HABIT_FAMILIES) {
-        if (re.test(raw)) return family;
+// The same per-hit evidence drives the habit hint, HP forecast and replay.
+function habitHint(habit, code) {
+    const { playerInput, tactic, recent, match, reason, protectedBy, sameFamily } = habit;
+    if (!playerInput || !recent.length) return '';
+    if (protectedBy) {
+        const label = protectedBy === 'cover'
+            ? (match ? 'maintained cover in firefight' : 'realistic cover in firefight')
+            : `maintained ${protectedBy}`;
+        const what = protectedBy === 'cover'
+            ? (match ? 'holding logical hard cover' : 'logical hard cover')
+            : 'sustained protection';
+        return `${label} — DO NOT penalize ${what} for repetition. Judge actual coverage and timing.${match ? ' Set "varied":false.' : ''}`;
     }
-    return 'tactic';
-}
-
-const GENERIC_DEFENSE_VERBS = new Set([
-    'dodge',
-    'dodging',
-    'duck',
-    'ducking',
-    'dive',
-    'diving',
-    'drop',
-    'dropping',
-    'crouch',
-    'crouching',
-    'cover',
-    'behind',
-    'hide',
-    'hiding',
-    'block',
-    'blocking',
-    'parry',
-    'parrying',
-    'guard',
-    'brace',
-    'evade',
-    'avoid',
-    'take',
-    'stay',
-    'remain',
-    'keep',
-    'low',
-]);
-
-function contentWords(text, { dropGenericVerbs = false } = {}) {
-    const stop = new Set([
-        'the',
-        'and',
-        'with',
-        'from',
-        'into',
-        'onto',
-        'over',
-        'under',
-        'away',
-        'back',
-        'his',
-        'her',
-        'their',
-        'my',
-        'your',
-        'same',
-        'again',
-    ]);
-    const words =
-        String(text ?? '')
-            .toLowerCase()
-            .match(/[a-z]{3,}/g)
-            ?.filter((w) => !stop.has(w)) ?? [];
-    if (!dropGenericVerbs) return words;
-    const specific = words.filter((w) => !GENERIC_DEFENSE_VERBS.has(w));
-    return specific.length ? specific : words;
-}
-
-const MOVE_TELL_PATTERNS = [
-    ['dir:left', /\b(left|leftward|port)\b/i],
-    ['dir:right', /\b(right|rightward|starboard)\b/i],
-    ['dir:back', /\b(back|backward|backwards|backstep|retreat)\b/i],
-    ['plane:low', /\b(duck|ducking|crouch|crouching|drop\s+low|get\s+low|under\s+(?:the|his|her|their|its)|slide\s+under|limbo)\b/i],
-    ['plane:high', /\b(jump|jumping|leap\s+over|vault\s+over|hop\s+over|flip\s+over)\b/i],
-    ['trick:debris', /\b(sand|dirt|dust|ash|gravel|mud)\b/i],
-    ['trick:sweep', /\b(trip|leg\s+sweep|sweep\s+(?:his|her|their|the)\s+leg)\b/i],
-];
-
-function extractMoveTells(text, family) {
-    const raw = String(text ?? '');
-    const tells = [];
-    for (const [key, re] of MOVE_TELL_PATTERNS) {
-        if (key === 'plane:low' && family === 'cover') continue;
-        if (re.test(raw)) tells.push(key);
+    if (match) {
+        const tell = reason === 'direction' ? ', same move/direction disguised in new wording' : '';
+        const action = code ? 'engine applies one downgrade, return the physical verdict' : 'apply one downgrade yourself';
+        return `REPEATED tactic matching "${describeDefense(match)}" (round ${match.round}${tell}) — ${action} and set "varied":false.`;
     }
-    return tells;
+    if (sameFamily >= 2) {
+        const action = code ? 'flag "predictable":true' : 'downgrade once';
+        return `recycled ${tactic.family} habit (${sameFamily} of last ${recent.length} defenses) — ${action} only for a genuinely repeated tell.`;
+    }
+    return 'fresh approach vs prior defenses — eligible for "varied":true if effective.';
 }
 
-/**
- * Summarizes recent defensive moves in plain English (instead of raw JSON) and, during defense,
- * catches reworded repetitive tells (e.g. diving left twice in different words) while exempting
- * logical hard cover (including maintained static cover) against un-flanked ranged firefights.
- */
 export function analyzeDefenseHabits(
     combat,
-    { targetNames = null, playerMessage = '', isDefense = false, attacks = null } = {},
+    { targetNames = null, playerMessage = '', isDefense = false, attacks = null, party = [], code = true } = {},
 ) {
-    const all = combat?.defenses ?? [];
-    if (!all.length) return null;
-    const list = targetNames?.length
-        ? all.filter((d) => targetNames.some((n) => n.toLowerCase() === String(d.name ?? '').toLowerCase()))
-        : all;
-    const recent = list.slice(-9);
-    if (!recent.length) return null;
-
-    const byMember = new Map();
-    for (const entry of recent) {
-        const listFor = byMember.get(entry.name) ?? [];
-        listFor.push(entry);
-        byMember.set(entry.name, listFor);
-    }
-
-    const memberSummaries = [];
-    for (const [member, entries] of byMember.entries()) {
-        const lastThree = entries.slice(-3);
-        const families = lastThree.map((e) => classifyMoveFamily(e.move));
-        const counts = {};
-        for (const f of families) counts[f] = (counts[f] ?? 0) + 1;
-        const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-        const quoted = lastThree.map((e) => `"${e.move}"`).join(', ');
-        const tag = dominant && dominant[0] !== 'tactic' ? `${dominant[0]}: ` : '';
-        memberSummaries.push(`${member} (${tag}${quoted})`);
-    }
-
-    let line = `Recent defenses: ${memberSummaries.join(' | ')}.`;
-    if (!isDefense) {
-        if (!ordinary(combat.cls) || combat.cls === 'MINI-BOSS') {
-            line += ' Foes may bait repeated habits or flank static cover.';
+    if (!combat?.defenses?.length) return null;
+    const names = targetNames?.length ? targetNames : [...new Set(combat.defenses.map((d) => d.name))];
+    const summaries = [];
+    const checks = [];
+    const inputs = isDefense ? defenseInputs(combat, playerMessage, party, names) : null;
+    for (const name of names) {
+        const recent = recentDefenses(combat, name);
+        if (!recent.length) continue;
+        const family = recent.at(-1).tactic?.family;
+        const tag = family && family !== 'tactic' ? `${family}: ` : '';
+        const quoted = recent.map((e) => `"${describeDefense(e)}"${e.downgrade ? ' → ' + e.verdict : ''}`).join(', ');
+        summaries.push(`${name} (${tag}${quoted})`);
+        if (!inputs?.has(name)) continue;
+        const member = party.find((m) => m.name === name) ?? { name };
+        const incoming = (attacks ?? combat.attacks ?? []).filter((a) => !a.hits || a.hits.some((h) => h.name === name));
+        for (const attack of incoming.length ? incoming : [{}]) {
+            const hint = habitHint(assessDefense(combat, member, attack, inputs), code);
+            if (!hint) continue;
+            const scope = names.length > 1 || incoming.length > 1
+                ? `${name}${attack.attacker ? ' vs ' + attack.attacker : ''} — ` : '';
+            checks.push(`${scope}Habit check: ${hint}`);
         }
-        return line;
     }
-
-    const msg = String(playerMessage ?? '').trim();
-    if (!msg) return line;
-
-    const msgKey = nameKey(msg);
-    const msgFamily = classifyMoveFamily(msg);
-    const msgWords = contentWords(msg, { dropGenericVerbs: true });
-    const msgTells = extractMoveTells(msg, msgFamily);
-    const lastThreeAll = recent.slice(-3);
-
-    const activeAttacks = Array.isArray(attacks) ? attacks : (combat?.attacks ?? []);
-    const damagingAttacks = activeAttacks.filter((a) => !a?.nonDamaging);
-    const isUnflankedRangedCover =
-        msgFamily === 'cover' &&
-        !BARE_LAZY_COVER_RE.test(msg) &&
-        damagingAttacks.length > 0 &&
-        damagingAttacks.every(
-            (a) =>
-                Boolean(a.ranged || isRangedEnemyAttack(a.attacker ?? '', a.name ?? '')) &&
-                !COVER_COUNTER_ATTACK_RE.test(String(a.name ?? '')),
-        );
-
-    const exactMatch = lastThreeAll.find((e) => {
-        const refText = e.playerInput || e.move;
-        const eKey = nameKey(refText);
-        const mKey = nameKey(e.move);
-        if ((eKey && msgKey && (eKey === msgKey || msgKey.includes(eKey))) || (mKey && msgKey && (mKey === msgKey || msgKey.includes(mKey)))) {
-            return true;
-        }
-        const eWords = contentWords(refText, { dropGenericVerbs: true });
-        if (!eWords.length || !msgWords.length) return false;
-        const overlap = eWords.filter((w) => msgWords.includes(w)).length;
-        return overlap >= Math.max(1, Math.ceil(eWords.length * 0.75)) && overlap >= Math.ceil(msgWords.length * 0.65);
-    });
-
-    if (exactMatch) {
-        if (isUnflankedRangedCover) {
-            return `${line} Habit check: maintained cover in firefight (matching "${exactMatch.move}", round ${exactMatch.round}) — DO NOT penalize holding logical hard cover against un-flanked gunfire/ranged fire: grant full "clean" whenever the cover blocks the firing line, and only downgrade if an enemy flanks, breaches, or lobs explosives (set "varied":false).`;
-        }
-        return `${line} Habit check: REPEATED tactic matching "${exactMatch.move}" (round ${exactMatch.round}) — judge strictly and set "varied":false.`;
+    if (!summaries.length) return null;
+    let line = `Recent defenses: ${summaries.join(' | ')}.`;
+    if (!isDefense && (!ordinary(combat.cls) || combat.cls === 'MINI-BOSS')) {
+        line += ' Foes may bait repeated habits or flank static cover. Telegraph any changed angle or counter before it lands.';
     }
-
-    const tellMatch =
-        !isUnflankedRangedCover && msgTells.length
-            ? lastThreeAll.find((e) => {
-                  const eFam = classifyMoveFamily(`${e.playerInput ?? ''} ${e.move ?? ''}`);
-                  if (msgFamily !== 'tactic' && eFam !== 'tactic' && eFam !== msgFamily) return false;
-                  const eTells = extractMoveTells(`${e.playerInput ?? ''} ${e.move ?? ''}`, eFam);
-                  return msgTells.some((t) => eTells.includes(t));
-              })
-            : null;
-
-    if (tellMatch) {
-        return `${line} Habit check: REPEATED tactic matching "${tellMatch.move}" (round ${tellMatch.round}, same move/direction disguised in new wording) — penalize predictable habits strictly and set "varied":false.`;
-    }
-
-    const sameFamilyCount =
-        msgFamily !== 'tactic' ? lastThreeAll.filter((e) => classifyMoveFamily(e.move) === msgFamily).length : 0;
-    if (sameFamilyCount >= 2) {
-        if (isUnflankedRangedCover) {
-            return `${line} Habit check: realistic cover in firefight (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — DO NOT penalize logical hard cover against un-flanked gunfire/ranged fire: grant full "clean" whenever the cover blocks the firing line, and only downgrade if an enemy flanks, breaches, or lobs explosives (set "varied":false unless shifting to a new prop/angle).`;
-        }
-        return `${line} Habit check: recycled ${msgFamily} habit (${sameFamilyCount} of last ${lastThreeAll.length} defenses) — penalize predictable habits disguised by new wording unless clearly adapted ("varied":false).`;
-    }
-    return `${line} Habit check: fresh approach vs prior defenses — eligible for "varied":true if effective.`;
+    return [line, ...checks].join(' ');
 }
 
 /** Concise 1-line narrative/judgment cues ONLY for statuses currently active on the battlefield. */
@@ -1081,7 +932,7 @@ export const PROMPT_SECTION_DEFS = [
         key: 'defenseJudge',
         label: 'Defense Verdict Rubric',
         phase: 'Combat — defense phase',
-        description: 'How the AI judges full, glancing, clean, and counter defense verdicts ({TACTICAL_NOTE} inserts 0-DMG tactical interrupt rules when relevant).',
+        description: 'Judge physical effectiveness here. Defense Control always adds the current repetition mode. {TACTICAL_NOTE} inserts tactical interrupt rules.',
     },
     {
         key: 'enemyTactics',
@@ -1162,12 +1013,31 @@ function defaultCombatArenaLine(s) {
     return `No story menus. Show contact or intent and stop at the next decision. {OUTCOME_RULE} Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`;
 }
 
-function defaultDefenseJudgeLine(s) {
-    const repeatSentence =
-        s?.codeDefenseHabits === false
-            ? 'Downgrade repeated moves directly in your verdict.'
-            : 'The engine tightens repeated moves itself.';
-    return `Judge the declared response against the attack path, terrain and statuses. Use full for an unanswered hit, glancing for incomplete cover, clean for sound avoidance, counter for a credible reversal.{TACTICAL_NOTE} Penalize recycled tactics, directions, or tells disguised by new wording (except taking or shifting hard cover against un-flanked gunfire/ranged fire, where cover earns clean unless flanked, breached, or flushed). ${repeatSentence} Mark varied true only for creative variety.`;
+function defaultDefenseJudgeLine() {
+    return 'Judge each response against the actual attack path, terrain, equipment and statuses. Use full for an unanswered hit, glancing for partial protection, clean for sound avoidance, counter for a credible reversal.{TACTICAL_NOTE} A held defense can remain sound until the angle, range or threat changes.';
+}
+
+// Kept outside the editable rubric so the Master Control switch always wins.
+function defenseOwnership(code) {
+    const owner = code
+        ? 'CODE owns repetition. Submit the physical verdict BEFORE any habit penalty. Never lower it for repetition. For a disguised repeat, set "predictable":true. Code applies at most one step (counter → clean → glancing → full). Narrate the final result. Forecast arrows already include known downgrades. For a new repeat identified only by your label or flag, use the next lower forecast once.'
+        : 'AI owns repetition. Downgrade repeated moves directly in your verdict. Apply at most one step (counter → clean → glancing → full). Code adds no repeat penalty.';
+    return `DEFENSE CONTROL · ${owner} Compare only this member’s moves. Preserve direction, method and prop in "move". No repeat penalty for still-effective cover, shield, ward, high guard, braced doorway or distance. Use "varied":false for repeats and held positions. Reserve true for effective creative changes.`;
+}
+
+function defenseForecastRow(r) {
+    const hp = r.priorHits
+        ? `start ${r.hp}/${r.maxHp} HP, cumulative for the same submitted verdict`
+        : `now ${r.hp}/${r.maxHp} HP`;
+    const show = (base) => {
+        const result = r[base];
+        const label = result.verdict === base ? base : `${base} → ${result.verdict}`;
+        return `${label} = ${result.damage} dmg → ${result.hpLeft}/${r.maxHp} HP left (${result.downed ? 'DOWNED' : 'ALIVE & fighting'})`;
+    };
+    const avoided = !r.downgrade && r.clean.hpLeft === r.hp && r.counter.verdict === 'counter'
+        ? 'clean/counter = 0 dmg'
+        : `${show('clean')} | ${show('counter')}`;
+    return `${r.attacker} / ${r.attackName} → ${r.target} (${hp}): ${show('full')} | ${show('glancing')} | ${avoided}`;
 }
 
 function defaultEnemyTacticsLine(s, { hasOpenings = false } = {}) {
@@ -1195,7 +1065,7 @@ export function getPromptSectionDefaults(state, { storyChoices = true, presetPro
         combatOpen: defaultCombatOpenLine(s),
         aftermath: defaultAftermathLine(s, { choicesActive }),
         combatArena: defaultCombatArenaLine(s),
-        defenseJudge: defaultDefenseJudgeLine(s),
+        defenseJudge: defaultDefenseJudgeLine(),
         enemyTactics: defaultEnemyTacticsLine(s, { hasOpenings: false }),
         storyExtra: '',
         combatExtra: '',
@@ -1458,11 +1328,15 @@ function statePrompt(
     if (c.locked) lines.push('Story locked. No surrender or flight.');
     const classCue = CLASS_PATTERN_CUES[c.cls] ?? CLASS_PATTERN_CUES['NORMAL BATTLE'];
     if (c.phase === 'defense') {
+        const code = codeOwnsDefense(s);
+        const declaration = playerMessage || c.lastDefenseInput || '';
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
-            attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false,
+            attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false, ...(code ? { predictable: false } : {}),
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
-        const habits = analyzeDefenseHabits(c, { targetNames: defenseTargets, playerMessage, isDefense: true, attacks: c.attacks });
+        const habits = analyzeDefenseHabits(c, {
+            targetNames: defenseTargets, playerMessage: declaration, isDefense: true, party: s.party, code,
+        });
         const synAlerts = [];
         if (s.codeAutoStatuses !== false) {
             for (const attack of c.attacks) {
@@ -1504,27 +1378,19 @@ function statePrompt(
         const tacticalDefNote = hasTacticalIncoming
             ? ` For [TACTICAL · 0 DMG] moves, judge whether the party interrupts or foils the enemy's action (no physical damage lands on any verdict: full = enemy completes the action uninterrupted; glancing = partially disrupted/delayed; clean = cleanly interrupted/foiled; counter = foiled + counter-strike; if an completed alarm/summon brings new foes into the room right now, also emit RPG_ENCOUNTER {"enemies":[{"name":"Distinct Foe"}]} up to ${maxEnemies} active enemies).`
             : '';
-        const defForecast = previewDefenseBreakdown(s);
+        const defForecast = previewDefenseBreakdown(s, declaration);
         const defForecastLine = defForecast
-            ? 'DEFENSE DAMAGE & HP FORECAST (keep raw numbers out of prose; keep party members with > 0 HP left alive and fighting — DOWNED only at 0 HP): ' +
-              defForecast
-                  .map((r) => {
-                      const hpTag =
-                          r.priorHits > 0
-                              ? `(start ${r.hp}/${r.maxHp} HP; cumulative if prior hit${r.priorHits > 1 ? 's' : ''} also land)`
-                              : `(now ${r.hp}/${r.maxHp} HP)`;
-                      return `${r.attackName} → ${r.target} ${hpTag}: full = ${r.full.damage} dmg → ${r.full.hpLeft}/${r.maxHp} HP left (${r.full.downed ? 'DOWNED' : 'ALIVE & fighting'}) | glancing = ${r.glancing.damage} dmg → ${r.glancing.hpLeft}/${r.maxHp} HP left (${r.glancing.downed ? 'DOWNED' : 'ALIVE & fighting'}) | clean/counter = 0 dmg`;
-                  })
-                  .join(' || ')
+            ? 'DEFENSE DAMAGE & HP FORECAST (submitted verdict → result, impact HP before next-round status ticks, keep numbers out of prose, DOWNED only at 0 HP): ' +
+              defForecast.map(defenseForecastRow).join(' || ')
             : '';
-        const judgeTemplate = resolveOverride(overrides, 'defenseJudge', defaultDefenseJudgeLine(s));
+        const judgeTemplate = resolveOverride(overrides, 'defenseJudge', defaultDefenseJudgeLine());
         const judgeLine = judgeTemplate.includes('{TACTICAL_NOTE}')
             ? judgeTemplate.replace('{TACTICAL_NOTE}', tacticalDefNote)
             : judgeTemplate + tacticalDefNote;
         lines.push(
             ...(scenePlanOn
                 ? [
-                      'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking defense verdict(s) + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn (and still append required <!-- RPG_DEFEND ... --> at the very end after prose).',
+                      'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking submitted verdict(s) and final outcome + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn (and still append required <!-- RPG_DEFEND ... --> at the very end after prose).',
                   ]
                 : []),
             classCue,
@@ -1541,6 +1407,7 @@ function statePrompt(
                 : []),
             ...(habits ? [habits] : []),
             judgeLine,
+            defenseOwnership(code),
             ...(defItemSpec
                 ? [
                       `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
