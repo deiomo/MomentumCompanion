@@ -207,7 +207,7 @@ function triggerResult(kind) {
     const root = ensureOverlayRoot();
     const resultEl = root.querySelector('.momentum-fx-result');
     resultEl.dataset.kind = kind;
-    const labels = { victory: 'Victory', escape: 'Escaped', truce: 'Truce' };
+    const labels = { victory: 'Victory', escape: 'Escaped', truce: 'Truce', surrender: 'Surrendered' };
     resultEl.querySelector('.momentum-fx-banner').textContent = labels[kind] ?? '';
     fillParticles(root.querySelector('.momentum-fx-result-burst'), kind === 'victory' ? 28 : 12, burstVars(20, 44));
     playEffect(resultEl, 'result', RESULT_MS);

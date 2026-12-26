@@ -193,7 +193,7 @@ function renderChatPanel(chat, { inCombat = false } = {}) {
     return box;
 }
 
-const OUTCOME_LABELS = { victory: 'VICTORY', truce: 'TRUCE', escape: 'ESCAPED', defeat: 'DEFEATED' };
+const OUTCOME_LABELS = { victory: 'VICTORY', truce: 'TRUCE', escape: 'ESCAPED', defeat: 'DEFEATED', surrender: 'SURRENDERED' };
 
 /** The after-battle recap: shown until the next reply, or until you close it. */
 function renderRecap(state, keyboard) {
@@ -1437,17 +1437,9 @@ function playerMenu(state, actor, send, onFix = null) {
     const pinnedFromFlee = Boolean(
         actor.statuses?.BOUND > 0 || actor.statuses?.SUPPRESSED > 0 || actor.statuses?.MOUNTED > 0,
     );
-    const canActorFlee = M.canFlee(combat, actor);
-    row.append(
-        commandButton('FLEE', '', () => sendAndClear(`[${actor.name} FLEE]`, true), {
-            disabled: !canActorFlee,
-            title: canActorFlee
-                ? 'Attempt escape'
-                : pinnedFromFlee && M.canFlee(combat)
-                  ? 'Pinned / bound — cannot flee right now'
-                  : 'Cannot flee this fight',
-        }),
-    );
+    const fleeMenuBtn = menuToggle('FLEE', 'FLEE/SURRENDER');
+    fleeMenuBtn.title = 'Attempt to flee combat or surrender to the enemy';
+    row.append(fleeMenuBtn);
     box.append(turnBar, ...(coverBar ? [coverBar] : []), row);
     const text = el('textarea', 'text_pole momentum-draft-input');
     text.rows = 2;
@@ -1667,6 +1659,41 @@ function playerMenu(state, actor, send, onFix = null) {
             text,
             actionBar,
         );
+    } else if (ui.menu === 'FLEE') {
+        const canActorFlee = M.canFlee(combat, actor);
+        text.placeholder = 'Optional flavour (how you bolt for the exit, or lay down arms and surrender…)';
+        const fleeBtn = optionButton(
+            'Flee',
+            () => {
+                const flavour = text.value.trim();
+                sendAndClear(flavour ? `[${actor.name} FLEE] ${prefixSpeaker(actor.name, flavour)}` : `[${actor.name} FLEE]`, true);
+            },
+            {
+                disabled: !canActorFlee,
+                className: 'momentum-submit-btn',
+                title: canActorFlee
+                    ? 'Attempt escape (rolls to break away from combat)'
+                    : pinnedFromFlee && M.canFlee(combat)
+                      ? 'Pinned / bound — cannot flee right now (you can still Surrender)'
+                      : 'Cannot flee this fight (you can still Surrender)',
+            },
+        );
+        fleeBtn.dataset.momentumKey = 'flee:run';
+        const surrenderBtn = optionButton(
+            'Surrender',
+            () => {
+                const flavour = text.value.trim();
+                sendAndClear(flavour ? `[${actor.name} YIELD] ${prefixSpeaker(actor.name, flavour)}` : `[${actor.name} YIELD]`, true);
+            },
+            {
+                className: 'momentum-secondary-btn is-foe',
+                title: 'Lay down arms and surrender to the enemy (ends combat if accepted; may lead to capture, ransom, or terms)',
+            },
+        );
+        surrenderBtn.dataset.momentumKey = 'flee:surrender';
+        const actionBar = el('div', 'momentum-action-bar');
+        actionBar.append(fleeBtn, surrenderBtn);
+        sub.append(text, actionBar);
     } else if (ui.menu === 'ITEM') {
         const usableItems = state.inventory.filter((i) => !i.slot);
         if (!usableItems.length) {

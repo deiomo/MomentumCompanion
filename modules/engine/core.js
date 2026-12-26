@@ -15,6 +15,7 @@ export const TAG_NAMES = [
     'SKILL',
     'ITEM',
     'SURRENDER',
+    'YIELD',
     'FLEE',
     'GUARD',
     'SKIP',
@@ -41,7 +42,7 @@ export const TAG_NAMES = [
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
 const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
-const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'GUARD', 'REST', 'END']);
+const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'YIELD', 'GUARD', 'REST', 'END']);
 const LINE_TAG =
     /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
@@ -3356,6 +3357,8 @@ function mostInjuredPartyMember(state, fallback = null) {
 
 const FREEFORM_FLEE_RE =
     /^(?:i\s+|we\s+)?(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|get\s+out\s+of\s+here|sprint\s+for\s+the\s+exit)\b|\b(?:try\s+to\s+(?:flee|run\s+away|escape)|turn\s+and\s+(?:flee|run|bolt)|flee\s+(?:from\s+)?(?:the\s+)?(?:fight|battle|combat))\b/i;
+const FREEFORM_YIELD_RE =
+    /\b(?:i\s+(?:surrender|yield|give\s+up|lay\s+down\s+my\s+(?:arms|weapons?)|drop\s+my\s+(?:weapons?|sword|blade|gun|pistol|rifle|knife|staff|bow)\s+and\s+(?:surrender|yield|give\s+up))|we\s+(?:surrender|yield|give\s+up|lay\s+down\s+our\s+(?:arms|weapons?))|raise\s+(?:my|our)\s+hands\s+(?:and\s+)?(?:surrender|yield|in\s+surrender))\b/i;
 const FREEFORM_SURRENDER_RE =
     /\b(?:demand\s+surrender|(?:tell|order|command|ask)\s+(?:him|her|them|it|[\w\s]{1,25}?)\s+to\s+(?:surrender|yield)|drop\s+(?:your|that|the)\s+(?:weapons?|sword|blade|bow|gun|torch|axe|spear)(?:\s+and\s+(?:surrender|yield))?|surrender\s+(?:now|while\s+you\s+can)|yield\s+now|give\s+up\s+now|lay\s+down\s+your\s+(?:arms|weapons?))\b|^["“']?(?:surrender|yield)[.!?\s"”']*$/i;
 const FREEFORM_DEFEND_RE =
@@ -3625,6 +3628,11 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         return { action: 'FLEE' };
     }
 
+    // 2b. Party surrender / yield ("I surrender", "I drop my weapon and surrender", "We give up")
+    if (!hasStrike && FREEFORM_YIELD_RE.test(raw)) {
+        return { action: 'YIELD', description: cleanText(fullRaw, 240) };
+    }
+
     // 3. Demand surrender ("Drop your weapon and surrender!", "Yield!")
     if (!hasStrike && FREEFORM_SURRENDER_RE.test(raw)) {
         const eligibleFoes = foes.filter((e) => M.canDemand(e));
@@ -3889,7 +3897,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
 }
 
 const MALFORMED_BRACKET_CMD_RE =
-    /(?:^|[\s\]])\[(?:TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND\s+SURRENDER|SKIP)\b/i;
+    /(?:^|[\s\]])\[(?:TEAM\s+(?:SKILL|TALK\s*\/\s*ACT|TALK|ACT)|SKILL|FIGHT|SHOOT|ITEM|DEFEND|TALK\s*\/\s*ACT|TALK|ACT|FLEE|DEMAND\s+SURRENDER|YIELD|GIVE\s+UP|SURRENDER|SKIP)\b/i;
 
 function escapeRe(str) {
     return String(str ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -4774,6 +4782,18 @@ function flee(state, data, rng, events) {
     say(events, 'info', 'FLEE · rolled ' + p.roll + (p.success ? ' · success' : ' · failed'));
     if (p.success) endCombat(state, 'escape', rng, events);
     else useTurn(state, currentActor(state), events);
+}
+function doYield(state, data, rng, events) {
+    const actor = currentActor(state) ?? state.party[0];
+    const v = norm(data?.verdict);
+    const refused = ['refused', 'refuse', 'refuses', 'rejected', 'reject', 'denied', 'deny', 'ignored', 'ignore', 'attacks', 'attack'].includes(v);
+    if (refused) {
+        say(events, 'bad', `${actor.name}'s surrender was refused!`);
+        useTurn(state, actor, events);
+        return;
+    }
+    say(events, 'warn', `${actor.name} surrendered.`);
+    endCombat(state, 'surrender', rng, events);
 }
 function demand(state, data, rng, events) {
     const foes = activeEnemies(state);
@@ -6021,6 +6041,8 @@ function endCombat(state, outcome, rng, events) {
         say(events, 'info', 'Battle reset.');
     } else if (outcome === 'defeat') {
         say(events, 'bad', 'The party was overwhelmed. DEFEAT.');
+    } else if (outcome === 'surrender') {
+        say(events, 'warn', 'The party surrendered. Combat ended.');
     } else {
         say(events, 'info', outcome === 'escape' ? 'You escaped.' : 'The fight ended in a truce.');
     }
@@ -7766,6 +7788,7 @@ const HANDLERS = {
     SKILL: skill,
     GUARD: guard,
     FLEE: flee,
+    YIELD: doYield,
     SURRENDER: demand,
     ITEM: (s, d, rng, ev) => doItem(s, d, ev),
     SKIP: (s, d, rng, ev) => doSkip(s, d, ev),
@@ -8232,7 +8255,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
-            if (['SKILL', 'SURRENDER', 'FIGHT', 'SHOOT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK', 'ACT'].includes(name)) {
+            if (['SKILL', 'SURRENDER', 'YIELD', 'FIGHT', 'SHOOT', 'ITEM', 'GUARD', 'FLEE', 'SKIP', 'TALK', 'ACT'].includes(name)) {
                 if (!phase && name === 'ITEM') {
                     const savedCombat = state.combat;
                     state.combat = null;
@@ -8405,6 +8428,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                 pending.roll >= (state.combat.cls === 'MINI-BOSS' ? 5 : 4);
                             acted = true;
                             flee(state, data, rng, events);
+                            flushDeferredGear();
+                            return;
+                        }
+                        if (name === 'YIELD') {
+                            pending.action = 'YIELD';
+                            acted = true;
+                            doYield(state, data, rng, events);
                             flushDeferredGear();
                             return;
                         }
@@ -8752,6 +8782,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         state,
                         { enemy: proseTargets?.[0] || pending.target, verdict: 'refuses' },
                         makeRng(hashString(`${index}|auto-surrender`)),
+                        events,
+                    );
+                    flushDeferredGear();
+                } else if (a && pending.action === 'YIELD') {
+                    acted = true;
+                    state.usesEngine = true;
+                    doYield(
+                        state,
+                        { verdict: hasAttackTag ? 'refused' : 'accepted' },
+                        makeRng(hashString(`${index}|auto-yield`)),
                         events,
                     );
                     flushDeferredGear();

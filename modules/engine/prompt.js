@@ -67,6 +67,20 @@ export function hasHornyEnemiesPrompt(presetPrompts) {
     );
 }
 
+const ROLEPLAY_MODE_ID = '0e04db61-8e92-4153-b817-e7746e572639';
+const ROLEPLAY_MODE_HEADING_RE = /##\s*rule:\s*narrative mode\s*[—–-]\s*roleplay\b/i;
+
+/** True when the preset's Roleplay narrative mode (does not write for PC) is enabled. */
+export function isRoleplayModeEnabled(presetPrompts) {
+    if (!Array.isArray(presetPrompts) || !presetPrompts.length) return false;
+    return presetPrompts.some(
+        (p) =>
+            p?.enabled &&
+            (String(p.identifier ?? '') === ROLEPLAY_MODE_ID ||
+                ROLEPLAY_MODE_HEADING_RE.test(String(p.content ?? ''))),
+    );
+}
+
 /** Physical condition bracket for an active enemy (`unharmed` / `wounded` / `bloodied` / `critical`), omitted when NSFW enemies are active. */
 export function enemyConditionTag(enemy, { nsfwEnemies = false } = {}) {
     if (nsfwEnemies || !enemy || enemy.line === undefined || enemy.downed || enemy.hp <= 0 || !(enemy.maxHp > 0)) {
@@ -1139,6 +1153,7 @@ function storyLines(
                 escape: 'ESCAPE',
                 truce: 'TRUCE',
                 defeat: 'DEFEAT (the party was overwhelmed; no game over)',
+                surrender: 'SURRENDER (the party laid down their arms and yielded)',
             }[outcome] ?? String(outcome).toUpperCase();
         lines.push(
             `BATTLE OVER — ${label}. combat has ended; leave battle turns behind and ignore any unfinished enemy attack cue from the final combat reply.`,
@@ -1146,8 +1161,8 @@ function storyLines(
                 JSON.stringify({ yielded, defeated, killed }) +
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
             `narrate the immediate aftermath and return smoothly to full story mode (${choicesActive ? 'resume normal story prose, trackers, and story choices; omit combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS' : 'resume normal story prose and trackers; omit numbered story choice menus, combat turns, enemy attacks, RPG_ATTACK, RPG_DEFEND, and RPG_OPTIONS'}).` +
-                (outcome === 'defeat'
-                    ? ' if foes take the defeated party prisoner, bind, cage, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
+                (outcome === 'defeat' || outcome === 'surrender'
+                    ? ' if foes take the party prisoner, bind, cage, disarm, or detain them in this aftermath, emit RPG_SCENE {"captive":true,"activity":"Conversation"} (or fitting activity; emit RPG_UNEQUIP if captors strip weapons).'
                     : ''),
         );
         if (drop)
@@ -1255,6 +1270,12 @@ function statePrompt(
             isQuickBeat,
         }),
     );
+    if (isRoleplayModeEnabled(presetPrompts)) {
+        const pcName = s.party?.[0]?.name || 'the PC';
+        lines.push(
+            `Roleplay mode active: narrate only the observable physical execution and consequences of ${pcName}'s declared move or defense — NEVER invent dialogue, quips, internal thoughts, feelings, or extra unprompted actions for ${pcName} (leave all of ${pcName}'s speech and thoughts strictly to the player).`,
+        );
+    }
     const statusCueLine = activeStatusCues(s);
     if (statusCueLine) lines.push(statusCueLine);
     if (c.theme) lines.push(`Encounter theme: ${c.theme}${c.foeGender ? ` (${c.foeGender} foe)` : ''} (keep it until the fight ends)`);
@@ -1472,6 +1493,9 @@ function statePrompt(
                 ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
                 : 'Wait. Emit RPG_SKIP {}.',
             FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. Battle over — stop after RPG_FLEE. No attacks.' : 'failed.'),
+            YIELD:
+                event('YIELD', { verdict: 'accepted' }) +
+                ' or "refused". The party is laying down arms and surrendering to the enemy. Default to "accepted" for sentient foes who can disarm, take prisoners, demand ransom/terms, or call a truce — when "accepted", COMBAT ENDS IMMEDIATELY: narrate the foe lowering/sheathing weapons or accepting the surrender, emit RPG_YIELD {"verdict":"accepted"} (plus RPG_SCENE {"captive":true,"activity":"Conversation"} and RPG_UNEQUIP if they detain/disarm the party right now), and OMIT RPG_ATTACK completely. Use "refused" ONLY for mindless beasts, traps, constructs, or merciless foes who refuse to accept surrender.',
             SURRENDER: event('SURRENDER', { enemy: target, verdict: 'yields' }) +
                 ' or "refuses". Judge personality, leverage and stakes. Eligible: ' + foes.filter(canDemand).map((e) => e.name).join(', ') +
                 (p.targetFlexible ? ' (set "enemy" to the addressed eligible foe)' : '') +
@@ -1532,9 +1556,11 @@ function statePrompt(
         const actingNames = new Set(isTeamAction ? p.team : [actor.name]);
         const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
         if (next) return lines.concat(
-            (endsBattle
-                ? 'Only if the fight continues (battle did not end on the OUTCOME PREVIEW above), '
-                : 'If the fight continues, ') + next.name + ' acts next. ' + ideas(next),
+            (p.action === 'YIELD'
+                ? 'Only if the enemy refused surrender ("verdict":"refused") and the fight continues, '
+                : endsBattle
+                  ? 'Only if the fight continues (battle did not end on the OUTCOME PREVIEW above), '
+                  : 'If the fight continues, ') + next.name + ' acts next. ' + ideas(next),
             'Stop here. No enemy actions.',
         ).join('\n');
         if (p.action === 'SURRENDER') surrenderNote = { target, others };
@@ -1548,7 +1574,10 @@ function statePrompt(
         const habits = analyzeDefenseHabits(c, { isDefense: false });
         if (habits) lines.push(habits);
         let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
-        if (surrenderNote) {
+        if (p?.action === 'YIELD') {
+            attackLead =
+                'ONLY if RPG_YIELD verdict is "refused" (mindless or merciless foe refuses surrender — if "accepted", combat ends immediately and you MUST OMIT RPG_ATTACK completely), telegraph one incoming move per remaining active attacker from ';
+        } else if (surrenderNote) {
             attackLead = `only if foes remain active and fighting after RPG_SURRENDER (excluding ${surrenderNote.target} if they yield), telegraph one incoming move per remaining active attacker from `;
         } else if ((outcome?.action === 'FIGHT' || outcome?.action === 'SHOOT') && outcome.endsFight) {
             attackLead = `ONLY if verdict is ${outcome.survivesOn.join(' or ')} (if verdict is ${outcome.killsOn.join(' / ')}, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move from `;
@@ -1742,7 +1771,7 @@ export function fxStateFromEngine(state) {
     return {
         inCombat: Boolean(combat),
         isDefense: combat?.phase === 'defense',
-        isResult: ['victory', 'escape', 'truce'].includes(outcome),
+        isResult: ['victory', 'escape', 'truce', 'surrender'].includes(outcome),
         outcome,
         isGameOver: state.gameOver,
         battleClass: combat?.cls ?? state.aftermath?.cls ?? null,

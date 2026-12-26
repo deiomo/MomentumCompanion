@@ -887,3 +887,35 @@ test('noGameOver is off by default, auto-activates when NSFW battles are on, syn
     );
 });
 
+test('Roleplay narrative mode stays enforced during combat in both presets and [MOMENTUM ENGINE]', (t) => {
+    const { state, send, user } = play();
+    send(tag('ENCOUNTER', { enemies: ['Bandit'] }));
+    user('[FIGHT → Bandit] Slash');
+
+    const roleplayPrompt = [
+        { identifier: '0e04db61-8e92-4153-b817-e7746e572639', enabled: true, content: '## rule: narrative mode — roleplay' },
+    ];
+    const activePersonaPrompt = [
+        { identifier: '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', enabled: true, content: '## rule: narrative mode — active persona' },
+    ];
+
+    const combatRp = buildStatePrompt(state, { presetPrompts: roleplayPrompt });
+    assert.match(combatRp, /Roleplay mode active:.*NEVER invent dialogue, quips, internal thoughts.*for Sol/i);
+    assert.doesNotMatch(buildStatePrompt(state, { presetPrompts: activePersonaPrompt }), /Roleplay mode active:/);
+
+    if (!preset) return t.skip('MomentumRPG preset not present alongside MomentumCompanion');
+    const simple = loadSimplePreset();
+    for (const [label, pr] of [
+        ['Unlimited', preset],
+        ['Simple', simple],
+    ].filter(([, x]) => x)) {
+        const rp = pr.prompts.find((p) => p.identifier === '0e04db61-8e92-4153-b817-e7746e572639');
+        assert.ok(rp, `${label}: Roleplay mode prompt exists`);
+        const combatGated = gateText(rp.content, rulePhases(state));
+        assert.match(combatGated, /narrative mode — roleplay \(combat\)/i, `${label}: combat Roleplay block survives combat phase gating`);
+        assert.match(combatGated, /never invent dialogue, quips, internal thoughts/i);
+        assert.doesNotMatch(combatGated, /plot momentum — responsive/i, `${label}: story-only Roleplay block still gated out in combat`);
+    }
+});
+
+

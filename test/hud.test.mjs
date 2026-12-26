@@ -1107,8 +1107,17 @@ test('HUD commands include acting PC/Companion name and target enemy, parse end-
         hud.querySelector('.momentum-option').click();
         assert.equal(lastSent.txt, '[Sir Garrick DEFEND]');
 
-        hud.querySelector('[data-momentum-key="cmd:FLEE"]').click();
+        const fleeMenuBtn = hud.querySelector('[data-momentum-key="cmd:FLEE"]');
+        assert.equal(fleeMenuBtn.textContent, 'FLEE/SURRENDER');
+        fleeMenuBtn.click();
+        hud = doc.getElementById('momentum-hud');
+        const fleeOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(fleeOpts[0].textContent, 'Flee');
+        assert.equal(fleeOpts[1].textContent, 'Surrender');
+        fleeOpts[0].click();
         assert.equal(lastSent.txt, '[Sir Garrick FLEE]');
+        fleeOpts[1].click();
+        assert.equal(lastSent.txt, '[Sir Garrick YIELD]');
 
         // Opening TALK/ACT on Sir Garrick's turn defaults directly to targeted enemy Shaman and prefixes "Sir Garrick:"
         hud.querySelector('[data-momentum-key="cmd:TALK"]').click();
@@ -1936,3 +1945,95 @@ test('Scene State badges on the story HUD: shown when the World Bar is hidden, c
         delete globalThis.CSS;
     }
 });
+
+test('FLEE/SURRENDER menu and YIELD command: player surrender ends combat cleanly without enemy attacks, stays enabled when Flee is blocked, and works in forgiving & freeform modes', () => {
+    // 1. Accepted surrender via [Kou YIELD] ends combat immediately, ignores stray RPG_ATTACK, and supports RPG_SCENE captive
+    const s = createState({ pcName: 'Kou', forgiving: true });
+    applyMessage(s, { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Swordmaster"}]} -->' }, 0);
+    applyMessage(s, { is_user: true, mes: '[Kou YIELD] Kou: I lower my weapon and raise both hands.' }, 1);
+    assert.equal(s.combat.pending.action, 'YIELD');
+    const yieldPrompt = buildStatePrompt(s);
+    assert.match(yieldPrompt, /RPG_YIELD \{"verdict":"accepted"\}/);
+    assert.match(yieldPrompt, /OMIT RPG_ATTACK completely/);
+
+    applyMessage(
+        s,
+        {
+            is_user: false,
+            mes:
+                'The Swordmaster sheathes his blade and nods coldly.' +
+                '<!-- RPG_YIELD {"verdict":"accepted"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Swordmaster","name":"Stray Slash","target":"Kou"} -->' +
+                '<!-- RPG_SCENE {"captive":true,"activity":"Conversation"} -->',
+        },
+        2,
+    );
+    assert.equal(s.combat, null, 'Accepted surrender ended combat immediately');
+    assert.equal(s.aftermath?.outcome, 'surrender');
+    assert.equal(s.party[0].hp, 20, 'Stray attack after accepted surrender did not trigger or deal damage');
+    assert.equal(s.scene?.captive, true, 'Captive state applied on surrender');
+    assert.match(buildStatePrompt(s), /BATTLE OVER — SURRENDER/);
+
+    // 2. Forgiving mode: if the AI narrates the enemy sheathing their sword and forgets RPG_YIELD (and emits no RPG_ATTACK), combat still ends cleanly instead of hitting the PC!
+    const fg = createState({ pcName: 'Kou', forgiving: true });
+    applyMessage(fg, { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Knight"}]} -->' }, 0);
+    applyMessage(fg, { is_user: true, mes: 'I drop my sword and surrender.' }, 1);
+    assert.equal(fg.combat.pending.action, 'YIELD', 'Freeform "I drop my sword and surrender." resolves to YIELD');
+    applyMessage(fg, { is_user: false, mes: 'The knight lowers his visor and slides his sword back into its scabbard.' }, 2);
+    assert.equal(fg.combat, null, 'Forgiving tagless surrender without RPG_ATTACK ends combat cleanly');
+    assert.equal(fg.aftermath?.outcome, 'surrender');
+    assert.equal(fg.party[0].hp, 20);
+
+    // 3. Refused surrender (e.g. mindless beast) continues combat into defense
+    const ref = createState({ pcName: 'Kou', forgiving: true });
+    applyMessage(ref, { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Feral Wolf","mindless":true}]} -->' }, 0);
+    applyMessage(ref, { is_user: true, mes: '[Kou YIELD]' }, 1);
+    applyMessage(
+        ref,
+        {
+            is_user: false,
+            mes:
+                'The wolf snarls and lunges anyway!' +
+                '<!-- RPG_YIELD {"verdict":"refused"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Feral Wolf","name":"Lunge Bite","target":"Kou"} -->',
+        },
+        2,
+    );
+    assert.equal(ref.combat?.phase, 'defense', 'Refused surrender continues into defense phase');
+
+    // 4. HUD FLEE/SURRENDER submenu keeps Surrender enabled even in a BOSS fight where Flee is disabled
+    const { doc } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.CSS = { escape: (x) => String(x) };
+    try {
+        const bossState = createState({ pcName: 'Kou' });
+        applyMessage(bossState, { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Warden"}]} -->' }, 0);
+        let sent = null;
+        const redraw = () =>
+            renderHud(bossState, {
+                enabled: true,
+                collapsed: false,
+                send: (txt, auto) => {
+                    sent = { txt, auto };
+                },
+                onToggle: () => {},
+            });
+        redraw();
+        let hud = doc.getElementById('momentum-hud');
+        hud.querySelector('[data-momentum-key="cmd:FLEE"]').click();
+        hud = doc.getElementById('momentum-hud');
+        const bossFleeOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
+        assert.equal(bossFleeOpts[0].disabled, true, 'Flee disabled in BOSS fight');
+        assert.equal(bossFleeOpts[1].disabled, false, 'Surrender stays enabled in BOSS fight');
+        hud.querySelector('.momentum-draft-input').value = 'Hands up!';
+        bossFleeOpts[1].click();
+        assert.equal(sent.txt, '[Kou YIELD] Kou: Hands up!');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
