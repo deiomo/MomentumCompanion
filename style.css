@@ -401,11 +401,12 @@ body[data-momentum-theme="classic"] .momentum-fx-particles i {
 }
 .momentum-fx-result[data-kind="escape"] { --momentum-outcome-color: #80dfff; }
 .momentum-fx-result[data-kind="truce"] { --momentum-outcome-color: #93ffbd; }
-.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"]) .momentum-fx-banner {
+.momentum-fx-result[data-kind="surrender"] { --momentum-outcome-color: #ffb870; }
+.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"], [data-kind="surrender"]) .momentum-fx-banner {
     color: var(--momentum-outcome-color);
     text-shadow: 0 2px 4px #000, 0 0 30px currentColor;
 }
-.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"]) .momentum-fx-result-burst i {
+.momentum-fx-result:is([data-kind="escape"], [data-kind="truce"], [data-kind="surrender"]) .momentum-fx-result-burst i {
     background: var(--momentum-outcome-color);
 }
 @keyframes momentum-banner {

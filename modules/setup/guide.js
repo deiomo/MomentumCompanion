@@ -87,8 +87,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Free 0-turn toggle on your turn, paired with live Arena spot badges (@ pillar, @ upper catwalk, ⚔ clashing) on enemy and ally cards. Front screens backline allies from melee; Back gives ×1.1 SHOOT vantage while screened; Cover cuts incoming ranged/sweep damage by 35% and lets you pick or switch which Arena object you hide behind (if that specific cover prop is smashed, only whoever hid behind it is flushed out!).',
             },
             {
-                lead: 'ITEM, DEFEND & Defense Phase',
-                body: 'Click ITEM chips to heal, cure, or buff allies; DEFEND grants +20 M and halves the next hit. When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters — vary your defense tactics so enemies don\'t read your habits!',
+                lead: 'ITEM, DEFEND, FLEE/SURRENDER & Defense Phase',
+                body: 'Click ITEM chips to heal, cure, or buff allies; DEFEND grants +20 M and halves the next hit; FLEE/SURRENDER lets you either roll to escape (Flee) or lay down arms and yield to the enemy (Surrender — ends combat immediately if accepted, even in Boss fights or while pinned). When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters — vary your defense tactics so enemies don\'t read your habits!',
             },
         ],
     },

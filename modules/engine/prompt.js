@@ -1273,7 +1273,7 @@ function statePrompt(
     if (isRoleplayModeEnabled(presetPrompts)) {
         const pcName = s.party?.[0]?.name || 'the PC';
         lines.push(
-            `Roleplay mode active: narrate only the observable physical execution and consequences of ${pcName}'s declared move or defense — NEVER invent dialogue, quips, internal thoughts, feelings, or extra unprompted actions for ${pcName} (leave all of ${pcName}'s speech and thoughts strictly to the player).`,
+            `Roleplay mode active: narrate only the observable physical execution and consequences of ${pcName}'s declared move or defense (only carry out speech/actions explicitly written by the player) — NEVER invent dialogue, quips, internal thoughts, feelings, or extra unprompted actions for ${pcName}.`,
         );
     }
     const statusCueLine = activeStatusCues(s);

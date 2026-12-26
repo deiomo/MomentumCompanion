@@ -8267,6 +8267,21 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doItem(state, data, events);
                     return;
                 }
+                if (
+                    name === 'YIELD' &&
+                    state.combat &&
+                    phase === 'player' &&
+                    acted &&
+                    (pending?.action === 'TALK' || pending?.action === 'SKIP')
+                ) {
+                    const v = norm(data?.verdict);
+                    const refused = ['refused', 'refuse', 'refuses', 'rejected', 'reject', 'denied', 'deny', 'ignored', 'ignore', 'attacks', 'attack'].includes(v);
+                    if (!refused) {
+                        doYield(state, data, rng, events);
+                        flushDeferredGear();
+                    }
+                    return;
+                }
                 if (!phase && state.combat && (name === 'FIGHT' || name === 'SHOOT') && !acted) {
                     const a = currentActor(state);
                     if (a) {

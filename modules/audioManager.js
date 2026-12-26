@@ -391,7 +391,12 @@ export function updateAudioForState(state, prevState, settings, onSettingsChange
         pillEl?.classList.add('hidden');
         if (prevState.inCombat) {
             if (state.isGameOver) playOneShot(settings.audio.cues.gameOver);
-            else if (state.isResult) playOneShot(settings.audio.cues[state.outcome]);
+            else if (state.isResult) {
+                playOneShot(
+                    settings.audio.cues[state.outcome] ||
+                        (state.outcome === 'surrender' ? settings.audio.cues.truce : ''),
+                );
+            }
         }
     }
 }

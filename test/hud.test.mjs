@@ -2001,6 +2001,21 @@ test('FLEE/SURRENDER menu and YIELD command: player surrender ends combat cleanl
     );
     assert.equal(ref.combat?.phase, 'defense', 'Refused surrender continues into defense phase');
 
+    // 3b. Surrendering during a [TALK/ACT] turn also honors RPG_YIELD {"verdict":"accepted"} cleanly
+    const talkYield = createState({ pcName: 'Kou', forgiving: true });
+    applyMessage(talkYield, { is_user: false, mes: '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"Guard"}]} -->' }, 0);
+    applyMessage(talkYield, { is_user: true, mes: '[TALK/ACT → Guard] Kou: Fine, I give up, take me in.' }, 1);
+    applyMessage(
+        talkYield,
+        {
+            is_user: false,
+            mes: 'The guard lowers his baton. <!-- RPG_TALK {"actor":"Kou","target":"Guard","verdict":"minor"} --><!-- RPG_YIELD {"verdict":"accepted"} -->',
+        },
+        2,
+    );
+    assert.equal(talkYield.combat, null, 'Accepted RPG_YIELD during TALK/ACT ends combat immediately');
+    assert.equal(talkYield.aftermath?.outcome, 'surrender');
+
     // 4. HUD FLEE/SURRENDER submenu keeps Surrender enabled even in a BOSS fight where Flee is disabled
     const { doc } = makeDom();
     globalThis.document = doc;
