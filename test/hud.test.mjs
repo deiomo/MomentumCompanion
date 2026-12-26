@@ -237,6 +237,30 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
     }
 });
 
+test('a shortened HUD option sends its entire action including the final clause', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+    try {
+        const action = 'Move along the wall and '.repeat(7) + 'signal Mira to retreat.';
+        let sent;
+        renderHud(createState({ pcName: 'Sol' }), {
+            enabled: true, collapsed: false, send: (text) => { sent = text; }, onToggle: () => {},
+            choices: { key: 'long-menu', list: [action, 'Wait.'] },
+        });
+        const option = doc.getElementById('momentum-hud').querySelector('.momentum-choice');
+        assert.match(option.textContent, /…/);
+        option.click();
+        assert.equal(sent, action);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
 test('RPG_CLOTHING tracks outfits in story and combat, feeds engine prompt, and carries across chats', () => {
     const chat = [
         { is_user: false, mes: 'You step into the rain. <!-- RPG_CLOTHING {"outfit":"Trench coat, boots"} --><!-- RPG_JOIN {"name":"Lyra"} --><!-- RPG_CLOTHING {"target":"Lyra","outfit":"School blazer"} -->' },
@@ -643,6 +667,10 @@ test('Battle HUD displays clickable ADAPTED: <APPROACH> chip on adapted smart en
         const incomingRow = hud.querySelector('.momentum-incoming-row');
         assert.ok(incomingRow, 'defense HUD renders incoming attack row');
         assert.match(incomingRow.textContent, /Frost Giant: Club Smash → Sol · ⚠ Shatter/);
+        defState.combat.attacks[0].autoStatuses = false;
+        renderHud(defState, { enabled: true, collapsed: false, send: () => {}, onToggle: () => {} });
+        assert.doesNotMatch(hud.querySelector('.momentum-incoming-row').textContent, /Shatter/);
+        assert.doesNotMatch(buildStatePrompt(defState), /INCOMING SYNERGY DANGER/);
     } finally {
         removeHud();
         delete globalThis.document;

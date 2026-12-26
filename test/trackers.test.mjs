@@ -269,6 +269,8 @@ test('the HUD keeps a V5 menu, while only played events reach tracker updates an
     assert.match(block, /Ari: singer/);
     assert.doesNotMatch(block, /baker|dusty|Mentioned place/);
     assert.equal(trackerText([ai(menu), user('option 1')], 1), 'option 1 → Follow Moss to the Mill.');
+    assert.equal(trackerText([ai(menu), user('[1]')], 1), '[1] → Follow Moss to the Mill.');
+    assert.equal(trackerText([ai(menu), { ...user('1'), extra: { momentum_rules: { storyChoices: false } } }], 1), '1');
     assert.equal(trackerText([ai(menu), user('9')], 1), '9');
     assert.equal(trackerText([ai(menu), user('No.'), user('2')], 2), '2');
     assert.equal(trackerText([user(menu)], 0), storyText(menu, 2500, { isUser: true }));

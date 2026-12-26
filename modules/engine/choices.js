@@ -2,8 +2,19 @@
 // whole pool."), so the HUD can offer them as buttons. Only a list at the very end of the reply
 // counts, numbered 1, 2, 3... without gaps, from 2 to 9 choices, on separate lines or one line.
 
-const MAX_CHOICE = 140;
-const TAIL = 2000;
+import { isSystemMessage } from './text.js';
+
+const MAX_CHOICE = 280;
+const TAIL = 3000;
+
+export function lastAiReplyBefore(chat, upTo) {
+    for (let i = Math.min(upTo, chat.length - 1); i >= 0; i--) {
+        const msg = chat[i];
+        if (!msg || isSystemMessage(msg)) continue;
+        return msg.is_user ? '' : msg.mes ?? '';
+    }
+    return '';
+}
 
 function clean(text) {
     return String(text)
@@ -38,7 +49,7 @@ export function findChoices(message) {
         .replace(/\r/g, '')
         .trimEnd();
     const list = choiceList(text);
-    return list ? list.items.map((choice) => choice.length > MAX_CHOICE ? `${choice.slice(0, MAX_CHOICE - 1)}…` : choice) : [];
+    return list?.items ?? [];
 }
 
 /**
@@ -114,7 +125,7 @@ function choiceList(visible) {
         }
         const choices = items.map(clean).filter(Boolean);
         if (choices.length !== run.length) continue;
-        if (choices.some((choice) => choice.length > MAX_CHOICE * 2)) continue;
+        if (choices.some((choice) => choice.length > MAX_CHOICE)) continue;
         return { items: choices, start: offset + run[0].start, end: offset + run.at(-1).body + lastLines[0].length };
     }
     return null;

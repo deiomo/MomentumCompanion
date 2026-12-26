@@ -264,7 +264,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             detail: (codeDef
                 ? 'Code applies one downgrade for a confirmed repeat among each defender’s last three responses. Effective held protection is exempt.'
                 : 'The AI includes repetition in its verdict. Code still withholds the +5 variety bonus on repeats.') +
-                ' New defenses remember this mode. Switching can recalculate older chats without a saved mode.',
+                ' Each defense remembers its original setting, including on swipes.',
             choices: [
                 {
                     label: 'Code (Auto-Downgrade)',
@@ -310,7 +310,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             dimmed: !engineOn,
             detail: codeStatuses
                 ? 'Code automatically infers debuffs and detonates elemental/tactical combos from enemy attack names, skills, and arena props.'
-                : 'Keyword-inferred status/combo procs are off; statuses apply only via explicit AI tags (RPG_STATUS or "status" fields) and gear.',
+                : 'Automatic combos and name-based effects are off. Put hit effects on RPG_ATTACK so defense can prevent them. Use RPG_STATUS for independent effects. Gear still applies.',
             choices: [
                 {
                     label: 'Code (Auto-Infer & Combos)',
@@ -478,7 +478,7 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
     return `
         <div class="momentum-cp">
             <p class="momentum-guide-intro">
-                Choose piece by piece what deterministic <b>Code</b> enforces vs what the <b>AI</b> decides in prose and tags. Changes take effect immediately on your next message.
+                Choose what <b>Code</b> enforces and what the <b>AI</b> decides in prose and tags.
             </p>
             <div class="momentum-cp-summary">
                 <div class="momentum-cp-counts">
@@ -487,6 +487,11 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
                     ${offCount ? `<span class="momentum-cp-pill is-off">${offCount} Off</span>` : ''}
                 </div>
                 <div class="momentum-cp-presets">${presetsHtml}</div>
+            </div>
+            <div class="momentum-check-section">
+                <div class="momentum-check-section-head">Campaign history</div>
+                <p>Changes to defense, statuses, gear, adaptation, enemy traits, ambushes, story choices and forgiving mode apply to future turns. Older turns in this chat keep their saved rules. Turns without a record use the settings in effect before you switch.</p>
+                <button type="button" class="menu_button momentum-cp-recalculate">Preview recalculation for this chat</button>
             </div>
             ${groupsHtml}
         </div>`;

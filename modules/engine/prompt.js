@@ -673,7 +673,7 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
         m.guard ? 'guarded' : '',
         m.armored && m.statuses?.GUARDED > 0 ? '[Armored]' : '',
         m.cleave ? '[Cleave]' : '',
-        m.adapt?.active ? `[ADAPTED:${m.adapt.label}]` : '',
+        s?.codeEnemyAdapt !== false && m.adapt?.active ? `[ADAPTED:${m.adapt.label}]` : '',
         ...Object.keys(m.statuses).map((st) => (st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st)),
     ].filter(Boolean).join(' ');
 };
@@ -731,16 +731,13 @@ function skillRules(s, actor, p) {
 
     const foeTargets = all || (p.targetFlexible && !p.supportFlexible) ? foes : multi ? enemies : enemy ? [enemy] : [];
     const approach = foeTargets.length ? classifySkillApproach(p.description) : null;
-    const adaptedTargets = !isTeam && approach ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key === approach.key) : [];
-    const brokenTargets = isTeam
-        ? foeTargets.filter((e) => e.adapt?.active)
-        : approach
-          ? foeTargets.filter((e) => e.adapt?.active && e.adapt.key !== approach.key)
-          : [];
+    const adapting = s.codeEnemyAdapt !== false ? foeTargets.filter((e) => e.adapt?.active) : [];
+    const adaptedTargets = !isTeam && approach ? adapting.filter((e) => e.adapt.key === approach.key) : [];
+    const brokenTargets = isTeam ? adapting : approach ? adapting.filter((e) => e.adapt.key !== approach.key) : [];
     const teamMembers = isTeam ? p.team.map((n) => s.party.find((m) => m.name === n)).filter(Boolean) : null;
-    const synergies = approach
+    const synergies = s.codeAutoStatuses !== false && approach
         ? foeTargets
-              .filter((e) => isTeam || !(e.adapt?.active && e.adapt.key === approach.key))
+              .filter((e) => !adaptedTargets.includes(e))
               .map((e) => ({
                   foe: e.name,
                   syn: detectSkillSynergy({
@@ -1042,7 +1039,7 @@ function defenseForecastRow(r) {
 
 function defaultEnemyTacticsLine(s, { hasOpenings = false } = {}) {
     if (s?.codeAutoStatuses === false) {
-        return 'ENEMY TACTICS & COMBOS: fight smart and dirty — automatic status inference is off, so add explicit "status":"STATUS" on RPG_ATTACK (or emit RPG_STATUS) whenever an enemy hit inflicts a debuff or escalates a combo!';
+        return 'ENEMY TACTICS & COMBOS: use specific moves that fit the situation. Include "status" on RPG_ATTACK for intended debuffs, including tactical moves such as a flashbang with "damage":false and "status":"BLINDED".';
     }
     const moveExamples = s?.nsfw
         ? 'named, status-inflicting moves (e.g. Suppressing Burst, Flashbang, Disarming Sweep, Grapple Pin, Pinning Mount, Skirt Rip, Crop Spank, Siren Gaze, Sweet Spores, Cruel Denial, Humiliating Taunt, Teasing Caress)'
@@ -1085,6 +1082,7 @@ function storyLines(
     } = {},
 ) {
     const overrides = normalizePromptOverrides(promptOverrides);
+    storyChoices = s.turnChoices ?? storyChoices;
     const choicesActive =
         storyChoices !== null
             ? Boolean(storyChoices)
@@ -1097,6 +1095,7 @@ function storyLines(
 
     const selected = choicesActive ? resolveSelectedChoice(playerMessage, lastAiMessage) : null;
     if (selected) {
+        playerMessage = selected.text;
         lines.push(
             `Chosen action (#${selected.number}): "${selected.text}" — enact ONLY this choice (options ${selected.unchosen.join(', ')} were NOT chosen).`,
         );
@@ -1265,6 +1264,14 @@ function statePrompt(
     ];
     const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
+    if (!c || c.phase !== 'defense') {
+        lines.push(
+            (s.codeAutoStatuses === false
+                ? 'STATUS CONTROL: automatic status inference is off. No automatic combos. Specify intended effects in the action tag.'
+                : 'STATUS CONTROL: the engine infers effects from named attacks and resolves combos.') +
+            ' Put hit-dependent effects in the attack tag’s "status" field. Wait for defense. Reserve RPG_STATUS for separate effects that already happened.',
+        );
+    }
     if (!c) {
         return lines
             .concat(
@@ -1338,9 +1345,13 @@ function statePrompt(
             targetNames: defenseTargets, playerMessage: declaration, isDefense: true, party: s.party, code,
         });
         const synAlerts = [];
-        if (s.codeAutoStatuses !== false) {
+        const pendingEffects = c.attacks.flatMap((attack) => attack.hits.flatMap((hit) => {
+            const effect = hit.explicitStatus || attack.explicitStatus || attack.status;
+            return effect ? [`${attack.name} → ${hit.name} (${effect})`] : [];
+        }));
+        if (c.attacks.some((a) => a.autoStatuses ?? (s.codeAutoStatuses !== false))) {
             for (const attack of c.attacks) {
-                if (attack.nonDamaging) continue;
+                if (attack.nonDamaging || !(attack.autoStatuses ?? (s.codeAutoStatuses !== false))) continue;
                 for (const hit of attack.hits) {
                     const member = s.party.find((m) => m.name === hit.name);
                     const syn = detectEnemyAttackSynergy({
@@ -1401,6 +1412,8 @@ function statePrompt(
                             `${a.attacker} / ${a.name}${a.nonDamaging ? ' [TACTICAL · 0 DMG]' : ''} → ${a.hits.map((h) => h.name).join(', ')}`,
                     )
                     .join(' | '),
+            (pendingEffects.length ? 'Pending effects: ' + pendingEffects.join(', ') + '. ' : '') +
+                'The engine resolves hit effects after defense. Do not emit RPG_STATUS for them. Clean or counter avoids the effect.',
             ...(defForecastLine ? [defForecastLine] : []),
             ...(synAlerts.length
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
@@ -1790,7 +1803,7 @@ function statePrompt(
             }
         }
         const multiCoordBit =
-            attackerFoes.length >= 2
+            s.codeAutoStatuses !== false && attackerFoes.length >= 2
                 ? ` With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, ${s.nsfw ? 'strips' : 'disarms'}, or rattles while another detonates the combo).`
                 : '';
         const openingsBit =

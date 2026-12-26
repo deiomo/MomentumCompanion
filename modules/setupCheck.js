@@ -6,7 +6,7 @@ import { getContext } from '../../../../extensions.js';
 import { promptManager } from '../../../../openai.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
 import { checkSetup } from './setup/check.js';
-import { getLiveEnginePromptPreview, refreshEngine, setChatChoice } from './combatEngine.js';
+import { getLiveEnginePromptPreview, previewHistoryRecalculation, protectHistory, refreshEngine, setChatChoice } from './combatEngine.js';
 import { extractPresetPrompts } from './engine/planPrefill.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from './engine/prompt.js';
 import { formatPlayerGuideText, renderPlayerGuideHtml } from './setup/guide.js';
@@ -165,6 +165,8 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         if (busy) return;
         busy = true;
         try {
+            if (fixes.some((fix) => /^engine\.(code|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
+                fix.prompts?.['momentum-choices'] !== undefined)) await protectHistory();
             for (const fix of fixes) {
                 if (await applyFix(read, fix)) promptsChanged = true;
             }
@@ -423,6 +425,19 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 if (fix) fixAndRedraw([fix]);
             }),
         );
+        box.querySelector('.momentum-cp-recalculate')?.addEventListener('click', async () => {
+            if (busy) return;
+            busy = true;
+            try {
+                await previewHistoryRecalculation();
+            } catch (error) {
+                console.error('[Momentum Companion] Could not recalculate chat.', error);
+                toastr.error('Could not save recalculated rules. The previous rules were restored.', 'Momentum');
+            } finally {
+                busy = false;
+                draw();
+            }
+        });
         box.querySelectorAll('.momentum-cp-choice').forEach((node) =>
             node.addEventListener('click', () => {
                 const choice = controlRows[Number(node.dataset.cpRow)]?.choices?.[Number(node.dataset.cpChoice)];

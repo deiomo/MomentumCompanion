@@ -272,9 +272,10 @@ function renderChoices(choices, send) {
     box.append(head);
     const list = el('div', 'momentum-option-list');
     choices.list.forEach((choice, n) => {
-        const option = optionButton(`${n + 1}. ${choice}`, () => send(choice, true), {
+        const label = choice.length > 140 ? choice.slice(0, 139) + '…' : choice;
+        const option = optionButton(`${n + 1}. ${label}`, () => send(choice, true), {
             className: 'momentum-choice',
-            title: 'Send this as your next move',
+            title: choice,
         });
         list.append(option);
     });
@@ -296,9 +297,9 @@ function bar(value, max, className) {
  * Status chips; tapping one explains it underneath (ui.statusOpen remembers which).
  * @returns {HTMLElement|null}
  */
-function statusChips(entity, isEnemy) {
+function statusChips(entity, isEnemy, allowAdapt = true) {
     const entries = Object.entries(entity.statuses ?? {});
-    const adapt = isEnemy && entity.state === 'active' && entity.adapt?.active ? entity.adapt : null;
+    const adapt = allowAdapt && isEnemy && entity.state === 'active' && entity.adapt?.active ? entity.adapt : null;
     if (!entries.length && !adapt) return null;
     const box = el('div', 'momentum-status');
     if (adapt) {
@@ -1266,7 +1267,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
         );
         row.append(resRow);
     }
-    const status = statusChips(enemy, true);
+    const status = statusChips(enemy, true, state.codeEnemyAdapt !== false);
     if (status) row.append(status);
     return row;
 }
@@ -2196,7 +2197,7 @@ function defenseMenu(state, send) {
     const anyTactical = attacks.some((a) => a.nonDamaging);
     const allTactical = attacks.length > 0 && attacks.every((a) => a.nonDamaging);
     for (const attack of attacks) {
-        const synLabels = attack.nonDamaging
+        const synLabels = attack.nonDamaging || !(attack.autoStatuses ?? (state.codeAutoStatuses !== false))
             ? []
             : [
                   ...new Set(

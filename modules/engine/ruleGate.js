@@ -45,7 +45,7 @@ export function rulePhases(
     const combat = state?.combat;
     if (!combat) {
         phases.add('story');
-        if (choices) phases.add('choices');
+        if (state?.turnChoices ?? choices) phases.add('choices');
         if (sheets) phases.add('sheets');
         if (!trimDirector || hasParentheticalDirection(playerMessage)) phases.add('director');
         if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < 1 / 6) phases.add('ecchi');

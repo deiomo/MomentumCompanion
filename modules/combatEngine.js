@@ -19,7 +19,8 @@ import {
 export { BATTLE_DENSITY_LABELS, BATTLE_DENSITY_MODES, BATTLE_LENGTH_LABELS, BATTLE_LENGTH_MODES };
 import { extractPresetPrompts } from './engine/planPrefill.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
-import { findChoices } from './engine/choices.js';
+import { findChoices, lastAiReplyBefore } from './engine/choices.js';
+import { applyRuleChanges, previewRuleChanges, ruleChanges, ruleSummary, turnRules } from './engine/turnRules.js';
 import { isSystemMessage } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
@@ -129,14 +130,6 @@ function liveRuleOptions(playerMessage, messageIndex, presetPrompts = null) {
         trimDirector: true,
         messageIndex,
     };
-}
-
-function lastAiReplyBefore(chat, upTo) {
-    for (let i = Math.min(upTo, chat.length - 1); i >= 0; i--) {
-        const msg = chat[i];
-        if (msg && !msg.is_user && !isSystemMessage(msg) && typeof msg.mes === 'string') return msg.mes;
-    }
-    return '';
 }
 
 function isOn() {
@@ -288,16 +281,16 @@ export async function openChatBattles() {
 }
 
 /** Replays the chat (optionally stopping early) into the engine state. */
-export function computeEngine(upTo) {
+export function computeEngine(upTo, previewChat = null) {
     const context = getContext();
     const settings = engineSettings();
     const battles = chatBattleSettings();
     const choices = chatChoices(context.chatMetadata?.momentum);
-    const hornyPromptOn =
-        choices.nsfw !== 'off' && hasHornyEnemiesPrompt(extractPresetPrompts(context.chatCompletionSettings));
+    const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
+    const hornyPromptOn = choices.nsfw !== 'off' && hasHornyEnemiesPrompt(presetPrompts);
     const nsfwEnabled = Boolean(battles.nsfw?.enabled);
     const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
-    return replayChat(context.chat ?? [], {
+    return replayChat(previewChat ?? context.chat ?? [], {
         pcName: context.name1,
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
         maxCompanions,
@@ -312,6 +305,7 @@ export function computeEngine(upTo) {
         codeEnemyAdapt: settings.codeEnemyAdapt !== false,
         codeAutoStatuses: settings.codeAutoStatuses !== false,
         codeGearScaling: settings.codeGearScaling !== false,
+        storyChoices: storyChoicesActive(presetPrompts),
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw, {
             maxCompanions,
             ambushes: settings.ambushes !== false,
@@ -320,8 +314,82 @@ export function computeEngine(upTo) {
         initialFixes: context.chatMetadata?.momentum_fixes ?? null,
         upTo,
         tagCache,
-        cache: replayCache,
+        cache: previewChat ? undefined : replayCache,
     });
+}
+
+function currentRules() {
+    const prompts = extractPresetPrompts(getContext().chatCompletionSettings);
+    return turnRules({ ...ENGINE_DEFAULTS, ...engineSettings(), storyChoices: storyChoicesActive(prompts) });
+}
+
+async function saveRuleChanges(context, changes) {
+    if (!changes.length) return;
+    const undo = applyRuleChanges(changes);
+    try {
+        await context.saveChat();
+    } catch (error) {
+        undo();
+        throw error;
+    }
+}
+
+// Before a switch changes, give legacy turns in the open chat a baseline.
+// Existing snapshots and defense decisions always take precedence.
+export async function protectHistory() {
+    if (!isOn() || !hasChat()) return;
+    const context = getContext();
+    await saveRuleChanges(context, ruleChanges(context.chat ?? [], currentRules()));
+}
+
+// A greeting or an unsolicited reply can grant gear without a player turn.
+export function recordReplyRules(messageId) {
+    if (!isOn() || !hasChat()) return;
+    const chat = getContext().chat ?? [];
+    const index = Number(messageId);
+    if (!chat[index] || chat[index].is_user || chat[index - 1]?.is_user) return;
+    const changes = ruleChanges(chat, currentRules(), { start: index, end: index + 1 });
+    if (!changes.length) return;
+    applyRuleChanges(changes);
+    scheduleEngineSave();
+}
+
+export async function previewHistoryRecalculation() {
+    if (!isOn() || !hasChat()) {
+        toastr.info('Open a chat with the engine enabled first.', 'Momentum');
+        return;
+    }
+    const context = getContext();
+    const id = context.getCurrentChatId();
+    const chat = context.chat;
+    const rules = currentRules();
+    const changes = ruleChanges(chat, rules, { recalculate: true });
+    if (!changes.length) return;
+    const fingerprint = () => JSON.stringify(chat.map((m) => [m.mes, m.is_user, m.swipe_id, m.extra]));
+    const original = fingerprint();
+    const before = computeEngine().state;
+    const after = computeEngine(undefined, previewRuleChanges(chat, changes)).state;
+    const preview = document.createElement('div');
+    preview.className = 'momentum-check';
+    preview.innerHTML = '<h3>Recalculate this chat?</h3>' +
+        '<p>This replaces saved turn rules, including defense decisions, with the current settings. Chat text and saved encounter rolls stay intact. Earlier outcomes may change.</p>' +
+        '<h4>Current campaign</h4><p>' + escapeHtml(ruleSummary(before)) + '</p>' +
+        '<h4>After recalculation</h4><p>' + escapeHtml(ruleSummary(after)) + '</p>';
+    const answer = await context.callGenericPopup(preview, context.POPUP_TYPE?.CONFIRM ?? 2, '', {
+        okButton: 'Recalculate this chat', cancelButton: 'Keep saved rules',
+    });
+    if (answer !== (context.POPUP_RESULT?.AFFIRMATIVE ?? 1)) return;
+    const now = getContext();
+    if (now.getCurrentChatId?.() !== id || now.chat !== chat || original !== fingerprint() ||
+        changes.some(({ index, message }) => chat[index] !== message) ||
+        JSON.stringify(currentRules()) !== JSON.stringify(rules)) {
+        toastr.warning('This chat or its settings changed. Preview again before applying.', 'Momentum');
+        return;
+    }
+    await saveRuleChanges(now, changes);
+    refreshEngine();
+    onFixSaved?.();
+    toastr.success('Saved the recalculated rules for this chat.', 'Momentum');
 }
 
 /** What Copy debug info reports about the engine (null when it's off). */
@@ -467,7 +535,18 @@ export function engineSnapshot() {
     const { state } = computeEngine();
     if (state.combat) return { snapshot: null, reason: 'Finish or end this battle first, then continue in a new chat.' };
     if (state.gameOver) return { snapshot: null, reason: 'The party has fallen. Load an earlier message (or /momentum revive) before continuing in a new chat.' };
-    return { snapshot: state.usesEngine ? snapshotState(state) : null, reason: '' };
+    const snapshot = state.usesEngine ? snapshotState(state) : null;
+    if (snapshot) {
+        const restored = replayChat([], {
+            carry: snapshot, pcName: state.party[0].name, nsfw: state.nsfw, maxCompanions: state.maxCompanions,
+        }).state;
+        const counts = new Map(restored.inventory.map((item) => [item.name, item.qty]));
+        const missing = snapshot.inventory.filter((item) => counts.get(item.name) !== item.qty);
+        if (missing.length) {
+            return { snapshot: null, reason: 'Could not transfer the full inventory. Check ' + missing.map((item) => item.name).join(', ') + '.' };
+        }
+    }
+    return { snapshot, reason: '' };
 }
 
 function setPrompt(text) {
@@ -487,20 +566,20 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
     }
     const context = getContext();
     const chat = context.chat ?? [];
-    const dropLast = (type === 'swipe' || type === 'continue') && chat.length && !chat[chat.length - 1].is_user;
+    const dropLast = (type === 'swipe' || type === 'continue' || type === 'regenerate') && chat.length && !chat[chat.length - 1].is_user;
     const upTo = dropLast ? chat.length - 2 : chat.length - 1;
     const { state } = computeEngine(dropLast ? upTo : undefined);
     const answering = chat[upTo];
     saveRoll(state, answering, upTo);
-    // Like an encounter roll, bind a defense to the mode used for its original
-    // prompt. Swipes and replays of that turn must use the same contract.
-    if (type !== 'quiet' && type !== 'impersonate' && !state.paused && state.combat?.phase === 'defense' &&
-        answering?.is_user && answering.extra?.momentum_defense_code == null) {
-        answering.extra ??= {};
-        answering.extra.momentum_defense_code = state.codeDefenseHabits !== false;
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => getContext().saveChat?.().catch?.((error) =>
-            console.warn('[Momentum Companion] Could not save defense mode.', error)), 500);
+    if (type !== 'quiet' && type !== 'impersonate' && !state.paused && answering?.is_user) {
+        const changes = ruleChanges(chat, currentRules(), { start: Math.max(0, upTo - 1), end: upTo + 1 });
+        if (changes.length) {
+            applyRuleChanges(changes);
+            if (state.combat?.phase === 'defense' && answering.extra.momentum_defense_code == null) {
+                answering.extra.momentum_defense_code = state.codeDefenseHabits !== false;
+            }
+            scheduleEngineSave();
+        }
     }
     const sceneCtx = mergedScene(upTo, state);
     // Writing as you (impersonate) or quietly is no time to spring an encounter.
@@ -544,6 +623,16 @@ export function gateRulePrompts(eventData) {
 
 let saveTimer = null;
 
+function scheduleEngineSave() {
+    const context = getContext();
+    const chatId = context.getCurrentChatId?.();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+        if (chatId !== getContext().getCurrentChatId?.()) return;
+        context.saveChat?.().catch?.((error) => console.warn('[Momentum Companion] Could not save turn metadata.', error));
+    }, 500);
+}
+
 /**
  * Saves the encounter roll on the message the AI is answering, the first time it's used.
  * Later changes to the theme list, the gender mix or the mode then leave this fight alone.
@@ -554,8 +643,7 @@ function saveRoll(state, message, index) {
     message.extra ??= {};
     // tracked: this chat also notes whether the AI was told (see markEncounterTold).
     message.extra.momentum_encounter = { ...roll.result, tracked: true };
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => getContext().saveChat?.().catch?.((error) => console.warn('[Momentum Companion] Could not save the encounter roll.', error)), 500);
+    scheduleEngineSave();
 }
 
 /**
@@ -572,8 +660,7 @@ function markEncounterTold(state, message, encounter) {
     message.extra ??= {};
     if (told) message.extra.momentum_enc_told = pending.at;
     else delete message.extra.momentum_enc_told;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => getContext().saveChat?.().catch?.((error) => console.warn('[Momentum Companion] Could not save the encounter note.', error)), 500);
+    scheduleEngineSave();
 }
 
 /** Safe/Dangerous from World Trackers, when they run; null when unknown. */

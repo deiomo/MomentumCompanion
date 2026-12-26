@@ -54,6 +54,7 @@ export async function continueInNewChat() {
         toastr.info('Open a chat first.', 'Momentum');
         return false;
     }
+    const fromId = context.getCurrentChatId();
     const { snapshot: engine, reason } = engineSnapshot();
     if (reason) {
         toastr.warning(reason, 'Momentum');
@@ -77,7 +78,12 @@ export async function continueInNewChat() {
 
     busy = true;
     try {
-        const fromId = context.getCurrentChatId();
+        const latest = engineSnapshot();
+        if (getContext().getCurrentChatId?.() !== fromId || latest.reason ||
+            JSON.stringify(latest.snapshot) !== JSON.stringify(engine)) {
+            toastr.warning('The campaign changed while the preview was open. Open Continue again to review the updated party and inventory.', 'Momentum');
+            return false;
+        }
         const choices = context.chatMetadata?.momentum ? { ...context.chatMetadata.momentum } : null;
         const pins = context.chatMetadata?.momentum_npc_pins ? { ...context.chatMetadata.momentum_npc_pins } : null;
         await context.executeSlashCommandsWithOptions('/newchat', { handleParserErrors: true, handleExecutionErrors: true });

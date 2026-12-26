@@ -7,6 +7,8 @@ import {
     assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
 import { replayMessages } from '../replay.js';
+import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
+import { setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
 import { isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
@@ -1036,14 +1038,19 @@ function applyCarry(state, carry) {
     }
     syncPartyFormation(state);
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
-    for (const raw of items.slice(0, 100)) {
+    // Long campaigns can have hundreds of distinct items. Validate every stack
+    // and merge duplicate names without repeatedly searching the whole bag.
+    const stacks = new Map();
+    for (const raw of items) {
         const cleaned = sanitizeCarriedItem(raw, { nsfw: allowNsfw });
         if (!cleaned) continue;
-        const same = state.inventory.find((item) => norm(item.name) === norm(cleaned.name));
+        const key = norm(cleaned.name);
+        const same = stacks.get(key);
         if (same) {
             same.qty = Math.min(MAX_ITEM_QTY, same.qty + cleaned.qty);
             continue;
         }
+        stacks.set(key, cleaned);
         state.inventory.push(cleaned);
     }
     if (carry.scene && typeof carry.scene === 'object' && !Array.isArray(carry.scene)) {
@@ -2487,7 +2494,7 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
         damage *= 1.35;
         why.push('MOUNTED ×1.35');
     }
-    const autoStatuses = state.codeAutoStatuses !== false;
+    const autoStatuses = attack.autoStatuses ?? (state.codeAutoStatuses !== false);
     const rawEnemySyn =
         autoStatuses && damage > 0
             ? R.detectEnemyAttackSynergy({
@@ -2542,8 +2549,9 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                 const verdict = resolveDefenseVerdict(base, downgrade, counterBlocked);
                 if (!sim.hp) return { verdict, damage: 0, hpLeft: 0, downed: true };
                 if (attack.nonDamaging) {
-                    if (attack.moveKind !== 'buff' && (verdict === 'full' || (attack.moveKind === 'status' && verdict === 'glancing'))) {
-                        applyStatusEffect(simState, sim, attack.status || 'RATTLED',
+                    const status = hit.explicitStatus || attack.status;
+                    if (status && attack.moveKind !== 'buff' && (verdict === 'full' || (attack.moveKind === 'status' && verdict === 'glancing'))) {
+                        applyStatusEffect(simState, sim, status,
                             attack.moveKind === 'status' && verdict === 'full' ? 2 : 1, { markFresh: false });
                     }
                     return;
@@ -2561,9 +2569,10 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                     useUp(sim, enemySyn.consumeStatus);
                 }
                 if (finalDmg > 0 && sim.hp > 0) {
-                    if (attack.explicitStatus) {
-                        if (!memberResistingGear(sim, attack.explicitStatus)) {
-                            applyStatusEffect(simState, sim, attack.explicitStatus, verdict === 'full' ? 2 : 1, {
+                    const explicitStatus = hit.explicitStatus || attack.explicitStatus;
+                    if (explicitStatus) {
+                        if (!memberResistingGear(sim, explicitStatus)) {
+                            applyStatusEffect(simState, sim, explicitStatus, verdict === 'full' ? 2 : 1, {
                                 markFresh: false,
                             });
                         }
@@ -2874,6 +2883,31 @@ const STRICT_CONSUME_VERB_RE =
     /\b(drink|drinks|drinking|quaff|quaffs|quaffing|sip|sips|sipping|swallow|swallows|swallowing|gulp|gulps|gulping|chug|chugs|chugging|eat|eats|eating|chew|chews|chewing|consume|consumes|consuming|pop|pops|popping|uncork|uncorks|uncorking|inject|injects|injecting|bandage|bandages|bandaging|patch\s+up|administer|administers|administering|apply|applies|applying|feed|feeds|feeding)\b/i;
 const SOFT_ITEM_USE_VERB_RE =
     /\b(use|uses|using|take|takes|taking|down|downs|downing|(?:toss|tossing|throw|throwing|give|giving|hand|handing|pass|passing)\b[\s\S]{1,45}?\b(?:to|for)\b)\b/i;
+
+// Only infer item use from an affirmative action. Keep the item and recipient
+// in that clause, so "don't drink the tonic, use the antidote" selects the latter.
+const ITEM_NEGATION = /\b(?:not|never|no|without|instead of|rather than|avoid\w*|refus\w*|declin\w*|resist\w*|stop\w*|refrain\w*|pretend\w*|cannot|dont|wont|cant)\b|n['’]t\b/i;
+const ITEM_SPECULATION = /\b(?:almost|nearly|can|could|should|would|might|maybe|perhaps|if|unless|whether|consider\w*|wonder\w*|imagin\w*|(?:think\w*|thought) (?:of|about)|plan(?:ning)? to|want to|about to|tempted to)\b/i;
+const ITEM_DISCUSSION = /\b(?:ask\w*|tell\w*|told|suggest\w*|say|says|said|discuss\w*|mention\w*|remember\w*|save|keep)\b/i;
+
+function itemActionClauses(text) {
+    return text
+        .replace(/"[^"\n]*"|“[^”\n]*”|(?:^|\s)['‘][^'\n’]*['’](?=\s|$|[.,!?])/g, ' ')
+        .split(/(?<=[.!?;])\s+|\n+|\b(?:but|then|instead(?! of))\b|,\s*(?=(?:use|drink|take|apply|eat)\s)/i)
+        .filter((clause) => {
+            if (clause.includes('?') || ITEM_NEGATION.test(clause) || ITEM_SPECULATION.test(clause) || ITEM_DISCUSSION.test(clause)) return false;
+            if (/\btake\b[^.!?]*\b(?:from|out of|off the|into my|with me)\b/i.test(clause)) return false;
+            if (/\b(?:put|set|lay|throw|drop|place|look|stare|glance)\b.*\bdown\b|\btake\s+(?:cover|out|stock|a look)\b/i.test(clause)) {
+                return STRICT_CONSUME_VERB_RE.test(clause);
+            }
+            return true;
+        });
+}
+
+function itemUsePrevented(reply) {
+    const prose = String(reply ?? '').replace(THINK_BLOCK, '').replace(DETAILS_OR_PLAN_BLOCK, '').replace(/<!--[\s\S]*?-->/g, '');
+    return /\b(?:untouched|unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject)\b/i.test(prose);
+}
 const ITEM_STOP_WORDS = new Set([
     'the',
     'and',
@@ -3157,8 +3191,18 @@ function matchFreeformAlly(state, actor, text) {
 export function matchFreeformItem(state, actor, text) {
     const raw = String(text ?? '').trim();
     if (!raw || M.command(raw)) return null;
-    const { rest: stripped } = M.extractPosPrefix(raw);
-    if (!stripped) return null;
+    const { rest } = M.extractPosPrefix(raw);
+    for (const clause of itemActionClauses(rest)) {
+        // A handoff during exploration can be a transfer. Keep combat
+        // shorthand for administering a consumable to an ally.
+        if (!state.combat && /\b(?:hand|give|pass|toss|throw)\w*\b/i.test(clause) && !STRICT_CONSUME_VERB_RE.test(clause)) continue;
+        const match = matchItemClause(state, actor, clause);
+        if (match) return match;
+    }
+    return null;
+}
+
+function matchItemClause(state, actor, stripped) {
     const hasStrict = STRICT_CONSUME_VERB_RE.test(stripped);
     const hasStrike = DIRECT_STRIKE_VERB_RE.test(stripped);
     const hasSoft = !hasStrike && SOFT_ITEM_USE_VERB_RE.test(stripped);
@@ -4690,7 +4734,7 @@ function skill(state, data, rng, events) {
             const hitTargets = [];
             const damageTargets = all ? foes : multi ? enemies : [enemy];
             for (const e of damageTargets) {
-                const hadAdapt = isTeam && e.adapt?.active ? e.adapt.label : null;
+                const hadAdapt = state.codeEnemyAdapt !== false && isTeam && e.adapt?.active ? e.adapt.label : null;
                 const hitInfo = strike(state, a, e, base, (t.damage * strength) / (isSplit ? 2 : 1), events, {
                     rng,
                     procMult: strength * (isSplit ? 0.75 : 1),
@@ -4813,7 +4857,7 @@ function skill(state, data, rng, events) {
         let rawStatus = rawStatusField
             ? R.normalizeStatusName(rawStatusField, { isEnemy: !isBuff, isBuff, nsfw: state.nsfw })
             : '';
-        if (!rawStatus && !rawStatusField && (isBuff || effect === 'debuff' || effect === 'status')) {
+        if (state.codeAutoStatuses !== false && !rawStatus && !rawStatusField && (isBuff || effect === 'debuff' || effect === 'status')) {
             rawStatus = R.inferSkillStatus(`${name} ${p.description ?? ''}`, {
                 isBuff,
                 nsfw: state.nsfw,
@@ -4850,7 +4894,7 @@ function skill(state, data, rng, events) {
         }
         if (target && valid) {
             const approach = !isBuff ? R.classifySkillApproach(p.description) : null;
-            const adapted = !isTeam && Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
+            const adapted = state.codeEnemyAdapt !== false && !isTeam && Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
             const bonusTurn = isTeam && !['STUNNED', 'FEAR'].includes(rawStatus) ? 1 : 0;
             const effTurns = adapted ? 1 : Math.min(R.MAX_STATUS_TURNS, turns + bonusTurn);
             // Offensive effects tick after the beneficiary's next opportunity to use them.
@@ -4882,7 +4926,7 @@ function skill(state, data, rng, events) {
                     ? `${target.name} · ${escalatedFrom} escalated to ${status} for ${effTurns} round(s)`
                     : `${target.name} · ${status} for ${effTurns} round(s)`,
             );
-            if (!isBuff && isTeam && target.adapt?.active) {
+            if (state.codeEnemyAdapt !== false && !isBuff && isTeam && target.adapt?.active) {
                 const brokenLabel = target.adapt.label;
                 target.adapt.active = false;
                 target.adapt.hits = 0;
@@ -5361,6 +5405,33 @@ const PLACEHOLDER_ATTACKER_RE = /^(foe|foe name|enemy|enemy name|attacker)$/i;
 const PLACEHOLDER_MOVE_RE = /^(brief tactic|tactic|move|attack name)$/i;
 const PLACEHOLDER_DEF_VERDICT_RE = /^(verdict|full[|/]glancing[|/]clean[|/]counter)$/i;
 
+function partyDebuff(state, raw) {
+    const status = R.normalizeStatusName(cleanText(raw, 24), { isEnemy: false, nsfw: state.nsfw });
+    return R.PARTY_DEBUFFS.includes(status) || (state.nsfw && R.NSFW_PARTY_DEBUFFS.includes(status)) ? status : '';
+}
+
+// Some models split a hit effect out of RPG_ATTACK. Only bind a trailing
+// party debuff to an actual attack in this reply, never a heal, cleanse,
+// environmental effect or unrelated party member. Sweeps have per-target hits.
+function bindAttackDebuff(state, attacks, data) {
+    if (!attacks.length || isBoolTrue(data.independent) || isBoolTrue(data.remove)) return false;
+    const turns = toInt(data.turns);
+    if (turns !== null && turns <= 0) return false;
+    const status = partyDebuff(state, data.status ?? data.name);
+    const target = status && findMember(state, data.target);
+    if (!target) return false;
+    const source = data.attacker ?? data.actor;
+    for (let i = attacks.length - 1; i >= 0; i--) {
+        const attack = attacks[i];
+        if (attack.moveKind === 'buff' || (source && norm(source) !== norm(attack.attacker))) continue;
+        const hit = attack.hits.find((h) => h.name === target.name);
+        if (!hit) continue;
+        if (!attack.explicitStatus) hit.explicitStatus ??= status;
+        return true;
+    }
+    return false;
+}
+
 function doAttack(state, data, rng, events) {
     const combat = state.combat;
     if (!combat) {
@@ -5389,6 +5460,8 @@ function doAttack(state, data, rng, events) {
     const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
     const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
     const moveInfo = R.classifyEnemyMove(name, data, { nsfw: Boolean(state.nsfw) });
+    const autoStatuses = state.codeAutoStatuses !== false;
+    const explicitHitStatus = partyDebuff(state, data.status ?? data.debuff ?? data.inflict);
     if (moveInfo.skipTurn) {
         combat.skippedAttackers ??= [];
         combat.skippedAttackers.push(attacker.name);
@@ -5454,8 +5527,9 @@ function doAttack(state, data, rng, events) {
             name,
             nonDamaging: true,
             moveKind: moveInfo.kind,
-            ...(moveInfo.status ? { status: moveInfo.status } : {}),
-            ...(moveInfo.selfStatus ? { selfStatus: moveInfo.selfStatus } : {}),
+            ...(autoStatuses && moveInfo.status ? { status: moveInfo.status } : {}),
+            ...(explicitHitStatus ? { explicitStatus: explicitHitStatus, status: explicitHitStatus } : {}),
+            ...(autoStatuses && moveInfo.selfStatus ? { selfStatus: moveInfo.selfStatus } : {}),
             ...(moveInfo.selfHeal ? { selfHeal: true } : {}),
             ...(moveInfo.selfCover ? { selfCover: true } : {}),
             hits,
@@ -5512,15 +5586,10 @@ function doAttack(state, data, rng, events) {
         const gapNote = lvGapMult !== 1 ? ` · LV ${enemyLv} vs LV ${memberLv} ${times(lvGapMult)}` : '';
         return { name: member.name, damage, why: `${member.name}: base max HP ${baseHp}${gapNote} → up to ${damage}` };
     });
-    const explicitHitStatusRaw = cleanText(data.status ?? data.debuff ?? data.inflict, 24);
-    const allowedPartyDebuffs = state.nsfw ? [...R.PARTY_DEBUFFS, ...R.NSFW_PARTY_DEBUFFS] : R.PARTY_DEBUFFS;
-    const normalizedHitStatus = explicitHitStatusRaw
-        ? R.normalizeStatusName(explicitHitStatusRaw, { isEnemy: false, isBuff: false, nsfw: state.nsfw })
-        : '';
-    const explicitHitStatus = allowedPartyDebuffs.includes(normalizedHitStatus) ? normalizedHitStatus : '';
     combat.attacks.push({
         attacker: attacker.name,
         name,
+        autoStatuses,
         ...(rangedAttack ? { ranged: true } : {}),
         ...(explicitHitStatus ? { explicitStatus: explicitHitStatus } : {}),
         hits: hits.map(({ why: _why, ...hit }) => hit),
@@ -5699,8 +5768,8 @@ function doDefend(state, data, rng, events) {
                                 say(events, 'bad', `${foe.name} gained ${attack.selfStatus} (2 turns)!`);
                             }
                         }
-                    } else {
-                        const tacStatus = attack.status || 'RATTLED';
+                    } else if (hit.explicitStatus || attack.status) {
+                        const tacStatus = hit.explicitStatus || attack.status;
                         const tacTurns = attack.moveKind === 'status' && verdict === 'full' ? 2 : 1;
                         const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
                             state,
@@ -5799,12 +5868,13 @@ function doDefend(state, data, rng, events) {
                 );
             }
             if (damage > 0 && member.hp > 0) {
-                if (attack.explicitStatus) {
+                const explicitStatus = hit.explicitStatus || attack.explicitStatus;
+                if (explicitStatus) {
                     const statusTurns = verdict === 'full' ? 2 : 1;
                     const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
                         state,
                         member,
-                        attack.explicitStatus,
+                        explicitStatus,
                         statusTurns,
                         { actor: attackerObj, markFresh: true },
                     );
@@ -8461,6 +8531,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             deferredOpeningStrike = null;
             runOpeningStrike(pendingStrike.name, pendingStrike.data, pendingStrike.rng);
         };
+        const incomingAttacks = [];
         found.forEach((tag, n) => {
             if (!tag.data) {
                 say(events, 'warn', `RPG_${tag.name} had unreadable JSON and was ignored.`);
@@ -8720,8 +8791,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     phase === 'enemy' ||
                     (!phase && (state.combat?.phase === 'enemy' || state.combat?.ambush)) ||
                     ((phase === 'player' || (!phase && state.combat)) && acted)
-                )
+                ) {
+                    const count = state.combat?.attacks.length;
                     doAttack(state, data, rng, events);
+                    if (state.combat?.attacks.length > count) incomingAttacks.push(state.combat.attacks.at(-1));
+                }
             } else if (name === 'DEFEND') {
                 if (phase === 'defense' && tag === defenses[0]) {
                     doDefend(state, { results, playerInput: pendingDefInput }, rng, events);
@@ -8790,6 +8864,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             ) {
                 deferredPos.push(data);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS', 'SPOT', 'EVADE'].includes(name)) {
+                if (name === 'STATUS' && bindAttackDebuff(state, incomingAttacks, data)) return;
                 let effectiveData = data;
                 if (name === 'POS' && state.combat && !(data?.spot ?? data?.where ?? data?.at ?? data?.prop ?? data?.location)) {
                     const whoQuery = cleanQueryName(data?.target, 40);
@@ -8885,7 +8960,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     // mistakenly emitted RPG_TAKE instead of RPG_ITEM, consume & apply its healing/cure/buff via doItem!
                     const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
                     const takenItem = findItem(state, data.item ?? data.name);
-                    if (storyConsume?.item && takenItem && takenItem === storyConsume.item) {
+                    if (storyConsume?.item && takenItem && takenItem === storyConsume.item && !itemUsePrevented(message.mes)) {
                         const savedCombat = state.combat;
                         state.combat = null;
                         doItem(
@@ -8920,6 +8995,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             !state.gameOver &&
             answered?.is_user &&
             !found.some((t) => t.name === 'ITEM' || t.name === 'TAKE' || t.name === 'REST') &&
+            !itemUsePrevented(message.mes) &&
             hasVisibleCombatProse(message.mes)
         ) {
             const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
@@ -9432,6 +9508,7 @@ function encounterAfter(state, message, wasFighting, answered = null, events = n
  */
 export function replayChat(chat, options = {}) {
     const last = Math.min(options.upTo ?? Infinity, (chat?.length ?? 0) - 1);
+    const liveRules = turnRules(options);
     const {
         pcName,
         baseMaxHp,
@@ -9467,6 +9544,7 @@ export function replayChat(chat, options = {}) {
             codeEnemyAdapt: codeEnemyAdapt !== false,
             codeAutoStatuses: codeAutoStatuses !== false,
             codeGearScaling: codeGearScaling !== false,
+            storyChoices: liveRules.storyChoices,
             maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
@@ -9476,7 +9554,7 @@ export function replayChat(chat, options = {}) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
             const hasExtra = Boolean(
-                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || worldScene),
+                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || worldScene),
             );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
@@ -9486,6 +9564,7 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_encounter,
                 extra?.momentum_enc_told,
                 extra?.momentum_defense_code,
+                extra?.momentum_rules,
                 worldScene ? [extra.momentum_world.hash, worldScene] : null,
             ]);
         },
@@ -9501,12 +9580,31 @@ export function replayChat(chat, options = {}) {
             return { state, events: new Map(), battle: new Map() };
         },
         // Old event lists are immutable. Only the state and the two maps change as we play.
-        copy: ({ state, events, battle }) => ({
+        finish: ({ state, events, battle }) => ({ state, events, battle }),
+        copy: ({ state, events, battle, selectedAction }) => ({
             state: structuredClone(state),
             events: new Map(events),
             battle: new Map(battle),
+            selectedAction,
         }),
-        apply({ state, events, battle }, message, index) {
+        apply(value, message, index) {
+            const { state, events, battle } = value;
+            let answered = index > 0 ? chat[index - 1] : null;
+            const owner = !message?.is_user && answered?.is_user ? answered : message;
+            const saved = owner?.extra?.momentum_rules;
+            const rules = saved ? turnRules(saved, liveRules) : liveRules;
+            if (saved || state.turnChoices != null) setTurnRules(state, rules);
+            if (message?.is_user && saved) state.turnChoices = rules.storyChoices;
+            else delete state.turnChoices;
+            if (message?.is_user) {
+                // Keep the original chat text and RNG metadata. Only mechanics see
+                // the expanded action, including when resuming a cached checkpoint.
+                value.selectedAction = !state.combat && !state.gameOver && rules.storyChoices
+                    ? resolveSelectedChoice(message.mes, lastAiReplyBefore(chat, index - 1))?.text
+                    : undefined;
+            } else if (answered?.is_user && value.selectedAction) {
+                answered = { ...answered, mes: value.selectedAction };
+            }
             let tags = null;
             if (options.tagCache && message && !message.is_user) {
                 const cached = options.tagCache.get(message);
@@ -9518,12 +9616,14 @@ export function replayChat(chat, options = {}) {
             }
             const fighting = Boolean(state.combat);
             const paused = message?.is_user ? isOutOfCharacter(message) : state.paused;
-            if (options.encounters && message?.is_user && !paused && !fighting && !state.gameOver)
-                encounterOnUser(state, message, index, options.encounters, { ambushes: options.ambushes !== false });
-            const answered = index > 0 ? chat[index - 1] : null;
+            if (options.encounters && message?.is_user && !paused && !fighting && !state.gameOver) {
+                const input = value.selectedAction ? { ...message, mes: value.selectedAction } : message;
+                encounterOnUser(state, input, index, options.encounters, { ambushes: rules.ambushes });
+            }
             const happened = applyMessage(state, message, index, tags, answered);
             if (message && !paused)
                 encounterAfter(state, message, fighting, answered, happened, options.encounters, index);
+            if (saved && !message?.is_user) setTurnRules(state, liveRules);
             if (happened.length) events.set(index, happened);
             if (message && !paused && !isSystemMessage(message)) {
                 if (message.is_user) {

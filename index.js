@@ -4,7 +4,7 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, protectHistory, recordReplyRules, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSetupCheck } from './modules/setupCheck.js';
@@ -276,7 +276,17 @@ function bindSettingsUI() {
         const el = document.querySelector(selector);
         if (!el) return;
         el.checked = Boolean(getter());
-        el.addEventListener('change', () => {
+        el.addEventListener('change', async () => {
+            if (selector === '#momentum_engine_choices' || selector === '#momentum_engine_forgiving') {
+                try {
+                    await protectHistory();
+                } catch (error) {
+                    el.checked = Boolean(getter());
+                    console.error('[Momentum Companion] Could not preserve turn rules.', error);
+                    toastr.error('Could not save campaign history. Setting left unchanged.', 'Momentum');
+                    return;
+                }
+            }
             setter(el.checked);
             saveSettingsDebounced();
             if (onChange) onChange();
@@ -662,6 +672,7 @@ async function init() {
         console.error('[Momentum Companion] Failed to load settings.html:', err);
     }
 
+    eventSource.on(event_types.MESSAGE_RECEIVED, recordReplyRules);
     eventSource.on(event_types.MESSAGE_RECEIVED, scheduleEvaluate);
     eventSource.on(event_types.MESSAGE_RECEIVED, onWorldMessageReceived);
     eventSource.on(event_types.MESSAGE_SWIPED, scheduleEvaluate);

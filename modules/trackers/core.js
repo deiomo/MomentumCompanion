@@ -5,7 +5,7 @@
 
 import { hashString, parseTags } from '../engine/core.js';
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../engine/rules.js';
-import { splitStoryChoices } from '../engine/choices.js';
+import { resolveSelectedChoice, splitStoryChoices } from '../engine/choices.js';
 import { replayMessages } from '../replay.js';
 import { isSystemMessage, isOutOfCharacter, nameKey } from '../engine/text.js';
 
@@ -692,7 +692,7 @@ export function trackerText(chat, index, max) {
     if (!message.is_user) return storyText(message.mes, max);
     let prev = index - 1;
     while (prev >= 0 && (isSystemMessage(chat[prev]) || isAside(chat, prev))) prev--;
-    const previous = chat[prev]?.is_user ? '' : chat[prev]?.mes;
+    const previous = chat[prev]?.is_user || message.extra?.momentum_rules?.storyChoices === false ? '' : chat[prev]?.mes;
     return storyText(message.mes, max, { isUser: true, previous });
 }
 
@@ -714,10 +714,10 @@ export function storyText(text, max = 2500, { isUser = false, previous = '' } = 
         clean = splitStoryChoices(clean)?.story ?? clean;
     } else {
         // The HUD sends the full action. A player typing just "2" still needs that choice's text.
-        const number = clean.match(/^(?:option\s+|#)?([1-9])[.)]?$/i);
-        if (number && previous) {
-            const choice = splitStoryChoices(visibleText(previous))?.items[Number(number[1]) - 1];
-            if (choice) clean += ' → ' + choice;
+        if (previous && clean.length < 32) {
+            const items = splitStoryChoices(visibleText(previous))?.items;
+            const choice = items && resolveSelectedChoice(clean, items);
+            if (choice) clean += ' → ' + choice.text;
         }
     }
     return clean.length > max ? `…${clean.slice(clean.length - max)}` : clean;
