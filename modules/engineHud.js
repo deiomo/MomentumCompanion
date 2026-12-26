@@ -347,15 +347,38 @@ function statusChips(entity, isEnemy) {
     return box;
 }
 
-function renderSummary(state, { captive = false } = {}) {
+function activeSpottedEncounter(state, scene = null) {
+    if (!state || state.combat || state.gameOver) return null;
+    const p = state.encounter?.pending;
+    if (!p || !p.onField || !p.spotted || !(p.turnsLeft >= 1)) return null;
+    if (!state.usesEngine && !p.label) return null;
+    if (!p.anywhere && scene) {
+        const s = sceneState(scene);
+        if (s.zone === 'Safe' || s.captive) return null;
+    }
+    return p;
+}
+
+function renderSummary(state, { captive = false, spotted = null } = {}) {
     const pc = state.party[0];
     const box = el('span', 'momentum-hud-summary');
+    const spotPill = spotted
+        ? (() => {
+              const t = Math.max(1, spotted.turnsLeft ?? 1);
+              const node = el('span', 'momentum-hud-spotted-pill', `👁 ${t}t`);
+              node.title = spotted.label
+                  ? `Encounter Spotted (${spotted.label}): ${t} ${t === 1 ? 'turn' : 'turns'} until leaving`
+                  : `Encounter Spotted: ${t} ${t === 1 ? 'turn' : 'turns'} until leaving`;
+              return [el('span', 'momentum-hud-sep', '·'), node];
+          })()
+        : [];
     box.append(
         el('span', 'momentum-hud-crest', '✦'),
         el('span', 'momentum-hud-pc', pc.name),
         el('span', 'momentum-hud-hp', `HP ${pc.hp}/${pc.maxHp}`),
         ...(state.gameOver ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-down', 'GAME OVER')] : []),
         ...(captive ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-hud-captive', '🔒 CAPTIVE')] : []),
+        ...spotPill,
         el('span', 'momentum-hud-sep', '·'),
         el('span', 'momentum-hud-mom', `${pc.momentum}M`),
         el('span', 'momentum-hud-sep momentum-long', '·'),
@@ -366,6 +389,73 @@ function renderSummary(state, { captive = false } = {}) {
         ),
     );
     return box;
+}
+
+function renderSpottedEncounterBar(spotted, state, { send = null, writing = false, onFix = null } = {}) {
+    const turns = Math.max(1, spotted.turnsLeft ?? 1);
+    const turnText = `${turns} ${turns === 1 ? 'turn' : 'turns'} until leaving`;
+    const bar = el('div', `momentum-hud-spotted${turns === 1 ? ' is-final' : ''}`);
+    bar.setAttribute('role', 'status');
+    bar.dataset.turnsLeft = String(turns);
+
+    const main = el('div', 'momentum-hud-spotted-main');
+    main.append(el('span', 'momentum-hud-spotted-icon', '👁'));
+    const labelText = spotted.label
+        ? `Encounter Spotted (${spotted.label}): ${turnText}`
+        : `Encounter Spotted: ${turnText}`;
+    main.append(el('span', 'momentum-hud-spotted-title', labelText));
+    if (spotted.cls === 'MINI-BOSS' && getLv(state) >= 2) {
+        main.append(el('span', 'momentum-hud-spotted-tier', 'MINI-BOSS'));
+    }
+    bar.append(main);
+
+    const actions = el('div', 'momentum-hud-spotted-actions');
+    const targetWords = spotted.label || 'the spotted foes';
+    const pc = state.party[0];
+    const eq = ensureEquipment(pc ?? {});
+    const ambushDraft =
+        eq.ranged && !eq.weapon
+            ? `From cover, I ambush ${targetWords} and open fire before they spot us!`
+            : `From cover, I ambush ${targetWords} and strike first before they spot us!`;
+    const quick = (label, draft, key, title) => {
+        const btn = button(label, 'momentum-hud-toggle momentum-spotted-btn', () => send?.(draft, false), {
+            disabled: writing || !send,
+            title,
+        });
+        btn.dataset.momentumKey = key;
+        return btn;
+    };
+    actions.append(
+        quick(
+            '⚔ Ambush',
+            ambushDraft,
+            'spot:ambush',
+            'Draft a pre-emptive ambush into the chat box (+25 Momentum, foes start OFF-BALANCE; edit or press Send)',
+        ),
+        quick(
+            '👣 Sneak Away',
+            `We stay out of sight and quietly sneak past ${targetWords}.`,
+            'spot:sneak',
+            'Draft sneaking past / slipping away unseen into the chat box (edit or press Send)',
+        ),
+        quick(
+            '⏳ Wait Out',
+            `We stay hidden behind cover and wait for ${targetWords} to move on.`,
+            'spot:wait',
+            'Draft waiting them out from hiding into the chat box (edit or press Send)',
+        ),
+    );
+    if (onFix) {
+        const dismiss = button('×', 'momentum-hud-toggle momentum-spotted-dismiss', () => onFix({ op: 'evade' }), {
+            disabled: writing,
+            title: 'Dismiss spotted encounter (/momentum evade)',
+        });
+        dismiss.setAttribute('aria-label', 'Dismiss spotted encounter');
+        dismiss.dataset.momentumKey = 'spot:dismiss';
+        actions.append(dismiss);
+    }
+    bar.append(actions);
+    return bar;
 }
 
 function gaugeRow(label, readout, value, max, barClass) {
@@ -2250,7 +2340,13 @@ export function renderHud(
     const top = el('div', 'momentum-hud-top');
     const activeScene = scene ?? state.scene ?? null;
     const sceneFix = writing || state.gameOver ? null : onFix;
-    top.append(renderSummary(state, { captive: !worldBarShown && sceneState(activeScene).captive }));
+    const spotted = activeSpottedEncounter(state, activeScene);
+    top.append(
+        renderSummary(state, {
+            captive: !worldBarShown && sceneState(activeScene).captive,
+            spotted: collapsed ? spotted : null,
+        }),
+    );
     const toggle = button(collapsed ? 'Show' : 'Hide', 'momentum-hud-toggle', onToggle);
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.dataset.momentumKey = 'hide';
@@ -2361,6 +2457,7 @@ export function renderHud(
         ui.stagedSpot = null;
         ui.draftText = '';
         if (!worldBarShown && !ui.detailsOpen && hasSceneState(activeScene)) hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix }));
+        if (spotted) hud.append(renderSpottedEncounterBar(spotted, state, { send, writing, onFix: sceneFix }));
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
         if (storyChoices && ui.choicesClosed !== storyChoices.key) hud.append(renderChoices(storyChoices, send));
         return finish();

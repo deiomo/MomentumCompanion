@@ -1065,6 +1065,79 @@ button.momentum-scene-pill:focus-visible {
     font-weight: 700;
 }
 
+.momentum-hud-spotted-pill {
+    color: #f5b942;
+    font-weight: 700;
+}
+
+.momentum-hud-spotted {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 6px 8px;
+    border-top: 1px solid rgba(245, 185, 66, 0.35);
+    background: linear-gradient(90deg, rgba(245, 185, 66, 0.14), rgba(245, 185, 66, 0.04));
+}
+
+.momentum-hud-spotted.is-final {
+    border-top-color: rgba(130, 210, 150, 0.38);
+    background: linear-gradient(90deg, rgba(130, 210, 150, 0.14), rgba(245, 185, 66, 0.04));
+}
+
+.momentum-hud-spotted-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.momentum-hud-spotted-icon {
+    font-size: 0.95em;
+}
+
+.momentum-hud-spotted-title {
+    font-weight: 700;
+    font-size: 0.85em;
+    color: #ffd37a;
+    overflow-wrap: anywhere;
+}
+
+.momentum-hud-spotted.is-final .momentum-hud-spotted-title {
+    color: #b4edc2;
+}
+
+.momentum-hud-spotted-tier {
+    font-size: 0.72em;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 999px;
+    color: #ffb0b0;
+    background: rgba(255, 80, 80, 0.18);
+    border: 1px solid rgba(255, 110, 110, 0.4);
+}
+
+.momentum-hud-spotted-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.momentum-spotted-btn {
+    font-size: 0.78em;
+    padding: 2px 7px;
+}
+
+.momentum-spotted-dismiss {
+    font-size: 0.85em;
+    padding: 1px 6px;
+    opacity: 0.75;
+}
+
 .momentum-world-tools {
     display: flex;
     flex-wrap: wrap;

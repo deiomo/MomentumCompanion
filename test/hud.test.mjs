@@ -2052,3 +2052,87 @@ test('FLEE/SURRENDER menu and YIELD command: player surrender ends combat cleanl
     }
 });
 
+test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions, dismiss fix, and collapsed summary pill', () => {
+    const { doc } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.CSS = { escape: (x) => String(x) };
+
+    try {
+        const s = createState({ pcName: 'Aiko' });
+        applyMessage(
+            s,
+            {
+                is_user: false,
+                mes: '<!-- RPG_SCENE {"location":"Sector 4","zone":"Dangerous","activity":"Exploring"} --><!-- RPG_GIVE {"item":"Glock 19","slot":"ranged","atk":3,"equip":true} --><!-- RPG_SPOT {"foes":"Unit Two Patrol","turns":3} -->',
+            },
+            0,
+        );
+        // Simulate post-message encounterAfter marking the story spot active
+        s.encounter.pending.spotted = true;
+        s.encounter.pending.turnsLeft = 3;
+
+        let drafted = null;
+        let fixed = null;
+        renderHud(s, {
+            enabled: true,
+            collapsed: false,
+            worldBarShown: true,
+            send: (txt, auto) => {
+                drafted = { txt, auto };
+            },
+            onFix: (fix) => {
+                fixed = fix;
+            },
+            onToggle: () => {},
+        });
+        let hud = doc.getElementById('momentum-hud');
+        const banner = hud.querySelector('.momentum-hud-spotted');
+        assert.ok(banner, 'Encounter Spotted banner renders even when worldBarShown is true');
+        assert.equal(
+            banner.querySelector('.momentum-hud-spotted-title')?.textContent,
+            'Encounter Spotted (Unit Two Patrol): 3 turns until leaving',
+        );
+
+        // Quick-draft buttons populate chat box with auto=false so player can edit or send
+        hud.querySelector('[data-momentum-key="spot:ambush"]').click();
+        assert.equal(drafted.auto, false);
+        assert.match(drafted.txt, /ambush Unit Two Patrol and open fire/i);
+
+        hud.querySelector('[data-momentum-key="spot:sneak"]').click();
+        assert.equal(drafted.auto, false);
+        assert.match(drafted.txt, /sneak past Unit Two Patrol/i);
+
+        hud.querySelector('[data-momentum-key="spot:wait"]').click();
+        assert.equal(drafted.auto, false);
+        assert.match(drafted.txt, /wait for Unit Two Patrol to move on/i);
+
+        hud.querySelector('[data-momentum-key="spot:dismiss"]').click();
+        assert.deepEqual(fixed, { op: 'evade' });
+
+        // Final turn (1 turn until leaving) uses singular "1 turn" and .is-final highlight
+        s.encounter.pending.turnsLeft = 1;
+        renderHud(s, { enabled: true, collapsed: false, worldBarShown: true, send: () => {}, onToggle: () => {} });
+        hud = doc.getElementById('momentum-hud');
+        const finalBanner = hud.querySelector('.momentum-hud-spotted');
+        assert.ok(finalBanner.classList.contains('is-final'));
+        assert.equal(
+            finalBanner.querySelector('.momentum-hud-spotted-title')?.textContent,
+            'Encounter Spotted (Unit Two Patrol): 1 turn until leaving',
+        );
+
+        // Collapsed HUD shows compact 👁 1t pill in the summary bar
+        renderHud(s, { enabled: true, collapsed: true, worldBarShown: true, send: () => {}, onToggle: () => {} });
+        hud = doc.getElementById('momentum-hud');
+        const pill = hud.querySelector('.momentum-hud-spotted-pill');
+        assert.ok(pill, 'Collapsed HUD displays compact spotted pill');
+        assert.equal(pill.textContent, '👁 1t');
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+

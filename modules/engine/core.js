@@ -4,7 +4,7 @@
 import * as M from './momentum.js';
 import * as R from './rules.js';
 import { replayMessages } from '../replay.js';
-import { HOLD_REPLIES, rollEncounter } from './encounters.js';
+import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
 import { isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
 export const TAG_NAMES = [
@@ -38,11 +38,13 @@ export const TAG_NAMES = [
     'SCENE',
     'REST',
     'POS',
+    'SPOT',
+    'EVADE',
 ];
 
 const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
 const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
-const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'YIELD', 'GUARD', 'REST', 'END']);
+const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'YIELD', 'GUARD', 'REST', 'END', 'SPOT', 'EVADE']);
 const LINE_TAG =
     /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
 const GAME_OVER = /<!--\s*game_over\s*-->/i;
@@ -1548,8 +1550,23 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
+        const answeredText = answered?.is_user ? String(answered.mes ?? '') : '';
+        const onFieldPlayerAmbush = Boolean(
+            !isBoolFalse(data.playerAmbush) &&
+                !isBoolTrue(data.ambush) &&
+                hasToldPending &&
+                pendingEnc?.onField &&
+                pendingEnc?.spotted &&
+                answeredText &&
+                !isOutOfCharacter({ mes: answeredText }) &&
+                STORY_PLAYER_AMBUSH_RE.test(answeredText) &&
+                !STORY_NEGATED_STRIKE_RE.test(answeredText),
+        );
         const playerAmbush = Boolean(
-            isBoolTrue(data.playerAmbush) || isBoolTrue(data.preemptive) || isBoolTrue(data.surprise),
+            isBoolTrue(data.playerAmbush) ||
+                isBoolTrue(data.preemptive) ||
+                isBoolTrue(data.surprise) ||
+                onFieldPlayerAmbush,
         );
         let ambush = false;
         if (!playerAmbush) {
@@ -1593,7 +1610,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         if (!R.RANDOM_ENCOUNTER_CLASSES.includes(cls)) state.combat.random = false;
     }
 
-    const isRandom = Boolean(hasToldPending || state.combat.random);
+    const isRandom = Boolean((hasToldPending && !pendingEnc?.storySpot) || state.combat.random);
     const uncappedEnemyLv = !isRandom;
     const encLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, {
         uncapped: uncappedEnemyLv,
@@ -7669,6 +7686,7 @@ export function parseFixCommand(input) {
         }
         case 'end':
         case 'revive':
+        case 'evade':
             return { op };
         default:
             return null;
@@ -7797,6 +7815,13 @@ function applyFix(state, fix, rng, events) {
         case 'end':
             endCombat(state, 'reset', rng, events);
             break;
+        case 'evade':
+            if (state.encounter?.pending) {
+                const label = state.encounter.pending.label;
+                state.encounter.pending = null;
+                say(events, 'fix', label ? `Dismissed spotted encounter (${label}).` : 'Dismissed spotted encounter.');
+            }
+            break;
         case 'revive':
             state.gameOver = false;
             for (const member of state.party) {
@@ -7815,6 +7840,65 @@ function applyFix(state, fix, rng, events) {
     }
     for (let i = before; i < events.length; i++) {
         if (events[i].kind !== 'fix') events[i] = { kind: 'fix', text: events[i].text };
+    }
+}
+
+function doEvade(state, _data, events, index = 0) {
+    if (state.combat) return;
+    const pending = state.encounter?.pending;
+    if (!pending) return;
+    const label = pending.label;
+    state.encounter.evadedAt = index;
+    state.encounter.pending = null;
+    say(events, 'good', label ? `Evaded ${label}!` : 'Evaded the spotted encounter!');
+}
+
+function doSpot(state, data, events, index = 0) {
+    if (state.combat) return;
+    if (isBoolTrue(data?.clear) || isBoolTrue(data?.evaded) || isBoolTrue(data?.escaped) || isBoolTrue(data?.gone)) {
+        doEvade(state, data, events, index);
+        return;
+    }
+    const rawFoes = data?.foes ?? data?.name ?? data?.enemy ?? data?.enemies ?? data?.label ?? data?.threat;
+    const rawText = Array.isArray(rawFoes)
+        ? rawFoes
+              .map((x) => (typeof x === 'string' ? x : x?.name ?? ''))
+              .filter(Boolean)
+              .join(', ')
+        : rawFoes;
+    const label = cleanText(rawText, 60);
+    if (state.encounter?.pending?.onField) {
+        if (label) state.encounter.pending.label = label;
+        state.encounter.pending.spottedByTag = true;
+        const explicitTurns = toInt(data?.turns ?? data?.lurkTurns);
+        if (explicitTurns !== null && !state.encounter.pending.spotted) {
+            const clamped = clamp(explicitTurns, 1, 8);
+            state.encounter.pending.lurkTurns = clamped;
+            state.encounter.pending.turnsLeft = clamped;
+        }
+        return;
+    }
+    if (!state.encounter?.pending && label) {
+        const turns = clamp(toInt(data?.turns ?? data?.lurkTurns) ?? 3, 1, 8);
+        state.encounter.pending = {
+            at: index,
+            roll: null,
+            foes: label,
+            label,
+            gender: null,
+            theme: null,
+            ambush: false,
+            onField: true,
+            storySpot: true,
+            lurkTurns: turns,
+            turnsLeft: turns,
+            spotted: false,
+            spottedByTag: true,
+            tracked: false,
+            anywhere: false,
+            interrupt: false,
+            waited: 0,
+        };
     }
 }
 
@@ -7842,6 +7926,8 @@ const HANDLERS = {
     POS: (s, d, rng, ev) => doPosition(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
     SCENE: (s, d, rng, ev) => doScene(s, d, ev),
+    SPOT: (s, d, rng, ev, idx) => doSpot(s, d, ev, idx),
+    EVADE: (s, d, rng, ev, idx) => doEvade(s, d, ev, idx),
     EQUIP: (s, d, rng, ev) => doEquip(s, d, rng, ev),
     UNEQUIP: (s, d, rng, ev) => doUnequip(s, d, ev),
     GIVE: (s, d, rng, ev) => doGive(s, d, ev, { rng }),
@@ -8614,7 +8700,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         found.slice(n + 1).some((t) => t.name === 'ENV' && t.data)))
             ) {
                 deferredPos.push(data);
-            } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS'].includes(name)) {
+            } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS', 'SPOT', 'EVADE'].includes(name)) {
                 let effectiveData = data;
                 if (name === 'POS' && state.combat && !(data?.spot ?? data?.where ?? data?.at ?? data?.prop ?? data?.location)) {
                     const whoQuery = cleanQueryName(data?.target, 40);
@@ -9030,6 +9116,7 @@ function storedRoll(saved) {
     if (!saved.hit) return { hit: false, roll: roll === null ? null : clamp(roll, 1, 100) };
     const nemName = cleanText(saved.nemesis?.name, 40);
     const nemOutcome = saved.nemesis?.outcome === 'yielded' ? 'yielded' : 'defeated';
+    const lurk = toInt(saved.lurkTurns);
     return {
         hit: saved.hit,
         roll: roll === null ? null : clamp(roll, 1, 100),
@@ -9041,6 +9128,7 @@ function storedRoll(saved) {
         ...(saved.cls === 'MINI-BOSS' ? { cls: 'MINI-BOSS' } : {}),
         ...(nemName ? { nemesis: { name: nemName, outcome: nemOutcome } } : {}),
         ...(typeof saved.ambush === 'boolean' ? { ambush: saved.ambush } : {}),
+        ...(saved.onField === true ? { onField: true, lurkTurns: clamp(lurk ?? 3, 1, 8) } : {}),
         ...(typeof saved.anywhere === 'boolean' ? { anywhere: saved.anywhere } : {}),
         ...(typeof saved.interrupt === 'boolean' ? { interrupt: saved.interrupt } : {}),
         // Saved by 1.13.1+, which also records on each answered message whether the AI was told.
@@ -9049,17 +9137,21 @@ function storedRoll(saved) {
 }
 
 /** Your message outside a fight: roll, unless one is already waiting or the party is resting. */
-function encounterOnUser(state, message, index, rules) {
+function encounterOnUser(state, message, index, rules, { ambushes = true } = {}) {
     const enc = state.encounter;
     if (enc.pending || enc.calm < rules.cooldown) return;
     // A roll saved on the message when the AI was told about it wins, so changing the theme
     // list or the settings later can't change a fight already under way.
     const stored = storedRoll(message.extra?.momentum_encounter);
     // Otherwise tied to the message (not the reply), so swipes don't reroll; resending does.
-    const liveRules =
+    const withCap =
         rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
             ? rules
             : { ...rules, maxCompanions: getMaxCompanions(state) };
+    const liveRules =
+        withCap?.ambushes !== undefined && withCap?.ambushes !== null
+            ? withCap
+            : { ...withCap, ambushes: Boolean(ambushes) };
     const result =
         stored && typeof stored === 'object'
             ? stored
@@ -9087,7 +9179,8 @@ function encounterOnUser(state, message, index, rules) {
         result: { ...result, anywhere: stored?.anywhere ?? rules.anywhere, interrupt: stored?.interrupt ?? rules.interrupt },
     };
     if (!result.hit) return;
-    const { roll, foes, gender, theme, flavor, nemesis, ambush, tier, cls } = result;
+    const { roll, foes, gender, theme, flavor, nemesis, ambush, tier, cls, onField, lurkTurns } = result;
+    const clampedTurns = clamp(toInt(lurkTurns) ?? 3, 1, 8);
     enc.pending = {
         at: index,
         roll,
@@ -9099,6 +9192,15 @@ function encounterOnUser(state, message, index, rules) {
         ...(cls === 'MINI-BOSS' ? { cls: 'MINI-BOSS' } : {}),
         ...(nemesis ? { nemesis } : {}),
         ambush: Boolean(ambush),
+        ...(onField && !ambush
+            ? {
+                  onField: true,
+                  lurkTurns: clampedTurns,
+                  turnsLeft: clampedTurns,
+                  spotted: false,
+                  label: null,
+              }
+            : {}),
         tracked: stored?.tracked === true,
         anywhere: stored?.anywhere ?? rules.anywhere,
         interrupt: stored?.interrupt ?? rules.interrupt,
@@ -9109,22 +9211,33 @@ function encounterOnUser(state, message, index, rules) {
 /**
  * Was the AI told about the rolled encounter when it wrote the reply that started this fight?
  * The interceptor marks the message it answered (`momentum_enc_told` = the roll's message index).
- * Rolls saved before 1.13.1 have no marks: those keep the old rule (any fight takes the theme).
+ * Once an on-field encounter is already `spotted` in story prose, subsequent turns always remember it.
  */
 function encounterWasTold(pending, answered) {
-    if (!pending.tracked) return true;
+    if (!pending.tracked || pending.spotted) return true;
     return answered?.extra?.momentum_enc_told === pending.at;
 }
 
-/** After any message: a fight that starts takes the rolled encounter's theme; rests count up. */
-function encounterAfter(state, message, wasFighting, answered = null) {
+/** After any message: a fight that starts takes the rolled encounter's theme; on-field timers & rests tick. */
+function encounterAfter(state, message, wasFighting, answered = null, events = null, rules = null, index = 0) {
     const enc = state.encounter;
+    const applyFieldBreather = () => {
+        if ((rules?.cooldown ?? 0) > 0) {
+            enc.calm = Math.min(enc.calm, Math.max(0, rules.cooldown - 2));
+        }
+    };
+    if (enc.evadedAt === index) {
+        delete enc.evadedAt;
+        applyFieldBreather();
+        return;
+    }
     if (!wasFighting && state.combat) {
         // Random encounters are NORMAL (or MINI-BOSS when the story calls for it). A BOSS-class fight
         // starting now is the story's own fight: it doesn't take the encounter's theme. Nor does a
         // fight the AI wasn't told to start, or one it marked "random": false (the player's own).
         const isRolled =
             enc.pending &&
+            !enc.pending.storySpot &&
             R.RANDOM_ENCOUNTER_CLASSES.includes(state.combat.cls) &&
             !state.combat.notRandom &&
             encounterWasTold(enc.pending, answered);
@@ -9144,7 +9257,60 @@ function encounterAfter(state, message, wasFighting, answered = null) {
     }
     if (state.combat || message.is_user || isSystemMessage(message)) return;
     enc.calm++;
-    if (enc.pending && ++enc.pending.waited >= HOLD_REPLIES) enc.pending = null;
+    if (!enc.pending) return;
+
+    if (enc.pending.onField && !enc.pending.ambush) {
+        if (enc.pending.spotted) {
+            delete enc.pending.spottedByTag;
+            const safeNow = !enc.pending.anywhere && /safe/i.test(state.scene?.zone ?? '');
+            const captiveNow = !enc.pending.anywhere && Boolean(state.scene?.captive);
+            if (safeNow || captiveNow) {
+                const label = enc.pending.label;
+                enc.pending = null;
+                applyFieldBreather();
+                if (events && state.usesEngine && safeNow) {
+                    say(
+                        events,
+                        'info',
+                        label ? `Reached safety — ${label} left behind.` : 'Reached safety — spotted encounter left behind.',
+                    );
+                }
+                return;
+            }
+            enc.pending.turnsLeft = Math.max(0, (enc.pending.turnsLeft ?? 1) - 1);
+            if (enc.pending.turnsLeft <= 0) {
+                const label = enc.pending.label;
+                enc.pending = null;
+                applyFieldBreather();
+                if (events && state.usesEngine) {
+                    say(events, 'info', label ? `${label} moved on.` : 'The spotted encounter moved on.');
+                }
+            }
+            return;
+        }
+
+        const toldNow = enc.pending.tracked
+            ? answered?.extra?.momentum_enc_told === enc.pending.at
+            : Boolean(encounterLine(enc.pending, state.scene));
+        const sceneStillAllows = Boolean(encounterLine(enc.pending, state.scene));
+        const nowSpotted = Boolean(enc.pending.spottedByTag || (toldNow && state.usesEngine && sceneStillAllows));
+        delete enc.pending.spottedByTag;
+        if (nowSpotted) {
+            enc.pending.spotted = true;
+            enc.pending.spottedAt = index;
+            enc.pending.turnsLeft = clamp(toInt(enc.pending.lurkTurns) ?? 3, 1, 8);
+            if (events && state.usesEngine) {
+                const t = enc.pending.turnsLeft;
+                const who = enc.pending.label ? `: ${enc.pending.label}` : ' nearby';
+                say(events, 'info', `Encounter spotted${who} (${t} ${t === 1 ? 'turn' : 'turns'} until leaving).`);
+            }
+            return;
+        }
+        if (++enc.pending.waited >= HOLD_REPLIES) enc.pending = null;
+        return;
+    }
+
+    if (++enc.pending.waited >= HOLD_REPLIES) enc.pending = null;
 }
 
 /**
@@ -9235,10 +9401,11 @@ export function replayChat(chat, options = {}) {
             const fighting = Boolean(state.combat);
             const paused = message?.is_user ? isOutOfCharacter(message) : state.paused;
             if (options.encounters && message?.is_user && !paused && !fighting && !state.gameOver)
-                encounterOnUser(state, message, index, options.encounters);
+                encounterOnUser(state, message, index, options.encounters, { ambushes: options.ambushes !== false });
             const answered = index > 0 ? chat[index - 1] : null;
             const happened = applyMessage(state, message, index, tags, answered);
-            if (message && !paused) encounterAfter(state, message, fighting, answered);
+            if (message && !paused)
+                encounterAfter(state, message, fighting, answered, happened, options.encounters, index);
             if (happened.length) events.set(index, happened);
             if (message && !paused && !isSystemMessage(message)) {
                 if (message.is_user) {

@@ -24,6 +24,7 @@ export const ENCOUNTER_DEFAULTS = {
     chance: 30,
     anywhere: false,
     cooldown: 5,
+    onField: true,
     themes: '',
     pickGender: false,
 };
@@ -85,6 +86,13 @@ export const RANDOM_ENCOUNTER_TIERS = [
 
 /** Chance that a non-ambush solo ("1 enemy") random encounter spawns as a wandering MINI-BOSS elite/monster. */
 export const SOLO_MINIBOSS_CHANCE = 0.12;
+/** Sudden enemy-ambush share when On-Field Encounters are active (10%; the other 90% appear on the field first). */
+export const ON_FIELD_AMBUSH_CHANCE = 0.1;
+/** Enemy-ambush share when classic sudden encounters (`onField: false`) are used. */
+export const CLASSIC_AMBUSH_CHANCE = 0.3;
+/** Random turn range an On-Field Encounter roams/lurks nearby before moving on (2–4 turns). */
+export const ON_FIELD_MIN_TURNS = 2;
+export const ON_FIELD_MAX_TURNS = 4;
 
 const RANDOM_TIER_NOTES = {
     rookie: 'threat tier is "rookie" (-1 LV lesser/green foe — add `"tier":"rookie"`)',
@@ -138,13 +146,16 @@ export function pickWeighted(list, rng) {
  * @param {object} [settings] the engine's `encounters` settings
  * @param {object} [nsfw] the engine's `nsfw` settings: when on, its themes and gender mix
  *   replace the general ones
- * @param {{maxCompanions?: number}} [extra]
+ * @param {{maxCompanions?: number, ambushes?: boolean}} [extra]
  */
-export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = null } = {}) {
+export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = null, ambushes = null } = {}) {
     const s = { ...ENCOUNTER_DEFAULTS, ...(settings ?? {}) };
     if (s.mode === 'off') return null;
     const rawCap = maxCompanions ?? settings?.maxCompanions ?? null;
     const capPart = rawCap !== null && rawCap !== undefined ? { maxCompanions: clampMaxCompanions(rawCap) } : {};
+    const rawAmb = ambushes ?? settings?.ambushes;
+    const ambPart = typeof rawAmb === 'boolean' ? { ambushes: rawAmb } : {};
+    const onField = s.onField !== false;
     const resolvedMode = s.mode === 'custom' ? 'custom' : Object.hasOwn(ENCOUNTER_MODES, s.mode) ? s.mode : ENCOUNTER_DEFAULTS.mode;
     const base =
         resolvedMode === 'custom'
@@ -154,13 +165,14 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
                   anywhere: Boolean(s.anywhere),
                   cooldown: clampInt(s.cooldown, 0, 50, ENCOUNTER_DEFAULTS.cooldown),
                   interrupt: Boolean(s.anywhere),
+                  onField,
               }
-            : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode] };
+            : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode], onField };
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
-        return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart };
+        return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart, ...ambPart };
     }
-    return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50, ...capPart };
+    return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50, ...capPart, ...ambPart };
 }
 
 /**
@@ -207,7 +219,14 @@ export function rollEncounter(rules, rng, scene = null) {
     const female = (rules.female ?? 50) / 100;
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
-    result.ambush = rng() < 0.3;
+    const onFieldMode = rules?.onField !== false;
+    const allowAmbush = rules?.ambushes !== false;
+    const ambushChance = !allowAmbush ? 0 : onFieldMode ? ON_FIELD_AMBUSH_CHANCE : CLASSIC_AMBUSH_CHANCE;
+    result.ambush = ambushChance > 0 && rng() < ambushChance;
+    if (onFieldMode && !result.ambush) {
+        result.onField = true;
+        result.lurkTurns = ON_FIELD_MIN_TURNS + Math.floor(rng() * (ON_FIELD_MAX_TURNS - ON_FIELD_MIN_TURNS + 1));
+    }
     if (!result.theme) result.flavor = pickWeighted(ENCOUNTER_FLAVORS, rng);
     const rolledTier = pickWeighted(RANDOM_ENCOUNTER_TIERS, rng);
     if (rolledTier && rolledTier !== 'peer') result.tier = rolledTier;
@@ -248,7 +267,7 @@ export function encounterLines(pending, zoneOrScene = null, extraScene = null) {
     const dangerous = /danger/i.test(ctx.zone ?? '');
     if (!pending.anywhere && safe) return [];
     if (!pending.anywhere && ctx.captive) return [];
-    if (!pending.anywhere && !pending.interrupt && ctx.activity === 'Conversation') return [];
+    if (!pending.anywhere && !pending.interrupt && !pending.spotted && ctx.activity === 'Conversation') return [];
     const allowEscalation = ctx.pcLv === null || ctx.pcLv >= 2;
     const encClass = allowEscalation && pending.cls === 'MINI-BOSS' ? 'MINI-BOSS' : 'NORMAL BATTLE';
     const tierNote =
@@ -261,6 +280,50 @@ export function encounterLines(pending, zoneOrScene = null, extraScene = null) {
         tierNote,
         pending.ambush ? 'AMBUSH ("ambush":true — enemy strikes first!)' : '',
     ].filter(Boolean);
+
+    if (pending.onField && !pending.ambush) {
+        const turns = Math.max(1, pending.turnsLeft ?? pending.lurkTurns ?? 3);
+        const turnWord = turns === 1 ? '1 turn' : `${turns} turns`;
+        const classHint = encClass === 'MINI-BOSS' ? ' (`"class":"MINI-BOSS"`)' : '';
+        const detailBit = details.length ? `; ${details.join('; ')}` : '';
+        const lines = [];
+        if (!pending.spotted) {
+            lines.push(
+                `RANDOM ENCOUNTER: ON-FIELD SPOTTED (${turnWord} until leaving): introduce ${pending.foes} (${encClass}${detailBit}) roaming, patrolling, or lurking nearby in the story prose WITHOUT opening battle yet (do NOT emit \`RPG_ENCOUNTER\` on this spotting reply unless pc is already attacking on sight) — let the party spot them first so the player can choose to ambush (\`"playerAmbush":true\`), confront or parley, sneak away (\`RPG_EVADE {}\`), or wait them out. Append \`RPG_SPOT {"foes":"short name of spotted threat"}\` after prose.`,
+                'when the player starts a different fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.',
+            );
+            if (pending.nemesis?.name) {
+                lines.push(
+                    `NEMESIS RETURN: feature returning rival "${pending.nemesis.name}" (previously ${pending.nemesis.outcome || 'defeated'}) adapted with a grudge or new counter-tactic.`,
+                );
+            }
+            if (!pending.anywhere && !dangerous) {
+                lines.push('fire in dangerous places (public areas, travel, wilderness); hold in homes, private rooms, and sanctuaries.');
+            }
+            if (pending.interrupt) lines.push('this encounter may interrupt conversations and emotional scenes.');
+            else if ((pending.waited ?? 0) >= HOLD_REPLIES - 1) lines.push('already held for one scene. introduce them on the field now.');
+            else lines.push('during a major emotional scene or conversation, you may delay one reply.');
+            return lines;
+        }
+        const who = pending.label ? `"${pending.label}" (${pending.foes})` : pending.foes;
+        if (turns > 1) {
+            lines.push(
+                `RANDOM ENCOUNTER: ON-FIELD LURKING (${turnWord} until leaving): ${who} (${encClass}${detailBit}) remain roaming nearby. If pc ambushes or strikes from stealth/cover, open ${encClass} with \`RPG_ENCOUNTER\`${classHint} + \`"playerAmbush":true\` (+ \`RPG_FIGHT\`/\`RPG_SHOOT\` if attacking directly), \`RPG_ENV\`, and \`RPG_OPTIONS\`. If pc confronts them openly, fails stealth, or gets spotted, open ${encClass} with \`RPG_ENCOUNTER\`${classHint} (add \`"ambush":true\` + opening \`RPG_ATTACK\` only if foes catch the party flat-footed), \`RPG_ENV\`, and \`RPG_OPTIONS\`. If pc slips completely past or escapes the area unseen, narrate slipping clear and emit \`RPG_EVADE {}\`. If pc stays hidden, observes, or waits in place without being seen, keep them lurking nearby in prose without starting combat.`,
+            );
+        } else {
+            lines.push(
+                `RANDOM ENCOUNTER: ON-FIELD FINAL TURN (1 turn until leaving): ${who} (${encClass}${detailBit}) are about to move on! If pc ambushes (\`"playerAmbush":true\`), attacks, confronts them, or blows stealth and gets spotted on this turn, open ${encClass} via \`RPG_ENCOUNTER\`${classHint}, \`RPG_ENV\`, and \`RPG_OPTIONS\` now; otherwise, if pc stays hidden, sneaks past, or waits them out, narrate them wandering off / leaving the area by the end of this reply (do NOT open combat — the encounter clears after this reply).`,
+            );
+        }
+        lines.push('when the player starts a different fight instead, run that fight with `"random": false` in `RPG_ENCOUNTER`.');
+        if (pending.nemesis?.name) {
+            lines.push(
+                `NEMESIS RETURN: feature returning rival "${pending.nemesis.name}" (previously ${pending.nemesis.outcome || 'defeated'}) adapted with a grudge or new counter-tactic.`,
+            );
+        }
+        return lines;
+    }
+
     const lines = [
         pending.ambush
             ? `RANDOM ENCOUNTER: open a ${encClass} in this reply with ${pending.foes}; ${details.join('; ')}. fit foes to the scene, write \`RPG_ENCOUNTER\` (with \`"ambush":true\`), \`RPG_ENV\`, and opening \`RPG_ATTACK\` tag(s) pausing right before impact so the party defends first.`

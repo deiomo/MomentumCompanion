@@ -482,6 +482,7 @@ function bindSettingsUI() {
     bindInput('#momentum_enc_chance', () => enc().chance, (v) => { enc().chance = intIn(v, 0, 100, ENGINE_DEFAULTS.encounters.chance); }, evaluateState);
     bindCheckbox('#momentum_enc_anywhere', () => enc().anywhere, (v) => { enc().anywhere = v; }, evaluateState);
     bindInput('#momentum_enc_cooldown', () => enc().cooldown, (v) => { enc().cooldown = intIn(v, 0, 50, ENGINE_DEFAULTS.encounters.cooldown); }, evaluateState);
+    bindCheckbox('#momentum_enc_onfield', () => enc().onField !== false, (v) => { enc().onField = v; }, evaluateState);
     bindCheckbox('#momentum_enc_gender', () => enc().pickGender, (v) => { enc().pickGender = v; }, evaluateState);
     bindInput('#momentum_enc_themes', () => enc().themes, (v) => { enc().themes = v; }, evaluateState);
 

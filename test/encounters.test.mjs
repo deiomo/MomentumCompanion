@@ -62,10 +62,22 @@ test('a hit is waiting after your message and the AI is told; a miss tells it no
     assert.equal(pending.theme, 'Duel');
     assert.match(pending.gender, /^(male|female)$/);
     const prompt = buildStatePrompt(hit.state, { encounter: { zone: null } });
-    assert.match(prompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
+    if (pending.ambush) {
+        assert.match(prompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
+        assert.match(prompt, /"ambush":true/);
+    } else {
+        assert.equal(pending.onField, true);
+        assert.ok(pending.lurkTurns >= 2 && pending.lurkTurns <= 4);
+        assert.match(prompt, /RANDOM ENCOUNTER: ON-FIELD SPOTTED \(\d+ turns until leaving\): introduce (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
+        assert.match(prompt, /RPG_SPOT/);
+    }
     assert.match(prompt, /theme is "Duel"/);
-    assert.match(prompt, /RPG_ENCOUNTER.*RPG_ENV.*RPG_OPTIONS/);
     assert.doesNotMatch(buildStatePrompt(hit.state), /RANDOM ENCOUNTER:/);
+
+    const classic = play([ai('Hello.'), user('We walk.')], always({ onField: false, themes: 'Duel', pickGender: true }));
+    const classicPrompt = buildStatePrompt(classic.state, { encounter: { zone: null } });
+    assert.equal(classic.state.encounter.pending.onField, undefined);
+    assert.match(classicPrompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
 
     const miss = play([ai('Hello.'), user('We walk.')], never());
     assert.equal(miss.state.encounter.pending, null);
@@ -383,5 +395,141 @@ test('uncapped story enemy levels (LV 1 PC vs LV 20 NPC), outnumbered party-size
     assert.equal(enforced.combat.cls, 'MINI-BOSS');
     assert.equal(enforced.combat.enemies[0].level, 4, 'Rolled veteran random encounter spawns at PC LV 2 + 2 = LV 4');
 });
+
+test('On-Field Encounters: 10% sudden ambush (0% when ambushes off), 2–4 turn countdown, no overlapping rolls, RPG_EVADE, and pre-emptive Player Ambush', () => {
+    // 1. Ambush probabilities: ~10% on-field default, 0% when ambushes:false, ~30% when onField:false (classic)
+    const rngDefault = makeRng(314);
+    let defaultAmbushes = 0;
+    const lurkValues = new Set();
+    for (let i = 0; i < 3000; i++) {
+        const r = rollEncounter(always(), rngDefault);
+        if (r.ambush) {
+            defaultAmbushes++;
+            assert.equal(r.onField, undefined);
+        } else {
+            assert.equal(r.onField, true);
+            lurkValues.add(r.lurkTurns);
+        }
+    }
+    assert.ok(defaultAmbushes > 230 && defaultAmbushes < 370, `10% sudden ambush rate: got ${defaultAmbushes}/3000`);
+    assert.deepEqual([...lurkValues].sort(), [2, 3, 4], 'On-field lurk duration rolls 2, 3, or 4 turns');
+
+    const noAmbushRules = resolveEncounterRules({ mode: 'custom', chance: 100, anywhere: true, cooldown: 0 }, null, { ambushes: false });
+    const rngNoAmb = makeRng(99);
+    for (let i = 0; i < 500; i++) {
+        const r = rollEncounter(noAmbushRules, rngNoAmb);
+        assert.equal(r.ambush, false);
+        assert.equal(r.onField, true);
+    }
+
+    const classicRules = always({ onField: false });
+    const rngClassic = makeRng(314);
+    let classicAmbushes = 0;
+    for (let i = 0; i < 3000; i++) if (rollEncounter(classicRules, rngClassic).ambush) classicAmbushes++;
+    assert.ok(classicAmbushes > 800 && classicAmbushes < 1000, `30% classic ambush rate: got ${classicAmbushes}/3000`);
+
+    // 2. Full 3-turn On-Field countdown (spot -> lurk 3 -> lurk 2 -> final turn 1 -> moves on + breather cooldown)
+    const savedOnField = rolled({
+        foes: '2 enemies',
+        theme: 'Scavenger Patrol',
+        gender: 'male',
+        ambush: false,
+        onField: true,
+        lurkTurns: 3,
+        anywhere: false,
+    });
+    const rulesWithCooldown = resolveEncounterRules({ mode: 'custom', chance: 100, anywhere: false, cooldown: 4 });
+    const chat = [
+        ai('You step onto the ruined highway. ' + tag('SCENE', { location: 'Ruined Highway', zone: 'Dangerous', activity: 'Exploring' })),
+        { ...user('We walk along the cracked asphalt.'), extra: { momentum_encounter: savedOnField, momentum_enc_told: 1 } },
+    ];
+    let res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.encounter.pending.spotted, false);
+    assert.match(
+        buildStatePrompt(res.state, { encounter: { zone: 'Dangerous' } }),
+        /RANDOM ENCOUNTER: ON-FIELD SPOTTED \(3 turns until leaving\): introduce 2 enemies/,
+    );
+
+    // AI introduces the patrol on the field with RPG_SPOT (no battle started yet)
+    chat.push(ai('Two armed scavengers patrol near an overturned bus ahead. ' + tag('SPOT', { foes: 'Highway Scavengers' })));
+    res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.combat, null);
+    assert.equal(res.state.encounter.pending.spotted, true);
+    assert.equal(res.state.encounter.pending.label, 'Highway Scavengers');
+    assert.equal(res.state.encounter.pending.turnsLeft, 3);
+    assert.ok(res.events.get(2).some((e) => /Encounter spotted: Highway Scavengers \(3 turns until leaving\)/.test(e.text)));
+
+    // Turn 1 of lurking: whispering/planning with a companion (Conversation) keeps the already-spotted patrol active & no new roll happens!
+    chat.push(
+        user('We crouch behind a rusted sedan and whisper a plan.', 'turn-1'),
+        ai('You duck low while they kick at debris. ' + tag('SCENE', { activity: 'Conversation' })),
+    );
+    res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.encounter.pending.at, 1, 'Same spotted encounter — no overlapping sudden encounter rolled');
+    assert.equal(res.state.encounter.pending.turnsLeft, 2);
+    assert.match(
+        buildStatePrompt(res.state, { encounter: { zone: 'Dangerous', activity: 'Conversation' } }),
+        /RANDOM ENCOUNTER: ON-FIELD LURKING \(2 turns until leaving\): "Highway Scavengers"/,
+    );
+
+    // Turn 2 of lurking -> decrements to 1 turn left (FINAL TURN prompt)
+    chat.push(user('We hold still behind the bumper.', 'turn-2'), ai('They start walking toward the overpass ramp.'));
+    res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.encounter.pending.turnsLeft, 1);
+    assert.match(
+        buildStatePrompt(res.state, { encounter: { zone: 'Dangerous' } }),
+        /RANDOM ENCOUNTER: ON-FIELD FINAL TURN \(1 turn until leaving\): "Highway Scavengers"/,
+    );
+
+    // Turn 3 (Final Turn): waiting them out clears the encounter and grants a 2-reply breather cooldown
+    chat.push(user('We wait until they disappear up the ramp.', 'turn-3'), ai('The scavengers wander out of sight over the ridge.'));
+    res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.encounter.pending, null, 'Spotted encounter leaves once countdown reaches 0');
+    assert.ok(res.events.get(8).some((e) => /Highway Scavengers moved on\./.test(e.text)));
+
+    // Next immediate message is protected by the breather cooldown (calm = 2 < cooldown 4)
+    chat.push(user('We stand back up and check the bus.', 'post-breather-1'));
+    res = replayChat(chat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(res.state.encounter.pending, null, 'Breather prevents an instant back-to-back roll on the very next turn');
+
+    // 3. Sneaking away early via RPG_EVADE clears immediately
+    const evadeChat = [
+        ai(tag('SCENE', { location: 'Alley', zone: 'Dangerous', activity: 'Exploring' })),
+        { ...user('We move forward.'), extra: { momentum_encounter: savedOnField, momentum_enc_told: 1 } },
+        ai('Sentries ahead! ' + tag('SPOT', { foes: 'Alley Sentries' })),
+        user('We slip through a side cellar window and bypass them completely.'),
+        ai('You ghost into the next street unseen. ' + tag('EVADE', {})),
+    ];
+    const evaded = replayChat(evadeChat, { pcName: 'Aiko', encounters: rulesWithCooldown });
+    assert.equal(evaded.state.encounter.pending, null);
+    assert.ok(evaded.events.get(4).some((e) => /Evaded Alley Sentries!/.test(e.text)));
+
+    // 4. Pre-emptive Player Ambush against a spotted On-Field Encounter (even if AI omits "playerAmbush":true)
+    const ambushChat = [
+        ai(
+            tag('SCENE', { location: 'Depot', zone: 'Dangerous', activity: 'Exploring' }) +
+                tag('GIVE', { item: 'Glock 19', slot: 'ranged', atk: 3, equip: true }),
+        ),
+        { ...user('We scout the depot.'), extra: { momentum_encounter: savedOnField, momentum_enc_told: 1 } },
+        ai('Two raiders are looting crates ahead, backs turned.'), // No RPG_SPOT tag -> forgiving auto-spot!
+        user('From behind cover, I ambush the lead raider and shoot him!'),
+        ai(
+            'Your shot catches him square in the shoulder before he can turn! ' +
+                tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Depot Raider' }, { name: 'Loot Carrier' }] }) +
+                tag('SHOOT', { actor: 'Aiko', target: 'Depot Raider', verdict: 'hit' }),
+        ),
+    ];
+    const ambushed = replayChat(ambushChat, { pcName: 'Aiko', encounters: never() }).state;
+    assert.ok(ambushed.combat, 'Combat opens from the spotted encounter');
+    assert.equal(ambushed.combat.random, true, 'Inherits rolled encounter flag even turns after initial roll');
+    assert.equal(ambushed.combat.theme, 'Scavenger Patrol', 'Inherits rolled encounter theme');
+    assert.equal(ambushed.combat.foeGender, 'male', 'Inherits rolled encounter gender');
+    assert.equal(ambushed.combat.playerAmbush, true, 'Stealth strike against spotted encounter grants Player Ambush');
+    assert.ok(ambushed.party[0].momentum >= 40, `Aiko gets +25 ambush Momentum + shot Momentum (${ambushed.party[0].momentum})`);
+    assert.ok(ambushed.combat.enemies[0].hp < ambushed.combat.enemies[0].maxHp, 'Opening shot damaged Depot Raider');
+    assert.ok(ambushed.combat.enemies[1].statuses['OFF-BALANCE'] >= 1, 'Surprised foes start OFF-BALANCE');
+    assert.deepEqual(ambushed.combat.acted, [], 'Free opening ambush shot leaves Round 1 player turn ready');
+});
+
 
 

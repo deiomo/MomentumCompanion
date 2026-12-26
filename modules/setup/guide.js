@@ -48,6 +48,10 @@ export const PLAYER_GUIDE_SECTIONS = [
                 lead: 'Scene State (Zone · Activity · Freedom)',
                 body: 'The 🟢 Safe / 🟠 Dangerous, 🧭 Exploring / 💬 Conversation / 💤 Resting and 🔓 Free / 🔒 Captive badges (World Bar, HUD or Status ▾) pace random encounters: Normal mode never interrupts a real Conversation and rarely disturbs Resting, while Captive pauses ordinary encounters until you escape (captor and escape fights still happen). The AI updates them as the story moves; click a badge or use /momentum scene to correct it.',
             },
+            {
+                lead: 'On-Field Encounters & Pre-emptive Ambushes',
+                body: 'Instead of pulling you into sudden blind battles every time, 90% of random encounters appear roaming nearby in story prose first with an "👁 Encounter Spotted: X turns until leaving" HUD counter (blocking any new random rolls while active; 10% roll as a sudden enemy ambush). Strike from stealth/cover for a Player Ambush (+25 Momentum, foes start OFF-BALANCE, free opening hit), confront or parley, sneak away unseen, or wait out the countdown until they move on.',
+            },
         ],
     },
     {
