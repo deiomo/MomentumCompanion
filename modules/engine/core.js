@@ -7437,6 +7437,7 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
                 changed = true;
             }
             if (fromFix) state.pinnedSceneZone = { locKey: nextLocKey, zone };
+            else if (!fromAuxiliary) delete state.pinnedSceneZone;
         }
     }
     const rawActivity = data.activity ?? data.focus;
@@ -7487,6 +7488,9 @@ function syncAuxiliaryScene(state, message) {
     const explicitSceneData = {};
     for (const tag of parseTags(message.mes)) {
         if (tag.name === 'SCENE' && tag.data && typeof tag.data === 'object') {
+            // A cleared scene must not spring back from the same reply's
+            // tracker or inline sheet. Subsequent explicit tags already ran.
+            if (isBoolTrue(tag.data.clear)) return;
             Object.assign(explicitSceneData, tag.data);
         }
     }
@@ -9526,7 +9530,10 @@ export function replayChat(chat, options = {}) {
     } = options;
     // Validate identity-bearing corrections against the Codex as it was
     // at that exact turn, never against profiles introduced later.
-    const validate = (state, fixes, at) => validateReplayFixes(chat, state, fixes, at, options);
+    // Validation advances in turn order. Share a checkpoint only within
+    // this pass. Roster changes still invalidate it through replay settings.
+    const validationCache = {};
+    const validate = (state, fixes, at) => validateReplayFixes(chat, state, fixes, at, options, validationCache);
     return replayMessages(chat, last, {
         cache: options.cache,
         settings: {

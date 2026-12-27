@@ -7,8 +7,16 @@ export const NOTES = ['bonds', 'memories', 'knows', 'wrongBelief', 'secrets'];
 export const PROFILE_KINDS = ['npcs', 'locations'];
 export const labels = entry => [entry.name, ...(entry.aliases ?? []), ...(entry.formerNames ?? []), entry.publicName].filter(Boolean);
 export const matches = (entry, name) => labels(entry).some(n => identityKey(n) === identityKey(name));
-export const profile = (list, name) => list.find(e => identityKey(e.name) === identityKey(name)) ??
-    list.find(e => matches(e, name));
+export function profile(list, name) {
+    const key = identityKey(name);
+    if (!key) return;
+    let former;
+    for (const e of list) {
+        if (identityKey(e.name) === key) return e;
+        if ((e.aliases || e.formerNames || e.publicName) && matches(e, name)) former ??= e;
+    }
+    return former;
+}
 
 export function apart(a, b) {
     return !!(a?.apart?.includes(b?.id) || b?.apart?.includes(a?.id));
@@ -131,12 +139,44 @@ export function restoreProfile(entry, raw, fields) {
     }
 }
 
+// Build once for a full review. Index complete labels and word prefixes
+// separately, so "Mio" can suggest "Mio A" but "Mio A" cannot suggest
+// "Mio B" merely because their first words coincide.
+export function suggestionIndex(list) {
+    const exact = new Map(), longer = new Map(), names = new Map();
+    function add(map, key, entry) {
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(entry);
+    }
+    function prefixes(key, visit) {
+        for (let i = key.indexOf(' '); i >= 0; i = key.indexOf(' ', i + 1)) visit(key.slice(0, i));
+    }
+    for (const entry of list) {
+        const keys = new Set([...labels(entry), entry.nickname].filter(Boolean).map(identityKey));
+        names.set(entry, keys);
+        for (const key of keys) {
+            add(exact, key, entry);
+            prefixes(key, prefix => add(longer, prefix, entry));
+        }
+    }
+    return entry => {
+        const candidates = new Set();
+        const collect = matches => matches?.forEach(e => candidates.add(e));
+        for (const key of names.get(entry) ?? []) {
+            collect(exact.get(key));
+            collect(longer.get(key));
+            prefixes(key, prefix => collect(exact.get(prefix)));
+        }
+        for (const r of entry.identities ?? []) {
+            if (r.status !== 'false' && r.status !== 'confirmed') collect(exact.get(identityKey(r.to)));
+        }
+        candidates.delete(entry);
+        return candidates.size ? list.filter(e => candidates.has(e) && !apart(entry, e)) : [];
+    };
+}
+
 export function suggestions(list, entry) {
-    const names = e => [...labels(e), e.nickname].filter(Boolean).map(identityKey);
-    const own = names(entry);
-    const claims = (entry.identities ?? []).filter(r => r.status !== 'false' && r.status !== 'confirmed').map(r => identityKey(r.to));
-    return list.filter(other => other !== entry && !apart(entry, other) && names(other).some(n =>
-        claims.includes(n) || own.some(k => n === k || n.startsWith(k + ' ') || k.startsWith(n + ' '))));
+    return suggestionIndex(list)(entry);
 }
 
 // Store the current public subject in relationship notes before a numbered

@@ -1,17 +1,18 @@
 // Diagnostics are read-only. A matching first name is a review lead, never
 // sufficient evidence to link two profiles.
 import { identityKey } from '../engine/text.js';
-import { PROFILE_KINDS, profile, suggestions } from './profiles.js';
+import { PROFILE_KINDS, profile, suggestionIndex } from './profiles.js';
 
 export function scanCodex(world) {
     const issues = [];
     for (const kind of PROFILE_KINDS) {
         const entries = world[kind];
+        const suggestions = suggestionIndex(entries);
         const ids = new Set(entries.map(e => e.id));
         const seen = new Set();
         for (const entry of entries) {
             const flag = reason => issues.push({ kind, entry, reason });
-            for (const other of suggestions(entries, entry)) {
+            for (const other of suggestions(entry)) {
                 const pair = [entry.id ?? entry.name, other.id ?? other.name].sort().join('|');
                 if (seen.has(pair)) continue;
                 seen.add(pair);

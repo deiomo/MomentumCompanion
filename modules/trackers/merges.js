@@ -2,7 +2,7 @@
 // but neither is evidence for unattended identity changes.
 import { identityKey } from '../engine/text.js';
 import { nameChange } from '../engine/npcIdentity.js';
-import { apart, labels, profile, suggestions } from './profiles.js';
+import { apart, labels, profile, suggestionIndex } from './profiles.js';
 import { NPC_FIELDS } from './schema.js';
 
 export const mergeExplanation = 'Merge combines two NPC records. Pick the public name to keep. The other name stays searchable. The chosen profile wins conflicts unless a field is locked. If both lock it, the other profile’s lock wins. Notes combine within their limits. A companion keeps their party slot, stats and gear. Undo in Correction history.';
@@ -36,11 +36,12 @@ function aliasOf(owner, other) {
 
 export function duplicatePairs(entries, companions = []) {
     const pairs = [];
+    const suggestions = suggestionIndex(entries);
     const seen = new Set();
     const counts = new Map();
     const positions = new Map(entries.map((e, i) => [e, i]));
     for (const entry of entries) {
-        for (const other of suggestions(entries, entry)) {
+        for (const other of suggestions(entry)) {
             const key = [positions.get(entry), positions.get(other)].sort().join('/');
             if (seen.has(key)) continue;
             seen.add(key);

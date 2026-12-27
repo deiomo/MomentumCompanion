@@ -1,9 +1,9 @@
 // Text sent to the tracker AI, and the short world block the story AI reads.
 
-import { identityKey, nameKey, NO_SPACES } from '../engine/text.js';
+import { identityKey, NO_SPACES } from '../engine/text.js';
 import { redactName } from '../engine/npcIdentity.js';
 import { profile, labels } from './profiles.js';
-import { shortName } from './core.js';
+import { labelIndex, shortName } from './core.js';
 
 const cut = (text, max) => {
     const value = String(text ?? '');
@@ -109,8 +109,6 @@ function byTier(list, majors, minors) {
     return [...list.filter((npc) => npc.major !== false).slice(0, majors), ...list.filter((npc) => npc.major === false).slice(0, minors)];
 }
 
-const norm = nameKey;
-
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const boundaryRegexCache = new Map();
 const MAX_REGEX_CACHE = 512;
@@ -131,7 +129,7 @@ function boundaryRegex(word, flags) {
  * Whether `text` names this NPC or place: the full name or nickname (any case), or the first
  * word (3+ letters) of a longer name when written capitalised ("Jimble" for "Jimble Pebblesworth").
  */
-export function isMentioned(entry, text, textLower = text ? text.toLowerCase() : '') {
+export function isMentioned(entry, text, textLower = text ? text.toLowerCase() : '', lookup = null) {
     if (!text) return false;
     // Japanese, Chinese and Thai don't put spaces between words: any occurrence counts there.
     const found = (word, caseInsensitive) => {
@@ -144,10 +142,10 @@ export function isMentioned(entry, text, textLower = text ? text.toLowerCase() :
     };
     for (const label of [...labels(entry), entry.nickname]) {
         const value = String(label ?? '').trim();
-        if (value.length >= 2 && found(value, true)) return true;
+        if (value.length >= 2 && found(value, true) && (!lookup || lookup(value) === entry)) return true;
     }
     const short = shortName(entry.name);
-    return Boolean(short) && /^\p{Lu}/u.test(short) && found(short, false);
+    return Boolean(short) && /^\p{Lu}/u.test(short) && found(short, false) && (!lookup || lookup(short) === entry);
 }
 
 const MAX_MENTIONED_NPCS = 4;
@@ -226,11 +224,12 @@ function worldBlock(world, { mentions = '', battle = false } = {}) {
         if (parts.length) lines.push(`*  A-Life: ${cut(parts.join(' | '), 900)}`);
     }
     const mentionsLower = mentions ? mentions.toLowerCase() : '';
-    const present = new Set((scene?.npcs ?? []).map(norm));
-    const here = world.npcs.filter((npc) => [npc.name, npc.nickname, ...(npc.aliases ?? []), shortName(npc.name)].some((label) => label && present.has(norm(label))));
+    const { lookup } = labelIndex(world.npcs);
+    const present = new Set((scene?.npcs ?? []).map(label => lookup(label)).filter(Boolean));
+    const here = world.npcs.filter(npc => present.has(npc));
     if (here.length) lines.push('**NPCs present** :', ...byTier(here, battle ? 4 : 6, battle ? 2 : 4).map(n => npcSummary(n, true)));
     // Newest first, so a recently met NPC wins over an old one with the same first name.
-    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
+    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower, lookup)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
     if (named.length) lines.push('**NPCs just mentioned (off scene)** :', ...named.map(n => npcSummary(n, false)));
     const others = world.npcs.filter((npc) => !npc.archived && !here.includes(npc) && !named.includes(npc));
     if (others.length && !battle) {
@@ -240,7 +239,8 @@ function worldBlock(world, { mentions = '', battle = false } = {}) {
         if (major.length) lines.push(`*  Other known NPCs: ${cut(major.slice(-MAX_KNOWN_MAJORS).map((npc) => npc.lifeState ? npc.name + ' (' + npc.lifeState + ')' : npc.name).join(', '), 600)}`);
         if (minor.length) lines.push(`*  ${major.length ? 'Minor NPCs met recently' : 'Other known NPCs'}: ${cut(minor.map((npc) => npc.name).join(', '), 200)}`);
     }
-    const place = world.locations.find((loc) => scene && (norm(loc.name) === norm(scene.location) || (loc.nickname && norm(loc.nickname) === norm(scene.location))));
+    const place = scene?.location && (profile(world.locations, scene.location) ??
+        labelIndex(world.locations).lookup(scene.location));
     if (place) lines.push(`*  This place: ${cut(placeNotes(place), battle ? 250 : 400)}`);
     if (battle) return lines.length > 1 ? lines.join('\n') : '';
     const places = world.locations.filter((loc) => loc !== place && isMentioned(loc, mentions, mentionsLower)).reverse().slice(0, MAX_MENTIONED_PLACES);
