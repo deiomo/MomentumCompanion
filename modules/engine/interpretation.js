@@ -5,11 +5,12 @@ export const HYBRID_COMBAT_DEFAULTS = {
     trimRules: true,
     deltaScene: true,
     forgiving: true,
+    showChatPreview: true,
     ambushes: true,
-    enemyTraits: false,
-    codeDefenseHabits: false,
-    codeEnemyAdapt: false,
-    codeAutoStatuses: false,
+    enemyTraits: true,
+    codeDefenseHabits: true,
+    codeEnemyAdapt: true,
+    codeAutoStatuses: true,
     codeGearScaling: false,
 };
 

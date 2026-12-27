@@ -48,7 +48,6 @@ export const ENGINE_DEFAULTS = {
     noGameOver: false,
     keyboard: true,
     ...chatDefaults,
-    showChatPreview: false,
     // Optional per-section prompt overrides for [MOMENTUM ENGINE] ({ key: customString }).
     promptOverrides: {},
     // Numbered choices at the end of a story reply become buttons in the HUD.

@@ -24,7 +24,7 @@ export const CONTROL_PRESETS = [
     {
         id: 'hybrid_light',
         label: '🤝 Hybrid (AI judgement for combat rules) · Recommended',
-        description: 'Default. Code handles encounter rolls, HP, dice, Momentum and levels. AI judges defense repetition, adaptation, statuses, traits and gear stats.',
+        description: 'Preview before sending is on. Code handles encounter rolls, combat math, enemy traits, adaptation, repeated defense penalties, statuses and combos. The AI judges how well actions work and sets gear stats.',
         fixes: [
             { setting: 'enabled', value: true },
             ...Object.entries(HYBRID_COMBAT_DEFAULTS).map(([key, value]) => ({ setting: 'engine.' + key, value })),
@@ -259,16 +259,16 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : enemyTraits ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: enemyTraits
-                ? 'Code rolls Armored/Cleave traits (~30% on Normal/Mini-Boss) and infers Armored from heavy-armor/stone/construct names.'
-                : 'Enemies gain Armored or Cleave only when the AI explicitly tags "guarded":true or "cleave":true.',
+                ? 'Code rolls Armored and Cleave separately (30% each) when tags, names or size do not already determine them.'
+                : 'Random trait rolls are off. Explicit traits, enemy names and size can still grant Armored or Cleave.',
             choices: [
                 {
-                    label: 'Code + AI',
+                    label: 'Code (Auto-Roll)',
                     active: enemyTraits,
                     fixes: [{ setting: 'engine.enemyTraits', value: true }],
                 },
                 {
-                    label: 'AI Explicit Only',
+                    label: 'AI (No Rolls)',
                     active: !enemyTraits,
                     fixes: [{ setting: 'engine.enemyTraits', value: false }],
                 },

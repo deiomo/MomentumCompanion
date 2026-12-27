@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { replayChat } from '../modules/engine/core.js';
 import { HYBRID_COMBAT_DEFAULTS } from '../modules/engine/interpretation.js';
 import { ENCOUNTER_DEFAULTS, resolveEncounterRules } from '../modules/engine/encounters.js';
-import { turnRules } from '../modules/engine/turnRules.js';
+import { previewRuleChanges, ruleChanges, turnRules } from '../modules/engine/turnRules.js';
 import {
     PROMPT_SECTION_DEFS,
     buildSamplePreviewPrompt,
@@ -44,10 +44,14 @@ test('codeDefenseHabits switch toggles deterministic defense repetition downgrad
     ];
 
     const cache = {};
-    const codeEnforced = replayChat(chat, { pcName: 'Sol', codeDefenseHabits: true, cache });
-    assert.ok(codeEnforced.state.party[0].hp < 20, 'Code mode downgrades recycled clean dodge to glancing damage');
+    const hybrid = { pcName: 'Sol', ...turnRules(HYBRID_COMBAT_DEFAULTS), cache };
+    const codeEnforced = replayChat(chat, hybrid);
+    const repeat = codeEnforced.state.combat.defenses.at(-1);
+    assert.equal(repeat.baseVerdict, 'clean');
+    assert.equal(repeat.verdict, 'glancing');
+    assert.ok(codeEnforced.state.party[0].hp < 20, 'Hybrid applies glancing damage on a repeated clean dodge');
 
-    const aiOwned = replayChat(chat, { pcName: 'Sol', codeDefenseHabits: false, cache });
+    const aiOwned = replayChat(chat, { ...hybrid, codeDefenseHabits: false });
     assert.equal(aiOwned.state.party[0].hp, 20, 'AI mode respects the AI verdict without auto-downgrading');
 
     // Verify prompt rubric reflects who enforces repeated moves
@@ -246,7 +250,7 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
     });
     assert.equal(defaultRows.length, 21);
-    assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
+    assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'code');
     assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');
 
     // Applying Hybrid restores the fresh-install combat settings.
@@ -260,9 +264,9 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
     }
     const hybridRows = buildOwnershipRows({ settings: hybridSettings });
     assert.equal(hybridRows.find((r) => r.id === 'core_engine')?.owner, 'hybrid');
-    assert.equal(hybridRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
-    assert.equal(hybridRows.find((r) => r.id === 'enemy_adapt')?.owner, 'ai');
-    assert.equal(hybridRows.find((r) => r.id === 'auto_statuses')?.owner, 'ai');
+    assert.equal(hybridRows.find((r) => r.id === 'defense_habits')?.owner, 'code');
+    assert.equal(hybridRows.find((r) => r.id === 'enemy_adapt')?.owner, 'code');
+    assert.equal(hybridRows.find((r) => r.id === 'auto_statuses')?.owner, 'code');
     assert.equal(hybridRows.find((r) => r.id === 'gear_scaling')?.owner, 'ai');
 
     const cpHtml = renderControlPanelHtml({ settings: hybridSettings });
@@ -292,14 +296,16 @@ test('chatbar profiles preserve the engine and gear controls and expose independ
     const rows = buildOwnershipRows();
     const presets = rows.find(r => r.id === 'chatProfile');
     assert.equal(presets.choices.find(c => c.active).label, 'Hybrid');
-    assert.equal(rows.find(r => r.id === 'showChatPreview').badge, 'Off');
+    assert.equal(rows.find(r => r.id === 'showChatPreview').badge, 'On');
     for (const choice of presets.choices) {
         const entries = Object.fromEntries(choice.fixes.map(fix => [fix.setting, fix.value]));
         assert.equal(entries['engine.enabled'], true);
         assert.equal(entries['engine.codeGearScaling'], undefined);
         assert.equal(entries['engine.showChatPreview'], undefined);
-        assert.equal(entries['engine.codeEnemyAdapt'], choice.mode === 'code');
-        assert.equal(entries['engine.codeDefenseHabits'], choice.mode === 'code');
+        assert.equal(entries['engine.enemyTraits'], undefined);
+        assert.equal(entries['engine.codeAutoStatuses'], undefined);
+        assert.equal(entries['engine.codeEnemyAdapt'], choice.mode !== 'ai');
+        assert.equal(entries['engine.codeDefenseHabits'], choice.mode !== 'ai');
         assert.equal(entries['engine.chatRecovery'], 'conservative');
     }
     const custom = buildOwnershipRows({ settings: { engine: { chatSkill: 'ai' } } });
@@ -307,21 +313,38 @@ test('chatbar profiles preserve the engine and gear controls and expose independ
     assert.equal(custom.find(r => r.id === 'chatSkill').owner, 'ai');
 });
 
-test('Hybrid is the recommended default with code-managed encounters and AI combat judgements', () => {
+test('Hybrid enables preview and code-managed encounters, traits, adaptation, defense penalties and combos on install and re-selection', () => {
     const hybrid = CONTROL_PRESETS.find(p => p.id === 'hybrid_light');
     assert.match(hybrid.label, /Hybrid .*AI judgement for combat rules.*Recommended/);
     assert.deepEqual(CONTROL_PRESETS.filter(p => p.label.includes('Recommended')), [hybrid]);
     const fresh = { ...HYBRID_COMBAT_DEFAULTS, encounters: { ...ENCOUNTER_DEFAULTS } };
-    const settings = { enabled: false, engine: { enabled: false, encounters: { mode: 'off' } } };
+    const settings = { enabled: true, engine: {
+        encounters: { mode: 'off' }, showChatPreview: false, enemyTraits: false,
+        codeEnemyAdapt: false, codeAutoStatuses: false, codeDefenseHabits: false, codeGearScaling: true,
+    } };
+    const savedRows = buildOwnershipRows({ settings });
+    assert.equal(savedRows.find(r => r.id === 'showChatPreview').badge, 'Off');
+    for (const id of ['enemy_traits', 'enemy_adapt', 'auto_statuses', 'defense_habits']) {
+        assert.equal(savedRows.find(r => r.id === id).owner, 'ai', id);
+    }
+    settings.enabled = false;
+    settings.engine.enabled = false;
     for (const { setting, value } of hybrid.fixes) {
         const path = setting.split('.');
         const key = path.pop();
         path.reduce((obj, part) => obj[part], settings)[key] = value;
     }
     assert.equal(settings.enabled, true);
+    assert.equal(settings.engine.showChatPreview, true);
     assert.equal(settings.engine.encounters.mode, fresh.encounters.mode);
     for (const [key, value] of Object.entries(HYBRID_COMBAT_DEFAULTS)) assert.equal(settings.engine[key], value);
     const rules = turnRules({}, fresh);
+    assert.equal(rules.enemyTraits, true);
+    assert.equal(rules.codeEnemyAdapt, true);
+    assert.equal(rules.codeAutoStatuses, true);
+    assert.equal(rules.codeDefenseHabits, true);
+    assert.equal(rules.codeGearScaling, false);
+    assert.equal('showChatPreview' in rules, false, 'preview is local and stays out of saved turn rules');
     const enc = resolveEncounterRules(fresh.encounters, null, rules);
     assert.equal(enc.mode, 'normal');
     assert.equal(enc.ambushes, true);
@@ -329,13 +352,36 @@ test('Hybrid is the recommended default with code-managed encounters and AI comb
     const rows = buildOwnershipRows({ settings });
     const row = id => rows.find(r => r.id === id);
     assert.equal(row('chatProfile').badge, 'Hybrid');
-    for (const id of ['defense_habits', 'enemy_adapt', 'auto_statuses', 'gear_scaling', 'enemy_traits']) {
-        assert.equal(row(id).owner, 'ai', id);
+    assert.equal(row('showChatPreview').badge, 'On');
+    assert.equal(row('gear_scaling').owner, 'ai');
+    for (const id of ['defense_habits', 'enemy_traits', 'enemy_adapt', 'auto_statuses', 'enemy_ambushes', 'random_encounters']) {
+        assert.equal(row(id).owner, 'code', id);
     }
-    assert.equal(row('enemy_ambushes').owner, 'code');
-    assert.equal(row('random_encounters').owner, 'code');
     assert.deepEqual(row('random_encounters').choices.map(c => c.label), ['Code (On-Field + Sudden)', 'AI Only (No Rolls)']);
-    const explicit = buildOwnershipRows({ settings: { engine: { codeDefenseHabits: true, encounters: { mode: 'off' } } } });
-    assert.equal(explicit.find(r => r.id === 'defense_habits').owner, 'code');
+    const explicit = buildOwnershipRows({ settings: { engine: { codeDefenseHabits: false, encounters: { mode: 'off' } } } });
+    assert.equal(explicit.find(r => r.id === 'defense_habits').owner, 'ai');
     assert.equal(explicit.find(r => r.id === 'random_encounters').owner, 'ai');
+});
+
+test('Hybrid rolls traits and infers hit effects without changing fights saved with both off', () => {
+    // This encounter rolls Armored for the Duelist without an explicit trait.
+    const chat = [
+        { is_user: false, mes: 'Ambush!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","ambush":true,"enemies":[{"name":"Duelist"}]} --><!-- RPG_ATTACK {"attacker":"Duelist","name":"Flame Breath","target":"Sol"} -->' },
+        { is_user: true, mes: 'I try to duck!' },
+        { is_user: false, mes: 'Hit!<!-- RPG_DEFEND {"results":[{"attacker":"Duelist","target":"Sol","verdict":"full","move":"late duck"}]} -->' },
+    ];
+    const rules = turnRules(HYBRID_COMBAT_DEFAULTS);
+    const options = { pcName: 'Sol', ...rules };
+    const saved = previewRuleChanges(chat, ruleChanges(chat, { ...rules, enemyTraits: false, codeAutoStatuses: false }));
+    const prior = replayChat(saved, options).state;
+    assert.equal(prior.combat.enemies[0].armored, undefined);
+    assert.equal(prior.party[0].statuses.BURNING, undefined);
+
+    const current = replayChat(chat, options).state;
+    assert.equal(current.combat.enemies[0].armored, true);
+    assert.ok(current.party[0].statuses.BURNING > 0);
+    const defense = replayChat(chat.slice(0, 1), options).state;
+    const prompt = buildStatePrompt(defense);
+    assert.match(prompt, /CODE owns repetition\. Submit the physical verdict BEFORE any habit penalty/);
+    assert.doesNotMatch(prompt, /AI owns repetition|Downgrade repeated moves directly/);
 });
