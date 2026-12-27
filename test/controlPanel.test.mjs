@@ -396,3 +396,21 @@ test('Hybrid rolls traits and infers hit effects without changing fights saved w
     assert.match(prompt, /CODE owns repetition\. Submit the physical verdict BEFORE any habit penalty/);
     assert.doesNotMatch(prompt, /AI owns repetition|Downgrade repeated moves directly/);
 });
+
+test('every Master Control option has a readable comparison before players switch', () => {
+    for (const enabled of [true, false]) {
+        const options = { settings: { engine: { enabled } } };
+        const html = renderControlPanelHtml(options);
+        for (const row of buildOwnershipRows(options)) {
+            const comparison = html.split(`data-control="${row.id}">`)[1]?.split('</details>')[0];
+            assert.ok(comparison, row.id);
+            for (const choice of row.choices) {
+                assert.ok(choice.help?.trim(), choice.label);
+                assert.ok(comparison.includes(choice.help), choice.label);
+            }
+            if (row.example) assert.ok(comparison.includes(row.example));
+        }
+        assert.match(html, /AI-led chat keeps the engine running/);
+        assert.match(html, /Pure AI turns it off/);
+    }
+});

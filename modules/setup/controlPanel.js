@@ -61,13 +61,72 @@ export const CONTROL_PRESETS = [
 
 const chatChoices = { code: 'Code-led', hybrid: 'Hybrid', ai: 'AI-led' };
 const chatFields = [
-    ['chatAction', 'Freeform actions', 'Code uses recognized actions. Hybrid asks the GM about unclear moves. AI asks for a decision on freeform turns. HUD commands always use the engine.'],
-    ['chatTarget', 'Target selection', 'Code can use the first available foe for an untargeted strike. Hybrid defers uncertain choices among foes. AI interprets indirect references. Explicit targets stay locked.'],
-    ['chatItem', 'Consumable use', 'Code resolves unique inventory matches. Hybrid asks about ambiguous uses. AI requires an item event. All modes validate stock and recipient.'],
-    ['chatSkill', 'Skill interpretation', 'Code infers skill tiers. Hybrid recognizes direct skills. AI chooses a legal tier and effect for freeform abilities.'],
-    ['chatEnvironment', 'Environmental actions', 'Code uses known arena props. Hybrid defers improvised interactions. AI judges how the surroundings affect the action.'],
-    ['chatRecovery', 'Missing player event', 'Conservative allows recovery of clear actions. Strict requires a matching event for chatbar actions. Unresolved decisions always leave the turn open.'],
+    {
+        key: 'chatAction', title: 'Freeform actions',
+        detail: 'How should the engine interpret a move you type yourself?',
+        example: 'I shove the guard backward to throw him off balance.',
+        help: {
+            code: 'Match familiar wording to a combat action. Use direct instructions for the most predictable results.',
+            hybrid: 'Handle clear moves directly. Ask the AI to interpret an unclear action, such as a shove that could be an attack or a distraction.',
+            ai: 'Ask the AI to interpret ordinary typed actions from the conversation. HUD commands still go directly to the engine.',
+        },
+    },
+    {
+        key: 'chatTarget', title: 'Target selection',
+        detail: 'Explicit targets stay locked. Choose how to handle indirect references or a missing name.',
+        example: 'I shoot the one reaching for his weapon.',
+        help: {
+            code: 'Use names and recognized descriptions. An untargeted strike can fall back to the first available enemy.',
+            hybrid: 'Use a clear match. If several enemies could fit, ask the AI to identify the intended target.',
+            ai: 'Let the AI use recent dialogue and events to resolve references such as “him” or “the one reaching for his weapon.”',
+        },
+    },
+    {
+        key: 'chatItem', title: 'Consumable use',
+        detail: 'Every mode checks your inventory and the recipient before using an item.',
+        example: 'I give the medic a healing potion.',
+        help: {
+            code: 'Use a unique inventory match. Name the exact item if several potions fit.',
+            hybrid: 'Handle a clear match directly. Let the AI resolve ambiguity among eligible items.',
+            ai: 'Require the AI to identify the carried item and recipient before the engine spends a charge.',
+        },
+    },
+    {
+        key: 'chatSkill', title: 'Skill interpretation',
+        detail: 'Choose how typed abilities get their tier and effect. Momentum costs and level requirements always apply.',
+        example: 'I channel lightning into a spear and hurl it at the dragon.',
+        help: {
+            code: 'Estimate the tier and effect from recognized wording.',
+            hybrid: 'Handle direct spells and techniques immediately. Ask the AI to interpret unusual tricks in context.',
+            ai: 'Let the AI choose a legal tier and effect. Quick costs 25 Momentum, Strong costs 50 and Ultimate costs 100 at level 3 or higher.',
+        },
+    },
+    {
+        key: 'chatEnvironment', title: 'Environmental actions',
+        detail: 'Choose how scenery and improvised objects can affect a turn.',
+        example: 'I shoot the chandelier chain to drop it on the guards.',
+        help: {
+            code: 'Look for a matching object in the recorded battlefield.',
+            hybrid: 'Use recorded objects directly. Ask the AI about improvised interactions when no object matches.',
+            ai: 'Let the AI judge the interaction in context, even when the battlefield already lists the object.',
+        },
+    },
+    {
+        key: 'chatRecovery', title: 'Missing player action',
+        detail: 'Choose what happens if the AI narrates a typed move but omits the matching game event. An unresolved decision leaves your turn open.',
+        example: 'I strike the nearest guard. The reply describes the hit but omits the attack event.',
+        help: {
+            conservative: 'Allow recovery of clear moves when enough information is available and recovery is enabled.',
+            strict: 'Require a matching player event before resolving the typed action. A narrated hit alone cannot spend the turn.',
+        },
+    },
 ];
+
+const profileHelp = {
+    code: 'Use recognized patterns for typed actions, targets, items, skills and scenery. The engine penalizes repeated defenses and adapts enemies to repeated attacks.',
+    hybrid: 'Handle straightforward moves in code. Ask the AI about uncertain moves and all environmental interactions. The engine still handles repetition and enemy adaptation.',
+    ai: 'Let the AI interpret typed moves, judge repeated defenses and adapt enemies. The engine still tracks HP, dice, inventory, costs and turns. Pure AI switches the engine off.',
+};
 
 function chatRows(eng, engineOn) {
     const current = { ...chatRules(eng), codeDefenseHabits: eng.codeDefenseHabits !== false, codeEnemyAdapt: eng.codeEnemyAdapt !== false };
@@ -75,7 +134,7 @@ function chatRows(eng, engineOn) {
     const profileChoices = Object.entries(chatChoices).map(([mode, label]) => {
         const entries = Object.entries(chatProfile(mode));
         return {
-            label, mode, active: engineOn && entries.every(([key, value]) => current[key] === value),
+            label, mode, help: profileHelp[mode], active: engineOn && entries.every(([key, value]) => current[key] === value),
             fixes: [{ setting: 'enabled', value: true }, { setting: 'engine.enabled', value: true },
                 ...entries.map(([key, value]) => ({ setting: 'engine.' + key, value }))],
         };
@@ -84,22 +143,26 @@ function chatRows(eng, engineOn) {
     return [{
         id: 'chatProfile', group, title: 'Chatbar profile', choices: profileChoices,
         owner: profile?.mode ?? 'hybrid', badge: profile?.label ?? (engineOn ? 'Custom' : 'Engine off'),
-        detail: 'Enables the engine and sets the controls below, defense habits and enemy adaptation. Hybrid is the default. AI-led keeps dice, HP, inventory and turn limits in code.',
-    }, ...chatFields.map(([key, title, detail]) => {
+        detail: 'Selecting a profile enables the engine, sets the six chatbar rules below, and changes defense penalties and enemy adaptation. All profiles start with Conservative recovery.',
+    }, ...chatFields.map(({ key, title, detail, example, help }) => {
         const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : chatChoices;
         return {
-            id: key, group, title, detail, dimmed: !engineOn, badge: choices[current[key]],
+            id: key, group, title, detail, example, dimmed: !engineOn, badge: choices[current[key]],
             owner: key === 'chatRecovery' ? 'code' : current[key],
             choices: Object.entries(choices).map(([value, label]) => ({
-                label, active: current[key] === value, fixes: [{ setting: 'engine.' + key, value }],
+                label, help: help[value], active: current[key] === value, fixes: [{ setting: 'engine.' + key, value }],
             })),
         };
     }), {
         id: 'showChatPreview', group, title: 'Preview before sending', owner: 'code',
         badge: eng.showChatPreview ? 'On' : 'Off', dimmed: !engineOn,
-        detail: 'Show the likely action, target, item count or cost above the chat box. Runs locally as you type.',
+        detail: 'Check how Momentum reads your message as you type. The preview runs locally without sending an AI request or spending your turn.',
         choices: [true, false].map(value => ({
-            label: value ? 'On' : 'Off', active: Boolean(eng.showChatPreview) === value,
+            label: value ? 'On' : 'Off',
+            help: value
+                ? 'Check the predicted action, target, item count or Momentum cost. If the AI must decide, the preview flags it before you send.'
+                : 'Hide the preview. Your typed actions still follow the same interpretation rules.',
+            active: Boolean(eng.showChatPreview) === value,
             fixes: [{ setting: 'engine.showChatPreview', value }],
         })),
     }];
@@ -149,11 +212,12 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: engineOn ? 'CODE + AI VERDICTS' : 'AI ONLY',
             dimmed: false,
             detail: engineOn
-                ? 'Code deterministically owns HP, 1d6 dice rolls, damage math, healing, Momentum, XP, and levels; AI writes choreography and picks qualitative verdicts.'
-                : 'Combat engine & HUD are off; the AI narrates fights freeform without deterministic HP, rolls, or engine tags.',
+                ? 'The AI judges how well your move works. The HUD tracks the result.'
+                : 'The AI narrates combat and keeps track of outcomes without the battle HUD.',
             choices: [
                 {
                     label: 'Code Engine + HUD',
+                    help: 'The engine rolls a six-sided die and calculates damage, healing, HP, Momentum, XP and levels. The AI describes the action and judges its effectiveness.',
                     active: engineOn,
                     fixes: [
                         { setting: 'enabled', value: true },
@@ -162,6 +226,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
                 },
                 {
                     label: 'AI Freeform Only',
+                    help: 'The AI manages fights and progression through narration. Consistency depends on what the model remembers. Separate world trackers can stay enabled.',
                     active: !engineOn,
                     fixes: [{ setting: 'engine.enabled', value: false }],
                 },
@@ -176,16 +241,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : codeGear ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: codeGear
-                ? 'Code scales and clamps weapon ATK, armor DEF, proc chances, and item heal caps by weapon class, tier, and party LV.'
-                : 'AI-declared "atk", "def", "chance", and numeric "heal" values on RPG_GIVE / RPG_EQUIP apply uncapped.',
+                ? 'Equipment and consumables follow progression limits.'
+                : 'The AI sets equipment and consumable values without level-based caps.',
             choices: [
                 {
                     label: 'Code (Class & LV Locked)',
+                    help: 'Limit attack, defense, effect chances and healing according to item class, tier and party level.',
                     active: codeGear,
                     fixes: [{ setting: 'engine.codeGearScaling', value: true }],
                 },
                 {
                     label: 'AI (Uncapped Tag Stats)',
+                    help: 'Use the values the AI assigns. A legendary sword can deliver its full power even early in the campaign.',
                     active: !codeGear,
                     fixes: [{ setting: 'engine.codeGearScaling', value: false }],
                 },
@@ -199,16 +266,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : forgiving ? 'CODE' : 'AI STRICT',
             dimmed: !engineOn,
             detail: forgiving
-                ? 'Code synthesizes missing combat, opening-strike, party-join, and consumable tags from prose if a model omits a comment tag.'
-                : 'Engine updates strictly when the AI emits explicit <!-- RPG_... --> HTML comment tags.',
+                ? 'The engine can recover clear events from narration when the AI leaves out game instructions.'
+                : 'The AI must register supported events for the engine to process them.',
             choices: [
                 {
                     label: 'Code (Auto-Recover)',
+                    help: 'Look for clear evidence of a fight, opening strike, new recruit or consumable use. Recovery can misread ambiguous prose.',
                     active: forgiving,
                     fixes: [{ setting: 'engine.forgiving', value: true }],
                 },
                 {
                     label: 'AI (Strict Tags Only)',
+                    help: 'Require explicit game events. If the AI only describes a recruit joining, the party roster may stay unchanged.',
                     active: !forgiving,
                     fixes: [{ setting: 'engine.forgiving', value: false }],
                 },
@@ -227,11 +296,13 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             choices: [
                 {
                     label: `Code (${ENCOUNTER_METHODS[method]})`,
+                    help: 'Roll for encounters using frequency, scene and cooldown settings. Mixed normally gives 90% sightings and 10% ambushes. On-Field Only gives 2–4 turns to engage or avoid enemies. Classic Sudden Only skips the sighting.',
                     active: encMode !== 'off',
                     fixes: encMode === 'off' ? [{ setting: 'engine.encounters.mode', value: 'normal' }] : [],
                 },
                 {
                     label: 'AI Only (No Rolls)',
+                    help: 'Stop random rolls. The story AI can still start fights in any mode. A chat can override the global frequency and method.',
                     active: encMode === 'off',
                     fixes: [{ setting: 'engine.encounters.mode', value: 'off' }],
                 },
@@ -252,11 +323,13 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             choices: [
                 {
                     label: 'Code + AI',
+                    help: 'Give enemies a 10% chance to attack first on Mixed and Classic rolls. You defend before taking a normal turn. On-Field Only skips this roll.',
                     active: ambushes,
                     fixes: [{ setting: 'engine.ambushes', value: true }],
                 },
                 {
                     label: 'AI Explicit Only',
+                    help: 'Disable automatic surprise rounds. Mixed gives sightings, while Classic still starts battles immediately. Story ambushes remain possible.',
                     active: !ambushes,
                     fixes: [{ setting: 'engine.ambushes', value: false }],
                 },
@@ -270,16 +343,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : enemyTraits ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: enemyTraits
-                ? 'Code rolls Armored and Cleave separately (30% each) when tags, names or size do not already determine them.'
-                : 'Random trait rolls are off. Explicit traits, enemy names and size can still grant Armored or Cleave.',
+                ? 'Eligible enemies roll separately for Armored and Cleave.'
+                : 'Enemy descriptions and explicit traits can still grant abilities without random rolls.',
             choices: [
                 {
                     label: 'Code (Auto-Roll)',
+                    help: 'Roll 30% for each eligible trait. Armored starts with Guarded, which halves incoming damage until broken or expired. Cleave can threaten the whole party. One enemy can have both.',
                     active: enemyTraits,
                     fixes: [{ setting: 'engine.enemyTraits', value: true }],
                 },
                 {
                     label: 'AI (No Rolls)',
+                    help: 'Skip both random rolls. The AI can assign traits directly, and enemy names or size can still grant them.',
                     active: !enemyTraits,
                     fixes: [{ setting: 'engine.enemyTraits', value: false }],
                 },
@@ -292,18 +367,19 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             owner: !engineOn ? 'ai' : codeDef ? 'code' : 'ai',
             badge: !engineOn ? 'AI (ENGINE OFF)' : codeDef ? 'CODE' : 'AI',
             dimmed: !engineOn,
-            detail: (codeDef
-                ? 'Code applies one downgrade for a confirmed repeat among each defender’s last three responses. Effective held protection is exempt.'
-                : 'The AI includes repetition in its verdict. Code still withholds the +5 variety bonus on repeats.') +
-                ' Each defense remembers its original setting, including on swipes.',
+            detail: codeDef
+                ? 'A confirmed repeat among this character’s last three defenses drops one tier. Effective held protection is exempt.'
+                : 'The AI decides whether a predictable defense deserves a worse outcome.',
             choices: [
                 {
                     label: 'Code (Auto-Downgrade)',
+                    help: 'Drop Counter to Clean, Clean to Glancing, or Glancing to Full Hit. Full Hit stays there. Holding effective cover can remain safe until enemies flank you.',
                     active: codeDef,
                     fixes: [{ setting: 'engine.codeDefenseHabits', value: true }],
                 },
                 {
                     label: 'AI (Verdict Only)',
+                    help: 'Use the AI’s verdict without an extra downgrade. The AI can weigh enemy intelligence, timing and positioning. Both modes withhold the +5 variety bonus on confirmed repeats.',
                     active: !codeDef,
                     fixes: [{ setting: 'engine.codeDefenseHabits', value: false }],
                 },
@@ -317,16 +393,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : codeAdapt ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: codeAdapt
-                ? 'Code applies ADAPTED (×0.7) after 2 same-approach SKILL hits on smart foes and rolls dodge/GUARDED reads on spammed FIGHT/SHOOT.'
-                : 'Automatic ADAPTED stances and basic-attack read rolls are off; the AI handles enemy adaptation through prose and verdicts.',
+                ? 'Enemies can learn repeated skills and anticipate basic melee or ranged attacks.'
+                : 'The AI decides when an enemy learns your tactics and how it responds.',
             choices: [
                 {
                     label: 'Code (Auto-Adapt)',
+                    help: 'After two matching solo skill hits, smart enemies can adapt. Matching skills then deal 30% less damage, apply at most one turn of status and lose the creative bonus. Change skill approach to break the stance. Repeated basic attacks can trigger dodges or guards.',
                     active: codeAdapt,
                     fixes: [{ setting: 'engine.codeEnemyAdapt', value: true }],
                 },
                 {
                     label: 'AI (Prose & Verdicts)',
+                    help: 'Skip automatic stances and dodge or guard rolls. The AI can still counter predictable attacks through narration and hit verdicts.',
                     active: !codeAdapt,
                     fixes: [{ setting: 'engine.codeEnemyAdapt', value: false }],
                 },
@@ -340,16 +418,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : codeStatuses ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: codeStatuses
-                ? 'Code automatically infers debuffs and detonates elemental/tactical combos from enemy attack names, skills, and arena props.'
-                : 'Automatic combos and name-based effects are off. Put hit effects on RPG_ATTACK so defense can prevent them. Use RPG_STATUS for independent effects. Gear still applies.',
+                ? 'The engine recognizes supported effects and triggers combinations automatically.'
+                : 'The AI must register effects explicitly. Equipment effects still apply.',
             choices: [
                 {
                     label: 'Code (Auto-Infer & Combos)',
+                    help: 'Infer effects from attack names, skills and battlefield objects. For example, shocking a Chilled target can trigger Conductive Shock.',
                     active: codeStatuses,
                     fixes: [{ setting: 'engine.codeAutoStatuses', value: true }],
                 },
                 {
                     label: 'AI (Explicit Tags Only)',
+                    help: 'Skip automatic combinations and name-based effects. The AI must attach hit effects to an attack so a successful defense can prevent them. Independent effects can be applied separately.',
                     active: !codeStatuses,
                     fixes: [{ setting: 'engine.codeAutoStatuses', value: false }],
                 },
@@ -363,16 +443,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI SHEETS' : deltaScene ? 'CODE + TAGS' : 'AI SHEETS',
             dimmed: !engineOn,
             detail: deltaScene
-                ? 'Code maintains persistent scene state from compact RPG_SCENE delta tags and suppresses bulky inline prose sheets.'
-                : 'Preset inline scene tracker sheets remain active in story prose.',
+                ? 'The engine remembers the latest scene details between replies.'
+                : 'The AI uses the preset’s written scene sheets.',
             choices: [
                 {
                     label: 'Code (RPG_SCENE Deltas)',
+                    help: 'Save only what changes in location, time, danger, activity and captivity. These updates help pace encounters. For example, Normal rolls pause during conversation.',
                     active: deltaScene,
                     fixes: [{ setting: 'engine.deltaScene', value: true }],
                 },
                 {
                     label: 'AI (Inline Prose Sheets)',
+                    help: 'Keep scene information in the story replies when the preset includes tracking sheets. Continuity depends on the model and available chat history.',
                     active: !deltaScene,
                     fixes: [{ setting: 'engine.deltaScene', value: false }],
                 },
@@ -386,11 +468,12 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: worldOn ? 'CODE + TRACKER AI' : 'STORY AI',
             dimmed: false,
             detail: worldOn
-                ? 'Extension runs background JSON extraction into the persistent Codex bar and injects relevant NPCs and locations.'
-                : 'Background World Trackers are off; world memory relies on chat history and preset sheets.',
+                ? 'A background AI updates the Codex and supplies relevant memories to the story AI.'
+                : 'Background tracking is off. The story AI relies on chat history and enabled tracking sheets.',
             choices: [
                 {
                     label: 'Code + Tracker Profile',
+                    help: 'Extract people, places, relationships and world news. When a recruit reveals a name, the Codex can link the new name to an existing identity and preserve its history.',
                     active: worldOn,
                     fixes: [
                         { setting: 'enabled', value: true },
@@ -399,6 +482,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
                 },
                 {
                     label: 'Story AI Only (Off)',
+                    help: 'Stop background extraction. The story model uses information still in context, so older details may be harder to recall.',
                     active: !worldOn,
                     fixes: [{ setting: 'world.enabled', value: false }],
                 },
@@ -412,16 +496,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: choicesOn ? 'ON (AI + HUD)' : 'OFF (OPEN PROSE)',
             dimmed: false,
             detail: choicesOn
-                ? 'AI offers 5 numbered story choices at the end of story replies; Code turns them into clickable HUD buttons.'
-                : 'Numbered 1–5 choice menus are disabled so story replies end naturally on open prose or dialogue.',
+                ? 'The AI offers five suggestions after story replies. You can always type your own action.'
+                : 'Story replies end without a numbered menu.',
             choices: [
                 {
                     label: 'On (5 Choices + HUD)',
+                    help: 'Choose a HUD button or type its number to use the full suggested action. You can also write your own.',
                     active: choicesOn,
                     fixes: [{ setting: 'engine.storyChoices', value: true, prompts: { 'momentum-choices': true } }],
                 },
                 {
                     label: 'Off (Open Prose)',
+                    help: 'Let the AI finish with prose or dialogue and write your next move freely.',
                     active: !choicesOn,
                     fixes: [{ setting: 'engine.storyChoices', value: false, prompts: { 'momentum-choices': false } }],
                 },
@@ -435,16 +521,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'OFF (ENGINE OFF)' : trimRules ? 'CODE' : 'OFF (FULL PRESET)',
             dimmed: !engineOn,
             detail: trimRules
-                ? 'Code strips combat-only preset rules during story turns (and story-only rules during combat) to save tokens and sharpen focus.'
-                : 'Every enabled preset prompt block is sent on every generation without phase trimming.',
+                ? 'Send the preset instructions relevant to the current phase to save context space.'
+                : 'Keep all enabled preset rules available on each generation.',
             choices: [
                 {
                     label: 'Code (Phase-Trimmed)',
+                    help: 'Leave out supported combat-only rules while exploring and unrelated story rules during battle. The preset itself stays intact.',
                     active: trimRules,
                     fixes: [{ setting: 'engine.trimRules', value: true }],
                 },
                 {
                     label: 'Off (Send All Rules)',
+                    help: 'Send all enabled rule blocks in both phases. This uses more context and can help when a custom rule applies across phases.',
                     active: !trimRules,
                     fixes: [{ setting: 'engine.trimRules', value: false }],
                 },
@@ -494,6 +582,13 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
                             <span class="momentum-cp-badge is-${escapeHtml(row.owner)}">${escapeHtml(row.badge)}</span>
                         </div>
                         <div class="momentum-cp-detail">${escapeHtml(row.detail)}</div>
+                        <details class="momentum-cp-help" data-control="${escapeHtml(row.id)}">
+                            <summary>Compare options${row.example ? ' with an example' : ''}</summary>
+                            ${row.example ? `<p><em>“${escapeHtml(row.example)}”</em></p>` : ''}
+                            <dl>${row.choices.map(ch =>
+                                `<dt>${escapeHtml(ch.label)}</dt><dd>${escapeHtml(ch.help)}</dd>`
+                            ).join('')}</dl>
+                        </details>
                         <div class="momentum-check-fixes">${buttonsHtml}</div>
                     </li>`;
                 })
@@ -509,7 +604,9 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
     return `
         <div class="momentum-cp">
             <p class="momentum-guide-intro">
-                Choose what <b>Code</b> enforces and what the <b>AI</b> decides in prose and tags.
+                <b>Code</b> applies fixed rules. <b>Hybrid</b> combines those rules with AI judgement.
+                <b>AI</b> lets the model decide from the story. You can mix settings.
+                AI-led chat keeps the engine running. Pure AI turns it off.
             </p>
             <div class="momentum-cp-summary">
                 <div class="momentum-cp-counts">
@@ -521,7 +618,8 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
             </div>
             <div class="momentum-check-section">
                 <div class="momentum-check-section-head">Campaign history</div>
-                <p>Changes to chatbar interpretation, defense, statuses, gear, adaptation, enemy traits, ambushes, story choices and forgiving mode apply to future turns. Older turns in this chat keep their saved rules. Turns without a record use the settings in effect before you switch.</p>
+                <p>New combat and chatbar rules apply to future turns. Earlier turns and swipes keep their saved rules. Older turns without a record keep the rules in effect before you switch.</p>
+                <p>Preview how your current rules would change the party, enemies and inventory. Only confirming replaces earlier rules. Chat text and stored encounter rolls stay intact.</p>
                 <button type="button" class="menu_button momentum-cp-recalculate">Preview recalculation for this chat</button>
             </div>
             ${groupsHtml}

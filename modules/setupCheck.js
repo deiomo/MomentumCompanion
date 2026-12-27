@@ -224,7 +224,12 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         draftOverrides = next;
     }
 
+    const openComparisons = new Set();
     function captureOpenCards() {
+        box.querySelectorAll('details.momentum-cp-help').forEach((el) => {
+            if (el.open) openComparisons.add(el.dataset.control);
+            else openComparisons.delete(el.dataset.control);
+        });
         box.querySelectorAll('details.momentum-pe-card[data-section-key]').forEach((el) => {
             const key = el.dataset.sectionKey;
             if (!key) return;
@@ -287,6 +292,9 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 <div class="momentum-guide-footer">
                     <button type="button" class="menu_button momentum-modal-tab" data-tab="prompts">📝 Customize Extension Prompts →</button>
                 </div>`;
+            box.querySelectorAll('details.momentum-cp-help').forEach((el) => {
+                el.open = openComparisons.has(el.dataset.control);
+            });
         } else if (activeTab === 'prompts') {
             const preview = getLiveEnginePromptPreview({
                 mode: previewMode,
