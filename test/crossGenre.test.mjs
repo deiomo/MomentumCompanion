@@ -254,6 +254,9 @@ test('both presets teach terminal, intent, scene, identity and prop rules', t =>
         const rules = Object.fromEntries(preset.prompts.map(p => [p.identifier, p.content]));
         assert.match(rules['momentum-gameover'], /alone on the final line/);
         assert.match(rules['momentum-battle'], /leave the turn open/);
+        assert.match(rules['momentum-battle'], /exactly one matching player event/);
+        assert.match(rules['momentum-battle'], /unconditional party surrender/);
+        assert.match(rules['momentum-bridge'], /exact carried item and party recipient/);
         assert.match(rules['momentum-classes'], /hostile intent/);
         assert.match(rules['momentum-statuses'], /targetSide/);
         assert.match(rules['momentum-bridge'], /"slot":"item"/);

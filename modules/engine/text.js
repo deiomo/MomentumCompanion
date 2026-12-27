@@ -43,7 +43,7 @@ export const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\
 
 /** Only explicit author questions pause play. Unclear actions stay in play. */
 export function isOutOfCharacter(message) {
-    return Boolean(message?.is_user && /^\s*(?:\[ooc\]|[[(]?ooc\s*:)/i.test(message.mes));
+    return Boolean(message?.is_user && /^\s*(?:\[ooc\]|(?:\[|\({1,2})?\s*ooc\s*:)/i.test(message.mes));
 }
 
 /** True when player input includes a non-OOC parenthetical stage direction like "(skip to nightfall)". */

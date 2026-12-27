@@ -2,6 +2,7 @@
 // and Extension Prompt Editor (section overrides + live [MOMENTUM ENGINE] preview).
 // No SillyTavern or DOM imports so it can be unit-tested directly in Node.
 
+import { chatRules, chatProfile } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
 
 function escapeHtml(text) {
@@ -42,7 +43,7 @@ export const CONTROL_PRESETS = [
     },
     {
         id: 'hybrid_light',
-        label: '🤝 Hybrid (Code Math + AI Judgment)',
+        label: '🤝 AI judgment for combat rules',
         description: 'Code tracks HP, 1d6 rolls, Momentum, levels, and scene state; AI judges defense repetition, adaptation, statuses, traits, and gear stats.',
         fixes: [
             { setting: 'enabled', value: true },
@@ -65,6 +66,52 @@ export const CONTROL_PRESETS = [
         fixes: [{ setting: 'engine.enabled', value: false }],
     },
 ];
+
+const chatChoices = { code: 'Code-led', hybrid: 'Hybrid', ai: 'AI-led' };
+const chatFields = [
+    ['chatAction', 'Freeform actions', 'Code uses recognized actions. Hybrid asks the GM about unclear moves. AI asks for a decision on freeform turns. HUD commands always use the engine.'],
+    ['chatTarget', 'Target selection', 'Code can use the first available foe for an untargeted strike. Hybrid defers uncertain choices among foes. AI interprets indirect references. Explicit targets stay locked.'],
+    ['chatItem', 'Consumable use', 'Code resolves unique inventory matches. Hybrid asks about ambiguous uses. AI requires an item event. All modes validate stock and recipient.'],
+    ['chatSkill', 'Skill interpretation', 'Code infers skill tiers. Hybrid recognizes direct skills. AI chooses a legal tier and effect for freeform abilities.'],
+    ['chatEnvironment', 'Environmental actions', 'Code uses known arena props. Hybrid defers improvised interactions. AI judges how the surroundings affect the action.'],
+    ['chatRecovery', 'Missing player event', 'Conservative allows recovery of clear actions. Strict requires a matching event for chatbar actions. Unresolved decisions always leave the turn open.'],
+];
+
+function chatRows(eng, engineOn) {
+    const current = { ...chatRules(eng), codeDefenseHabits: eng.codeDefenseHabits !== false, codeEnemyAdapt: eng.codeEnemyAdapt !== false };
+    const group = 'Chatbar interpretation';
+    const profileChoices = Object.entries(chatChoices).map(([mode, label]) => {
+        const entries = Object.entries(chatProfile(mode));
+        return {
+            label, mode, active: engineOn && entries.every(([key, value]) => current[key] === value),
+            fixes: [{ setting: 'enabled', value: true }, { setting: 'engine.enabled', value: true },
+                ...entries.map(([key, value]) => ({ setting: 'engine.' + key, value }))],
+        };
+    });
+    const profile = profileChoices.find(choice => choice.active);
+    return [{
+        id: 'chatProfile', group, title: 'Chatbar profile', choices: profileChoices,
+        owner: profile?.mode ?? 'hybrid', badge: profile?.label ?? (engineOn ? 'Custom' : 'Engine off'),
+        detail: 'Enables the engine and sets the controls below, defense habits and enemy adaptation. Hybrid is the default. AI-led keeps dice, HP, inventory and turn limits in code.',
+    }, ...chatFields.map(([key, title, detail]) => {
+        const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : chatChoices;
+        return {
+            id: key, group, title, detail, dimmed: !engineOn, badge: choices[current[key]],
+            owner: key === 'chatRecovery' ? 'code' : current[key],
+            choices: Object.entries(choices).map(([value, label]) => ({
+                label, active: current[key] === value, fixes: [{ setting: 'engine.' + key, value }],
+            })),
+        };
+    }), {
+        id: 'showChatPreview', group, title: 'Preview before sending', owner: 'code',
+        badge: eng.showChatPreview ? 'On' : 'Off', dimmed: !engineOn,
+        detail: 'Show the likely action, target, item count or cost above the chat box. Runs locally as you type.',
+        choices: [true, false].map(value => ({
+            label: value ? 'On' : 'Off', active: Boolean(eng.showChatPreview) === value,
+            fixes: [{ setting: 'engine.showChatPreview', value }],
+        })),
+    }];
+}
 
 /**
  * Builds the modular ownership matrix showing what is currently handled by deterministic Code vs the AI,
@@ -119,6 +166,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
                 },
             ],
         },
+        ...chatRows(eng, engineOn),
         {
             id: 'gear_scaling',
             group: 'Core Combat & Math',
@@ -490,7 +538,7 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
             </div>
             <div class="momentum-check-section">
                 <div class="momentum-check-section-head">Campaign history</div>
-                <p>Changes to defense, statuses, gear, adaptation, enemy traits, ambushes, story choices and forgiving mode apply to future turns. Older turns in this chat keep their saved rules. Turns without a record use the settings in effect before you switch.</p>
+                <p>Changes to chatbar interpretation, defense, statuses, gear, adaptation, enemy traits, ambushes, story choices and forgiving mode apply to future turns. Older turns in this chat keep their saved rules. Turns without a record use the settings in effect before you switch.</p>
                 <button type="button" class="menu_button momentum-cp-recalculate">Preview recalculation for this chat</button>
             </div>
             ${groupsHtml}

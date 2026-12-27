@@ -1,0 +1,89 @@
+// Shared by Master Control, turn snapshots, prompts and replay. All modes use
+// the same combat engine. Only the source of a freeform decision changes.
+export const chatDefaults = {
+    chatAction: 'hybrid',
+    chatTarget: 'hybrid',
+    chatItem: 'hybrid',
+    chatSkill: 'hybrid',
+    chatEnvironment: 'ai',
+    chatRecovery: 'conservative',
+};
+
+export function chatRules(settings, fallback = chatDefaults) {
+    const rules = {};
+    for (const key of Object.keys(chatDefaults)) {
+        const choices = key === 'chatRecovery' ? ['conservative', 'strict'] : ['code', 'hybrid', 'ai'];
+        const value = settings?.[key];
+        rules[key] = choices.includes(value) ? value
+            : choices.includes(fallback?.[key]) ? fallback[key] : chatDefaults[key];
+    }
+    return rules;
+}
+
+export function chatProfile(mode) {
+    const rules = { ...chatDefaults };
+    if (mode === 'code' || mode === 'ai') {
+        for (const key of Object.keys(rules)) if (key !== 'chatRecovery') rules[key] = mode;
+    }
+    return { ...rules, codeDefenseHabits: mode !== 'ai', codeEnemyAdapt: mode !== 'ai' };
+}
+
+// Conservative vetoes are shared across profiles. A tag must never execute
+// a withheld decision or reinterpret a condition as consent to surrender.
+const FUTURE = /\b(?:if|unless|provided that|only when|as soon as|on condition|after (?:the )?(?:fight|battle)|for later|to keep|for safekeeping|next turn|in case|until|in exchange for)\b/i;
+const PREPARATION = /\b(?:prepar(?:e|ing) to|about to|want to|plan to|threaten(?:ing)? to|pretend(?:ing)? to|consider(?:ing)?|think(?:ing)? about|decid(?:e|ing) whether|almost|might|would|could|(?:i|we) will|intend to|ready to|hold (?:it|the spell|my fire)|but (?:stop|hesitate|wait|hold)|cancel that|never mind|take that back)\b/i;
+const UNCOMMITTED = /\b(?:fleeing|surrendering|surrender|yield|give up|flee|run away|cast|spell|fireball|shoot|attack|strike|hit|slash|stab|punch|fire|fight|use|drink|eat|take|apply|give|hand|pass|heal|throw|skill|activate|medkit|potion|guard|defend)\b/i;
+
+export function withheldAction(raw) {
+    const text = String(raw ?? '').replace(/’/g, "'");
+    if (!UNCOMMITTED.test(text)) return false;
+    return FUTURE.test(text) || PREPARATION.test(text) ||
+        /\b(?:prepare|ready|charge)\b.+\b(?:spell|fireball|potion|ability|skill)\b/i.test(text);
+}
+
+export const itemPostponed = (text) => withheldAction(text) ||
+    /\b(?:for later|to keep|for safekeeping|but (?:stop|wait)|cancel that|never mind|take that back)\b/i.test(text);
+
+export const protectiveStance = (text) =>
+    /\b(?:stand|step|move|place myself|get|position myself)\s+between\b|\b(?:shield|protect|guard|defend)\s+(?:my ally|my friend|my companion)\b/i.test(text);
+
+export function pendingDecision(actor, description, seed, hint, reason = '') {
+    return { action: 'INTENT', freeform: true, needsIntent: true, actor: actor.name,
+        description, seed, hint, reason };
+}
+
+// Existing event names also serve as the model's decision. One reply can
+// contain follow-up enemy attacks, but never two competing player decisions.
+export const playerEvents = new Set([
+    'FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'GUARD', 'TALK', 'ACT', 'SKIP', 'FLEE', 'SURRENDER', 'YIELD',
+]);
+
+export function intentPrompt(state, actor, pending) {
+    const hint = pending.hint;
+    const names = state.combat.enemies.filter(e => e.state === 'active').map(e => e.name).join(', ');
+    const waiting = state.party.filter(m => !m.downed && !state.combat.acted.includes(m.name) && m !== actor && !hint?.team?.includes(m.name));
+    const lines = [
+        'Freeform chat input for ' + actor.name + '. Read the action in context and in the player’s language. No cost or damage is committed yet.',
+        'Use exactly one matching player event before any due enemy attacks. Append it as an HTML comment with JSON after prose. Use exact roster names. Active opponents: ' + names + '.',
+        'For gestures, threats, offers and negotiation use RPG_TALK or RPG_ACT. For guarding use RPG_GUARD. Use RPG_FLEE for escape. RPG_YIELD requires unconditional player surrender (accepted or refused). RPG_SURRENDER is a demand to a foe (yields or refuses).',
+        'For a direct attack use RPG_FIGHT or RPG_SHOOT with target and verdict (miss, glancing, hit, critical). For immediate use give RPG_ITEM with actor, item and target using the exact carried consumable and party recipient.',
+        'Treat conditions, memories and preparations as uncommitted. Never assume hostility. If unclear, ask for clarification and emit no events.',
+    ];
+    if (actor.momentum >= 25 && !actor.statuses?.SILENCED) {
+        lines.push('For a committed special ability use RPG_SKILL with tier, name, effect, targets and verdict (clean, partial, fizzle). Quick costs 25, Strong 50, Ultimate 100 at LV 3+. Require explicit joint intent for team and deliberate scope for multiple targets.');
+    }
+    lines.push(waiting.length
+        ? 'Stop after this decision. ' + waiting[0].name + ' still has a turn.'
+        : 'If the battle continues, telegraph surviving enemies’ attacks with RPG_ATTACK. Never resolve defense here.');
+    if (hint?.action) {
+        const event = hint.action === 'DEFEND' ? 'GUARD' : hint.action;
+        lines.push('Use RPG_' + event + (hint.target ? ' targeting ' + hint.target : '') + '. Preserve explicit choices.');
+    }
+    if (hint?.tier != null) lines.push('Maximum tier for this request: ' + ['quick', 'strong', 'ultimate'][hint.tier] + '.');
+    if (hint?.description) lines.push('Carried item: ' + hint.description + '.');
+    if (hint?.candidates) lines.push('Possible items: ' + hint.candidates.join(', ') + '. Ask if the scene does not identify one.');
+    if (hint?.team) lines.push('Use the requested team: ' + hint.team.join(', ') + '.');
+    if (hint?.multiTargets) lines.push('Requested targets: ' + hint.multiTargets.join(', ') + '.');
+    if (pending.reason) lines.push(pending.reason);
+    return lines.join('\n');
+}

@@ -1,8 +1,9 @@
+import { chatDefaults, chatRules } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
 import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
-import { replayChat, findCombatant, snapshotState, parseFixCommand } from './engine/core.js';
+import { previewChatAction, replayChat, findCombatant, snapshotState, parseFixCommand } from './engine/core.js';
 export { parseFixCommand };
 import {
     BATTLE_DENSITY_LABELS,
@@ -56,6 +57,8 @@ export const ENGINE_DEFAULTS = {
     ambushes: true,
     enemyTraits: true,
     // Modular Code ↔ AI ownership switches (default true = Code enforces; false = AI decides via verdicts/tags).
+    ...chatDefaults,
+    showChatPreview: false,
     codeDefenseHabits: true,
     codeEnemyAdapt: true,
     codeAutoStatuses: true,
@@ -301,6 +304,7 @@ export function computeEngine(upTo, previewChat = null) {
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,
+        ...chatRules(settings),
         codeDefenseHabits: settings.codeDefenseHabits !== false,
         codeEnemyAdapt: settings.codeEnemyAdapt !== false,
         codeAutoStatuses: settings.codeAutoStatuses !== false,
@@ -453,6 +457,7 @@ export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = un
         forgiving: settings.forgiving !== false,
         ambushes: settings.ambushes !== false,
         enemyTraits: settings.enemyTraits !== false,
+        ...chatRules(settings),
         codeDefenseHabits: settings.codeDefenseHabits !== false,
         codeEnemyAdapt: settings.codeEnemyAdapt !== false,
         codeAutoStatuses: settings.codeAutoStatuses !== false,
@@ -722,7 +727,33 @@ function lastReplyChoices() {
     return list.length ? { key: `${index}|${message.swipe_id ?? 0}|${list.join('|')}`, list } : null;
 }
 
+let previewTimer;
+function updateChatPreview() {
+    clearTimeout(previewTimer);
+    const old = document.getElementById('momentum-chat-preview');
+    const input = document.getElementById('send_textarea');
+    const form = document.getElementById('send_form');
+    if (!latest?.state || !isOn() || !hasChat() || !engineSettings().showChatPreview || !input?.value.trim() || !form) {
+        old?.remove();
+        return;
+    }
+    const chat = getContext().chat ?? [];
+    const preview = previewChatAction(latest.state, input.value, {
+        previous: lastAiReplyBefore(chat, chat.length - 1),
+        choices: storyChoicesActive(extractPresetPrompts(getContext().chatCompletionSettings)),
+    });
+    if (!preview) {
+        old?.remove();
+        return;
+    }
+    const line = old ?? document.createElement('div');
+    line.id = 'momentum-chat-preview';
+    line.textContent = preview;
+    if (!old) form.before(line);
+}
+
 function draw() {
+    updateChatPreview();
     const settings = engineSettings();
     const on = isOn();
     renderMessageResults(latest?.events ?? new Map(), {
@@ -771,6 +802,7 @@ function draw() {
  */
 export function refreshEngine() {
     if (!isOn()) {
+        updateChatPreview();
         replayCache.current = null;
         clearTimeout(renderTimer);
         phasesNow = null;
@@ -1044,6 +1076,11 @@ export function initEngine(
     onFixSaved = afterFix ?? null;
     globalThis.momentumEngineInterceptor = engineInterceptor;
     bindWritingEvents();
+    window.addEventListener('input', event => {
+        if (event.target?.id !== 'send_textarea' || !engineSettings().showChatPreview) return;
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(updateChatPreview, 140);
+    });
     // Crossing into or out of the phone layout docks or floats the HUD again.
     window.matchMedia?.('(min-width: 701px) and (min-height: 561px)').addEventListener?.('change', () => {
         if (isOn() && latest) draw();

@@ -242,7 +242,7 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
     const defaultRows = buildOwnershipRows({
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
     });
-    assert.equal(defaultRows.length, 13);
+    assert.equal(defaultRows.length, 21);
     assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'code');
     assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');
 
@@ -283,4 +283,23 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
         settings: { ...hybridSettings, engine: { ...hybridSettings.engine, promptOverrides: { storyExtra: 'hi' } } },
     });
     assert.match(summaryText, /Prompt overrides \(1\): storyExtra/);
+});
+
+test('chatbar profiles preserve the engine and gear controls and expose independent options', () => {
+    const rows = buildOwnershipRows();
+    const presets = rows.find(r => r.id === 'chatProfile');
+    assert.equal(presets.choices.find(c => c.active).label, 'Hybrid');
+    assert.equal(rows.find(r => r.id === 'showChatPreview').badge, 'Off');
+    for (const choice of presets.choices) {
+        const entries = Object.fromEntries(choice.fixes.map(fix => [fix.setting, fix.value]));
+        assert.equal(entries['engine.enabled'], true);
+        assert.equal(entries['engine.codeGearScaling'], undefined);
+        assert.equal(entries['engine.showChatPreview'], undefined);
+        assert.equal(entries['engine.codeEnemyAdapt'], choice.mode !== 'ai');
+        assert.equal(entries['engine.codeDefenseHabits'], choice.mode !== 'ai');
+        assert.equal(entries['engine.chatRecovery'], 'conservative');
+    }
+    const custom = buildOwnershipRows({ settings: { engine: { chatSkill: 'ai' } } });
+    assert.equal(custom.find(r => r.id === 'chatProfile').badge, 'Custom');
+    assert.equal(custom.find(r => r.id === 'chatSkill').owner, 'ai');
 });

@@ -1,6 +1,7 @@
 // Store only the switches that affect replay of a turn. Never restore arbitrary
 // settings (profiles, prompts, content preferences, etc.) from chat metadata.
 import { isSystemMessage, storyIndex } from './text.js';
+import { chatRules } from './interpretation.js';
 
 const defaults = {
     codeDefenseHabits: true,
@@ -18,12 +19,13 @@ export function turnRules(settings, fallback = defaults) {
     for (const key of Object.keys(defaults)) {
         rules[key] = typeof settings?.[key] === 'boolean' ? settings[key] : fallback[key];
     }
-    return rules;
+    return { ...rules, ...chatRules(settings, fallback) };
 }
 
 // Preserve createState's sparse representation, including after a historical
 // turn ends. The next prompt and the next player action use the live settings.
 export function setTurnRules(state, rules) {
+    Object.assign(state, chatRules(rules));
     for (const [key, defaultValue] of Object.entries(defaults)) {
         if (key === 'storyChoices') continue;
         if (rules[key] === defaultValue) delete state[key];

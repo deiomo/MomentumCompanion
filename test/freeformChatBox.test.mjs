@@ -238,8 +238,8 @@ test('Chat-box only: "I do a twirl and hit all the enemies" defaults to Quick (2
     u.ai(tag('DEFEND', { results: [{ attacker: 'Archdemon', target: 'Kai', verdict: 'counter', move: 'duck counter', varied: true }] }));
     assert.equal(u.state.party[0].momentum, 35);
     u.user('I activate my Mystic Eyes on the Archdemon');
-    assert.equal(u.state.combat.pending?.action, 'FIGHT', 'Unrecognized custom proper-noun power starts as flexible freeform FIGHT');
-    assert.match(u.prompt(), /Freeform chat input.*RPG_SKILL/i);
+    assert.equal(u.state.combat.pending?.action, 'INTENT', 'Unrecognized custom power awaits a structured GM decision');
+    assert.match(u.prompt(), /Freeform chat input.*RPG_SKILL/is);
     // AI judges it as a SKILL (even asking for "strong", which engine clamps to Quick 25 M!)
     u.ai(
         tag('SKILL', {

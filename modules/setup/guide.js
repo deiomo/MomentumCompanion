@@ -57,15 +57,19 @@ export const PLAYER_GUIDE_SECTIONS = [
     {
         id: 'controls',
         title: '3. Battle Controls — Battle HUD (Recommended) & Chat Box',
-        summary: 'Mainly use the color-coded Battle HUD for reliable turns (freeform chat works too, with caveats).',
+        summary: 'Use the HUD to specify a command or write one action in the chat box.',
         bullets: [
             {
                 lead: 'Color-coded Battle HUD (Recommended)',
                 body: 'Recommended for most combat turns so targeting, Momentum costs, and actions stay 100% unambiguous. Click any red Enemy card to lock your target; green/teal Party chips show HP, LV, Momentum (M 0–100), and stance; gold badges mark neutral Bystanders. Desktop keys 1–9 trigger commands and menu options.',
             },
             {
-                lead: 'Freeform Chat Box (Experimental / Can Be Finicky)',
-                body: 'You can also type actions directly in chat — e.g. "I drink a healing potion" or "I slash across the bandits" — and the engine will infer items, movement, targeting, and skill tiers. Disclaimer: 100% freeform chat-box combat can still be finicky depending on phrasing and AI model behavior, so using the Battle HUD is strongly recommended for main play (save the chat box primarily for Defense turns and custom SKILL / TALK descriptions).',
+                lead: 'Chatbar interpretation',
+                body: 'Open /momentum control to choose a chatbar profile. Hybrid handles direct actions and asks the GM to interpret unusual ones in the same reply. Code-led prefers explicit commands. AI-led asks for a GM decision on freeform actions while Companion enforces costs and rolls. Pure AI disables the engine.',
+            },
+            {
+                lead: 'Preview before sending',
+                body: 'Turn on the optional preview in Master Control to check the target, stack or cost while typing. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
             },
             {
                 lead: 'Mid-battle Prose Length (⚙)',

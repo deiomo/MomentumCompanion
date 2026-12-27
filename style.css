@@ -3339,3 +3339,15 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 }
 
 
+
+#momentum-chat-preview {
+    flex: 0 0 auto;
+    padding: 0.25rem 0.65rem;
+    font-size: 0.88em;
+    line-height: 1.35;
+    color: var(--SmartThemeBodyColor);
+    background: var(--SmartThemeBlurTintColor);
+    overflow-wrap: anywhere;
+    max-height: 4.6em;
+    overflow-y: auto;
+}

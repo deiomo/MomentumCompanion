@@ -1,4 +1,6 @@
+import { intentPrompt } from './interpretation.js';
 import {
+    CHECK_ACT_RE,
     activeEnemies,
     currentActor,
     waitingMembers,
@@ -1142,7 +1144,9 @@ function storyLines(
         );
     }
     const storyItemHit = matchFreeformItem(s, s.party[0], playerMessage);
-    if (storyItemHit?.item) {
+    if (s.chatItem === 'ai' || storyItemHit?.candidates) {
+        lines.push('Interpret item use in context. For one immediate use emit RPG_ITEM with the exact carried item and recipient. For an unclear recipient or item, ask before consuming. No RPG_TAKE for consumption.');
+    } else if (storyItemHit?.item) {
         lines.push(
             `Item action detected ("${storyItemHit.item.name}" → ${storyItemHit.target.name}): emit ${event('ITEM', { item: storyItemHit.item.name, target: storyItemHit.target.name })} to consume it and apply its healing/cure/buff (do NOT use RPG_TAKE when consuming an item).`,
         );
@@ -1230,7 +1234,7 @@ function storyLines(
         return lines;
     }
     lines.push(resolveOverride(overrides, 'combatOpen', defaultCombatOpenLine(s)) + ' ' + ideas(s.party[0]));
-    const openingStrike = detectStoryOpeningStrike(s, playerMessage);
+    const openingStrike = s.chatAction !== 'ai' && detectStoryOpeningStrike(s, playerMessage);
     if (openingStrike) {
         const strikerName = openingStrike.actor || s.party[0].name;
         const tagKind = openingStrike.ranged ? 'SHOOT' : 'FIGHT';
@@ -1460,12 +1464,14 @@ function statePrompt(
             ...(habits ? [habits] : []),
             judgeLine,
             defenseOwnership(code),
+            ...(s.chatItem === 'ai' || liveDefItem?.candidates
+                ? ['Judge defensive item use from context. Only for a committed use include one RPG_ITEM with the exact item and recipient before RPG_DEFEND.'] : []),
             ...(defItemSpec
                 ? [
                       `Defensive item ("${defItemSpec.item}" → ${defItemSpec.target}): also append ${event('ITEM', defItemSpec)} alongside RPG_DEFEND.`,
                   ]
                 : []),
-            `Choreograph the defense exchange across the active response length and stop before the next action, then append ${defItemSpec ? 'this required defense event' : 'only this required event'} at the very end after prose with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` +
+            `Choreograph the defense exchange across the active response length and stop before the next action, then append ${defItemSpec || s.chatItem === 'ai' || liveDefItem?.candidates ? 'this required defense event' : 'only this required event'} at the very end after prose with every row's verdict ("full", "glancing", "clean", or "counter") and tactic filled in: ` +
                 event('DEFEND', { results: incoming }),
             ...(overrides.combatExtra ? [overrides.combatExtra] : []),
         );
@@ -1476,15 +1482,9 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return finishCombat(lines.concat('Await a valid player command. No events.'));
-        if (p.needsIntent) {
-            return finishCombat(lines.concat(
-                'Freeform chat input for ' + actor.name + '. Interpret the player’s intent in their language. ' +
-                'Use RPG_TALK for gestures or dialogue, RPG_YIELD only for explicit surrender, ' +
-                (actor.momentum >= 25 && !actor.statuses?.SILENCED ? 'RPG_SKILL for a special ability, ' : '') +
-                'or RPG_FIGHT / RPG_SHOOT only for a clear attack. Give the matching action tag and any attacks due afterward. ' +
-                'If unclear, ask for clarification and emit no events. Never assume hostility.',
-            ));
-        }
+        if (p.needsIntent) return finishCombat(lines.concat(intentPrompt(s, actor, p)));
+        if (p.withheld) lines.push('Preparation, conditions and threats are uncommitted. Use RPG_TALK only. No attack, item use, spell or surrender.');
+        if (p.freeform && s.chatRecovery === 'strict') lines.push('A matching player event is required for this turn.');
         if (scenePlanOn) {
             lines.push(
                 'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain), and still append required <!-- RPG_... --> tag(s) at the very end after prose.',
@@ -1545,9 +1545,7 @@ function statePrompt(
                       : '');
             const freeformNote = p.unaffordableSkill
                 ? ` Insufficient Momentum for SKILL (${actor.momentum}/25): resolve "${p.description}" strictly as a basic single-target ${isRanged ? 'ranged shot' : 'strike'} against ${hasLockedTarget ? target : `the matching foe from [${foeListText}]`} with no AoE, magic, or skill payoff (builds Momentum on hit).`
-                : p.freeform && p.description && actor.momentum >= 25 && !(actor.statuses?.SILENCED > 0)
-                  ? ` Freeform chat input ("${p.description}"): keep RPG_FIGHT for an ordinary strike, or if this invokes a special/lore ability, AoE, or arena trick emit ${event('SKILL', { actor: actor.name, tier: 'quick', name: 'Skill', effect: 'damage', targets: [target], verdict: 'clean' })} ("tier":"quick" [25 M] default; "strong" [50 M] only for heavy/party-wide moves at M≥50; "ultimate" [100 M] only for explicit ultimates at LV≥3 & M=100${!hasLockedTarget ? `; set "targets" from [${foeListText}] or ["All enemies"]` : ''}; or RPG_ITEM / RPG_GUARD / RPG_TALK if matching).`
-                  : '';
+                : p.freeform ? ' Keep this basic attack and any explicit target. Do not upgrade it to a paid skill or a different action.' : '';
             if (adapt?.kind === 'dodge') {
                 return (
                     event('FIGHT', { actor: actor.name, target, verdict: 'miss' }) +
@@ -1588,13 +1586,13 @@ function statePrompt(
                     ? ' — note: "meaningful" or "breakthrough" inflicts HESITANT (conflicted, weakened attack this round)'
                     : '';
         const talkResolveClause = !isTalkToNonEnemy && foes.length
-            ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: /^check\b/i.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${talkHesitantNote}.`
+            ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: CHECK_ACT_RE.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${talkHesitantNote}.`
             : '';
         const rules = {
             FIGHT: makeStrikeRule(false),
             SHOOT: makeStrikeRule(true),
             ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
-            DEFEND: 'Guard the next hit. Narrate the stance only, then telegraph any due attacks.',
+            DEFEND: 'Guard the next hit. Emit RPG_GUARD {} and telegraph any due attacks.',
             TALK:
                 `Non-attack / dialogue turn${p.target && !p.targetFlexible ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${talkWhoLabel} ${isTeamTalk ? 'are' : 'is'} speaking or acting non-violently rather than attacking (do NOT narrate ${talkWhoLabel} attacking and do NOT emit RPG_FIGHT).` +
                 talkResolveClause +
