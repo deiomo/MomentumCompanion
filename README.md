@@ -109,6 +109,12 @@ Name each defender and describe their response. For example, “I dive right. Mi
 - **NSFW Battles (18+):** Optional weighted theme roller (44 built-in themes plus custom list), female/male ratio slider, per-chat override, and automatic setup-check sync with the preset's Horny Enemies / DoL toggle.
 - **A-Life & Nemesis Simulation:** Autonomous off-screen world simulation, recurring rivals/nemeses, persistent clothing tracking, and **Scene Sheet**, **A-Life World Tracker**, and **NPC / Location / News Codex** sheets — either in-reply or offloaded to a background model via **World Trackers**.
 
+### When a recruit reveals their name
+
+If Pointman 2 introduces himself as Tomas, the story model can send `<!-- RPG_RENAME {"from":"Pointman 2","to":"Tomas"} -->`. World Trackers can also report `{"name":"Tomas","previousName":"Pointman 2"}`. Companion keeps his party slot, HP, level, XP, equipment and combat history. The Codex keeps Pointman 2 as a searchable alias. Use Tomas for future actions.
+
+**Repair an existing split** with `/momentum rename Pointman 2 -> Tomas`. Use the exact current roster name. In **Codex → NPCs**, you can also select the old profile, choose **Rename / merge**, enter the new name and confirm. If both profiles exist, Tomas’s fields take priority and the old profile fills any gaps. Two current party members cannot be merged. Corrections are saved on the current message. Rewinding past it restores the earlier names.
+
 ### Presentation & Utilities
 - **Master Control Panel & Prompt Editor:** Live ownership dashboard showing every subsystem handled by deterministic **Code** vs the **AI**, modular per-feature Code ↔ AI switches (defense repetition, enemy adaptation, automatic status/combo procs, gear stat locking, tag recovery, ambushes, spawn traits, random encounters, scene deltas, World Trackers, CYOA menus, and phase rule trimming), and an in-app **Prompt Editor & Live Preview** for `[MOMENTUM ENGINE]` instructions.
 - **Combat Visual FX & HUD Skins:** `Classic`, `Slate`, and `Duskfall` HUD skins (docked or draggable/resizable floating window) with encounter cut-ins, defense screen shake & slash impact, class-scaled ambient overlays and particles, black side bars, HUD cutout, and result banners.

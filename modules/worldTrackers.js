@@ -5,6 +5,7 @@
 import { extension_prompt_roles, extension_prompt_types } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
+import { replyNameChanges } from './engine/npcIdentity.js';
 import { isOutOfCharacter, isSystemMessage, nameKey } from './engine/text.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
@@ -32,6 +33,7 @@ let getSettingsRef = () => ({ world: WORLD_DEFAULTS });
 let isInCombat = () => false;
 let npcInfo = () => null;
 let onFixRef = null;
+let onIdentityUpdate = null;
 let pending = null;
 let status = { kind: 'idle', text: '' };
 let latest = null;
@@ -55,14 +57,14 @@ function chatPins() {
     return pins && typeof pins === 'object' && !Array.isArray(pins) ? pins : {};
 }
 
-function tierInput() {
+function tierInput(upTo) {
     let engine = null;
     try {
-        engine = npcInfo();
+        engine = npcInfo(upTo);
     } catch (error) {
         console.warn('[Momentum Companion] Could not read the party for NPC tiers.', error);
     }
-    return { party: engine?.party ?? [], foes: engine?.foes ?? [], pins: chatPins() };
+    return { party: engine?.party ?? [], companions: engine?.companions ?? [], foes: engine?.foes ?? [], pins: chatPins(), renames: engine?.renames };
 }
 
 /** Pins an NPC as major or minor in this chat (null unpins), then recomputes. Returns the new world. */
@@ -71,7 +73,7 @@ function pinNpc(npc, tier) {
     const meta = context.chatMetadata;
     if (!meta || !npc?.name) return latest?.world ?? null;
     const pins = { ...chatPins() };
-    for (const label of [npc.name, npc.nickname]) if (label) delete pins[nameKey(label)];
+    for (const label of [npc.name, npc.nickname, ...(npc.aliases ?? [])]) if (label) delete pins[nameKey(label)];
     if (tier) pins[nameKey(npc.name)] = tier;
     if (Object.keys(pins).length) meta.momentum_npc_pins = pins;
     else delete meta.momentum_npc_pins;
@@ -82,15 +84,26 @@ function pinNpc(npc, tier) {
 
 function showCodex() {
     refreshWorld();
-    if (latest) openCodex(latest.world, { pins: chatPins(), onPin: pinNpc, getPins: chatPins });
+    const chat = getContext().chat;
+    if (latest) openCodex(latest.world, {
+        onPin: pinNpc, getPins: chatPins,
+        onRename: onFixRef && (async (from, to) => {
+            if (getContext().chat !== chat || !latest?.world.npcs.some(n => n.name === from)) {
+                toastr.warning('The chat changed. Reopen the Codex before renaming.', 'Momentum');
+                return null;
+            }
+            const saved = await onFixRef({ op: 'rename', from, to });
+            return saved && getContext().chat === chat ? latest?.world : null;
+        }),
+    });
 }
 
-function compute(upTo, skipStoredAt) {
+function compute(upTo, skipStoredAt, tiers = tierInput(upTo)) {
     const context = getContext();
     return replayWorld(context.chat ?? [], {
         start: context.chatMetadata?.momentum_carry?.world ?? null,
         initialFixes: context.chatMetadata?.momentum_fixes ?? null,
-        tiers: tierInput(),
+        tiers,
         upTo,
         skipStoredAt,
         readSheets: worldSettings().readSheets !== false,
@@ -235,7 +248,8 @@ function runUpdate(index) {
         lastReply = null;
         setStatus('busy', 'Updating trackers…');
         try {
-            const { world } = compute(index, index);
+            const tiers = tierInput(index);
+            const { world } = compute(index, index, tiers);
             const count = Math.max(1, Math.min(30, Number(worldSettings().contextMessages) || WORLD_DEFAULTS.contextMessages));
             const recent = [];
             for (let i = Math.max(0, index - count + 1); i <= index; i++) {
@@ -248,7 +262,7 @@ function runUpdate(index) {
                 }
                 if (text) recent.push({ name: m.is_user ? (context.name1 || 'Player') : (m.name || context.name2 || 'GM'), text });
             }
-            const reply = await requestTrackers(buildTrackerRequest(world, recent));
+            const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions));
             lastReply = reply;
             const { update, truncated } = readReply(reply);
             if (truncated) console.info('[Momentum Companion] The tracker reply was cut off; kept what was complete.');
@@ -258,10 +272,14 @@ function runUpdate(index) {
                 return;
             }
             message.extra ??= {};
+            const previous = storedUpdate(message);
             message.extra.momentum_world = makeStored(message, update);
             const swipe = Array.isArray(message.swipe_info) ? message.swipe_info[message.swipe_id] : null;
             if (swipe && typeof swipe === 'object') swipe.extra = structuredClone(message.extra);
             await now.saveChat();
+            if (getContext().chat?.[index] === message && (replyNameChanges([], previous?.npcs).length || replyNameChanges([], update?.npcs).length)) {
+                onIdentityUpdate?.();
+            }
             setStatus('idle');
         } catch (error) {
             console.error('[Momentum Companion] Tracker update failed.', error, lastReply);
@@ -386,7 +404,7 @@ function registerCommand() {
     }));
 }
 
-export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix } = {}) {
+export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix, onIdentity } = {}) {
     getSettingsRef = getSettings;
     // 1.2.0 allowed 1500 tokens, too little for thinking models: move that default up once.
     const world = getSettings().world;
@@ -398,6 +416,7 @@ export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix }
     isInCombat = inCombat;
     if (readNpcInfo) npcInfo = readNpcInfo;
     onFixRef = onFix ?? null;
+    onIdentityUpdate = onIdentity ?? null;
     try {
         registerCommand();
     } catch (error) {

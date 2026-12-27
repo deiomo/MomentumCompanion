@@ -1,0 +1,151 @@
+// Only explicit identity links are authoritative. A shared role, first name,
+// or appearance in the same scene is insufficient to merge two actors.
+import { identityKey, nameKey } from './text.js';
+
+export const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
+export const PLACEHOLDER_NAMES = new Set([
+    'none',
+    'null',
+    'undefined',
+    'nan',
+    'true',
+    'false',
+    'n/a',
+    'na',
+    'nothing',
+    'empty',
+    '__proto__',
+    'constructor',
+    'prototype',
+]);
+export const RESERVED_COMBAT_NAMES = new Set([
+    ...PC_ALIASES,
+    ...PLACEHOLDER_NAMES,
+    '*',
+    'all',
+    'all enemies',
+    'all foes',
+    'party',
+    'all allies',
+    'whole party',
+]);
+
+function validName(raw) {
+    if (typeof raw !== 'string' || /[<>\r\n|]/.test(raw)) return '';
+    const name = raw.trim().replace(/\s+/g, ' ');
+    if (name.length > 40 || !nameKey(name) || /^-?\d+(?:\.\d+)?$/.test(name)) return '';
+    if (RESERVED_COMBAT_NAMES.has(identityKey(name)) || /^(?:unknown|unnamed|blank)$/i.test(name)) return '';
+    return name;
+}
+
+export function nameChange(source, destination) {
+    const from = validName(source);
+    const to = validName(destination);
+    return from && to && identityKey(from) !== identityKey(to) ? { from, to } : null;
+}
+
+// Older tracker replies sometimes put a numbered role in nickname or aliases.
+// Never infer a change from a shared ordinary nickname ("Doc", "Captain").
+function previousLabel(npc) {
+    if (npc?.previousName) return npc.previousName;
+    const labels = [npc?.nickname, ...(Array.isArray(npc?.aliases) ? npc.aliases : [])]
+        .filter(n => typeof n === 'string' && /\s+#?\d+$/.test(n));
+    return labels.length === 1 && !/\s+#?\d+$/.test(npc?.name) ? labels[0] : '';
+}
+
+export function replyNameChanges(tags, npcs) {
+    const links = [];
+    for (const { name, data } of tags) {
+        const link = name === 'RENAME' ? nameChange(data?.from, data?.to)
+            : name === 'JOIN' ? nameChange(data?.previousName, data?.name) : null;
+        if (link) links.push(link);
+    }
+    // An explicit story event wins over an asynchronous tracker guess.
+    const explicit = new Set(links.flatMap(l => [identityKey(l.from), identityKey(l.to)]));
+    if (Array.isArray(npcs)) {
+        for (const npc of npcs) {
+            const link = nameChange(previousLabel(npc), npc?.name);
+            if (link && !explicit.has(identityKey(link.from)) && !explicit.has(identityKey(link.to))) {
+                links.push({ ...link, tracker: true });
+            }
+        }
+    }
+    if (links.length < 2) return links;
+    // Reject contradictory directions, multiple destinations or two recruits
+    // claiming the same identity in one update. Identical reports are harmless.
+    const unique = new Map(links.map(link => [identityKey(link.from) + '|' + identityKey(link.to), link]));
+    const counts = new Map();
+    for (const { from, to } of unique.values()) {
+        for (const key of [identityKey(from), identityKey(to)]) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...unique.values()].filter(l => counts.get(identityKey(l.from)) === 1 && counts.get(identityKey(l.to)) === 1);
+}
+
+// Conservative recovery for older chats with numbered recruits. Require an
+// attributed introduction, never an isolated name, pronoun or menu choice.
+export function attributedReveals(party, prose) {
+    const links = [];
+    for (const raw of prose.split(/\r?\n/)) {
+        const line = raw.trim().replaceAll('*', '');
+        const match = line.match(/^(.{1,36} #?\d+)(?:['’]s (?:real )?name is |(?:\s*:\s*| (?:says|replies|answers)[,:] +)["“]?(?:my (?:real )?name is |(?:my )?name['’]s ))([\p{L}\p{M}'’-]+(?: [\p{L}\p{M}'’-]+){0,2})[.!]?[”"]?$/iu);
+        if (!match || !party.some(m => !m.pc && identityKey(m.name) === identityKey(match[1]))) continue;
+        if (!match[2].split(' ').every(part => /^[\p{Lu}\p{Lo}]/u.test(part))) continue;
+        links.push({ name: 'RENAME', data: { from: match[1], to: match[2] } });
+    }
+    return replyNameChanges(links);
+}
+
+export function canonicalName(state, name) {
+    for (const link of state.npcRenames ?? []) {
+        if (identityKey(link.from) === identityKey(name)) name = link.to;
+    }
+    return name;
+}
+
+export function renameProblem(state, change, { joining = false } = {}) {
+    const link = nameChange(change?.from, change?.to);
+    if (!link) return 'Use two different NPC names of up to 40 characters.';
+    const { from, to } = link;
+    const labels = new Set([nameKey(from), nameKey(to)]);
+    const involved = name => labels.has(nameKey(name));
+    if (involved(state.party[0].name)) return 'The player cannot be renamed or merged with an NPC.';
+    if (state.party.some(m => involved(m.name) && identityKey(m.name) !== identityKey(from))) {
+        return 'That name belongs to another party member.';
+    }
+    if (state.combat?.enemies.some(e => !e.defected && involved(e.name) &&
+        !(joining && e.state === 'active' && identityKey(e.name) === identityKey(from)))) {
+        return 'Finish the encounter or recruit the enemy before renaming them.';
+    }
+    if (canonicalName(state, from) !== from || canonicalName(state, to) !== to) {
+        return 'A former name is already linked. Use the current name.';
+    }
+    return '';
+}
+
+// Change only references to the actor. Equipment names, history text, attack
+// names, seeds and rolled damage must remain untouched.
+export function renameInCombat(state, from, to) {
+    const c = state.combat;
+    if (!c) return;
+    const replace = value => value === from ? to : value;
+    c.acted = c.acted.map(replace);
+    c.fresh = c.fresh.map(key => key.startsWith(from + '|') ? to + key.slice(from.length) : key);
+    for (const table of [c.moved, c.movedSpot, c.lastTargets, c.fightStreaks]) {
+        if (!table || !Object.hasOwn(table, from)) continue;
+        table[to] = table[from];
+        delete table[from];
+    }
+    for (const foe of c.enemies) {
+        if (foe.defected) foe.name = replace(foe.name);
+        if (foe.engagedWith === from) foe.engagedWith = to;
+    }
+    for (const attack of c.attacks) for (const hit of attack.hits) hit.name = replace(hit.name);
+    for (const row of c.defenses) row.name = replace(row.name);
+    for (const p of [c.pending, c.defenseItem]) {
+        if (!p) continue;
+        if (p.actor === from) p.actor = to;
+        if (p.target === from) p.target = to;
+        if (Array.isArray(p.team)) p.team = p.team.map(replace);
+        for (const pay of p.payments ?? []) pay.name = replace(pay.name);
+    }
+}

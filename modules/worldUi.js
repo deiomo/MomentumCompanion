@@ -3,7 +3,8 @@
 
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
-import { nameKey } from './engine/text.js';
+import { nameChange } from './engine/npcIdentity.js';
+import { nameKey, identityKey } from './engine/text.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
 
 const BAR_ID = 'momentum-world';
@@ -141,7 +142,7 @@ const TABS = [
 ];
 
 const FIELD_LABELS = {
-    alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
+    aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
 };
 
 const WHY_TEXT = {
@@ -192,7 +193,7 @@ function entryDetails(entry, fields, tier = null) {
  * @param {{getPins?: () => object, onPin?: (npc: object, tier: string|null) => object}} [options]
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
-export function openCodex(initialWorld, { getPins = () => ({}), onPin = null } = {}) {
+export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onRename = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
     const state = { tab: 'npcs', query: '', selected: null };
@@ -260,13 +261,48 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null } =
         let tier = null;
         if (npcs && state.selected && state.selected.major !== undefined) {
             const pins = getPins() ?? {};
-            const pinned = [state.selected.name, state.selected.nickname].some((label) => {
+            const pinned = [state.selected.name, state.selected.nickname, ...(state.selected.aliases ?? [])].some((label) => {
                 const k = label ? nameKey(label) : '';
                 return Boolean(k && Object.hasOwn(pins, k) && pins[k]);
             });
             tier = tierRow(state.selected, pinned, onPin && ((npc, value) => {
                 world = onPin(npc, value) ?? world;
                 draw();
+            }));
+        }
+        if (tier && onRename) {
+            const from = state.selected.name;
+            tier.append(button('Rename / merge', 'momentum-world-btn', () => {
+                const input = el('input', 'text_pole');
+                input.placeholder = 'Revealed name or existing NPC';
+                input.maxLength = 40;
+                input.setAttribute('aria-label', 'New name for ' + from);
+                const note = el('span', 'momentum-muted');
+                const save = button('Rename', 'momentum-world-btn', async () => {
+                    const link = nameChange(from, input.value);
+                    if (!link || save.disabled) return;
+                    save.disabled = true;
+                    const next = await onRename(from, link.to);
+                    save.disabled = false;
+                    if (!next) return;
+                    world = next;
+                    state.selected = world.npcs.find(npc => identityKey(npc.name) === identityKey(link.to));
+                    search.value = state.query = '';
+                    draw();
+                });
+                const check = () => {
+                    const link = nameChange(from, input.value);
+                    const target = link && world.npcs.find(n => identityKey(n.name) === identityKey(link.to));
+                    save.disabled = !link;
+                    save.textContent = target ? 'Confirm merge' : 'Rename';
+                    note.textContent = target
+                        ? `Merge ${from} into ${target.name}? Keep ${target.name}’s fields on conflicts and retain ${from} as an alias.`
+                        : 'Updates the party and Codex. The old name stays searchable.';
+                };
+                input.addEventListener('input', check);
+                check();
+                tier.replaceChildren(input, note, save, button('Cancel', 'momentum-world-btn', draw));
+                input.focus();
             }));
         }
         details.replaceChildren(state.selected ? entryDetails(state.selected, tab.fields, tier) : el('div', 'momentum-muted', ''));

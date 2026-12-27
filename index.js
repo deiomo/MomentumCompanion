@@ -652,6 +652,7 @@ async function init() {
     initWorld(getSettings, {
         inCombat: () => Boolean(currentState.inCombat),
         npcInfo: engineNpcInfo,
+        onIdentity: refreshEngine,
         onFix: applyEngineFix,
     });
     globalThis.momentumInterceptor = momentumInterceptor;

@@ -1,6 +1,10 @@
 // Momentum combat engine: replays the chat's RPG tags into one authoritative game state.
 // Pure module (no SillyTavern imports) so it can be tested in Node.
 
+import {
+    PC_ALIASES, PLACEHOLDER_NAMES, RESERVED_COMBAT_NAMES, nameChange, replyNameChanges,
+    attributedReveals, canonicalName, renameProblem, renameInCombat,
+} from './npcIdentity.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
 import {
@@ -36,6 +40,7 @@ export const TAG_NAMES = [
     'TAKE',
     'GOLD',
     'JOIN',
+    'RENAME',
     'LEAVE',
     'SETUP',
     'CLOTHING',
@@ -57,33 +62,6 @@ const LINE_TAG =
 
 const THINK_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
 const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
-const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
-const PLACEHOLDER_NAMES = new Set([
-    'none',
-    'null',
-    'undefined',
-    'nan',
-    'true',
-    'false',
-    'n/a',
-    'na',
-    'nothing',
-    'empty',
-    '__proto__',
-    'constructor',
-    'prototype',
-]);
-const RESERVED_COMBAT_NAMES = new Set([
-    ...PC_ALIASES,
-    ...PLACEHOLDER_NAMES,
-    '*',
-    'all',
-    'all enemies',
-    'all foes',
-    'party',
-    'all allies',
-    'whole party',
-]);
 const MAX_ITEM_QTY = 999;
 const MAX_BATTLE_ENEMIES = 32;
 
@@ -819,6 +797,35 @@ function rememberNpcLevel(state, rawName, level, xp = null) {
     }
 }
 
+// Replayed at the end of the revealing reply, after a possible defection.
+// The roster object stays in place, including its gear, wounds and turn state.
+function renameNpc(state, change, at, events) {
+    const link = nameChange(change?.from, change?.to);
+    if (!link || renameProblem(state, link)) return;
+    const member = exactMatches(state.party, link.from)[0];
+    const from = member?.name ?? link.from;
+    const to = link.to;
+    const old = identityKey(from);
+    const remembered = findNpcLevel(state, from);
+    if (member) {
+        renameInCombat(state, from, to);
+        member.name = to;
+    }
+    for (const list of Object.values(state.npcLog)) {
+        const i = list.findIndex(name => identityKey(name) === old);
+        if (i !== -1) list[i] = to;
+    }
+    for (const foe of state.nemeses ?? []) if (identityKey(foe.name) === old) foe.name = to;
+    if (remembered) state.npcLevels.splice(state.npcLevels.indexOf(remembered), 1);
+    if (member || remembered) {
+        const npc = member ?? remembered;
+        rememberNpcLevel(state, to, npc.level, npc.xp);
+    }
+    state.npcRenames ??= [];
+    state.npcRenames.push({ from, to, at, ...(change.tracker ? { tracker: true } : {}) });
+    if (member || change.op === 'rename') say(events, 'info', `${from} is now known as ${to}.`);
+}
+
 /** Keeps state.level/state.xp and pc.level/pc.xp aligned (including if a test mutates state.level or state.xp directly). */
 function syncPcLevel(state) {
     const pc = state?.party?.[0];
@@ -958,6 +965,7 @@ export function snapshotState(state) {
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
             : {}),
+        ...(state.npcRenames?.length ? { npcRenames: state.npcRenames.map(({ from, to }) => ({ from, to })) } : {}),
         ...(Array.isArray(state.npcLevels) && state.npcLevels.length
             ? { npcLevels: state.npcLevels.map((n) => ({ ...n })) }
             : {}),
@@ -984,6 +992,13 @@ function applyCarry(state, carry) {
             if (!raw || typeof raw !== 'object') continue;
             const lv = int(raw.level, 1, 2000, 0);
             if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0));
+        }
+    }
+    if (Array.isArray(carry.npcRenames)) {
+        for (const row of carry.npcRenames.slice(-300)) {
+            const link = nameChange(row?.from, row?.to);
+            if (!link || renameProblem(state, link)) continue;
+            (state.npcRenames ??= []).push({ ...link, at: -1 });
         }
     }
     const people = Array.isArray(carry.party) ? carry.party.filter((m) => m && typeof m === 'object') : [];
@@ -1130,7 +1145,7 @@ function findByName(list, name) {
 
 export function findMember(state, name) {
     if (PC_ALIASES.has(textOf(name).trim().toLowerCase())) return state.party[0];
-    return findByName(state.party, name);
+    return findByName(state.party, canonicalName(state, name));
 }
 
 function findEnemy(combat, name, { activeOnly = false } = {}) {
@@ -1153,7 +1168,8 @@ export function findCombatant(state, name, { activeEnemiesOnly = false, side = n
             : state.combat.enemies
         : [];
     const pool = [...state.party, ...foes];
-    return findByName(pool, query);
+    const resolved = state.npcRenames && !exactMatches(pool, query).length ? canonicalName(state, query) : query;
+    return findByName(pool, resolved);
 }
 
 export function activeEnemies(state) {
@@ -7231,7 +7247,7 @@ function doGold(state, data, events) {
 
 function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false } = {}) {
     syncPcLevel(state);
-    const name = cleanEntityName(data.name, 40);
+    const name = canonicalName(state, cleanEntityName(data.name, 40));
     // Reject duplicate roster names while preserving distinct spellings.
     if (!name || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
     const maxComp = getMaxCompanions(state);
@@ -7851,6 +7867,11 @@ export function parseFixCommand(input) {
         .filter(Boolean);
     const op = (words.shift() ?? '').toLowerCase();
     switch (op) {
+        case 'rename': {
+            const names = words.join(' ').split(/\s*(?:->|→)\s*/);
+            const link = names.length === 2 && nameChange(...names);
+            return link ? { op, ...link } : null;
+        }
         case 'hp':
         case 'maxhp':
         case 'momentum':
@@ -8030,10 +8051,13 @@ export function parseFixCommand(input) {
     }
 }
 
-function applyFix(state, fix, rng, events) {
+function applyFix(state, fix, rng, events, index = -1) {
     syncPcLevel(state);
     const before = events.length;
     switch (fix?.op) {
+        case 'rename':
+            renameNpc(state, fix, index, events);
+            break;
         case 'hp':
         case 'maxhp': {
             const value = toInt(fix.value);
@@ -8695,6 +8719,29 @@ export function applyMessage(state, message, index, tags = null, answered = null
         delete state.combat.pending;
         say(events, 'warn', 'Unclear or invalid action. Your turn is still open. Choose a command or clarify your intent.');
     } else if (isAi) {
+        const saved = message.extra?.momentum_world;
+        const npcs = saved?.update?.npcs && saved.hash === hashString(message.mes ?? '') ? saved.update.npcs : null;
+        let changes = replyNameChanges(found, npcs);
+        if (!changes.length && state.forgiving && !state.combat && state.party.some(m => !m.pc && / #?\d+$/.test(m.name)) &&
+            !found.some(tag => tag.name === 'RENAME') && /name/i.test(message.mes)) {
+            changes = attributedReveals(state.party, visible());
+        }
+        changes = changes.filter(link => !renameProblem(state, link, { joining: true }));
+        // Resolve a same-reply JOIN against the original enemy or companion.
+        // A redundant JOIN under the new name cannot spend a second slot.
+        const joinName = name => {
+            const link = changes.find(r => identityKey(r.to) === identityKey(name));
+            if (!link) return name;
+            return exactMatches(state.party, link.from)[0]?.name ??
+                exactMatches(activeEnemies(state), link.from)[0]?.name ?? link.from;
+        };
+        if (changes.length) {
+            const joining = new Set(found.filter(t => t.name === 'JOIN').map(t => identityKey(t.data?.name)));
+            const keep = new Set(changes.filter(r => joining.has(identityKey(r.to))).map(r => identityKey(r.from)));
+            found = found.filter(tag => tag.name !== 'LEAVE' || !keep.has(identityKey(tag.data?.name)))
+                .map(tag => tag.name === 'JOIN' && tag.data
+                    ? { ...tag, data: { ...tag.data, name: joinName(tag.data.name) } } : tag);
+        }
         const phase = state.combat?.phase;
         const pending = state.combat?.pending;
         const pendingDefItem = state.combat?.defenseItem ?? null;
@@ -9139,7 +9186,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.forgiving && !state.gameOver && !found.some((t) => t.name === 'JOIN')) {
             const visibleProse = visible();
             for (const m of visibleProse.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
-                if (doJoin(state, { name: m[1] }, events, { deferTurnThisRound: deferJoinTurn() })) {
+                if (doJoin(state, { name: joinName(m[1]) }, events, { deferTurnThisRound: deferJoinTurn() })) {
                     state.usesEngine = true;
                     joinedThisReply = true;
                     flushPostJoin();
@@ -9389,12 +9436,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
         syncAuxiliaryScene(state, message);
+        for (const link of changes) renameNpc(state, link, index, events);
     }
 
     const fixes = message.extra?.momentum_fixes;
     if (Array.isArray(fixes) && fixes.length) {
         state.usesEngine = true;
-        fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events));
+        fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events, index));
         settle(state, makeRng(hashString(`${rollSeed}|fixsettle`)), events);
     }
     if (state.aftermath && state.aftermath.at == null) state.aftermath.at = index;
@@ -9676,8 +9724,10 @@ export function replayChat(chat, options = {}) {
         metadata(message) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
+            const worldNpcs = extra?.momentum_world?.update?.npcs;
+            const identities = Array.isArray(worldNpcs) && worldNpcs.length ? replyNameChanges([], worldNpcs) : null;
             const hasExtra = Boolean(
-                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene),
+                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
             );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
@@ -9690,7 +9740,7 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_rules,
                 extra?.momentum_seed,
                 extra?.momentum_reply_seed,
-                worldScene ? [extra.momentum_world.hash, worldScene] : null,
+                worldScene || identities?.length ? [extra.momentum_world.hash, worldScene, identities] : null,
             ]);
         },
         create() {

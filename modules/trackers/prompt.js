@@ -18,6 +18,7 @@ update from the newest message with stated or clearly implied facts, exact names
 * \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.
 * \`alife\`: active threads on and off screen (online, offline, goals, relations, factions, developments). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.
 * \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
+* if the story explicitly identifies an existing npc or companion by a newly revealed name, send one npc with the new \`name\` and the exact old roster label in \`previousName\` (keep any number). use the new name in scene.npcs. never guess from a shared role, nickname, or proximity. omit previousName otherwise.
 * when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
 * \`news\`: add new facts or rumours only, with \`Fact\` or \`Rumour\`.
 * when \`npcs\`, \`locations\`, or \`news\` have no updates, use \`[]\`.
@@ -36,7 +37,8 @@ function knownLine(label, list, describe) {
     return `${label}: ${list.map(describe).join('; ')}`;
 }
 
-const npcLabel = (npc) => (npc.nickname ? `${npc.name} ("${npc.nickname}")` : npc.name);
+const npcLabel = npc => npc.name + (npc.nickname ? ` ("${npc.nickname}")` : '') +
+    (npc.aliases?.length ? ` (formerly ${npc.aliases.join(', ')})` : '');
 
 /** Every major NPC (up to 80) and the 30 most recent minor ones, so the AI keeps names and tiers straight. */
 function knownNpcLines(npcs) {
@@ -53,8 +55,9 @@ function knownNpcLines(npcs) {
  * @param {object} world the trackers before the newest reply
  * @param {{name: string, text: string}[]} recent the latest messages, oldest first
  */
-export function buildTrackerRequest(world, recent) {
+export function buildTrackerRequest(world, recent, companions = []) {
     const current = [
+        ...(companions.length ? ['Current party companions: ' + companions.join(', ')] : []),
         `Scene: ${world.scene ? JSON.stringify(world.scene) : 'none yet'}`,
         `A-Life: ${world.alife ? JSON.stringify(world.alife) : 'none yet'}`,
         ...knownNpcLines(world.npcs),
@@ -69,7 +72,7 @@ export function buildTrackerRequest(world, recent) {
 }
 
 function npcSummary(npc) {
-    const name = `*  ${npc.name}${npc.nickname ? ` ("${npc.nickname}")` : ''}`;
+    const name = `*  ${npcLabel(npc)}`;
     // A minor NPC gets one short note: who they are at a glance.
     if (npc.major === false) return `${name} (minor): ${cut(npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}`;
     const parts = [npc.psychology, npc.traits, npc.strengths && `strengths: ${npc.strengths}`, npc.weaknesses && `weaknesses: ${npc.weaknesses}`, npc.nemesis && `nemesis: ${npc.nemesis}`]
@@ -115,7 +118,7 @@ export function isMentioned(entry, text, textLower = text ? text.toLowerCase() :
         if (!text.includes(word)) return false;
         return NO_SPACES.test(word) ? true : boundaryRegex(word, 'u').test(text);
     };
-    for (const label of [entry.name, entry.nickname]) {
+    for (const label of [entry.name, entry.nickname, ...(entry.aliases ?? [])]) {
         const value = String(label ?? '').trim();
         if (value.length >= 2 && found(value, true)) return true;
     }
@@ -165,7 +168,7 @@ export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) 
     }
     const mentionsLower = mentions ? mentions.toLowerCase() : '';
     const present = new Set((scene?.npcs ?? []).map(norm));
-    const here = world.npcs.filter((npc) => [npc.name, npc.nickname, shortName(npc.name)].some((label) => label && present.has(norm(label))));
+    const here = world.npcs.filter((npc) => [npc.name, npc.nickname, ...(npc.aliases ?? []), shortName(npc.name)].some((label) => label && present.has(norm(label))));
     if (here.length) lines.push('**NPCs present** :', ...byTier(here, battle ? 4 : 6, battle ? 2 : 4).map(npcSummary));
     // Newest first, so a recently met NPC wins over an old one with the same first name.
     const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);

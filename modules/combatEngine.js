@@ -1,3 +1,4 @@
+import { renameProblem } from './engine/npcIdentity.js';
 import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
@@ -22,7 +23,7 @@ import { extractPresetPrompts } from './engine/planPrefill.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices, lastAiReplyBefore } from './engine/choices.js';
 import { applyRuleChanges, previewRuleChanges, ruleChanges, ruleSummary, turnRules } from './engine/turnRules.js';
-import { storyIndex, isSystemMessage } from './engine/text.js';
+import { storyIndex, isSystemMessage, identityKey } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
 import { clampMaxCompanions } from './engine/rules.js';
@@ -495,12 +496,17 @@ export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = un
  * Names the World Trackers use to rank NPCs: everyone in or ever in the party, and the
  * random-encounter foes. Null when the engine is off.
  */
-export function engineNpcInfo() {
+export function engineNpcInfo(upTo) {
     if (!isOn()) return null;
     // Always the open chat: `latest` can still hold the last chat's state right after a switch.
-    const { state } = computeEngine();
+    const { state } = computeEngine(upTo);
     const log = state.npcLog ?? { party: [], foes: [] };
-    return { party: [...new Set([...state.party.map((m) => m.name), ...log.party])], foes: [...log.foes] };
+    return {
+        party: [...new Set([...state.party.map(m => m.name), ...log.party])],
+        companions: state.party.slice(1).map(m => m.name),
+        foes: [...log.foes],
+        renames: state.npcRenames ?? [],
+    };
 }
 
 /**
@@ -827,10 +833,26 @@ function appendOrCoalesceFix(list, fix) {
 async function addFix(fix) {
     const context = getContext();
     const message = context.chat?.[context.chat.length - 1];
+    if (fix.op === 'rename') {
+        const problem = renameProblem(computeEngine().state, fix);
+        if (problem) throw new Error(problem);
+    }
     if (message) {
         message.extra ??= {};
-        message.extra.momentum_fixes = appendOrCoalesceFix(message.extra.momentum_fixes, fix);
-        await context.saveChat();
+        const previous = message.extra.momentum_fixes;
+        const active = message.swipe_info?.[message.swipe_id];
+        const swipe = fix.op === 'rename' && active && typeof active === 'object' ? active : null;
+        const oldSwipe = swipe?.extra;
+        message.extra.momentum_fixes = appendOrCoalesceFix(previous, fix);
+        try {
+            if (swipe) swipe.extra = { ...oldSwipe, ...message.extra, momentum_fixes: structuredClone(message.extra.momentum_fixes) };
+            await context.saveChat();
+        } catch (error) {
+            if (previous === undefined) delete message.extra.momentum_fixes;
+            else message.extra.momentum_fixes = previous;
+            if (swipe) swipe.extra = oldSwipe;
+            throw error;
+        }
     } else if (hasChat() && context.chatMetadata) {
         context.chatMetadata.momentum_fixes = appendOrCoalesceFix(context.chatMetadata.momentum_fixes, fix);
         if (typeof context.saveMetadata === 'function') await context.saveMetadata();
@@ -843,7 +865,10 @@ async function addFix(fix) {
 }
 
 export function applyEngineFix(fix) {
-    return addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'));
+    return addFix(fix).then(() => true).catch(err => {
+        toastr.warning(err?.message ?? String(err), 'Momentum');
+        return false;
+    });
 }
 
 /** Docks or floats the HUD (its Float/Dock button). */
@@ -948,6 +973,7 @@ const USAGE = [
     '/momentum take <item> [x<qty>]',
     '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
     '/momentum unequip [name:] <weapon|ranged|armor|accessory|all|item>',
+    '/momentum rename Pointman 2 -> Tomas (rename a companion and merge their Codex profiles)',
     '/momentum join <name> [lv <n>] [maxhp], /momentum leave <name>',
     '/momentum pos [name:] <near|far|cover> [@ spot]: set formation outside battle or reposition in battle',
     '/momentum scene <safe|dangerous> <exploring|conversation|resting> <free|captive> (or clear)',
@@ -1013,6 +1039,13 @@ function registerCommand() {
             const fix = parseFixCommand(text);
             if (!fix) {
                 toastr.error(USAGE.replace(/\n/g, '<br>'), 'Momentum: unknown command', { escapeHtml: false });
+                return '';
+            }
+            if (fix.op === 'rename') {
+                const { state } = computeEngine();
+                if (!state.party.slice(1).some(m => identityKey(m.name) === identityKey(fix.from))) {
+                    toastr.warning('Use the exact current companion name. For other NPCs, use Rename / merge in the Codex.', 'Momentum');
+                } else await applyEngineFix(fix);
                 return '';
             }
             if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos') {

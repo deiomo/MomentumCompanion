@@ -125,6 +125,10 @@ export const PLAYER_GUIDE_SECTIONS = [
         summary: 'Background Codex tracking, Model Switcher, and quick GM fixes.',
         bullets: [
             {
+                lead: 'When a recruit reveals their name',
+                body: 'Use /momentum rename Pointman 2 -> Tomas if a name reveal was missed. Or open Codex → NPCs, select Pointman 2 and choose Rename / merge. Enter Tomas and confirm. The old label remains searchable. If both profiles exist, Tomas keeps his fields and inherits missing details from Pointman 2.',
+            },
+            {
                 lead: 'World Trackers & Model Switcher',
                 body: 'Enable World Trackers in settings to offload Scene, A-Life, and NPC/Location/News Codex updates to a fast background profile, and optionally use Model Switcher to swap profiles between story and normal battles.',
             },

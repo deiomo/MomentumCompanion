@@ -1302,6 +1302,12 @@ function statePrompt(
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
         ...(condLine ? [condLine] : []),
     ];
+    if (s.party.length > 1 || c) {
+        lines.push('When an NPC reveals a confirmed name, emit RPG_RENAME {"from":"exact old label","to":"revealed name"} once. Use the old label for actions and recruitment this reply, then use the new name. A reveal alone never triggers JOIN or LEAVE.');
+    }
+    if (s.npcRenames?.length) {
+        lines.push('Same people, use the current name on the right: ' + s.npcRenames.slice(-8).map(r => r.from + ' → ' + r.to).join(' | '));
+    }
     if (c && c.enemies.some((e) => s.party.some((m) => nameKey(m.name) === nameKey(e.name)))) {
         lines.push('Similar names present. Use exact spelling and include "targetSide":"party" or "targetSide":"enemy" for RPG_STATUS and RPG_POS.');
     }
