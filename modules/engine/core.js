@@ -844,11 +844,15 @@ function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
 // The roster object stays in place, including its gear, wounds and turn state.
 function renameNpc(state, change, at, events) {
     const link = nameChange(revealSource(state, change?.from), change?.to);
-    if (!link || renameProblem(state, { ...link, op: change.op })) return;
+    if (!link || renameProblem(state, { ...link, op: change.op, merge: change.merge })) return;
     const member = exactMatches(state.party, link.from)[0];
     const from = member?.name ?? link.from;
     const to = link.to;
-    const actor = bindActor(state, from, at);
+    // When a duplicate is folded into a companion, keep the destination's
+    // actor and roster object, including equipment, turn and progression.
+    const retained = change.op === 'rename' && change.merge && !member && exactMatches(state.party, to)[0];
+    const keepTarget = retained || (change.merge && !member && actorFor(state, to) && !actorFor(state, from));
+    const actor = bindActor(state, keepTarget ? to : from, at);
     const record = { from, to, at, actorId: actor.id, ...(change.tracker ? { tracker: true } : {}) };
     if (change.op === 'rename') record.manual = true;
     if (change.public === false) {
@@ -871,10 +875,10 @@ function renameNpc(state, change, at, events) {
     }
     const remembered = findNpcLevel(state, from);
     const fallback = findNpcLevel(state, to);
-    const destination = actorFor(state, to);
-    if (destination && destination !== actor) {
-        state.npcActors.splice(state.npcActors.indexOf(destination), 1);
-        state.npcLevels = state.npcLevels.filter(n => n.actorId !== destination.id);
+    const absorbed = actorFor(state, keepTarget ? from : to);
+    if (absorbed && absorbed !== actor) {
+        state.npcActors.splice(state.npcActors.indexOf(absorbed), 1);
+        state.npcLevels = state.npcLevels.filter(n => n.actorId !== absorbed.id);
     }
     actor.name = to;
     if (member) {
@@ -886,8 +890,10 @@ function renameNpc(state, change, at, events) {
         if (i !== -1) list[i] = to;
     }
     for (const foe of state.nemeses ?? []) if (identityKey(foe.name) === old) foe.name = to;
-    if (remembered) state.npcLevels.splice(state.npcLevels.indexOf(remembered), 1);
-    if (member || remembered || fallback) {
+    if (remembered && state.npcLevels.includes(remembered)) state.npcLevels.splice(state.npcLevels.indexOf(remembered), 1);
+    if (retained) {
+        rememberNpcLevel(state, to, retained.level, retained.xp, fallback ?? remembered);
+    } else if (member || remembered || fallback) {
         const npc = member ?? remembered ?? fallback;
         rememberNpcLevel(state, to, npc.level, npc.xp, remembered ?? fallback);
     }

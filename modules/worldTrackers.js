@@ -5,7 +5,8 @@
 import { extension_prompt_roles, extension_prompt_types } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
-import { isOutOfCharacter, isSystemMessage, nameKey } from './engine/text.js';
+import { isOutOfCharacter, isSystemMessage, nameKey, identityKey } from './engine/text.js';
+import { mergeEntries, duplicatePairs, mergeCorrections } from './trackers/merges.js';
 import { codexCorrections } from './trackers/review.js';
 import { profile, labels } from './trackers/profiles.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
@@ -83,15 +84,45 @@ function pinNpc(npc, tier) {
     return latest?.world ?? null;
 }
 
+function setAutoMerge(enabled) {
+    const context = getContext();
+    if (!context.chatMetadata || !context.getCurrentChatId?.()) return false;
+    context.chatMetadata.momentum_auto_merge = enabled;
+    if (context.saveMetadataDebounced) context.saveMetadataDebounced();
+    else context.saveMetadata?.();
+    return true;
+}
+
+async function mergeNpcs(chat, selections, automatic = false) {
+    if (!onFixRef || getContext().chat !== chat || !isOn() || !selections.length) return null;
+    try {
+        const tiers = tierInput();
+        const { world } = compute(undefined, undefined, tiers);
+        const fixes = mergeCorrections(world.npcs, selections, tiers.companions, automatic);
+        if (await onFixRef({ op: 'mergeProfiles', fixes }) && getContext().chat === chat) {
+            if (automatic) toastr.info('Merged ' + fixes.length + ' verified NPC pair(s). Undo in Codex → Correction history.', 'Momentum');
+            return latest?.world ?? null;
+        }
+    } catch (err) {
+        toastr.warning(err.message, 'Momentum');
+    }
+    return null;
+}
+
 function showCodex() {
     refreshWorld();
     const chat = getContext().chat;
     if (latest) openCodex(latest.world, {
         onPin: pinNpc, getPins: chatPins,
+        getCompanions: () => tierInput().companions,
+        onMerge: onFixRef && (pairs => mergeNpcs(chat, pairs)),
+        autoMerge: () => getContext().chatMetadata?.momentum_auto_merge === true,
+        setAutoMerge: enabled => getContext().chat === chat && setAutoMerge(enabled),
         corrections: () => codexCorrections(chat, getContext().chatMetadata),
         onUndo: onFixRef && (async row => {
             if (getContext().chat !== chat) return null;
             const saved = await onFixRef({ op: 'undoCodex', row });
+            if (saved && row.fix.automatic && getContext().chat === chat) setAutoMerge(false);
             return saved && getContext().chat === chat ? latest?.world : null;
         }),
         onCorrect: onFixRef && (async fix => {
@@ -99,6 +130,10 @@ function showCodex() {
             if (getContext().chat !== chat || !entry || entry.id !== fix.id) {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
+            }
+            if (fix.op === 'rename') {
+                const keep = mergeEntries(latest.world.npcs, tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
+                if (keep) return mergeNpcs(chat, [{ drop: entry, keep }]);
             }
             if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(latest.world.npcs, name) === entry)) {
                 toastr.warning('Remove this companion from the active party before marking them deceased.', 'Momentum');
@@ -257,6 +292,7 @@ function runUpdate(index) {
         const message = chat[index];
         if (!message || message.is_user || isSystemMessage(message)) return;
         const textBefore = message.mes;
+        const swipeBefore = message.swipe_id;
         lastReply = null;
         setStatus('busy', 'Updating trackers…');
         try {
@@ -279,7 +315,7 @@ function runUpdate(index) {
             const { update, truncated } = readReply(reply);
             if (truncated) console.info('[Momentum Companion] The tracker reply was cut off; kept what was complete.');
             const now = getContext();
-            if (now.getCurrentChatId?.() !== chatId || now.chat?.[index] !== message || message.mes !== textBefore) {
+            if (now.getCurrentChatId?.() !== chatId || now.chat?.[index] !== message || message.mes !== textBefore || message.swipe_id !== swipeBefore) {
                 setStatus('idle');
                 return;
             }
@@ -291,6 +327,17 @@ function runUpdate(index) {
             await now.saveChat();
             if (getContext().chat?.[index] === message && [previous, update].some(u => u?.identities?.length || u?.npcs?.length)) {
                 onIdentityUpdate?.();
+            }
+            // Only run on a fresh tracker result at the live tip, never on
+            // replay, opening the Codex, switching chats or undoing a fix.
+            const live = getContext();
+            if (live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
+                message.swipe_id === swipeBefore && message.mes === textBefore &&
+                live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat()) {
+                const current = tierInput();
+                const { world: updated } = compute(undefined, undefined, current);
+                const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
+                if (verified.length) await mergeNpcs(chat, verified, true);
             }
             setStatus('idle');
         } catch (error) {

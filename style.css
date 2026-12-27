@@ -3425,6 +3425,17 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     border: 1px solid var(--SmartThemeBorderColor);
 }
 
+.momentum-merge-list > .momentum-codex-tier {
+    padding: 8px 0;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+}
+
+.momentum-codex-review select.text_pole {
+    flex: 1 1 12em;
+    min-width: 0;
+    max-width: 100%;
+}
+
 .momentum-codex-review > :nth-child(n+3) {
     grid-column: 1 / -1;
     text-align: left;

@@ -123,8 +123,16 @@ export function renameProblem(state, change, { joining = false } = {}) {
     const labels = new Set([nameKey(from), nameKey(to)]);
     const involved = name => labels.has(nameKey(name));
     if (involved(state.party[0].name)) return 'The player cannot be renamed or merged with an NPC.';
-    if (state.party.some(m => involved(m.name) && identityKey(m.name) !== identityKey(from))) {
+    // Only an explicit Codex merge may absorb a profile into a live companion.
+    // Story events, tracker guesses and ordinary renames never get this permission.
+    const members = state.party.filter(m => involved(m.name));
+    const intoCompanion = change.op === 'rename' && change.merge === true &&
+        members.length === 1 && identityKey(members[0].name) === identityKey(to);
+    if (!intoCompanion && members.some(m => identityKey(m.name) !== identityKey(from))) {
         return 'That name belongs to another party member.';
+    }
+    if (change.merge && members.length && (deceased(state, from) || deceased(state, to))) {
+        return 'Resolve the conflicting death record in Edit profile before merging with a companion.';
     }
     if (state.combat?.enemies.some(e => !e.defected && involved(e.name) &&
         !(joining && e.state === 'active' && identityKey(e.name) === identityKey(from)))) {
@@ -133,7 +141,9 @@ export function renameProblem(state, change, { joining = false } = {}) {
     if (change.op !== 'rename' && state.npcRenames?.some(r => !r.private && identityKey(r.to) === identityKey(to))) {
         return 'That name was already revealed for a different NPC. Review the merge in the Codex.';
     }
-    if (canonicalName(state, from) !== from || (canonicalName(state, to) !== to &&
+    const alreadyLinked = change.merge && change.op === 'rename' &&
+        identityKey(canonicalName(state, from)) === identityKey(to);
+    if ((!alreadyLinked && canonicalName(state, from) !== from) || (canonicalName(state, to) !== to &&
         identityKey(canonicalName(state, to)) !== identityKey(from))) {
         return 'A former name is already linked. Use the current name.';
     }

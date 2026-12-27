@@ -122,7 +122,11 @@ If the story says “Pointman 2 is Tomas.”, Companion can verify a public reve
 
 For new reveals, quote both complete labels from the same visible reply. Missing evidence, conflicting reports, a similar nickname or a claim alone will not rename the recruit. The existing forgiving mode still recognizes clear, directly attributed introductions by numbered recruits. Older saved reveals retain their original format.
 
-**Repair a split** with `/momentum rename Pointman 2 -> Tomas` or select **Codex → NPCs → Pointman 2 → Rename / merge**. Check the conflicting fields before confirming. The destination fills in its fields first, source locks take priority, and note lists combine. Two current party members cannot be merged. **Keep separate** blocks automatic merging for that pair. You can also review and rename locations.
+**See one person listed twice?** Open `/momentum-world codex` → **Merge duplicates**, or choose **Merge with another NPC** on their profile. Tick a suggested pair or pick any two NPCs with **Add pair**. Pick the public name you want on the HUD, then **Review selected** and confirm. If Riku is in your party and Riku Asmodeius is a separate entry, you can keep either name without dismissing Riku. The companion keeps their party slot, stats and gear. The old name remains searchable. The chosen profile wins conflicting fields, locks take precedence (the other profile wins ties between locks), and notes combine within their limits. The player and two active companions cannot be merged.
+
+- **Bulk review** accepts multiple pairs. Use each NPC once per batch. **Select verified aliases** selects only high-confidence matches. Shared names and nicknames require your review. **Keep separate** under **Rename / merge** excludes a pair.
+- **Auto-merge verified aliases in this chat** is off by default. After a new World Trackers update outside combat, it checks for a unique recorded alias backed by a matching actor ID or a confirmed public reveal. It skips active companions, ambiguous matches, conflicting fields, locked records, private identities and unresolved life records. No extra AI call is needed.
+- **Correction history → Undo** reverses one merge at a time. Undoing an automatic merge switches off automatic merging in this chat. You can still use `/momentum rename Pointman 2 -> Tomas` to rename a companion or **Rename / merge** to review an individual location.
 
 ### Codex continuity
 

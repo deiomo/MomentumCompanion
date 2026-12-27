@@ -853,18 +853,37 @@ async function addFix(fix) {
     const undo = fix.op === 'undoCodex' ? fix.row : null;
     const replacement = undo ? withoutCorrection(context, undo) : null;
     const message = context.chat?.[undo ? undo.index : context.chat.length - 1];
-    if (fix.op === 'rename') {
+    // Validate the whole selection first. Store ordinary corrections in a
+    // single save, so a failed save rolls back the batch and Undo stays per pair.
+    const batch = fix.op === 'mergeProfiles' ? fix.fixes : null;
+    if (batch || fix.op === 'rename') {
         const state = computeEngine().state;
-        const problem = renameProblem(state, { ...fix, from: revealSource(state, fix.from) });
-        if (problem) throw new Error(problem);
+        const seen = new Set();
+        for (const item of batch ?? [fix]) {
+            const from = revealSource(state, item.from);
+            if (batch) {
+                if (item.op !== 'rename' || !item.merge || from !== item.from) {
+                    throw new Error('Use the public identity in the Codex before merging.');
+                }
+                for (const name of [from, item.to]) {
+                    if (seen.has(identityKey(name))) throw new Error('Select each NPC only once per batch.');
+                    seen.add(identityKey(name));
+                }
+            }
+            const problem = renameProblem(state, { ...item, from });
+            if (problem) throw new Error(problem);
+        }
     }
+    const updated = previous => replacement ?? (batch
+        ? [...(Array.isArray(previous) ? previous : []), ...batch]
+        : appendOrCoalesceFix(previous, fix));
     if (message) {
         message.extra ??= {};
         const previous = message.extra.momentum_fixes;
         const active = message.swipe_info?.[message.swipe_id];
-        const swipe = ['codex', 'rename', 'undoCodex'].includes(fix.op) && active && typeof active === 'object' ? active : null;
+        const swipe = ['codex', 'rename', 'undoCodex', 'mergeProfiles'].includes(fix.op) && active && typeof active === 'object' ? active : null;
         const oldSwipe = swipe?.extra;
-        message.extra.momentum_fixes = replacement ?? appendOrCoalesceFix(previous, fix);
+        message.extra.momentum_fixes = updated(previous);
         try {
             if (swipe) swipe.extra = { ...oldSwipe, ...message.extra, momentum_fixes: structuredClone(message.extra.momentum_fixes) };
             await context.saveChat();
@@ -876,7 +895,7 @@ async function addFix(fix) {
         }
     } else if (hasChat() && context.chatMetadata) {
         const previous = context.chatMetadata.momentum_fixes;
-        context.chatMetadata.momentum_fixes = replacement ?? appendOrCoalesceFix(previous, fix);
+        context.chatMetadata.momentum_fixes = updated(previous);
         try {
             if (typeof context.saveMetadata === 'function') await context.saveMetadata();
             else context.saveMetadataDebounced?.();

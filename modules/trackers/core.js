@@ -321,6 +321,12 @@ function renameWorldNpc(world, link, at) {
     const npc = { ...old, ...target, name: to, updatedAt: at };
     npc.aliases = aliasList(to, [from, old?.name, old?.publicName, ...(target?.aliases ?? []), ...(old?.aliases ?? []), old?.nickname]);
     combineProfiles(old, old === target ? null : target, npc, link, at);
+    if (link.merge && link.keepParty && target) {
+        npc.id = target.id;
+        if (target.actorId) npc.actorId = target.actorId;
+        else delete npc.actorId;
+    }
+    if (link.merge && (link.keepParty || !old?.archive || !target?.archive)) npc.archive = false;
     if (identityKey(npc.nickname) === identityKey(to) || npc.aliases.some(a => identityKey(a) === identityKey(npc.nickname))) delete npc.nickname;
     const seen = new Set([...(old?.seen ?? []), ...(target?.seen ?? [])]);
     if (seen.size) npc.seen = [...seen].slice(0, MAJOR_SCENES);
@@ -576,7 +582,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
         if (!Array.isArray(fixes) || !fixes.length) return;
         for (const fix of fixes) {
             if (fix?.op === 'codex') correctProfile(result.world, fix, at);
-            if (fix?.op === 'rename' && (!tiers?.renames || linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to))) {
+            if (fix?.op === 'rename' && (!tiers?.renames || linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to && (!fix.merge || l.from === fix.from)))) {
                 renameWorldNpc(result.world, { ...fix, manual: true }, at);
             }
             if (fix?.op !== 'scene') continue;
