@@ -80,8 +80,9 @@ export async function continueInNewChat() {
     try {
         const latest = engineSnapshot();
         if (getContext().getCurrentChatId?.() !== fromId || latest.reason ||
-            JSON.stringify(latest.snapshot) !== JSON.stringify(engine)) {
-            toastr.warning('The campaign changed while the preview was open. Open Continue again to review the updated party and inventory.', 'Momentum');
+            JSON.stringify(latest.snapshot) !== JSON.stringify(engine) ||
+            JSON.stringify(currentWorldSnapshot()) !== JSON.stringify(world)) {
+            toastr.warning('The campaign changed while the preview was open. Open Continue again to review the updated party, inventory and Codex.', 'Momentum');
             return false;
         }
         const choices = context.chatMetadata?.momentum ? { ...context.chatMetadata.momentum } : null;

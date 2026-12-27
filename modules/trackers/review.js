@@ -26,6 +26,11 @@ export function scanCodex(world) {
             }
             if (entry.apart?.some(id => !ids.has(id))) flag('A separated profile is no longer in the Codex');
             if (entry.lifeReview) flag(entry.lifeReview);
+            if (entry.actorReview) flag('Actor ID differs from the current roster');
+            if (kind === 'locations' && entry.region && world.scene?.region && profile(entries, world.scene.location) === entry &&
+                identityKey(entry.region) !== identityKey(world.scene.region)) {
+                flag('Region differs from the current scene · ' + world.scene.region);
+            }
             if (entry.lifeState === 'deceased' && world.scene?.npcs?.some(n => profile(entries, n) === entry)) {
                 flag('Deceased but listed in the current scene');
             }
@@ -70,4 +75,53 @@ export function withoutCorrection(context, row) {
     next[row.position] = { op: 'undone' };
     while (next.at(-1)?.op === 'undone') next.pop();
     return next;
+}
+
+// Only deterministic fixes are offered in bulk. Ambiguous names, identities,
+// contradictory facts and life states always stay with the player.
+export function reviewRoster(world, tiers, carry, restored) {
+    const issues = [];
+    const repairs = [];
+    const seen = new Map();
+    const actors = new Map((tiers.actors ?? []).map(a => [identityKey(a.name), a.id]));
+    for (const kind of PROFILE_KINDS) {
+        const ids = new Set(world[kind].map(e => e.id));
+        for (const e of world[kind]) {
+            if (e.apart?.some(id => !ids.has(id))) {
+                repairs.push({ op: 'codex', kind, action: 'cleanLinks', from: e.name, id: e.id });
+            }
+            if (kind !== 'npcs' || !e.actorId) continue;
+            if (seen.has(e.actorId)) issues.push(e.name + ' shares a party or enemy ID with ' + seen.get(e.actorId));
+            seen.set(e.actorId, e.name);
+        }
+        for (const e of Array.isArray(carry?.world?.[kind]) ? carry.world[kind] : []) {
+            if (!e?.name) continue;
+            const copy = restored?.[kind]?.find(p => p.name === e.name);
+            if (!copy || (e.id && e.id !== copy.id) || (e.actorId && e.actorId !== copy.actorId) ||
+                e.publicName !== copy.publicName || e.locks?.some?.(key => !copy.locks?.includes(key))) {
+                issues.push('Earlier chat · review carried profile ' + e.name);
+            }
+        }
+    }
+    for (const actor of Array.isArray(carry?.engine?.npcActors) ? carry.engine.npcActors : []) {
+        if (!actor?.name) continue;
+        const carried = profile(restored?.npcs ?? [], actor.name);
+        if (carried?.actorId && carried.actorId !== actor.id) issues.push('Earlier chat · conflicting actor ID for ' + actor.name);
+    }
+    for (const name of tiers.companions ?? []) {
+        const actorId = actors.get(identityKey(name));
+        const entry = profile(world.npcs, name);
+        if (!entry) {
+            issues.push(name + ' is in the party without a Codex profile');
+            repairs.push({ op: 'codex', kind: 'npcs', action: 'roster', from: name, actorId });
+            continue;
+        }
+        if (identityKey(entry.publicName || entry.name) !== identityKey(name)) issues.push(name + ' is listed under another public name · ' + (entry.publicName || entry.name));
+        if (actorId && entry.actorId && actorId !== entry.actorId) issues.push(name + ' has conflicting actor IDs');
+        if (entry.archived) {
+            issues.push(name + ' is active but archived');
+            repairs.push({ op: 'codex', kind: 'npcs', action: 'archive', from: entry.name, id: entry.id, value: false });
+        }
+    }
+    return { issues, repairs };
 }

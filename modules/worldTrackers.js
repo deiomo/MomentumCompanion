@@ -7,7 +7,8 @@ import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
 import { isOutOfCharacter, isSystemMessage, nameKey, identityKey } from './engine/text.js';
 import { mergeEntries, duplicatePairs, mergeCorrections } from './trackers/merges.js';
-import { codexCorrections } from './trackers/review.js';
+import { requestKey, prefixKeys, staleReports, restorePlan, takeSnapshot, undoPlan, saveTimeline } from './trackers/timeline.js';
+import { codexCorrections, reviewRoster } from './trackers/review.js';
 import { profile, labels } from './trackers/profiles.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
@@ -41,7 +42,7 @@ let status = { kind: 'idle', text: '' };
 let latest = null;
 let lastReply = null;
 let drawTimer = null;
-const sheetCache = new WeakMap();
+let sheetCache = new WeakMap();
 const replayCache = {};
 
 function worldSettings() {
@@ -59,14 +60,14 @@ function chatPins() {
     return pins && typeof pins === 'object' && !Array.isArray(pins) ? pins : {};
 }
 
-function tierInput(upTo) {
+function tierInput(upTo, previewChat = null) {
     let engine = null;
     try {
-        engine = npcInfo(upTo);
+        engine = npcInfo(upTo, previewChat);
     } catch (error) {
         console.warn('[Momentum Companion] Could not read the party for NPC tiers.', error);
     }
-    return { party: engine?.party ?? [], companions: engine?.companions ?? [], foes: engine?.foes ?? [], pins: chatPins(), renames: engine?.renames, actors: engine?.actors, life: engine?.life };
+    return { party: engine?.party ?? [], companions: engine?.companions ?? [], foes: engine?.foes ?? [], pins: chatPins(), renames: engine?.renames, actors: engine?.actors, repairs: engine?.repairs, life: engine?.life };
 }
 
 /** Pins an NPC as major or minor in this chat (null unpins), then recomputes. Returns the new world. */
@@ -112,22 +113,85 @@ async function mergeNpcs(chat, selections, automatic = false) {
 function showCodex() {
     refreshWorld();
     const chat = getContext().chat;
+    const chatId = getContext().getCurrentChatId?.();
+    let saving = false;
+    const current = () => getContext().chat === chat && getContext().getCurrentChatId?.() === chatId && isOn();
+    const snapshots = () => {
+        const saved = getContext().chatMetadata?.momentum_codex_snapshots;
+        return Array.isArray(saved) ? saved.filter(s => Array.isArray(s?.messages) && s.initial) : [];
+    };
+    const inspect = () => {
+        if (!current()) return null;
+        const tiers = tierInput();
+        const { world, suspended } = compute(undefined, undefined, tiers);
+        const carry = getContext().chatMetadata?.momentum_carry;
+        const restored = carry?.world && replayWorld([], { start: carry.world }).world;
+        return { ...reviewRoster(world, tiers, carry, restored), world, suspended, snapshots: snapshots(), stale: staleReports(chat) };
+    };
+    const perform = async (action, input) => {
+        if (saving || pending || !current()) {
+            toastr.warning('Wait for the current update or reopen the Codex in this chat.', 'Momentum');
+            return null;
+        }
+        saving = true;
+        try {
+            const context = getContext();
+            const saved = snapshots();
+            let changes;
+            if (action === 'undo') {
+                changes = undoPlan(context, input.row, input.choice, input.affected);
+            } else if (action === 'snapshot') {
+                if (saved.length >= 5) throw new Error('Remove an older snapshot first.');
+                changes = new Map([[-1, { momentum_codex_snapshots: [...saved, takeSnapshot(context)] }]]);
+            } else if (action === 'restore' || action === 'remove') {
+                if (!saved.includes(input)) throw new Error('The snapshot list changed. Review it again.');
+                changes = action === 'restore' ? restorePlan(context, input) :
+                    new Map([[-1, { momentum_codex_snapshots: saved.filter(s => s !== input) }]]);
+            } else if (action === 'repair') {
+                const { repairs } = inspect();
+                if (JSON.stringify(repairs) !== JSON.stringify(input)) throw new Error('The party or profiles changed. Scan again.');
+                const index = chat.length - 1;
+                const original = index < 0 ? context.chatMetadata : chat[index].extra;
+                changes = new Map([[index, { momentum_fixes: [...(original?.momentum_fixes ?? []), ...repairs] }]]);
+            } else if (action === 'regenerate') {
+                const match = staleReports(chat).find(r => r.index === input.index && r.message === input.message &&
+                    r.key === input.key && r.report === input.report);
+                if (!match || !trackerText(chat, match.index)) throw new Error('This reply changed or has no story text. Scan again.');
+                if (!await runUpdate(match.index, true)) throw new Error('Could not replace the update. Check the tracker status.');
+                return current() && latest?.world;
+            } else if (action !== 'rebuild') throw new Error('Unknown Codex action.');
+            if (changes?.size) await saveTimeline(context, changes);
+            if (!current()) return null;
+            replayCache.current = null;
+            sheetCache = new WeakMap();
+            onIdentityUpdate?.(true);
+            refreshWorld();
+            return latest?.world;
+        } catch (error) {
+            toastr.warning(error.message, 'Momentum');
+            return null;
+        } finally {
+            saving = false;
+        }
+    };
     if (latest) openCodex(latest.world, {
-        onPin: pinNpc, getPins: chatPins,
+        onPin: (npc, tier) => current() && !saving ? pinNpc(npc, tier) : null, getPins: chatPins,
         getCompanions: () => tierInput().companions,
-        onMerge: onFixRef && (pairs => mergeNpcs(chat, pairs)),
+        onMerge: onFixRef && (pairs => current() && !saving && mergeNpcs(chat, pairs)),
         autoMerge: () => getContext().chatMetadata?.momentum_auto_merge === true,
-        setAutoMerge: enabled => getContext().chat === chat && setAutoMerge(enabled),
-        corrections: () => codexCorrections(chat, getContext().chatMetadata),
-        onUndo: onFixRef && (async row => {
-            if (getContext().chat !== chat) return null;
-            const saved = await onFixRef({ op: 'undoCodex', row });
-            if (saved && row.fix.automatic && getContext().chat === chat) setAutoMerge(false);
-            return saved && getContext().chat === chat ? latest?.world : null;
-        }),
+        setAutoMerge: enabled => current() && !saving && setAutoMerge(enabled),
+        corrections: () => {
+            if (!current()) return [];
+            const { suspended } = compute();
+            return codexCorrections(chat, getContext().chatMetadata).map(row => ({
+                ...row, skipped: suspended.find(s => s.index === row.index && s.position === row.position)?.reason,
+            }));
+        },
+        onUndo: onFixRef && ((row, choice, affected) => perform('undo', { row, choice, affected })),
+        health: { inspect, perform },
         onCorrect: onFixRef && (async fix => {
             const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from);
-            if (getContext().chat !== chat || !entry || entry.id !== fix.id) {
+            if (!current() || saving || !entry || entry.id !== fix.id) {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
             }
@@ -281,7 +345,7 @@ function readReply({ content, reasoning }) {
 }
 
 /** Runs one tracker call for the AI message at `index`. Only one runs at a time. */
-function runUpdate(index) {
+function runUpdate(index, repair = false) {
     if (pending) return pending;
     const initialChat = getContext().chat ?? [];
     if (!trackerText(initialChat, index)) return null;
@@ -296,7 +360,14 @@ function runUpdate(index) {
         lastReply = null;
         setStatus('busy', 'Updating trackers…');
         try {
-            const tiers = tierInput(index);
+            // The outgoing request must not learn the identity or life
+            // status from the very update it is attempting to replace.
+            let preview = null;
+            if (message.extra?.momentum_world) {
+                preview = chat.slice(0, index + 1);
+                preview[index] = { ...message, extra: { ...message.extra, momentum_world: undefined } };
+            }
+            const tiers = tierInput(index, preview);
             const { world } = compute(index, index, tiers);
             const count = Math.max(1, Math.min(30, Number(worldSettings().contextMessages) || WORLD_DEFAULTS.contextMessages));
             const recent = [];
@@ -310,36 +381,37 @@ function runUpdate(index) {
                 }
                 if (text) recent.push({ name: m.is_user ? (context.name1 || 'Player') : (m.name || context.name2 || 'GM'), text });
             }
+            const version = requestKey(context, index);
+            const prefix = prefixKeys(chat, index)[index];
             const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions));
+            const now = getContext();
+            if (!isOn() || now.getCurrentChatId?.() !== chatId || now.chat !== chat || chat[index] !== message ||
+                message.mes !== textBefore || message.swipe_id !== swipeBefore || requestKey(now, index) !== version) {
+                setStatus('idle');
+                return false;
+            }
             lastReply = reply;
             const { update, truncated } = readReply(reply);
+            if (repair && truncated) throw new Error('Incomplete replacement. The previous update was kept.');
             if (truncated) console.info('[Momentum Companion] The tracker reply was cut off; kept what was complete.');
-            const now = getContext();
-            if (now.getCurrentChatId?.() !== chatId || now.chat?.[index] !== message || message.mes !== textBefore || message.swipe_id !== swipeBefore) {
-                setStatus('idle');
-                return;
-            }
-            message.extra ??= {};
-            const previous = storedUpdate(message);
-            message.extra.momentum_world = makeStored(message, update);
-            const swipe = Array.isArray(message.swipe_info) ? message.swipe_info[message.swipe_id] : null;
-            if (swipe && typeof swipe === 'object') swipe.extra = structuredClone(message.extra);
-            await now.saveChat();
+            const previous = storedUpdate(message) ?? message.extra?.momentum_world?.update;
+            await saveTimeline(now, new Map([[index, { momentum_world: { ...makeStored(message, update), prefix } }]]));
             if (getContext().chat?.[index] === message && [previous, update].some(u => u?.identities?.length || u?.npcs?.length)) {
                 onIdentityUpdate?.();
             }
             // Only run on a fresh tracker result at the live tip, never on
             // replay, opening the Codex, switching chats or undoing a fix.
             const live = getContext();
-            if (live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
+            if (!repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
                 message.swipe_id === swipeBefore && message.mes === textBefore &&
-                live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat()) {
+                live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat() && !staleReports(chat).length) {
                 const current = tierInput();
                 const { world: updated } = compute(undefined, undefined, current);
                 const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
                 if (verified.length) await mergeNpcs(chat, verified, true);
             }
             setStatus('idle');
+            return true;
         } catch (error) {
             console.error('[Momentum Companion] Tracker update failed.', error, lastReply);
             const reason = error?.cause?.message ?? error?.message ?? 'Unknown error';

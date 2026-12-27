@@ -12,366 +12,18 @@ import {
 } from './defense.js';
 import { parseSheets } from '../trackers/schema.js';
 import { replayMessages } from '../replay.js';
-import { lastAiReplyBefore, resolveSelectedChoice, splitStoryChoices } from './choices.js';
+import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
-import { eventText, GAME_OVER } from './eventText.js';
 import { chatDefaults, chatRules, withheldAction, itemPostponed, protectiveStance, pendingDecision, playerEvents } from './interpretation.js';
 import { identityKey, exactMatches, rosterMatches, storyIndex, isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
-export const TAG_NAMES = [
-    'ENCOUNTER',
-    'OPTIONS',
-    'FIGHT',
-    'SHOOT',
-    'SKILL',
-    'ITEM',
-    'SURRENDER',
-    'YIELD',
-    'FLEE',
-    'GUARD',
-    'SKIP',
-    'TALK',
-    'ACT',
-    'ATTACK',
-    'DEFEND',
-    'END',
-    'STATUS',
-    'GIVE',
-    'TAKE',
-    'GOLD',
-    'JOIN',
-    'RENAME',
-    'LEAVE',
-    'SETUP',
-    'CLOTHING',
-    'EQUIP',
-    'UNEQUIP',
-    'ENV',
-    'SCENE',
-    'REST',
-    'POS',
-    'SPOT',
-    'EVADE',
-];
+import { parseTags, hashString, identityProse, liveProse, THINK_BLOCK } from './tags.js';
+export { TAG_NAMES, parseTags, hashString, identityProse } from './tags.js';
+import { validateReplayFixes } from '../trackers/core.js';
 
-const COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b[\s\S]*?-->/g;
-const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
-const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'YIELD', 'GUARD', 'REST', 'END', 'SPOT', 'EVADE']);
-const LINE_TAG =
-    /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
-
-const THINK_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
-const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
 const MAX_ITEM_QTY = 999;
 const MAX_BATTLE_ENEMIES = 32;
-
-// ---------- parsing ----------
-
-function extractFirstObject(text) {
-    const start = text.indexOf('{');
-    if (start < 0) return null;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i++) {
-        const c = text[i];
-        if (inString) {
-            if (escaped) escaped = false;
-            else if (c === '\\') escaped = true;
-            else if (c === '"') inString = false;
-            continue;
-        }
-        if (c === '"') inString = true;
-        else if (c === '{') depth++;
-        else if (c === '}' && --depth === 0) return text.slice(start, i + 1);
-    }
-    return null;
-}
-
-/** Converts single-quoted JSON strings into double-quoted strings without breaking apostrophes in unquoted words. */
-function convertSingleQuotedStrings(input) {
-    let out = '';
-    let quote = null;
-    let escaped = false;
-    for (let i = 0; i < input.length; i++) {
-        const c = input[i];
-        if (quote === '"') {
-            out += c;
-            if (escaped) escaped = false;
-            else if (c === '\\') escaped = true;
-            else if (c === '"') quote = null;
-            continue;
-        }
-        if (quote === "'") {
-            if (escaped) {
-                escaped = false;
-                out += c === "'" ? "'" : c === '"' ? '\\"' : '\\' + c;
-            } else if (c === '\\') {
-                escaped = true;
-            } else if (c === "'") {
-                const next = input.slice(i + 1).match(/^\s*(.)/)?.[1] ?? '';
-                // Closing quote of a JSON key or value sits right before :, ,, }, ], or end-of-input.
-                if (!next || /^[:,}\]]$/.test(next)) {
-                    out += '"';
-                    quote = null;
-                } else {
-                    out += "'";
-                }
-            } else if (c === '"') {
-                out += '\\"';
-            } else {
-                out += c;
-            }
-            continue;
-        }
-        if (c === '"') {
-            quote = '"';
-            out += c;
-        } else if (c === "'") {
-            const prev = i === 0 ? '' : input.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
-            if (!prev || /^[{[:,]$/.test(prev)) {
-                quote = "'";
-                out += '"';
-            } else {
-                out += c;
-            }
-        } else {
-            out += c;
-        }
-    }
-    if (quote === "'") out += '"';
-    return out;
-}
-
-const JSON_NUMBER_RE = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-
-function quoteBareToken(raw) {
-    const trimmed = raw.trim();
-    if (!trimmed || /^(?:true|false|null)$/i.test(trimmed) || JSON_NUMBER_RE.test(trimmed)) return raw;
-    return raw.replace(trimmed, `"${trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-}
-
-/** Repairs small-model pseudo-JSON: single quotes, unquoted keys/values, +numbers, True/False/None, and cut-off '}'. */
-function repairLooseJson(raw) {
-    const start = raw.indexOf('{');
-    if (start < 0) return '';
-    let s = convertSingleQuotedStrings(raw.slice(start));
-    // Split into alternating [outsideDoubleQuotes, insideDoubleQuotes, ...] segments.
-    const parts = [];
-    let cur = '';
-    let inStr = false;
-    let esc = false;
-    for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (inStr) {
-            cur += c;
-            if (esc) esc = false;
-            else if (c === '\\') esc = true;
-            else if (c === '"') {
-                parts.push({ str: true, text: cur });
-                cur = '';
-                inStr = false;
-            }
-        } else if (c === '"') {
-            if (cur) parts.push({ str: false, text: cur });
-            cur = '"';
-            inStr = true;
-        } else {
-            cur += c;
-        }
-    }
-    if (cur) parts.push({ str: inStr, text: cur });
-
-    let joined = parts
-        .map((p) => {
-            if (p.str) return p.text;
-            return p.text
-                .replace(/\bTrue\b/g, 'true')
-                .replace(/\bFalse\b/g, 'false')
-                .replace(/\bNone\b/g, 'null')
-                .replace(/([:,\[][\s]*)\+(\d)/g, '$1$2')
-                .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)/g, '$1"$2"$3');
-        })
-        .join('');
-
-    // Re-scan outside quotes to wrap bareword scalar/array values (e.g. {target: Goblin Scout, resist: [BURNING, POISONED]}).
-    const parts2 = [];
-    cur = '';
-    inStr = false;
-    esc = false;
-    for (let i = 0; i < joined.length; i++) {
-        const c = joined[i];
-        if (inStr) {
-            cur += c;
-            if (esc) esc = false;
-            else if (c === '\\') esc = true;
-            else if (c === '"') {
-                parts2.push({ str: true, text: cur });
-                cur = '';
-                inStr = false;
-            }
-        } else if (c === '"') {
-            if (cur) parts2.push({ str: false, text: cur });
-            cur = '"';
-            inStr = true;
-        } else {
-            cur += c;
-        }
-    }
-    if (cur) parts2.push({ str: inStr, text: cur });
-
-    joined = parts2
-        .map((p) => {
-            if (p.str) return p.text;
-            return p.text
-                .replace(/(:\s*)([^"{}\[\],]+?)(\s*(?:[,}\]]|$))/g, (_m, pre, val, post) => pre + quoteBareToken(val) + post)
-                .replace(/(\[\s*)([^"{}\[\]]+?)(\s*\])/g, (_m, open, inner, close) => {
-                    const fixed = inner
-                        .split(',')
-                        .map((tok) => (tok.trim() ? quoteBareToken(tok) : tok))
-                        .join(',');
-                    return open + fixed + close;
-                })
-                .replace(/,\s*([}\]])/g, '$1');
-        })
-        .join('');
-
-    return joined;
-}
-
-function parseJsonLoose(body) {
-    const text = String(body ?? '')
-        .trim()
-        .replace(/^```(?:json|js|html)?\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim();
-    if (!text) return {};
-    const cleaned = text
-        .replace(/[“”]/g, '"')
-        .replace(/[‘’]/g, "'")
-        .replace(/,\s*([}\]])/g, '$1');
-    const attempts = [text, cleaned];
-    const extracted = extractFirstObject(cleaned);
-    if (extracted && extracted !== cleaned) attempts.push(extracted);
-    const repaired = repairLooseJson(cleaned);
-    if (repaired) {
-        attempts.push(repaired);
-        const repExtracted = extractFirstObject(repaired);
-        if (repExtracted && repExtracted !== repaired) attempts.push(repExtracted);
-        if (repaired.includes(':') && !repExtracted) attempts.push(repaired.replace(/,\s*$/, '') + '}');
-    }
-    for (const attempt of attempts) {
-        try {
-            const value = JSON.parse(attempt);
-            if (value && typeof value === 'object' && !Array.isArray(value)) return value;
-        } catch {
-            /* try the next form */
-        }
-    }
-    return null;
-}
-
-const INNER_TAG = /RPG_([A-Z_]+)\b/g;
-
-/** Splits one HTML comment that may hold several tags, ignoring tag words inside JSON strings. */
-function readComment(body, offset, raw, found) {
-    const starts = [];
-    let quote = null;
-    let escaped = false;
-    for (let i = 0; i < body.length; i++) {
-        const c = body[i];
-        if (quote) {
-            if (escaped) escaped = false;
-            else if (c === '\\') escaped = true;
-            else if (quote === '"' && (c === '"' || c === '”')) quote = null;
-            else if (quote === "'" && (c === "'" || c === '’')) quote = null;
-            continue;
-        }
-        if (c === '"' || c === '“' || c === '”') {
-            quote = '"';
-            continue;
-        }
-        if (c === "'") {
-            const prev = i === 0 ? '' : body.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
-            if (!prev || /^[{[:,]$/.test(prev)) {
-                quote = "'";
-                continue;
-            }
-        }
-        if (c === 'R' && body.startsWith('RPG_', i) && (i === 0 || !/[A-Za-z0-9_]/.test(body[i - 1]))) {
-            INNER_TAG.lastIndex = i;
-            const match = INNER_TAG.exec(body);
-            if (match && match.index === i) {
-                const name = match[1].toUpperCase();
-                if (TAG_NAMES.includes(name)) {
-                    starts.push({ at: i, name, len: match[0].length });
-                    i += match[0].length - 1;
-                }
-            }
-        }
-    }
-    starts.forEach((start, i) => {
-        const end = i + 1 < starts.length ? starts[i + 1].at : body.length;
-        const json = body.slice(start.at + start.len, end);
-        found.push({
-            name: start.name,
-            data: parseJsonLoose(json),
-            at: offset + start.at,
-            raw: starts.length > 1 ? `RPG_${start.name}${json}`.trim() : raw,
-        });
-    });
-}
-
-function extractTagsFromSource(source) {
-    const found = [];
-    const covered = [];
-    COMMENT_TAG.lastIndex = 0;
-    let match;
-    while ((match = COMMENT_TAG.exec(source))) {
-        covered.push([match.index, match.index + match[0].length]);
-        const bodyStart = match[0].indexOf('RPG_');
-        readComment(match[0].slice(bodyStart, -3), match.index + bodyStart, match[0], found);
-    }
-    const unclosed = UNCLOSED_COMMENT_TAG.exec(source);
-    if (unclosed && !covered.some(([from, to]) => unclosed.index >= from && unclosed.index < to)) {
-        covered.push([unclosed.index, source.length]);
-        const bodyStart = unclosed[0].indexOf('RPG_');
-        readComment(unclosed[0].slice(bodyStart), unclosed.index + bodyStart, unclosed[0].trim(), found);
-    }
-    LINE_TAG.lastIndex = 0;
-    while ((match = LINE_TAG.exec(source))) {
-        const at = match.index;
-        if (covered.some(([from, to]) => at >= from && at < to)) continue;
-        const [, openBracket, rawName, jsonBody, closeBracket] = match;
-        const name = rawName.toUpperCase();
-        if (!TAG_NAMES.includes(name)) continue;
-        const hasWrapper = Boolean((openBracket && closeBracket) || /[`*]/.test(match[0]));
-        if (!jsonBody && !hasWrapper && !ZERO_ARG_TAGS.has(name)) continue;
-        found.push({ name, data: jsonBody ? parseJsonLoose(jsonBody) : {}, at, raw: match[0].trim() });
-    }
-    if (GAME_OVER.test(source)) {
-        found.push({ name: 'GAME_OVER', data: {}, at: source.search(GAME_OVER), raw: '<!-- game_over -->' });
-    }
-    return found.sort((a, b) => a.at - b.at);
-}
-
-// Drafts, examples and archived events never become authoritative on a tagless reply.
-export function parseTags(text) {
-    return extractTagsFromSource(eventText(text).replace(MOM_TAG_PREFIX, 'RPG_'));
-}
-
-// ---------- dice ----------
-
-export function hashString(value) {
-    let hash = 2166136261 >>> 0;
-    const text = String(value);
-    for (let i = 0; i < text.length; i++) {
-        hash ^= text.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
-    }
-    return hash >>> 0;
-}
 
 export function makeRng(seed) {
     let a = seed >>> 0;
@@ -8188,7 +7840,12 @@ function applyFix(state, fix, rng, events, index = -1) {
         case 'codex': {
             if (fix.kind !== 'npcs') break;
             const name = canonicalName(state, fix.from);
-            if (fix.action === 'separate') {
+            if (fix.action === 'roster') {
+                const member = state.party.slice(1).find(m => m.name === fix.from);
+                if (member && actorFor(state, fix.from)?.id === fix.actorId) {
+                    (state.npcRepairs ??= []).push({ at: index, from: fix.from, actorId: fix.actorId });
+                }
+            } else if (fix.action === 'separate') {
                 const pair = nameChange(name, canonicalName(state, fix.to));
                 if (pair && !separated(state.npcApart, pair.from, pair.to)) (state.npcApart ??= []).push(pair);
             } else if (fix.action === 'edit' && Object.hasOwn(fix.fields ?? {}, 'lifeState')) {
@@ -8577,18 +8234,6 @@ function settle(state, rng, events) {
     }
 }
 
-export function identityProse(mes) {
-    const visible = liveProse(mes).replace(/<(style|script|svt|trk|bst|svg)\b[\s\S]*?<\/\1>/gi, '');
-    return splitStoryChoices(visible)?.story ?? visible;
-}
-
-function liveProse(mes) {
-    return eventText(mes)
-        .replace(MOM_TAG_PREFIX, 'RPG_')
-        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n')
-        .replace(LINE_TAG, '\n');
-}
-
 const PLAN_STOP_CLEAN_RE = /\b(?:clean(?:ly)?\s+(?:stop|break|cut|end|handoff|transition)|stop\s+clean(?:ly)?)\b/gi;
 const PROSE_DEFENSE_HIT_RE =
     /\b(graz(?:es?|ed|ing)|scrap(?:es?|ed|ing)|clip(?:s|ped|ping)|nick(?:s|ed|ing)|sting(?:s|ing)?|stung|bruis(?:es?|ed|ing)|cut(?:s|ting)?|slash(?:es|ed|ing)?|burn(?:s|ed|ing)|scorch(?:es|ed|ing)?|slam(?:s|med|ming)?\s+into|smash(?:es|ed|ing)?\s+into|crash(?:es|ed|ing)?\s+into|catch(?:es)?\s+(?:you|your|her|his|their|the\s+hem)|caught\s+(?:you|your|her|his|their)|knock(?:s|ed)\s+(?:you|her|him|them)\s+(?:back|down|flat|off)|blood|bleed(?:s|ing)?|wound(?:s|ed)?|pain|jar(?:s|red)|rattl(?:es|ed)\s+(?:straight\s+)?through\s+(?:your|her|his)\s+ribs|tingling\s+all\s+over)\b/i;
@@ -8834,7 +8479,7 @@ function acceptChatReply(state, found, events, visible) {
 }
 
 /** Apply one chat message and return its events. Keep log positions separate from saved dice inputs. */
-export function applyMessage(state, message, index, tags = null, answered = null) {
+export function applyMessage(state, message, index, tags = null, answered = null, validate = null) {
     const events = [];
     if (!message) return events;
     syncPcLevel(state);
@@ -9620,7 +9265,10 @@ export function applyMessage(state, message, index, tags = null, answered = null
     const fixes = message.extra?.momentum_fixes;
     if (Array.isArray(fixes) && fixes.length) {
         state.usesEngine = true;
-        fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events, index));
+        const allowed = validate?.(state, fixes, index);
+        fixes.forEach((fix, n) => {
+            if (!allowed || allowed[n]) applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events, index);
+        });
         settle(state, makeRng(hashString(`${rollSeed}|fixsettle`)), events);
     }
     if (state.aftermath && state.aftermath.at == null) state.aftermath.at = index;
@@ -9876,6 +9524,9 @@ export function replayChat(chat, options = {}) {
         carry,
         initialFixes,
     } = options;
+    // Validate identity-bearing corrections against the Codex as it was
+    // at that exact turn, never against profiles introduced later.
+    const validate = (state, fixes, at) => validateReplayFixes(chat, state, fixes, at, options);
     return replayMessages(chat, last, {
         cache: options.cache,
         settings: {
@@ -9897,6 +9548,7 @@ export function replayChat(chat, options = {}) {
             maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
+            worldStart: options.worldStart,
             readSheets: options.readSheets !== false,
             initialFixes: Array.isArray(initialFixes) && initialFixes.length ? initialFixes : null,
         },
@@ -9911,10 +9563,9 @@ export function replayChat(chat, options = {}) {
             const hasExtra = Boolean(
                 extra && (extra.momentum_identity || extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
             );
-            if (!message?.is_user && !hasExtra) return;
-            if (!hasExtra) return String(message?.send_date ?? '');
+            if (!hasExtra) return JSON.stringify([message?.send_date, message?.swipe_id]);
             return JSON.stringify([
-                message?.send_date,
+                message?.send_date, message?.swipe_id,
                 extra?.momentum_fixes,
                 extra?.momentum_encounter,
                 extra?.momentum_enc_told,
@@ -9932,7 +9583,10 @@ export function replayChat(chat, options = {}) {
             if (Array.isArray(initialFixes) && initialFixes.length) {
                 const initEv = [];
                 state.usesEngine = true;
-                initialFixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`init|fix|${n}`)), initEv));
+                const allowed = validate(state, initialFixes, -1);
+                initialFixes.forEach((fix, n) => {
+                    if (!allowed || allowed[n]) applyFix(state, fix, makeRng(hashString(`init|fix|${n}`)), initEv);
+                });
                 settle(state, makeRng(hashString('init|fixsettle')), initEv);
             }
             return { state, events: new Map(), battle: new Map() };
@@ -9951,7 +9605,7 @@ export function replayChat(chat, options = {}) {
                 // A correction can be attached to a system note. Keep the pending
                 // action, story choice, and turn rules intact across the note.
                 if (message?.extra?.momentum_fixes?.length) {
-                    const fixes = applyMessage(state, { ...message, is_user: false }, index);
+                    const fixes = applyMessage(state, { ...message, is_user: false }, index, null, null, validate);
                     if (fixes.length) events.set(index, fixes);
                 }
                 return;
@@ -9987,7 +9641,7 @@ export function replayChat(chat, options = {}) {
                 const input = value.selectedAction ? { ...message, mes: value.selectedAction } : message;
                 encounterOnUser(state, input, index, options.encounters, { ambushes: rules.ambushes });
             }
-            const happened = applyMessage(state, message, index, tags, answered);
+            const happened = applyMessage(state, message, index, tags, answered, validate);
             if (message && !paused)
                 encounterAfter(state, message, fighting, answered, happened, options.encounters, index);
             if (saved && !message?.is_user) setTurnRules(state, liveRules);

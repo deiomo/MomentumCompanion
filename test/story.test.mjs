@@ -77,7 +77,7 @@ test('all WBU NSFW toggles and adult tones are preserved verbatim as opt-ins in 
         '0544a7b9-a161-49f8-801a-2befe87ed8bd', // Pregnancy Tracker
         'dd29a67d-591c-4904-b9df-57ca18cf37a1', // 🥵Horny/Hentai🥵
         '44fea23d-4f64-40b6-98d8-31d295af391c', // 😳Perverted😳(Softcore/Ecchi Anime Inspired)
-        '9ef53796-6184-448c-805e-f6d4b37cf568', // 😍Spicy (World)😍
+        '9ef53796-6184-448c-805e-f6d4b37cf568', // 😍Sexual (World)😍
         'c6b61271-7648-4409-8e91-3fa10467d1a9', // 😍Spicy 😍 (narrator)
     ];
     for (const id of nsfwIds) {
@@ -581,9 +581,11 @@ test('pre-rolled FIGHT and SKILL outcome preview tells the AI when a killing blo
 
 test('prompt and ruleGate optimizations: omit empty fields, send Recent defenses on attack turns, and skip attack rules when stunned', () => {
     const { state, send, user } = play();
-    // Before currency is set, RPG_SETUP is hinted; once currency is established, RPG_SETUP disappears.
+    // Existing adventures with a currency still need a local price reference.
     assert.match(buildStatePrompt(state), /RPG_SETUP/);
     send(tag('SETUP', { currency: 'Gil' }));
+    assert.match(buildStatePrompt(state), /mealPrice/);
+    send(tag('SETUP', { currency: 'Gil', mealPrice: 16 }));
     assert.doesNotMatch(buildStatePrompt(state), /RPG_SETUP/);
 
     // Round 1 with empty env and no prior defenses: compact Arena, no empty Recent defenses: []

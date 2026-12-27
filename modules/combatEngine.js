@@ -1,4 +1,3 @@
-import { withoutCorrection } from './trackers/review.js';
 import { revealSource, renameProblem } from './engine/npcIdentity.js';
 import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
@@ -32,7 +31,7 @@ import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engi
 import { canFloat, defaultRect } from './hudWindow.js';
 
 const PROMPT_KEY = 'momentum_engine_state';
-const tagCache = new WeakMap();
+let tagCache = new WeakMap();
 const replayCache = {};
 
 export const ENGINE_DEFAULTS = {
@@ -367,6 +366,7 @@ export function computeEngine(upTo, previewChat = null) {
         }),
         readSheets: getSettingsRef().world?.readSheets !== false,
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
+        worldStart: context.chatMetadata?.momentum_carry?.world ?? null,
         initialFixes: context.chatMetadata?.momentum_fixes ?? null,
         upTo,
         tagCache,
@@ -576,10 +576,10 @@ export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = un
  * Names the World Trackers use to rank NPCs: everyone in or ever in the party, and the
  * random-encounter foes. Null when the engine is off.
  */
-export function engineNpcInfo(upTo) {
+export function engineNpcInfo(upTo, previewChat = null) {
     if (!isOn()) return null;
     // Always the open chat: `latest` can still hold the last chat's state right after a switch.
-    const { state } = computeEngine(upTo);
+    const { state } = computeEngine(upTo, previewChat);
     const log = state.npcLog ?? { party: [], foes: [] };
     return {
         party: [...new Set([...state.party.map(m => m.name), ...log.party])],
@@ -587,6 +587,7 @@ export function engineNpcInfo(upTo) {
         foes: [...log.foes],
         renames: state.npcRenames ?? [],
         actors: state.npcActors ?? [],
+        repairs: state.npcRepairs ?? [],
         life: state.npcLife ?? [],
     };
 }
@@ -861,7 +862,11 @@ function draw() {
  * Recomputes the state and schedules a redraw.
  * @returns {object|null} combat state for music/FX, or null to fall back to the old markers.
  */
-export function refreshEngine() {
+export function refreshEngine(rebuild = false) {
+    if (rebuild === true) {
+        tagCache = new WeakMap();
+        replayCache.current = null;
+    }
     if (!isOn()) {
         updateChatPreview();
         replayCache.current = null;
@@ -915,9 +920,7 @@ function appendOrCoalesceFix(list, fix) {
 /** Records a manual correction on the last message (or chat metadata before the first message), then saves. */
 async function addFix(fix) {
     const context = getContext();
-    const undo = fix.op === 'undoCodex' ? fix.row : null;
-    const replacement = undo ? withoutCorrection(context, undo) : null;
-    const message = context.chat?.[undo ? undo.index : context.chat.length - 1];
+    const message = context.chat?.at(-1);
     // Validate the whole selection first. Store ordinary corrections in a
     // single save, so a failed save rolls back the batch and Undo stays per pair.
     const batch = fix.op === 'mergeProfiles' ? fix.fixes : null;
@@ -939,14 +942,14 @@ async function addFix(fix) {
             if (problem) throw new Error(problem);
         }
     }
-    const updated = previous => replacement ?? (batch
+    const updated = previous => batch
         ? [...(Array.isArray(previous) ? previous : []), ...batch]
-        : appendOrCoalesceFix(previous, fix));
+        : appendOrCoalesceFix(previous, fix);
     if (message) {
         message.extra ??= {};
         const previous = message.extra.momentum_fixes;
         const active = message.swipe_info?.[message.swipe_id];
-        const swipe = ['codex', 'rename', 'undoCodex', 'mergeProfiles'].includes(fix.op) && active && typeof active === 'object' ? active : null;
+        const swipe = ['codex', 'rename', 'mergeProfiles'].includes(fix.op) && active && typeof active === 'object' ? active : null;
         const oldSwipe = swipe?.extra;
         message.extra.momentum_fixes = updated(previous);
         try {
@@ -1055,6 +1058,7 @@ async function undoLastTurn() {
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
     }
     refreshEngine();
+    onFixSaved?.();
 }
 
 function bindWritingEvents() {

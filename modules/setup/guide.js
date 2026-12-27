@@ -130,7 +130,11 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Codex continuity',
-                body: 'Use Edit profile to correct and lock NPC or location details. Use Check consistency to locate conflicting entries. Open Correction history to undo one correction and replay later events. Expand Development history to review changes to a profile. Search or select Include archived to find minor NPCs after 30 inactive tracker updates. A deceased NPC needs an explained return or a profile correction before joining or spawning again.',
+                body: 'Use Edit profile to correct and lock NPC or location details. Use Check consistency to locate conflicting entries. Open Correction history to preview an undo and choose where later edits go. Expand Profile timeline for note sources and Development history for earlier values. Search or select Include archived to find minor NPCs after 30 inactive tracker updates. A deceased NPC needs an explained return or a profile correction before joining or spawning again.',
+            },
+            {
+                lead: 'Codex Health & Repair',
+                body: 'Open /momentum-world codex → Codex Health & Repair. Save a snapshot before large changes. Rebuild Codex replays this chat locally. Repair Safe Issues previews missing party profiles, archived companions and broken separation links. Review skipped corrections and outdated tracker updates after editing, deleting or switching replies. Regenerate sends one AI request for the selected reply.',
             },
             {
                 lead: 'World Trackers & Model Switcher',

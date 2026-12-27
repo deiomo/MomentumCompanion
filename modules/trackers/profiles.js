@@ -52,13 +52,31 @@ export function observe(entry, patch, at, prose, manual = false, reportedName = 
     entry.updatedAt = at;
 }
 
-export function noteReport(entry, report) {
+// Keep one origin per current note. Old values remain in bounded history.
+// Use matching text rather than array offsets so evictions and merges are safe.
+export function traceNotes(entry, at) {
+    const previous = entry.sources ?? [];
+    const sources = [];
+    for (const key of NOTES) {
+        for (const value of entry[key] ?? []) {
+            const existing = previous.find(s => s.key === key && s.value === value);
+            sources.push(existing ?? { key, value, at });
+        }
+    }
+    if (sources.length) entry.sources = sources;
+    else delete entry.sources;
+}
+
+export function noteReport(entry, report, at) {
+    report = { ...report, at };
     const previous = entry.identities ?? [];
     entry.identities = [...previous.filter(r => identityKey(r.to) !== identityKey(report.to) ||
         (r.status === 'confirmed' && report.status !== 'confirmed')), report].slice(-24);
 }
 
 export function combineProfiles(old, target, next, link, at) {
+    next.firstSeen = Math.min(old?.firstSeen ?? at, target?.firstSeen ?? at);
+    if (old?.sources || target?.sources) next.sources = [...(old?.sources ?? []), ...(target?.sources ?? [])].sort((a,b) => a.at - b.at);
     if (old?.id) next.id = old.id;
     if (old?.actorId) next.actorId = old.actorId;
     const retained = new Set([next.name, ...(next.aliases ?? [])].map(identityKey));
@@ -104,8 +122,8 @@ export function restoreProfile(entry, raw, fields) {
     if (raw.archive === true || raw.archive === false) entry.archive = raw.archive;
     if (Array.isArray(raw.locks)) entry.locks = raw.locks.filter(k => fields.includes(k) && !['name','aliases'].includes(k));
     if (Array.isArray(raw.apart)) entry.apart = raw.apart.filter(s => typeof s === 'string').slice(-300);
-    if (Array.isArray(raw.history)) entry.history = raw.history.filter(h => typeof h?.key === 'string').slice(-60).map(h => ({ ...h }));
-    if (Array.isArray(raw.identities)) entry.identities = raw.identities.map(cleanIdentity).filter(Boolean).slice(-24);
+    if (Array.isArray(raw.history)) entry.history = raw.history.filter(h => typeof h?.key === 'string').slice(-60).map(h => ({ ...h, at: -1 }));
+    if (Array.isArray(raw.identities)) entry.identities = raw.identities.map(cleanIdentity).filter(Boolean).slice(-24).map(r => ({ ...r, at: -1 }));
     if (typeof raw.publicName === 'string' && raw.publicName) entry.publicName = raw.publicName;
     if (raw.hidden && typeof raw.hidden === 'object') {
         entry.hidden = Object.fromEntries(Object.entries(raw.hidden).filter(([k,v]) => k && Array.isArray(v))
@@ -160,7 +178,8 @@ export function reassignRole(world, actor, at) {
         if (same(old.name)) old.name = past;
         old.archive = true;
     }
-    world.npcs.push({ name: actor.origin, id: actor.id, actorId: actor.id, updatedAt: at });
+    history(old, 'role reassigned', actor.origin, old.name, at);
+    world.npcs.push({ name: actor.origin, legacyId: actor.id, actorId: actor.id, firstSeen: at, updatedAt: at });
 }
 
 export function updateKnowledge(world, update, at, prose) {

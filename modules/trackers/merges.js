@@ -49,7 +49,11 @@ export function duplicatePairs(entries, companions = []) {
             const keep = owner ?? (other.name.length > entry.name.length ? other : entry);
             const drop = keep === entry ? other : entry;
             const block = mergeBlock(drop, keep, companions);
-            pairs.push({ drop, keep, block, reason: owner ? 'Recorded alias' : 'Possible match', auto: false });
+            const nickname = [entry, other].some(e => e.nickname && identityKey(e.nickname) === identityKey(e === entry ? other.name : entry.name));
+            const claim = [entry, other].some(e => e.identities?.some(r => r.status !== 'false' &&
+                identityKey(r.to) === identityKey(e === entry ? other.name : entry.name)));
+            const reason = owner ? 'Recorded alias' : claim ? 'Identity report' : nickname ? 'Matching nickname' : 'Shared name or prefix';
+            pairs.push({ drop, keep, block, reason, auto: false });
         }
     }
     for (const pair of pairs) {
@@ -61,8 +65,9 @@ export function duplicatePairs(entries, companions = []) {
             keep.identities?.some(r => r.status === 'confirmed' && r.public === true && !r.conflict &&
                 identityKey(r.from) === identityKey(drop.name) && identityKey(r.to) === identityKey(keep.name));
         if (!verified || (keep.actorId && drop.actorId && keep.actorId !== drop.actorId)) continue;
+        pair.reason = keep.actorId && drop.actorId === keep.actorId ? 'Same actor ID and recorded alias' : 'Confirmed public identity and recorded alias';
         pair.auto = [keep, drop].every(e => counts.get(e) === 1 && !e.publicName && !e.hidden &&
-            !e.apart?.length && !e.locks?.length && !e.lifeReview && e.lifeState !== 'deceased' &&
+            !e.apart?.length && !e.locks?.length && !e.actorReview && !e.lifeReview && e.lifeState !== 'deceased' &&
             !e.identities?.some(r => r.status !== 'confirmed' || r.conflict || r.public !== true) &&
             !/\s+#?\d+$/u.test(e.name) && !companions.some(n => identityKey(n) === identityKey(e.name)));
     }

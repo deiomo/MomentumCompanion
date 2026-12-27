@@ -3,10 +3,10 @@
 // Updates come from a separate AI call (saved on the message they describe)
 // or from sheets the story AI still writes in its replies.
 
-import { hashString, parseTags, identityProse } from '../engine/core.js';
+import { hashString, parseTags, identityProse } from '../engine/tags.js';
 import { resolveSelectedChoice, splitStoryChoices } from '../engine/choices.js';
 import { replayMessages } from '../replay.js';
-import { apart, combineProfiles, matches, noteReport, observe, profile, restoreProfile, labels as profileLabels, reassignRole, resolveBonds, updateKnowledge, PROFILE_KINDS } from './profiles.js';
+import { apart, combineProfiles, matches, noteReport, observe, profile, restoreProfile, labels as profileLabels, reassignRole, resolveBonds, updateKnowledge, traceNotes, PROFILE_KINDS } from './profiles.js';
 import { nameChange, replyNameChanges, identityReports } from '../engine/npcIdentity.js';
 import { isSystemMessage, isOutOfCharacter, nameKey, identityKey } from '../engine/text.js';
 
@@ -323,6 +323,7 @@ function renameWorldNpc(world, link, at) {
     combineProfiles(old, old === target ? null : target, npc, link, at);
     if (link.merge && link.keepParty && target) {
         npc.id = target.id;
+        npc.legacyId = target.legacyId;
         if (target.actorId) npc.actorId = target.actorId;
         else delete npc.actorId;
     }
@@ -483,19 +484,28 @@ export function makeStored(message, update) {
 /** The trackers as they stand, to carry into a new chat (see replayWorld's `start`). */
 export function snapshotWorld(world) {
     if (!world) return null;
-    const strip = (list) => (list ?? []).map(({ updatedAt: _at, ...entry }) => entry);
+    const strip = (list) => (list ?? []).map(({ updatedAt: _at, firstSeen, sources, ...entry }) => entry);
     // NPCs keep their tier (as the AI's word) instead of the evidence behind it.
-    const npcs = (world.npcs ?? []).map(({ updatedAt: _at, seen: _seen, goals: _goals, aiMajor, major, majorWhy: _why, ...npc }) => {
+    const npcs = (world.npcs ?? []).map(({ updatedAt: _at, firstSeen, sources, actorReview, seen: _seen, goals: _goals, aiMajor, major, majorWhy: _why, ...npc }) => {
         const tier = major === undefined ? (aiMajor ? 'major' : npc.tier) : (major ? 'major' : 'minor');
         return tier ? { ...npc, tier } : npc;
     });
     return { ...(world.tick ? { tick: world.tick } : {}), scene: world.scene ? { ...world.scene } : null, alife: world.alife ? { ...world.alife } : null, npcs, locations: strip(world.locations), news: strip(world.news) };
 }
 
-function stamp(world, at) {
+function stamp(world, at, message) {
+    // Anchor to the original message, not its position in a mutable array.
+    const origin = message ? JSON.stringify([message.send_date || message.mes, message.swipe_id ?? 0]) : 'carry';
     for (const kind of PROFILE_KINDS) {
         for (const entry of world[kind]) {
-            entry.id ??= kind + '-' + hashString(at + '|' + identityKey(entry.name)).toString(36);
+            if (!entry.id) {
+                const key = identityKey(entry.name);
+                entry.id = kind + '-v2-' + hashString(origin + '|' + key).toString(36);
+                // Old corrections still work on their original timeline.
+                entry.legacyId ??= kind + '-' + hashString(at + '|' + key).toString(36);
+            }
+            entry.firstSeen ??= at;
+            if (entry.updatedAt === at || at === -1 || entry.bonds) traceNotes(entry, at);
             if (kind === 'npcs' && (entry.updatedAt === at || world.scene?.npcs?.some(n => matches(entry, n)))) {
                 entry.lastSeen = world.tick ?? 0;
             }
@@ -503,12 +513,54 @@ function stamp(world, at) {
     }
 }
 
+function correctionProblem(world, fix, companions) {
+    const list = world[fix.kind ?? 'npcs'];
+    if (!Array.isArray(list)) return 'Unknown profile type';
+    const exists = (name, id) => {
+        if (id === 'party:' + identityKey(name)) {
+            // The engine validates membership at the original turn. The
+            // current party may already have adopted the new name.
+            return !companions || companions.some(n => identityKey(n) === identityKey(name));
+        }
+        const entry = profile(list, name);
+        return entry && (!id || entry.id === id || entry.legacyId === id);
+    };
+    if ((fix.id || fix.merge) && !exists(fix.from, fix.id)) return 'Missing original profile · ' + fix.from;
+    if ((fix.merge || fix.targetId || fix.action === 'separate') && !exists(fix.to, fix.targetId)) {
+        return 'Missing second profile · ' + fix.to;
+    }
+    if (fix.merge) {
+        const a = profile(list, fix.from);
+        const b = profile(list, fix.to);
+        if (a && a === b) return 'Already the same profile';
+        if (a?.publicName || b?.publicName) return 'Private identity needs review';
+        if (apart(a, b)) return 'Marked Keep separate';
+    }
+    return '';
+}
+
+// This probe runs only on turns with identity-sensitive corrections. Run
+// once per batch, even when the player confirms many disjoint merges.
+export function validateReplayFixes(chat, state, fixes, at, options) {
+    if (!fixes.some(f => (f?.merge || f?.id) && (f.op === 'rename' ||
+        (f.op === 'codex' && (f.action === 'separate' || f.fields?.lifeState !== undefined))))) return null;
+    const probe = { at, companions: state.party.slice(1).map(m => m.name), allowed: [] };
+    replayWorld(chat, {
+        upTo: at, probe, start: options.worldStart, initialFixes: options.initialFixes,
+        readSheets: options.readSheets !== false,
+        tiers: { actors: state.npcActors, repairs: state.npcRepairs, renames: state.npcRenames ?? [], party: state.npcLog?.party },
+    });
+    return probe.allowed;
+}
+
 function correctProfile(world, fix, at) {
     if (!PROFILE_KINDS.includes(fix.kind)) return;
     const list = world[fix.kind];
     const entry = profile(list, fix.from);
-    if (!entry || (fix.id && entry.id !== fix.id)) return;
-    if (fix.action === 'separate') {
+    if (!entry) return;
+    if (fix.action === 'cleanLinks') {
+        entry.apart = (entry.apart ?? []).filter(id => list.some(e => e.id === id));
+    } else if (fix.action === 'separate') {
         const other = profile(list, fix.to);
         if (!other || other === entry || apart(entry, other)) return;
         (entry.apart ??= []).push(other.id);
@@ -541,9 +593,9 @@ function applyReports(world, reports, links, at) {
             (r.kind === 'locations' || !links || links.some(l => !l.manual && identityKey(l.to) === identityKey(r.to)));
         const next = accepted && renameWorldNpc(world, r, at);
         if (next) {
-            if (!r.legacy) noteReport(next, r);
+            if (!r.legacy) noteReport(next, r, at);
         } else if (entry && !matches(entry, r.to)) {
-            noteReport(entry, r.status === 'confirmed' ? { ...r, status: 'suspected', conflict: true } : r);
+            noteReport(entry, r.status === 'confirmed' ? { ...r, status: 'suspected', conflict: true } : r, at);
         }
     }
     // Manual renames and forgiving recovery have no tracker report.
@@ -561,7 +613,8 @@ function applyReports(world, reports, links, at) {
  * @param {{upTo?: number, readSheets?: boolean, skipStoredAt?: number, sheetCache?: WeakMap, cache?: object, start?: object, tiers?: object}} options
  *   `tiers`: {party, foes, pins} for NPC tiers (see tierNames); minor NPCs are dropped first at the cap
  */
-export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStoredAt = -1, sheetCache = null, cache = null, start = null, tiers = null, initialFixes = null } = {}) {
+export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStoredAt = -1, sheetCache = null, cache = null, start = null, tiers = null, initialFixes = null, probe = null } = {}) {
+    const replayFix = f => ['scene', 'rename', 'codex'].includes(f?.op) ? f : null;
     const names = tierNames(tiers ?? {});
     // When the engine is active, replay only links it accepted on this timeline.
     // A rejected name collision must never merge the two Codex profiles.
@@ -580,10 +633,34 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
     const last = Math.min(upTo, (chat?.length ?? 0) - 1);
     const applyWorldFixes = (result, fixes, at) => {
         if (!Array.isArray(fixes) || !fixes.length) return;
-        for (const fix of fixes) {
-            if (fix?.op === 'codex') correctProfile(result.world, fix, at);
-            if (fix?.op === 'rename' && (!tiers?.renames || linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to && (!fix.merge || l.from === fix.from)))) {
-                renameWorldNpc(result.world, { ...fix, manual: true }, at);
+        for (const [position, fix] of fixes.entries()) {
+            const checking = probe?.at === at;
+            if (checking) probe.allowed[position] = true;
+            if (fix?.op === 'codex' || fix?.op === 'rename') {
+                if (fix.action === 'roster' && fix.op === 'codex' && fix.kind === 'npcs') {
+                    const accepted = checking ? probe.companions.includes(fix.from) :
+                        tiers?.repairs?.some(r => r.at === at && r.from === fix.from && r.actorId === fix.actorId);
+                    if (!accepted) {
+                        result.suspended.push({ index: at, position, reason: 'Companion missing at this turn', name: fix.from });
+                    } else if (!profile(result.world.npcs, fix.from)) {
+                        result.world.npcs.push({ name: fix.from, actorId: fix.actorId, updatedAt: at });
+                        stamp(result.world, at, chat[at]);
+                    }
+                    continue;
+                }
+                const companions = checking ? probe.companions : tiers?.renames ? null : [...result.joined];
+                let reason = correctionProblem(result.world, fix, companions);
+                if (!checking && !reason && fix.op === 'rename' && tiers?.renames &&
+                    !linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to && (!fix.merge || l.from === fix.from))) {
+                    reason = 'Roster rejected this rename';
+                }
+                if (reason) {
+                    if (checking) probe.allowed[position] = false;
+                    result.suspended.push({ index: at, position, reason, name: fix.from });
+                    continue;
+                }
+                if (fix.op === 'codex') correctProfile(result.world, fix, at);
+                else renameWorldNpc(result.world, { ...fix, manual: true }, at);
             }
             if (fix?.op !== 'scene') continue;
             if (fix.clear === true) {
@@ -609,16 +686,16 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             readSheets,
             start,
             tiers,
-            initialFixes: Array.isArray(initialFixes) ? initialFixes.filter((f) => ['scene', 'rename', 'codex'].includes(f?.op)) : null,
+            initialFixes: Array.isArray(initialFixes) ? initialFixes.map(replayFix) : null,
         },
         metadata: (message, index) => {
             const w = index === skipStoredAt ? undefined : message?.extra?.momentum_world;
             const worldFixes = Array.isArray(message?.extra?.momentum_fixes)
-                ? message.extra.momentum_fixes.filter((f) => ['scene', 'rename', 'codex'].includes(f?.op))
+                ? message.extra.momentum_fixes.map(replayFix)
                 : [];
             const version = message?.extra?.momentum_identity;
-            if (!version && w === undefined && !worldFixes.length) return undefined;
-            return JSON.stringify([w, worldFixes, version]);
+            if (!version && w === undefined && !worldFixes.length) return JSON.stringify([message?.send_date, message?.swipe_id]);
+            return JSON.stringify([w, worldFixes, version, message.send_date, message.swipe_id]);
         },
         create() {
             const world = createWorld();
@@ -639,9 +716,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     stamp(world, -1);
                 }
             }
-            const result = { world, joined: new Set(), lastTracked: -1, repliesSince: 0, pinnedZone: null };
+            const result = { world, suspended: [], joined: new Set(), lastTracked: -1, repliesSince: 0, pinnedZone: null };
             applyWorldFixes(result, initialFixes, -1);
             if (!start) for (const link of linksByIndex.get(-1) ?? []) renameWorldNpc(world, link, -1);
+            if (initialFixes?.length || !start) stamp(world, -1);
             canonicalScene(world);
             return result;
         },
@@ -713,14 +791,15 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                 }
             }
             if (reports.length || links?.length) applyReports(result.world, reports, links, index);
-            if (reports.length || links?.length || sceneChanged || result.lastTracked === index) stamp(result.world, index);
+            if (recycled.has(index) || reports.length || links?.length || sceneChanged || result.lastTracked === index) stamp(result.world, index, message);
             applyWorldFixes(result, message.extra?.momentum_fixes, index);
             if (reports.length || links?.length || sceneChanged || message.extra?.momentum_fixes?.length) canonicalScene(result.world);
-            if (message.extra?.momentum_fixes?.length) stamp(result.world, index);
+            if (message.extra?.momentum_fixes?.length) stamp(result.world, index, message);
         },
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.
             delete result.world.pending;
+            for (const kind of PROFILE_KINDS) for (const entry of result.world[kind]) delete entry.legacyId;
             if (result.world.npcs.length > MAX_ENTRIES.npcs) {
                 const counts = shortCounts(result.world.npcs);
                 prune(result.world.npcs, MAX_ENTRIES.npcs, npc => majorWhy(npc, npcLabels(npc, counts), names));
@@ -731,7 +810,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             const lives = new Map((tiers?.life ?? []).map(n => [identityKey(n.name), n.lifeState]));
             for (const npc of result.world.npcs) {
                 const key = identityKey(npc.publicName || npc.name);
-                if (actors.has(key)) npc.actorId = actors.get(key);
+                if (actors.has(key)) {
+                    if (npc.actorId && npc.actorId !== actors.get(key)) npc.actorReview = true;
+                    npc.actorId = actors.get(key);
+                }
                 if (npc.lifeState === 'deceased' && profileLabels(npc).some(n => joined.has(identityKey(n)))) {
                     npc.lifeState = 'alive';
                     npc.lifeReview = 'Death reported for an active companion';

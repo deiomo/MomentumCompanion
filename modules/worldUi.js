@@ -4,6 +4,7 @@
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
 import { mergeEntries, duplicatePairs, conflicts, mergeBlock, mergeExplanation } from './trackers/merges.js';
+import { undoDependencies } from './trackers/timeline.js';
 import { scanCodex } from './trackers/review.js';
 import { NOTES, suggestions, apart } from './trackers/profiles.js';
 import { nameChange, LIFE_STATES } from './engine/npcIdentity.js';
@@ -199,10 +200,26 @@ function entryDetails(entry, fields, tier = null) {
         if (['name', 'nickname', 'colour'].includes(key) || !entry[key]) continue;
         box.append(field(FIELD_LABELS[key] ?? key.toUpperCase(), entry[key]));
     }
+    const when = at => at < 0 ? 'Earlier chat or start' : 'Message ' + (at + 1);
+    if (entry.firstSeen != null) {
+        const timeline = el('details', 'momentum-codex-history');
+        timeline.append(el('summary', '', 'Profile timeline'));
+        const events = [
+            { at: entry.firstSeen, key: 'First recorded', value: '' },
+            ...(entry.sources ?? []),
+            ...(entry.identities ?? []).map(r => ({ at: r.at ?? -1, key: 'Identity · ' + r.status, value: r.from + ' → ' + r.to })),
+            ...(entry.history ?? []).filter(h => !NOTES.includes(h.key)).map(h =>
+                ({ at: h.at, key: h.key, value: (h.before || '—') + ' → ' + (h.after || '—') })),
+        ];
+        for (const event of events.sort((a,b) => a.at - b.at)) {
+            timeline.append(field(when(event.at), [FIELD_LABELS[event.key] || event.key, event.value].filter(Boolean).join(' · ')));
+        }
+        box.append(timeline);
+    }
     if (entry.history?.length) {
         const history = el('details', 'momentum-codex-history');
         history.append(el('summary', '', 'Development history (' + entry.history.length + ')'));
-        for (const h of [...entry.history].reverse()) history.append(field(h.key, (h.before || '—') + ' → ' + (h.after || '—')));
+        for (const h of [...entry.history].reverse()) history.append(field(when(h.at) + ' · ' + h.key, (h.before || '—') + ' → ' + (h.after || '—')));
         box.append(history);
     }
     return box;
@@ -260,7 +277,7 @@ function editProfile(entry, keys, submit, cancel) {
  * @param {{getPins?: () => object, onPin?: (npc: object, tier: string|null) => object}} [options]
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
-export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null,
+export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null, health = null,
     onMerge = null, getCompanions = () => [], autoMerge = () => false, setAutoMerge = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
@@ -310,16 +327,40 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const when = index < 0 ? 'Start' : 'Message ' + (index + 1);
             const action = fix.merge ? (fix.automatic ? 'automatic merge' : 'merge') : fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
             line.append(el('span', '', [when, what, action, fields].filter(Boolean).join(' · ')));
+            if (row.skipped) line.append(el('small', '', 'Skipped · ' + row.skipped));
             const undo = button('Undo', 'momentum-world-btn', () => {
+                const affected = undoDependencies(rows, row);
+                const preview = el('div');
+                const select = el('select', 'text_pole');
+                if (affected.length) {
+                    preview.append(field('Later corrections affected', affected.map(r =>
+                        [r.index < 0 ? 'Start' : 'Message ' + (r.index + 1), r.fix.from, r.fix.action || r.fix.op,
+                            ...Object.keys(r.fix.fields ?? {}), ...(r.fix.locks ?? []).map(k => 'lock ' + k)].join(' · '))));
+                    select.setAttribute('aria-label', 'Later corrections');
+                    const add = (key, text) => {
+                        const option = el('option', '', text);
+                        option.value = key;
+                        select.append(option);
+                    };
+                    add('', 'Choose what to do with later corrections');
+                    if (affected.every(r => ['edit', 'archive'].includes(r.fix.action))) {
+                        if (fix.id && !fix.id.startsWith('party:')) add('source', 'Apply to ' + fix.from);
+                        if (fix.targetId && !fix.targetId.startsWith('party:')) add('destination', 'Apply to ' + fix.to);
+                    }
+                    add('remove', 'Undo these corrections together');
+                    preview.append(select);
+                }
                 const confirm = button('Confirm undo', 'momentum-world-btn', async () => {
                     confirm.disabled = true;
-                    const next = await onUndo(row);
+                    const next = await onUndo(row, select.value, affected);
                     if (!next) { confirm.disabled = false; return; }
                     world = next;
                     draw();
                     log();
                 });
-                undo.replaceWith(el('span', 'momentum-muted', row.fix.automatic ? 'Undo and turn off automatic merges for this chat?' : 'Replay later events without this correction?'),
+                confirm.disabled = affected.length > 0;
+                select.addEventListener('change', () => { confirm.disabled = !select.value; });
+                undo.replaceWith(preview, el('span', 'momentum-muted', row.fix.automatic || affected.some(r => r.fix.automatic) ? 'Undo and turn off automatic merges for this chat?' : 'Replay later events without this correction?'),
                     confirm, button('Cancel', 'momentum-world-btn', log));
             });
             line.append(undo);
@@ -408,7 +449,9 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const names = [keep, drop];
             const choice = pick(names, 'Name to keep for ' + drop.name + ' and ' + keep.name, keep);
             choice.disabled = Boolean(block);
-            box.append(heading, el('small', '', block || (pair.auto ? 'Verified alias' : reason)));
+            const weak = ['Shared name or prefix', 'Matching nickname'].includes(reason);
+            const confidence = pair.auto ? 'Verified' : weak ? 'Low confidence' : 'Review';
+            box.append(heading, el('small', '', block || confidence + ' · ' + reason));
             if (!block) box.append(el('span', '', 'Keep name'), choice);
             const card = { check, box, pair, read: () => ({
                 keep: names[choice.selectedIndex], drop: names[1 - choice.selectedIndex],
@@ -443,6 +486,75 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         show();
     }
 
+    function healthPanel() {
+        const data = health.inspect();
+        if (!data) {
+            display('Chat changed', [el('div', '', 'Reopen the Codex in the current chat.')]);
+            return;
+        }
+        world = data.world;
+        draw();
+        const { stale, suspended, snapshots, issues, repairs } = data;
+        const findings = scanCodex(world);
+        const count = stale.length + suspended.length + issues.length + findings.length;
+        const rows = [el('div', '', 'Scan, rebuild, repair and snapshots run locally. Only Regenerate sends a tracker request.')];
+        const action = (label, key, input, confirmation) => {
+            const run = async () => {
+                const buttons = panel.querySelectorAll('button');
+                for (const control of buttons) control.disabled = true;
+                try {
+                    const next = await health.perform(key, input);
+                    if (next) {
+                        world = next;
+                        healthPanel();
+                        toastr.success(label + ' complete.', 'Momentum');
+                    }
+                } finally {
+                    for (const control of buttons) control.disabled = false;
+                }
+            };
+            return button(label, 'momentum-world-btn', !confirmation ? run : () => {
+                display(label, [el('div', '', confirmation), button('Confirm', 'momentum-world-btn', run),
+                    button('Cancel', 'momentum-world-btn', healthPanel)]);
+                panel.scrollTop = 0;
+            });
+        };
+        const controls = el('div', 'momentum-codex-tier');
+        controls.append(action('Rebuild Codex', 'rebuild'), button('Review profiles (' + findings.length + ')', 'momentum-world-btn', scan));
+        if (onUndo) controls.append(button('View corrections', 'momentum-world-btn', log));
+        rows.push(controls);
+        if (issues.length) rows.push(field('Party and continuity', issues));
+        if (repairs.length) {
+            const names = { roster: 'Create party profile', archive: 'Restore active companion', cleanLinks: 'Clear missing separation links' };
+            const preview = repairs.map(r => names[r.action] + ' · ' + r.from);
+            rows.push(field('Available repairs', preview), action('Repair Safe Issues', 'repair', repairs,
+                'Save these changes in Correction history? ' + preview.join(', ')));
+        }
+        if (suspended.length) rows.push(field('Skipped corrections · review in Correction history', suspended.map(r =>
+            (r.index < 0 ? 'Start' : 'Message ' + (r.index + 1)) + ' · ' + r.name + ' · ' + r.reason)));
+        if (stale.length) rows.push(el('div', '', 'Review from oldest to newest. Edited replies lose their own update. Later replies may still contain outdated details.'));
+        for (const row of stale) {
+            const line = el('div', 'momentum-codex-tier');
+            const title = 'Message ' + (row.index + 1) + ' · ' + row.reason;
+            line.append(el('span', '', title), action('Regenerate', 'regenerate', row,
+                title + '. Send one AI tracker request and replace this reply’s tracker data? Later updates stay in place.'));
+            rows.push(line);
+        }
+        rows.push(el('strong', '', 'Manual snapshots (' + snapshots.length + '/5)'),
+            el('small', '', 'Saved in this chat. Restore requires the same messages and swipes. Later messages replay normally.'));
+        if (snapshots.length < 5) rows.push(action('Save snapshot', 'snapshot'));
+        for (const item of [...snapshots].reverse()) {
+            const line = el('div', 'momentum-codex-tier');
+            const title = new Date(item.at).toLocaleString() + ' · ' + item.messages.length + ' messages';
+            line.append(el('span', '', title), action('Restore snapshot', 'restore', item,
+                'Restore tracker data, profile corrections and pins through ' + title + '? Party names and life status may change on replay.'),
+                action('Delete snapshot', 'remove', item, 'Delete the saved snapshot from ' + title + '?'));
+            rows.push(line);
+        }
+        display('Codex Health & Repair · ' + count + ' to review', rows);
+        panel.scrollTop = 0;
+    }
+    if (health) tools.append(button('Codex Health & Repair', 'momentum-world-btn', healthPanel));
     if (onMerge) tools.append(button('Merge duplicates', 'momentum-world-btn', () => mergePanel()));
     tools.append(button('Check consistency', 'momentum-world-btn', scan));
     if (onUndo) tools.append(button('Correction history', 'momentum-world-btn', log));
@@ -518,7 +630,8 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const kind = tab.key;
             const submit = async change => {
                 const op = npcs && change.action === 'rename' ? 'rename' : 'codex';
-                const next = await onCorrect({ op, kind, from, id: entry.id, ...change });
+                const target = change.to && world[kind].find(e => identityKey(e.name) === identityKey(change.to));
+                const next = await onCorrect({ op, kind, from, id: entry.id, ...(target && { targetId: target.id }), ...change });
                 if (!next) return;
                 world = next;
                 close();
