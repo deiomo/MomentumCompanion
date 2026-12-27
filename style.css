@@ -3386,3 +3386,21 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     cursor: pointer;
     padding-block: 6px;
 }
+
+.momentum-codex-review:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    max-height: 32vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--SmartThemeBorderColor);
+}
+
+.momentum-codex-review > :nth-child(n+3) {
+    grid-column: 1 / -1;
+    text-align: left;
+    white-space: normal;
+}

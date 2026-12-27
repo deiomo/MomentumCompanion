@@ -38,7 +38,7 @@ test('a recruited numbered enemy reveals his name without losing his slot, stats
     assert.deepEqual(state.party.map(m => m.name), ['Alex', 'Tomas']);
     assert.deepEqual(state.party[1], { ...before, name: 'Tomas' });
     assert.equal(findMember(state, role), state.party[1]);
-    assert.deepEqual(state.npcLevels, [{ name: 'Tomas', level: 4, xp: before.xp }]);
+    assert.deepEqual(state.npcLevels, [{ name: 'Tomas', level: 4, xp: before.xp, actorId: before.actorId }]);
     assert.deepEqual(state.npcLog.party, ['Tomas']);
     assert.deepEqual(world.scene.npcs, ['Tomas']);
     assert.equal(world.npcs.length, 1);

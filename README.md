@@ -111,7 +111,7 @@ Name each defender and describe their response. For example, “I dive right. Mi
 
 ### When a recruit reveals their name
 
-If the story says “Pointman 2 is Tomas.”, Companion can verify a public reveal from the story tag below or a matching World Trackers report. Tomas keeps his party slot, HP, level, XP, equipment and combat history. The old label stays searchable.
+If the story says “Pointman 2 is Tomas.”, Companion can verify a public reveal from the story tag below or a matching World Trackers report. Tomas keeps his party slot, HP, level, XP, equipment and combat history. The old label stays searchable. Each character has a persistent ID and each enemy appearance gets a separate encounter ID. A fresh enemy using the numbered role “Pointman 2” takes over that label. Use Tomas to address the original recruit. A returning companion keeps their progress even before revealing a name.
 
 ```html
 <!-- RPG_RENAME {"from":"Pointman 2","to":"Tomas","public":true,"evidence":"Pointman 2 is Tomas."} -->
@@ -126,9 +126,12 @@ For new reveals, quote both complete labels from the same visible reply. Missing
 Enable **World Trackers** for automatic profile updates. Your existing tracker call handles these details.
 
 - The Codex records confirmed, claimed, suspected, false and unknown identities. For a private reveal use `"public":false` and `"knownBy":["Mara"]`. The roster keeps its public name. The world prompt identifies the secret name only when a recorded witness is present. The profile editor shows the full record. Old chat text, lorebooks and other extensions can still reveal information to the model.
-- Relationships, memories, ambitions, loyalties, knowledge and mistaken beliefs inform conversations and TALK/ACT. Secrets stay out of the story prompt's profile summaries. A deceased NPC cannot join or spawn again until the tracker reports a return with a named story quote or you correct the life status. Defeat alone does not mean death.
+- Relationships, memories, ambitions, loyalties, knowledge and mistaken beliefs inform conversations and TALK/ACT. Secrets stay out of the story prompt's profile summaries. A deceased NPC cannot join or spawn again until a story quote explicitly describes their successful return or you correct the life status. Defeat alone does not mean death. If a tracker reports an active companion dead, the party keeps that companion and the Codex flags the conflict. To confirm the death, remove the companion from the party and edit their life status. Return wording outside the recognized phrases may need manual correction.
+- The Codex tracks personal relationships separately from faction membership and standing. It can retire disproved beliefs, record who learned a fact from whom, and track changes to a location’s condition, owner and access. A private transfer requires a quote naming the speaker, recipient and a fact already held by the speaker. Merely mentioning an absent witness leaves their knowledge out of the profile summary.
 - **Edit profile** lets you correct individual fields, clear them or lock them against tracker changes. Expand **Development history** to review recent changes. Each note list keeps eight entries and each profile keeps up to 60 field changes.
 - Minor NPCs move to the archive after 30 inactive tracker updates. They return when seen again. Search by name or select **Include archived** to find them. **Restore** keeps a profile out of automatic archiving.
+- **Check consistency** scans NPCs and locations for possible duplicates, disputed names, life conflicts, missing relationship references and contradictory beliefs. Select a result to open its profile. The scan makes no changes or AI calls.
+- **Correction history** lists profile edits, renames, merges, archive changes and Keep separate decisions on the current chat timeline. Choose **Undo** and confirm to replay later events without that correction. Later edits that depend on a removed merge may need review. Carried profiles retain their development history. To undo a correction made in the previous chat, open that chat.
 - Corrections follow the current message and swipe. Rewinding past a correction restores the earlier state. Use `/momentum continue` with World Trackers enabled to carry the Codex into the next chat.
 
 ### Presentation & Utilities

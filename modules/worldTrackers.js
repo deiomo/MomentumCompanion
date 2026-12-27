@@ -6,6 +6,7 @@ import { extension_prompt_roles, extension_prompt_types } from '../../../../../s
 import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
 import { isOutOfCharacter, isSystemMessage, nameKey } from './engine/text.js';
+import { codexCorrections } from './trackers/review.js';
 import { profile, labels } from './trackers/profiles.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
@@ -64,7 +65,7 @@ function tierInput(upTo) {
     } catch (error) {
         console.warn('[Momentum Companion] Could not read the party for NPC tiers.', error);
     }
-    return { party: engine?.party ?? [], companions: engine?.companions ?? [], foes: engine?.foes ?? [], pins: chatPins(), renames: engine?.renames };
+    return { party: engine?.party ?? [], companions: engine?.companions ?? [], foes: engine?.foes ?? [], pins: chatPins(), renames: engine?.renames, actors: engine?.actors, life: engine?.life };
 }
 
 /** Pins an NPC as major or minor in this chat (null unpins), then recomputes. Returns the new world. */
@@ -87,10 +88,20 @@ function showCodex() {
     const chat = getContext().chat;
     if (latest) openCodex(latest.world, {
         onPin: pinNpc, getPins: chatPins,
+        corrections: () => codexCorrections(chat, getContext().chatMetadata),
+        onUndo: onFixRef && (async row => {
+            if (getContext().chat !== chat) return null;
+            const saved = await onFixRef({ op: 'undoCodex', row });
+            return saved && getContext().chat === chat ? latest?.world : null;
+        }),
         onCorrect: onFixRef && (async fix => {
             const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from);
             if (getContext().chat !== chat || !entry || entry.id !== fix.id) {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
+                return null;
+            }
+            if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(latest.world.npcs, name) === entry)) {
+                toastr.warning('Remove this companion from the active party before marking them deceased.', 'Momentum');
                 return null;
             }
             const saved = await onFixRef(fix);

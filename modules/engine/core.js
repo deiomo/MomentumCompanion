@@ -10,6 +10,7 @@ import * as R from './rules.js';
 import {
     assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
+import { parseSheets } from '../trackers/schema.js';
 import { replayMessages } from '../replay.js';
 import { lastAiReplyBefore, resolveSelectedChoice, splitStoryChoices } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
@@ -767,32 +768,66 @@ function logNpc(state, list, name) {
     if (log.length > NPC_LOG_MAX) log.splice(0, log.length - NPC_LOG_MAX);
 }
 
-function isTrackableNpcName(rawName) {
+function trackableNpcName(state, rawName) {
     const trimmed = cleanEntityName(rawName, 40);
-    if (!trimmed || /\s+#?\d+$/.test(trimmed)) return '';
+    if (!trimmed || (numberedRole(trimmed) && !actorFor(state, trimmed))) return '';
     return trimmed;
 }
 
+// Actor IDs persist across names and chats. An encounter ID belongs to
+// just one appearance, including when a named rival returns.
+const numberedRole = name => /\s+#?\d+$/u.test(name);
+
+function actorFor(state, name) {
+    const key = identityKey(name);
+    return state.npcActors?.findLast(row => identityKey(row.name) === key);
+}
+
+function bindActor(state, name, at, spawn = false) {
+    const previous = actorFor(state, name);
+    const freshRole = spawn && numberedRole(name);
+    if (previous && !freshRole) return previous;
+    const current = canonicalName(state, name);
+    const recycled = freshRole && (previous || current !== name || deceased(state, name));
+    if (freshRole) {
+        // Retain historical links for earlier replay positions but stop using
+        // this role as a live pointer to its previous holder.
+        for (const link of state.npcRenames ?? []) {
+            if (link.retired || identityKey(link.from) !== identityKey(name)) continue;
+            if (link.private && current !== name) link.from = current;
+            else link.retired = true;
+        }
+        if (state.npcLife) state.npcLife = state.npcLife.filter(row => identityKey(row.name) !== identityKey(name));
+    }
+    state.actorSerial = (state.actorSerial ?? 0) + 1;
+    const id = 'actor-' + state.actorSerial + '-' + hashString(identityKey(name)).toString(36);
+    const actor = { id, name, origin: name, at, ...(recycled ? { recycled: true } : {}) };
+    (state.npcActors ??= []).push(actor);
+    return actor;
+}
+
 function findNpcLevel(state, rawName) {
-    const trimmed = isTrackableNpcName(rawName);
+    const trimmed = trackableNpcName(state, rawName);
     if (!trimmed || !Array.isArray(state?.npcLevels)) return null;
     const key = identityKey(trimmed);
-    return state.npcLevels.find((entry) => identityKey(entry.name) === key) ?? null;
+    const id = actorFor(state, trimmed)?.id;
+    return state.npcLevels.find(entry => id && entry.actorId ? id === entry.actorId : identityKey(entry.name) === key) ?? null;
 }
 
 function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
     if (!state) return;
-    const trimmed = isTrackableNpcName(rawName);
+    const trimmed = trackableNpcName(state, rawName);
     if (!trimmed) return;
     const lv = clamp(Math.floor(Number(level) || 1), 1, 2000);
     state.npcLevels ??= [];
     const key = identityKey(trimmed);
-    const at = state.npcLevels.findIndex((entry) => identityKey(entry.name) === key);
+    const actorId = actorFor(state, trimmed)?.id;
+    const at = state.npcLevels.findIndex(entry => actorId && entry.actorId ? actorId === entry.actorId : identityKey(entry.name) === key);
     const prevXp = at >= 0 ? (state.npcLevels[at].xp ?? 0) : 0;
     const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, 40 * lv - 1);
     // Keep the last rivalry after recruitment removes a former enemy
     // from the random encounter pool.
-    const record = { name: trimmed, level: lv, xp: nextXp };
+    const record = { name: trimmed, level: lv, xp: nextXp, ...(actorId ? { actorId } : {}) };
     const rival = previous ?? state.npcLevels[at];
     if (['defeated', 'yielded'].includes(rival?.rivalOutcome)) {
         record.rivalOutcome = rival.rivalOutcome;
@@ -813,7 +848,8 @@ function renameNpc(state, change, at, events) {
     const member = exactMatches(state.party, link.from)[0];
     const from = member?.name ?? link.from;
     const to = link.to;
-    const record = { from, to, at, ...(change.tracker ? { tracker: true } : {}) };
+    const actor = bindActor(state, from, at);
+    const record = { from, to, at, actorId: actor.id, ...(change.tracker ? { tracker: true } : {}) };
     if (change.op === 'rename') record.manual = true;
     if (change.public === false) {
         (state.npcRenames ??= []).push({ ...record, private: true });
@@ -834,6 +870,13 @@ function renameNpc(state, change, at, events) {
         }
     }
     const remembered = findNpcLevel(state, from);
+    const fallback = findNpcLevel(state, to);
+    const destination = actorFor(state, to);
+    if (destination && destination !== actor) {
+        state.npcActors.splice(state.npcActors.indexOf(destination), 1);
+        state.npcLevels = state.npcLevels.filter(n => n.actorId !== destination.id);
+    }
+    actor.name = to;
     if (member) {
         renameInCombat(state, from, to);
         member.name = to;
@@ -844,9 +887,9 @@ function renameNpc(state, change, at, events) {
     }
     for (const foe of state.nemeses ?? []) if (identityKey(foe.name) === old) foe.name = to;
     if (remembered) state.npcLevels.splice(state.npcLevels.indexOf(remembered), 1);
-    if (member || remembered) {
-        const npc = member ?? remembered;
-        rememberNpcLevel(state, to, npc.level, npc.xp, remembered);
+    if (member || remembered || fallback) {
+        const npc = member ?? remembered ?? fallback;
+        rememberNpcLevel(state, to, npc.level, npc.xp, remembered ?? fallback);
     }
     state.npcRenames ??= [];
     state.npcRenames.push(record);
@@ -992,9 +1035,15 @@ export function snapshotState(state) {
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
             : {}),
+        ...(state.npcActors?.length ? {
+            actorSerial: state.actorSerial, spawnSerial: state.spawnSerial ?? 0,
+            // Only the latest holder of a recycled label is addressable by
+            // that label in a new chat. Earlier profiles stay in the Codex.
+            npcActors: [...new Map(state.npcActors.map(({ id, name }) => [identityKey(name), { id, name }])).values()],
+        } : {}),
         ...(state.npcLife?.length ? { npcLife: structuredClone(state.npcLife) } : {}),
         ...(state.npcApart?.length ? { npcApart: structuredClone(state.npcApart) } : {}),
-        ...(state.npcRenames?.length ? { npcRenames: state.npcRenames.map(({ from, to, private: hidden }) => ({ from, to, ...(hidden ? { private: true } : {}) })) } : {}),
+        ...(state.npcRenames?.length ? { npcRenames: state.npcRenames.filter(r => !r.retired).map(({ from, to, private: hidden }) => ({ from, to, ...(hidden ? { private: true } : {}) })) } : {}),
         ...(Array.isArray(state.npcLevels) && state.npcLevels.length
             ? { npcLevels: state.npcLevels.map((n) => ({ ...n })) }
             : {}),
@@ -1016,15 +1065,28 @@ function applyCarry(state, carry) {
     state.xp = int(carry.xp, 0, 40 * state.level - 1, 0);
     state.gold = int(carry.gold, 0, 99999999, 0);
     state.currency = cleanText(carry.currency, 20) || state.currency;
+    if (Array.isArray(carry.npcActors)) {
+        state.actorSerial = int(carry.actorSerial, 0, 1000000000, 0);
+        state.spawnSerial = int(carry.spawnSerial, 0, 1000000000, 0);
+        state.npcActors = [];
+        const ids = new Set();
+        for (const row of carry.npcActors) {
+            const name = cleanEntityName(row?.name, 40);
+            if (!name || !/^actor-\d+-[a-z0-9]+$/.test(row.id) || ids.has(row.id)) continue;
+            ids.add(row.id);
+            state.npcActors.push({ name, origin: name, id: row.id, at: -1 });
+        }
+    }
     if (Array.isArray(carry.npcLevels)) {
         for (const raw of carry.npcLevels.slice(0, NPC_LOG_MAX)) {
             if (!raw || typeof raw !== 'object') continue;
             const lv = int(raw.level, 1, 2000, 0);
+            if (raw.actorId && actorFor(state, raw.name)?.id !== raw.actorId) continue;
             if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0), raw);
         }
     }
     if (Array.isArray(carry.npcRenames)) {
-        for (const row of carry.npcRenames.slice(-300)) {
+        for (const row of carry.npcRenames) {
             const link = nameChange(row?.from, row?.to);
             if (!link || renameProblem(state, { ...link, op: 'rename' })) continue;
             (state.npcRenames ??= []).push({ ...link, at: -1, ...(row.private === true ? { private: true } : {}) });
@@ -1070,6 +1132,7 @@ function applyCarry(state, carry) {
         const name = cleanEntityName(raw.name, 40);
         if (!name || state.party.some((m) => identityKey(m.name) === identityKey(name))) continue;
         const member = makeMember(name, 1);
+        member.actorId = bindActor(state, name, -1).id;
         sizeUp(member, raw);
         state.party.push(member);
         logNpc(state, 'party', name);
@@ -1625,7 +1688,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
         .map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
-        .filter((entry) => Boolean(cleanEntityName(entry?.name, 40)) && !deceased(state, entry.name));
+        .filter((entry) => Boolean(cleanEntityName(entry?.name, 40)) && (numberedRole(entry.name) || !deceased(state, entry.name)));
 
     const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
     const pendingEnc = state.encounter?.pending;
@@ -1771,6 +1834,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             uncapped: uncappedEnemyLv,
         });
         const explicitLv = entryLv ?? encLv;
+        const actor = bindActor(state, name, index, true);
+        state.spawnSerial = (state.spawnSerial ?? 0) + 1;
         const remembered = !isRandom ? findNpcLevel(state, name) : null;
         const foeLv = remembered
             ? Math.max(remembered.level, explicitLv ?? 0)
@@ -1829,7 +1894,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
                 : M.surrenderLine(state.combat.cls, isBoolTrue(entry?.surrender) ? true : state.combat.surrender);
         const initResolve = noResolve ? 0 : clamp(toInt(entry?.resolve) ?? 0, 0, 100);
         const foeObj = {
-            name,
+            name, actorId: actor.id, encounterId: 'spawn-' + state.spawnSerial,
             level: foeLv,
             hp: maxHp,
             maxHp,
@@ -7276,9 +7341,11 @@ function doGold(state, data, events) {
     );
 }
 
-function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false } = {}) {
+function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false, at = -1 } = {}) {
     syncPcLevel(state);
-    const name = canonicalName(state, cleanEntityName(data.name, 40));
+    const raw = cleanEntityName(data.name, 40);
+    const exactFoe = exactMatches(activeEnemies(state), raw)[0];
+    const name = exactFoe?.name ?? canonicalName(state, raw);
     // Reject duplicate roster names while preserving distinct spellings.
     if (!name || deceased(state, name) || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
     const maxComp = getMaxCompanions(state);
@@ -7295,6 +7362,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const pc = state.party[0];
     const pcLv = getLv(state);
     const formerFoe = state.combat ? findEnemy(state.combat, name, { activeOnly: true }) : null;
+    const actor = bindActor(state, name, at);
     const remembered = findNpcLevel(state, name);
     const explicitLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, { uncapped });
     const joinLv = uncapped
@@ -7319,6 +7387,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
             : joinFormation;
     const member = {
         ...makeMember(name, maxHp, false, joinLv),
+        actorId: formerFoe?.actorId ?? actor.id,
         xp: joinXp,
         lvBonus: Math.min(lvBonus, maxHp - 1),
         momentum: 0,
@@ -8201,7 +8270,7 @@ function applyFix(state, fix, rng, events, index = -1) {
             doUnequip(state, fix, events);
             break;
         case 'join':
-            doJoin(state, fix, events, { uncapped: true });
+            doJoin(state, fix, events, { uncapped: true, at: index });
             break;
         case 'leave':
             doLeave(state, fix, events);
@@ -8353,7 +8422,7 @@ const HANDLERS = {
     GIVE: (s, d, rng, ev) => doGive(s, d, ev, { rng }),
     TAKE: (s, d, rng, ev) => doTake(s, d, ev),
     GOLD: (s, d, rng, ev) => doGold(s, d, ev),
-    JOIN: (s, d, rng, ev) => doJoin(s, d, ev),
+    JOIN: (s, d, rng, ev, idx) => doJoin(s, d, ev, { at: idx }),
     LEAVE: (s, d, rng, ev) => doLeave(s, d, ev),
     REST: (s, d, rng, ev) => {
         for (const m of s.party) {
@@ -8781,11 +8850,17 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         changes = changes.map(link => ({ ...link, from: revealSource(state, link.from) }))
             .filter(link => !separated(state.npcApart, link.from, link.to) && !renameProblem(state, link, { joining: true }));
-        if (Array.isArray(update?.npcs)) {
-            for (const npc of update.npcs) {
+        const inline = !state.ignoreNpcSheets && /life[ -]?state/i.test(message.mes) ? parseSheets(message.mes)?.npcs : null;
+        const pendingDepartures = [];
+        if (inline || Array.isArray(update?.npcs)) {
+            for (const npc of [...(inline ?? []), ...(Array.isArray(update?.npcs) ? update.npcs : [])]) {
                 if (!npc?.lifeState) continue;
                 const link = changes.find(r => identityKey(r.to) === identityKey(npc.name));
-                setLife(state, link ? { ...npc, name: link.from, evidenceName: npc.name } : npc, evidence);
+                const row = link ? { ...npc, name: link.from, evidenceName: npc.name } : npc;
+                // The LEAVE tag may still be ahead of us in this same reply.
+                if (row.lifeState === 'deceased' && exactMatches(state.party, canonicalName(state, row.name)).length) {
+                    pendingDepartures.push(row);
+                } else setLife(state, row, evidence);
             }
         }
         // Resolve a same-reply JOIN against the original enemy or companion.
@@ -9105,7 +9180,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             formation: data.formation,
                         },
                         events,
-                        { deferTurnThisRound: deferJoinTurn() },
+                        { deferTurnThisRound: deferJoinTurn(), at: index },
                     )
                 ) {
                     joinedThisReply = true;
@@ -9247,7 +9322,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.forgiving && !state.gameOver && !found.some((t) => t.name === 'JOIN')) {
             const visibleProse = visible();
             for (const m of visibleProse.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
-                if (doJoin(state, { name: joinName(m[1]) }, events, { deferTurnThisRound: deferJoinTurn() })) {
+                if (doJoin(state, { name: joinName(m[1]) }, events, { deferTurnThisRound: deferJoinTurn(), at: index })) {
                     state.usesEngine = true;
                     joinedThisReply = true;
                     flushPostJoin();
@@ -9497,6 +9572,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
         syncAuxiliaryScene(state, message);
+        for (const row of pendingDepartures) setLife(state, row, evidence);
         for (const link of changes) renameNpc(state, link, index, events);
     }
 
@@ -9780,6 +9856,7 @@ export function replayChat(chat, options = {}) {
             maxCompanions: R.clampMaxCompanions(maxCompanions),
             encounters,
             carry,
+            readSheets: options.readSheets !== false,
             initialFixes: Array.isArray(initialFixes) && initialFixes.length ? initialFixes : null,
         },
         metadata(message) {
@@ -9809,6 +9886,7 @@ export function replayChat(chat, options = {}) {
         },
         create() {
             const state = createState(options);
+            if (options.readSheets === false) state.ignoreNpcSheets = true;
             if (carry) applyCarry(state, carry);
             if (Array.isArray(initialFixes) && initialFixes.length) {
                 const initEv = [];

@@ -1,3 +1,4 @@
+import { withoutCorrection } from './trackers/review.js';
 import { revealSource, renameProblem } from './engine/npcIdentity.js';
 import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
@@ -294,6 +295,7 @@ export function computeEngine(upTo, previewChat = null) {
             maxCompanions,
             ambushes: rules.ambushes,
         }),
+        readSheets: getSettingsRef().world?.readSheets !== false,
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         initialFixes: context.chatMetadata?.momentum_fixes ?? null,
         upTo,
@@ -514,6 +516,8 @@ export function engineNpcInfo(upTo) {
         companions: state.party.slice(1).map(m => m.name),
         foes: [...log.foes],
         renames: state.npcRenames ?? [],
+        actors: state.npcActors ?? [],
+        life: state.npcLife ?? [],
     };
 }
 
@@ -841,7 +845,9 @@ function appendOrCoalesceFix(list, fix) {
 /** Records a manual correction on the last message (or chat metadata before the first message), then saves. */
 async function addFix(fix) {
     const context = getContext();
-    const message = context.chat?.[context.chat.length - 1];
+    const undo = fix.op === 'undoCodex' ? fix.row : null;
+    const replacement = undo ? withoutCorrection(context, undo) : null;
+    const message = context.chat?.[undo ? undo.index : context.chat.length - 1];
     if (fix.op === 'rename') {
         const state = computeEngine().state;
         const problem = renameProblem(state, { ...fix, from: revealSource(state, fix.from) });
@@ -851,9 +857,9 @@ async function addFix(fix) {
         message.extra ??= {};
         const previous = message.extra.momentum_fixes;
         const active = message.swipe_info?.[message.swipe_id];
-        const swipe = ['codex', 'rename'].includes(fix.op) && active && typeof active === 'object' ? active : null;
+        const swipe = ['codex', 'rename', 'undoCodex'].includes(fix.op) && active && typeof active === 'object' ? active : null;
         const oldSwipe = swipe?.extra;
-        message.extra.momentum_fixes = appendOrCoalesceFix(previous, fix);
+        message.extra.momentum_fixes = replacement ?? appendOrCoalesceFix(previous, fix);
         try {
             if (swipe) swipe.extra = { ...oldSwipe, ...message.extra, momentum_fixes: structuredClone(message.extra.momentum_fixes) };
             await context.saveChat();
@@ -864,9 +870,15 @@ async function addFix(fix) {
             throw error;
         }
     } else if (hasChat() && context.chatMetadata) {
-        context.chatMetadata.momentum_fixes = appendOrCoalesceFix(context.chatMetadata.momentum_fixes, fix);
-        if (typeof context.saveMetadata === 'function') await context.saveMetadata();
-        else context.saveMetadataDebounced?.();
+        const previous = context.chatMetadata.momentum_fixes;
+        context.chatMetadata.momentum_fixes = replacement ?? appendOrCoalesceFix(previous, fix);
+        try {
+            if (typeof context.saveMetadata === 'function') await context.saveMetadata();
+            else context.saveMetadataDebounced?.();
+        } catch (error) {
+            context.chatMetadata.momentum_fixes = previous;
+            throw error;
+        }
     } else {
         throw new Error('Start a chat first.');
     }

@@ -1,11 +1,11 @@
 // Profile metadata is derived from the timeline or player corrections. It
 // must never be accepted as ordinary fields from a tracker completion.
 import { identityKey } from '../engine/text.js';
-import { cleanIdentity, verifiedPassage } from '../engine/npcIdentity.js';
+import { cleanIdentity, supportedReturn, verifiedPassage } from '../engine/npcIdentity.js';
 
 export const NOTES = ['bonds', 'memories', 'knows', 'wrongBelief', 'secrets'];
 export const PROFILE_KINDS = ['npcs', 'locations'];
-export const labels = entry => [entry.name, ...(entry.aliases ?? []), entry.publicName].filter(Boolean);
+export const labels = entry => [entry.name, ...(entry.aliases ?? []), ...(entry.formerNames ?? []), entry.publicName].filter(Boolean);
 export const matches = (entry, name) => labels(entry).some(n => identityKey(n) === identityKey(name));
 export const profile = (list, name) => list.find(e => identityKey(e.name) === identityKey(name)) ??
     list.find(e => matches(e, name));
@@ -24,11 +24,15 @@ function history(entry, key, before, after, at) {
     entry.history = [...(entry.history ?? []), { at, key, before: describe(before), after: describe(after) }].slice(-60);
 }
 
-export function observe(entry, patch, at, prose, manual = false) {
+export function observe(entry, patch, at, prose, manual = false, reportedName = patch.name) {
     for (const [key, value] of Object.entries(patch)) {
         if (key === 'lifeEvidence' || (!manual && entry.locks?.includes(key))) continue;
         if (!manual && key === 'lifeState' && entry.lifeState === 'deceased' && value !== 'deceased' &&
-            !(value === 'alive' && prose && verifiedPassage(prose(), patch.lifeEvidence, patch.name))) continue;
+            !(value === 'alive' && supportedReturn(prose, patch.lifeEvidence, reportedName))) {
+            entry.lifeReview = 'Unverified return from death';
+            continue;
+        }
+        if (key === 'lifeState') delete entry.lifeReview;
         let next = value;
         if (!manual && NOTES.includes(key)) {
             let prior = entry[key] ?? [];
@@ -56,6 +60,12 @@ export function noteReport(entry, report) {
 
 export function combineProfiles(old, target, next, link, at) {
     if (old?.id) next.id = old.id;
+    if (old?.actorId) next.actorId = old.actorId;
+    const retained = new Set([next.name, ...(next.aliases ?? [])].map(identityKey));
+    const overflow = union(old ? labels(old) : [], target ? labels(target) : [], Infinity)
+        .filter(n => !retained.has(identityKey(n)));
+    if (overflow.length) next.formerNames = overflow;
+    else delete next.formerNames;
     const locks = union(target?.locks, old?.locks, 32);
     if (locks.length) next.locks = locks;
     for (const key of NOTES) {
@@ -87,6 +97,9 @@ export function combineProfiles(old, target, next, link, at) {
 export function restoreProfile(entry, raw, fields) {
     if (!raw) return;
     if (typeof raw.id === 'string' && /^[a-z]+-[a-z0-9-]+$/i.test(raw.id)) entry.id = raw.id;
+    if (typeof raw.actorId === 'string' && /^actor-[0-9]+-[a-z0-9]+$/.test(raw.actorId)) entry.actorId = raw.actorId;
+    if (Array.isArray(raw.formerNames)) entry.formerNames = raw.formerNames.filter(n => typeof n === 'string' && n.length <= 60);
+    if (typeof raw.lifeReview === 'string') entry.lifeReview = raw.lifeReview.slice(0, 120);
     if (Number.isSafeInteger(raw.lastSeen)) entry.lastSeen = raw.lastSeen;
     if (raw.archive === true || raw.archive === false) entry.archive = raw.archive;
     if (Array.isArray(raw.locks)) entry.locks = raw.locks.filter(k => fields.includes(k) && !['name','aliases'].includes(k));
@@ -106,4 +119,69 @@ export function suggestions(list, entry) {
     const claims = (entry.identities ?? []).filter(r => r.status !== 'false' && r.status !== 'confirmed').map(r => identityKey(r.to));
     return list.filter(other => other !== entry && !apart(entry, other) && names(other).some(n =>
         claims.includes(n) || own.some(k => n === k || n.startsWith(k + ' ') || k.startsWith(n + ' '))));
+}
+
+// Store the current public subject in relationship notes before a numbered
+// role can be reassigned. Never rewrite prose memories or the player's locks.
+export function resolveBonds(list, at) {
+    for (const owner of list) {
+        if (!owner.bonds || owner.locks?.includes('bonds')) continue;
+        const bonds = new Map();
+        for (const note of owner.bonds) {
+            const pair = note.match(/^(.+?)\s+—\s+(.+)$/u);
+            const other = pair && profile(list, pair[1]);
+            if (other) bonds.set(other, (other.publicName || other.name) + ' — ' + pair[2]);
+            else bonds.set(note, note);
+        }
+        const next = [...bonds.values()];
+        if (owner.id) history(owner, 'bonds', owner.bonds, next, at);
+        owner.bonds = next;
+    }
+}
+
+// Resolve a numbered label locally to its latest holder. The previous
+// profile keeps its history, relationships and persistent actor ID.
+export function reassignRole(world, actor, at) {
+    const old = profile(world.npcs, actor.origin);
+    if (!old || old.actorId === actor.id) return;
+    const same = n => identityKey(n) === identityKey(actor.origin);
+    for (const key of ['aliases', 'formerNames']) {
+        if (old[key]) old[key] = old[key].filter(n => !same(n));
+    }
+    if (same(old.nickname)) delete old.nickname;
+    if (same(old.name) || same(old.publicName)) {
+        let suffix = 1;
+        let past;
+        do {
+            past = actor.origin + ' (earlier' + (suffix === 1 ? '' : ' ' + suffix) + ')';
+            suffix++;
+        } while (profile(world.npcs, past));
+        if (same(old.publicName)) old.publicName = past;
+        if (same(old.name)) old.name = past;
+        old.archive = true;
+    }
+    world.npcs.push({ name: actor.origin, id: actor.id, actorId: actor.id, updatedAt: at });
+}
+
+export function updateKnowledge(world, update, at, prose) {
+    const remove = (npc, field, notes) => {
+        if (!npc?.[field]?.length || npc.locks?.includes(field) || !notes?.length) return;
+        const known = new Set(notes.map(identityKey));
+        const next = npc[field].filter(note => !known.has(identityKey(note)));
+        if (next.length < npc[field].length) observe(npc, { [field]: next }, at, null, true);
+    };
+    for (const row of update.npcs ?? []) {
+        if (!row.correctedBeliefs && !row.disclosedSecrets) continue;
+        const npc = profile(world.npcs, row.name);
+        remove(npc, 'wrongBelief', row.correctedBeliefs);
+        remove(npc, 'secrets', row.disclosedSecrets);
+    }
+    for (const row of update.transfers ?? []) {
+        const source = profile(world.npcs, row.from);
+        const target = profile(world.npcs, row.to);
+        if (!source || !target || source === target || !prose || target.locks?.includes('knows')) continue;
+        const fact = [...(source.knows ?? []), ...(source.secrets ?? [])].find(note => identityKey(note) === identityKey(row.fact));
+        if (!fact || !verifiedPassage(prose(), row.evidence, row.from, row.to, fact)) continue;
+        observe(target, { knows: [fact] }, at, prose);
+    }
 }

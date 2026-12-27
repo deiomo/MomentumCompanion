@@ -3,6 +3,7 @@
 
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
+import { scanCodex } from './trackers/review.js';
 import { NOTES, suggestions, apart } from './trackers/profiles.js';
 import { nameChange, LIFE_STATES } from './engine/npcIdentity.js';
 import { nameKey, identityKey } from './engine/text.js';
@@ -143,7 +144,7 @@ const TABS = [
 ];
 
 const FIELD_LABELS = {
-    lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
+    factionStanding: 'FACTION STANDING', lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
     aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
 };
 
@@ -183,6 +184,7 @@ function entryDetails(entry, fields, tier = null) {
     box.append(title);
     if (entry.nickname) box.append(el('div', 'momentum-codex-sub', `"${entry.nickname}"`));
     if (tier) box.append(tier);
+    if (entry.lifeReview) box.append(field('NEEDS REVIEW', entry.lifeReview));
     if (entry.publicName) box.append(field('PUBLIC NAME', entry.publicName));
     if (entry.locks?.length) box.append(field('LOCKED', entry.locks.join(', ')));
     if (entry.identities?.length) {
@@ -257,7 +259,7 @@ function editProfile(entry, keys, submit, cancel) {
  * @param {{getPins?: () => object, onPin?: (npc: object, tier: string|null) => object}} [options]
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
-export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null } = {}) {
+export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
     const state = { tab: 'npcs', query: '', selected: null };
@@ -276,7 +278,55 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
     archived.type = 'checkbox';
     const showArchived = el('label', 'momentum-profile-lock');
     showArchived.append(archived, ' Include archived');
-    root.append(tabRow, search, showArchived, body);
+    const tools = el('div', 'momentum-codex-tier');
+    const panel = el('div', 'momentum-codex-review');
+    panel.hidden = true;
+    const close = () => { panel.hidden = true; panel.replaceChildren(); };
+    const display = (heading, rows) => {
+        panel.hidden = false;
+        panel.replaceChildren(el('strong', '', heading), button('Close review', 'momentum-world-btn', close), ...rows);
+    };
+    const scan = () => {
+        const issues = scanCodex(world);
+        display(issues.length ? 'Items to review (' + issues.length + ')' : 'No issues found', issues.map(({ entry, kind, reason }) =>
+            button(entry.name + ' · ' + reason, 'momentum-world-btn', () => {
+                state.tab = kind;
+                state.selected = entry;
+                if (entry.archived) archived.checked = true;
+                search.value = state.query = '';
+                close();
+                draw();
+            })));
+    };
+    const log = () => {
+        const rows = corrections();
+        display(rows.length ? 'Corrections on this timeline' : 'No corrections yet', rows.map(row => {
+            const { index, fix } = row;
+            const line = el('div', 'momentum-codex-tier');
+            const what = fix.to ? fix.from + ' → ' + fix.to : fix.from;
+            const fields = Object.keys(fix.fields ?? {}).join(', ');
+            const when = index < 0 ? 'Start' : 'Message ' + (index + 1);
+            const action = fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
+            line.append(el('span', '', [when, what, action, fields].filter(Boolean).join(' · ')));
+            const undo = button('Undo', 'momentum-world-btn', () => {
+                const confirm = button('Confirm undo', 'momentum-world-btn', async () => {
+                    confirm.disabled = true;
+                    const next = await onUndo(row);
+                    if (!next) { confirm.disabled = false; return; }
+                    world = next;
+                    draw();
+                    log();
+                });
+                undo.replaceWith(el('span', 'momentum-muted', 'Replay later events without this correction?'),
+                    confirm, button('Cancel', 'momentum-world-btn', log));
+            });
+            line.append(undo);
+            return line;
+        }));
+    };
+    tools.append(button('Check consistency', 'momentum-world-btn', scan));
+    if (onUndo) tools.append(button('Correction history', 'momentum-world-btn', log));
+    root.append(tabRow, tools, panel, search, showArchived, body);
     archived.addEventListener('change', () => draw());
 
     const draw = () => {
@@ -351,6 +401,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 const next = await onCorrect({ op, kind, from, id: entry.id, ...change });
                 if (!next) return;
                 world = next;
+                close();
                 if (change.action === 'rename') {
                     state.selected = world[kind].find(n => identityKey(n.name) === identityKey(change.to));
                     search.value = state.query = '';

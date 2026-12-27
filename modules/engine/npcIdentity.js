@@ -1,6 +1,6 @@
 // Only explicit identity links are authoritative. A shared role, first name,
 // or appearance in the same scene is insufficient to merge two actors.
-import { identityKey, nameKey } from './text.js';
+import { identityKey, nameKey, NO_SPACES } from './text.js';
 
 export const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 export const PLACEHOLDER_NAMES = new Set([
@@ -99,6 +99,7 @@ export function canonicalName(state, name) {
     // Private names point back to the public roster label. They never
     // replace it on the HUD or in the combat prompt.
     for (const link of state.npcRenames ?? []) {
+        if (link.retired) continue;
         if (link.private) {
             if (identityKey(link.to) === identityKey(name)) name = link.from;
             continue;
@@ -177,6 +178,15 @@ export function namePattern(label, flags = 'iu') {
     return new RegExp('(?<![\\p{L}\\p{M}\\p{N}_])' + literal + '(?![\\p{L}\\p{M}\\p{N}_])', flags);
 }
 
+// Redaction errs on the side of privacy in languages without word
+// separators. Evidence matching remains strict even for short names.
+export function redactName(text, name, label) {
+    const pattern = NO_SPACES.test(name)
+        ? new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
+        : namePattern(name, 'giu');
+    return text.replace(pattern, () => label);
+}
+
 export function verifiedPassage(text, evidence, ...labels) {
     const quote = plain(evidence);
     if (!quote || !labels.every(n => n && namePattern(n).test(quote))) return false;
@@ -200,6 +210,24 @@ export function verifiedPassage(text, evidence, ...labels) {
     return false;
 }
 
+// A quote can contain both labels while explicitly denying the link.
+// This is a veto for obvious contradictions, not a classifier of intent.
+const DENIAL = /\b(?:not|never|isn['’]t|wasn['’]t|aren['’]t|is\s+no|unrelated|different\s+(?:person|people)|den(?:y|ies|ied)|impostor|pretend(?:s|ed|ing)?|no\s+es|n['’]est\s+pas|ist\s+nicht)\b|ではない|じゃない|不是|并非/iu;
+const FAILED = /\b(?:not|couldn['’]t|didn['’]t|failed|attempt(?:ed|s)?|try|tried|hopes?|wish(?:es)?|might|may|would|could|if|will|unable|refused|rumou?red|unsuccessful(?:ly)?|wasn['’]t)\b|[?？]/iu;
+const RETURN_PATIENT = /\b(?:revived|resurrected|reanimated|revives|resurrects|reanimates|resucitó|ressuscit[eé])\s+@|\b(?:brought|restored|brings)\s+@\s+(?:back\s+)?(?:to\s+life|from\s+the\s+dead)/iu;
+const RETURN_SUBJECT = /@\s+(?:(?:(?:is|was|has been|had been|got)\s+(?:successfully\s+)?(?:revived|resurrected|reanimated))|(?:(?:is|was|came|returned|has returned|was brought|was restored)\s+(?:back\s+)?(?:to life|from the dead|alive (?:again|after all)))|survived|faked (?:his|her|their|the) death|never died|revivió|wurde wiederbelebt)\b|@['’]s death was (?:faked|a mistake)\b/iu;
+
+export function supportedReturn(prose, quote, name) {
+    if (!prose || !verifiedPassage(prose(), quote, name)) return false;
+    // Bind the return to the named person. Visiting a grave or seeing
+    // someone else's resurrection does not establish this actor's return.
+    return plain(quote).split(/(?<=[.!?。！？])\s*/u).some(sentence => {
+        if (FAILED.test(sentence)) return false;
+        const marked = sentence.replaceAll('@', ' ').replace(namePattern(name, 'giu'), '@');
+        return RETURN_PATIENT.test(marked) || RETURN_SUBJECT.test(marked);
+    });
+}
+
 export function cleanIdentity(raw) {
     const link = nameChange(raw?.from, raw?.to ?? raw?.name);
     if (!link || (raw.kind && !['npcs', 'locations'].includes(raw.kind))) return null;
@@ -216,7 +244,7 @@ export function identityReports(tags, update, prose, { strictTags = false, stric
         const row = cleanIdentity(raw);
         if (!row) return;
         if (legacy) Object.assign(row, { status: 'confirmed', public: true, legacy: true });
-        else if (row.status === 'confirmed' && !verifiedPassage(prose(), row.evidence, row.from, row.to)) {
+        else if (row.status === 'confirmed' && (DENIAL.test(row.evidence) || !verifiedPassage(prose(), row.evidence, row.from, row.to))) {
             row.status = 'suspected';
         }
         if (tracker) row.tracker = true;
@@ -248,6 +276,7 @@ export function identityReports(tags, update, prose, { strictTags = false, stric
             // Duplicate channels must agree before a name becomes public.
             const best = r.status === 'confirmed' ? r : prev;
             unique.set(key, { ...best, public: prev.public && r.public,
+                knownBy: [...new Set([...prev.knownBy, ...r.knownBy])].slice(0, 12),
                 status: prev.status === r.status ? best.status : 'suspected' });
         }
     }
@@ -277,8 +306,9 @@ export function setLife(state, row, prose = null) {
     const old = state.npcLife?.find(n => identityKey(n.name) === identityKey(name));
     if (prose && (old?.locked || !LIFE_STATES.includes(row.lifeState))) return;
     const lifeState = LIFE_STATES.includes(row.lifeState) ? row.lifeState : '';
+    if (lifeState === 'deceased' && state.party.some(m => identityKey(m.name) === identityKey(name))) return;
     if (prose && old?.lifeState === 'deceased' && lifeState !== 'deceased' &&
-        (lifeState !== 'alive' || !verifiedPassage(prose(), row.lifeEvidence, row.evidenceName ?? row.name))) return;
+        (lifeState !== 'alive' || !supportedReturn(prose, row.lifeEvidence, row.evidenceName ?? row.name))) return;
     const next = { name, lifeState, locked: !prose && row.locked === true };
     if (old) Object.assign(old, next);
     else (state.npcLife ??= []).push(next);

@@ -1,4 +1,4 @@
-import { canonicalName, namePattern } from './npcIdentity.js';
+import { canonicalName, redactName } from './npcIdentity.js';
 import { intentPrompt } from './interpretation.js';
 import {
     CHECK_ACT_RE,
@@ -1260,7 +1260,7 @@ export function buildStatePrompt(s, options = {}) {
     const hidden = (s.npcRenames ?? []).filter(link => link.private)
         .map(link => ({ from: link.to, to: canonicalName(s, link.to) }));
     for (const { from, to } of [...hidden, ...(options.placeLabels ?? options.encounter?.placeLabels ?? [])]) {
-        if (from !== to) text = text.replace(namePattern(from, 'giu'), () => to);
+        if (from !== to) text = redactName(text, from, to);
     }
     return options.tagPrefix === 'MOM_' ? text.replaceAll('RPG_', 'MOM_') : text;
 }
@@ -1323,7 +1323,7 @@ function statePrompt(
         lines.push('Former rivals in the party remember their history: ' +
             former.map(n => n.name + ' previously ' + n.rivalOutcome + ' (' + n.rivalCount + ' encounters)').join(' | '));
     }
-    const publicNames = s.npcRenames?.filter(r => !r.private);
+    const publicNames = s.npcRenames?.filter(r => !r.private && !r.retired);
     if (publicNames?.length) {
         lines.push('Same people, use the current name on the right: ' + publicNames.slice(-8).map(r => r.from + ' → ' + r.to).join(' | '));
     }
