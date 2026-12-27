@@ -1014,6 +1014,7 @@ export function snapshotState(state) {
         level: state.level,
         gold: state.gold,
         currency: state.currency,
+        ...(state.rewardBase ? { rewardBase: state.rewardBase, rewardManual: !!state.rewardManual } : {}),
         party: state.party.map((member) => {
             const eq = ensureEquipment(member);
             const lv = getMemberLv(member, state);
@@ -1069,7 +1070,11 @@ function applyCarry(state, carry) {
     };
     state.level = int(carry.level, 1, 2000, 1);
     state.xp = int(carry.xp, 0, 40 * state.level - 1, 0);
-    state.gold = int(carry.gold, 0, 99999999, 0);
+    state.gold = int(carry.gold, 0, Number.MAX_SAFE_INTEGER, 0);
+    if (R.rewardBase(carry.rewardBase)) {
+        state.rewardBase = R.rewardBase(carry.rewardBase);
+        state.rewardManual = carry.rewardManual === true;
+    }
     state.currency = cleanText(carry.currency, 20) || state.currency;
     if (Array.isArray(carry.npcActors)) {
         state.actorSerial = int(carry.actorSerial, 0, 1000000000, 0);
@@ -6522,7 +6527,8 @@ function endCombat(state, outcome, rng, events) {
         );
         aftermath.xp = Math.max(1, Math.round(baseXp * xpMult));
         earnXp(state, aftermath.xp, events, xpMult);
-        aftermath.gold = (rollInt(rng, 1, 10) + rollInt(rng, 1, 10) + 5) * R.REWARD_MULTIPLIER[combat.cls];
+        const payout = R.victoryReward(rollInt(rng, 1, 10) + rollInt(rng, 1, 10) + 5, combat.cls, state.rewardBase);
+        aftermath.gold = Math.max(0, Math.min(payout, Number.MAX_SAFE_INTEGER - state.gold));
         aftermath.drop = rollInt(rng, 1, 100) <= R.ITEM_DROP_CHANCE[combat.cls];
         state.gold += aftermath.gold;
         say(
@@ -7683,8 +7689,19 @@ function doPosition(state, data, events) {
 
 function doSetup(state, data, events) {
     const rawCur = cleanQueryName(data.currency, 20);
-    const currency = rawCur && norm(rawCur) ? rawCur : '';
+    const currency = rawCur && (norm(rawCur) || /^\p{Sc}+$/u.test(rawCur)) ? rawCur : '';
+    if (currency && identityKey(currency) !== identityKey(state.currency) && !state.rewardManual) {
+        delete state.rewardBase;
+    }
     if (currency) state.currency = currency;
+    // Only the first estimate for a currency sets the rate. A player override
+    // is a timeline correction and cannot be replaced by repeated setup tags.
+    const price = R.rewardBase(data.mealPrice);
+    if (price && state.currency && !state.rewardBase && !state.combat) {
+        state.rewardBase = price;
+        state.rewardManual = false;
+        say(events, 'info', 'Typical victory reward set to ' + R.money(price, state.currency) + '.');
+    }
     const maxHp = toInt(data.maxHp);
     if (maxHp && !state.combat) {
         const pc = state.party[0];
@@ -7993,6 +8010,12 @@ export function parseFixCommand(input) {
             if (value === null) return null;
             return { op: 'lv', target: name || 'PC', value };
         }
+        case 'reward': {
+            if (words.length !== 1) return null;
+            if (words[0].toLowerCase() === 'auto') return { op, value: 'auto' };
+            const value = R.rewardBase(words[0]);
+            return value ? { op, value } : null;
+        }
         case 'gold': {
             const value = Number(words[0]);
             return Number.isFinite(value) ? { op, value } : null;
@@ -8256,6 +8279,18 @@ function applyFix(state, fix, rng, events, index = -1) {
             }
             break;
         }
+        case 'reward': {
+            if (fix.value === 'auto') {
+                delete state.rewardBase;
+                delete state.rewardManual;
+                say(events, 'fix', 'Victory rewards will use the next local meal price estimate.');
+            } else if (R.rewardBase(fix.value)) {
+                state.rewardBase = R.rewardBase(fix.value);
+                state.rewardManual = true;
+                say(events, 'fix', 'Typical victory reward set to ' + R.money(state.rewardBase, state.currency) + '.');
+            }
+            break;
+        }
         case 'gold': {
             const value = toInt(fix.value);
             if (value === null) break;
@@ -8441,7 +8476,7 @@ const HANDLERS = {
         }
         say(ev, 'good', 'Rested. Party HP restored.');
     },
-    SETUP: (s, d, rng, ev) => doSetup(s, { currency: d.currency }, ev),
+    SETUP: (s, d, rng, ev) => doSetup(s, { currency: d.currency, mealPrice: d.mealPrice }, ev),
 };
 
 /** Things that hold no matter which tags came in. */

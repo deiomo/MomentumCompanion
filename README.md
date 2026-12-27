@@ -103,6 +103,14 @@ Name each defender and describe their response. For example, “I dive right. Mi
 - **Older chats** can lack saved rules. Before a switch, Companion records the current settings for unmarked turns in the open chat. It cannot reconstruct earlier settings from other chats or undo engine version changes. Back up older campaigns before upgrading.
 - **Recalculate** only when you want to apply your current rules to prior turns. Open `/momentum control` → **Preview recalculation for this chat** to compare the party, enemies and inventory. Confirm to replace saved rules or cancel to keep them. Chat text and stored encounter rolls stay intact.
 
+### Battle rewards in local currency
+
+By default, the GM estimates a basic meal in your world's currency with `RPG_SETUP` and Companion uses that price as the typical normal victory payout. It works with yen, credits, copper pieces or any other whole unit. For fractional economies, choose the smallest useful unit, such as cents. Until a price is set the engine keeps its original 7–25 range.
+
+- In **Wand → Momentum: This Chat's Battles**, enter a typical payout, check the range and click **Set reward**. Or use `/momentum reward 1600` for a normal range of 700–2,500 units. Mini-bosses pay ×2, bosses and Climax battles ×3. The amount rounds to whole units with a minimum of one.
+- **Use local meal price** or `/momentum reward auto` requests a fresh estimate on a future story reply. The first valid estimate sticks for that currency. A manual amount stays in effect until you change it. Use `/momentum reward 16` for the original distribution.
+- Only future victory money changes. Existing balances, shop prices, scripted transactions, XP and item rolls are unchanged. The amount follows chat history and carries over with `/momentum continue`.
+
 ### Encounters, A-Life Simulation & World Trackers
 - **Random encounters** — In **Random Encounters**, set **How often** for frequency and **Encounter Method** for how battles start. Hybrid keeps rolls in code. You can override either setting in **This Chat’s Battles** or the HUD ⚙ outside combat.
   - **Mixed** (default) gives about 90% field sightings and 10% sudden enemy ambushes. With automatic ambushes off, all rolls that hit give sightings.

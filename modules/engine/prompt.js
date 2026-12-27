@@ -1127,7 +1127,13 @@ function storyLines(
             ? Boolean(storyChoices)
             : !Array.isArray(presetPrompts) ||
               !presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
-    const setupHint = s.currency ? '' : ' RPG_SETUP {"currency":"local unit"} once established.';
+    const setupHint = s.rewardBase && s.currency ? '' :
+        s.rewardManual ? ' RPG_SETUP {"currency":"local unit"} once established.' :
+        ' Once the local economy is known, append RPG_SETUP {"currency":"local unit","mealPrice":N} once. ' +
+        (s.currency ? 'Keep the current unit ' + JSON.stringify(s.currency) + '. ' : 'Use the local currency name. ') +
+        'Replace N with the typical price of one basic meal in whole local units (1 to 1000000000). ' +
+        'Use established prices or estimate for this setting, including fictional economies. ' +
+        'This sets future victory payouts only. Do not give money or buy food for setup.';
     const lines = [];
     const planLock = presetPrompts ? buildPlanPrefill(presetPrompts, { seed: messageIndex }) : null;
     if (planLock) lines.push(planLock);
@@ -1305,6 +1311,8 @@ function statePrompt(
         'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies })).join(' | '),
         'Inventory: ' + inventoryLine(s, playerMessage, lastAiMessage) +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
+        ...(s.rewardBase ? ['Typical normal victory pays about ' + s.rewardBase + ' ' + (s.currency || 'local units') +
+            '. The engine pays victories automatically. Never repeat the reward in RPG_GOLD.'] : []),
         ...(sceneLine ? [sceneLine] : []),
         ...(equipment.length ? ['Equipment: ' + equipment.join(' || ')] : []),
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),

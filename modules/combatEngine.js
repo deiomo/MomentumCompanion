@@ -27,7 +27,7 @@ import { applyRuleChanges, previewRuleChanges, ruleChanges, ruleSummary, turnRul
 import { storyIndex, isSystemMessage, identityKey } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, ENCOUNTER_METHODS, encounterMethod, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
-import { clampMaxCompanions } from './engine/rules.js';
+import { clampMaxCompanions, DEFAULT_REWARD_BASE, MAX_REWARD_BASE, rewardBase, victoryReward } from './engine/rules.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { canFloat, defaultRect } from './hudWindow.js';
 
@@ -211,6 +211,70 @@ function syncChatPopup(popup) {
     if (nsfwDefault) nsfwDefault.textContent = `Use the settings (${info.defaults.nsfw ? 'on' : 'off'})`;
 }
 
+function rewardSettings() {
+    const ctx = getContext();
+    const chat = ctx.chat;
+    const id = ctx.getCurrentChatId?.();
+    const { state } = computeEngine();
+    const unit = state.currency || 'local units';
+    const section = document.createElement('div');
+    const row = document.createElement('label');
+    row.className = 'momentum-chat-popup-row';
+    const title = document.createElement('span');
+    title.textContent = 'Typical victory reward (' + unit + ')';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = '1';
+    input.max = String(MAX_REWARD_BASE);
+    input.step = '1';
+    input.className = 'text_pole';
+    input.value = String(state.rewardBase ?? DEFAULT_REWARD_BASE);
+    const hint = document.createElement('small');
+    hint.setAttribute('aria-live', 'polite');
+    const controls = document.createElement('div');
+    const save = document.createElement('button');
+    const reset = document.createElement('button');
+    save.type = reset.type = 'button';
+    save.className = reset.className = 'menu_button';
+    save.textContent = 'Set reward';
+    reset.textContent = 'Use local meal price';
+    let busy = false;
+    const preview = (status = 'Preview') => {
+        const base = rewardBase(input.value);
+        save.disabled = !base || busy;
+        const amount = roll => victoryReward(roll, 'NORMAL BATTLE', base).toLocaleString();
+        hint.textContent = base ? status + ' · Normal ' + amount(7) + '–' + amount(25) + ' ' + unit +
+            '. Mini-boss ×2. Boss and Climax ×3. Only future victories change.' :
+            'Enter a whole number from 1 to ' + MAX_REWARD_BASE.toLocaleString() + '.';
+    };
+    const apply = async value => {
+        if (busy || !value) return;
+        const live = getContext();
+        if (live.chat !== chat || live.getCurrentChatId?.() !== id || computeEngine().state.currency !== state.currency) {
+            toastr.warning('Chat or currency changed. Reopen This Chat’s Battles.', 'Momentum');
+            return;
+        }
+        busy = input.disabled = reset.disabled = save.disabled = true;
+        try {
+            if (await applyEngineFix({ op: 'reward', value })) {
+                input.value = String(value === 'auto' ? DEFAULT_REWARD_BASE : value);
+                preview(value === 'auto' ? 'Auto · waiting for the AI to estimate a basic meal' : 'Saved');
+            }
+        } finally {
+            busy = input.disabled = reset.disabled = false;
+            save.disabled = !rewardBase(input.value);
+        }
+    };
+    input.addEventListener('input', () => preview());
+    save.addEventListener('click', () => apply(rewardBase(input.value)));
+    reset.addEventListener('click', () => apply('auto'));
+    preview(state.rewardManual ? 'Manual' : state.rewardBase ? 'Local meal price' : 'Auto · waiting for the AI to estimate a basic meal');
+    row.append(title, input);
+    controls.append(save, reset);
+    section.append(row, hint, controls);
+    return section;
+}
+
 /** The wand menu's "This chat's battles": the same choices as the HUD, for chats without a HUD yet. */
 export async function openChatBattles() {
     const context = getContext();
@@ -268,6 +332,7 @@ export async function openChatBattles() {
     field('Random encounters', 'encounters', [['default', ''], ['off', 'Off'], ['normal', 'Normal'], ['anywhere', 'Fight anywhere'], ['chaos', 'Chaos']]);
     field('Encounter Method', 'encounterMethod', [['default', ''], ...Object.entries(ENCOUNTER_METHODS)]);
     field('NSFW battles (18+)', 'nsfw', [['default', ''], ['on', 'On'], ['off', 'Off']]);
+    if (isOn()) box.append(rewardSettings());
     const hint = document.createElement('small');
     hint.textContent = 'Saved with this chat only; other chats keep using the extension settings. Encounters already rolled stay as they were. Also on the battle HUD (the ⚙ button, even mid-battle).';
     box.append(hint);
@@ -1015,6 +1080,7 @@ const USAGE = [
     '/momentum hp <name> <n>, /momentum maxhp <name> <n>: set HP (party member or enemy)',
     '/momentum lv [name] <n>: set LV (PC, companion, or enemy)',
     '/momentum gold <n>',
+    '/momentum reward <typical normal victory amount or auto>',
     '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|ranged|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
     '/momentum take <item> [x<qty>]',
     '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',

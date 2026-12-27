@@ -29,6 +29,20 @@ export const DEFAULT_PC_MAX_HP = 20;
 // No default currency: the AI names it with RPG_SETUP in the first reply, or you set one.
 export const DEFAULT_CURRENCY = '';
 
+// Victory rewards use one ordinary local meal as their average purchasing
+// power. Keep the original 2d10 + 5 distribution and RNG consumption.
+export const DEFAULT_REWARD_BASE = 16;
+export const MAX_REWARD_BASE = 1_000_000_000;
+export function rewardBase(value) {
+    if (typeof value === 'string' && /^[0-9]+$/.test(value.trim())) value = Number(value);
+    return Number.isSafeInteger(value) && value >= 1 && value <= MAX_REWARD_BASE ? value : null;
+}
+
+export function victoryReward(roll, cls, base) {
+    const normal = (rewardBase(base) ?? DEFAULT_REWARD_BASE) * roll / DEFAULT_REWARD_BASE;
+    return Math.max(1, Math.round(normal * REWARD_MULTIPLIER[cls]));
+}
+
 /** "5 G", or "5 money" while no currency has been named. */
 export function money(amount, currency) {
     return `${amount} ${currency || 'money'}`;
