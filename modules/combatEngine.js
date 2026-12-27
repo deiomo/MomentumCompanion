@@ -26,7 +26,7 @@ import { findChoices, lastAiReplyBefore } from './engine/choices.js';
 import { applyRuleChanges, previewRuleChanges, ruleChanges, ruleSummary, turnRules } from './engine/turnRules.js';
 import { storyIndex, isSystemMessage, identityKey } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
-import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
+import { ENCOUNTER_DEFAULTS, ENCOUNTER_METHODS, encounterMethod, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
 import { clampMaxCompanions } from './engine/rules.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { canFloat, defaultRect } from './hudWindow.js';
@@ -159,6 +159,7 @@ function chatPanelInfo() {
         choices: chatChoices(context.chatMetadata?.momentum),
         defaults: {
             encounters: settings.encounters?.mode ?? ENCOUNTER_DEFAULTS.mode,
+            encounterMethod: encounterMethod(settings.encounters?.method),
             nsfw: Boolean(settings.nsfw?.enabled),
             battleLength: baseBattleLength,
             battleDensity: baseBattleDensity,
@@ -180,6 +181,7 @@ export function setChatChoice(key, value) {
     const next = chatChoices({ ...chatChoices(meta.momentum), [key]: value });
     if (
         next.encounters === 'default' &&
+        next.encounterMethod === 'default' &&
         next.nsfw === 'default' &&
         next.battleLength === 'default' &&
         next.battleDensity === 'default'
@@ -203,6 +205,8 @@ function syncChatPopup(popup) {
     if (denDefault) denDefault.textContent = `Use the settings (${BATTLE_DENSITY_LABELS[info.defaults.battleDensity] ?? 'Match story'})`;
     const encDefault = popup.querySelector('option[data-default="encounters"]');
     if (encDefault) encDefault.textContent = `Use the settings (${info.defaults.encounters})`;
+    const methodDefault = popup.querySelector('option[data-default="encounterMethod"]');
+    if (methodDefault) methodDefault.textContent = `Use the settings (${ENCOUNTER_METHODS[info.defaults.encounterMethod]})`;
     const nsfwDefault = popup.querySelector('option[data-default="nsfw"]');
     if (nsfwDefault) nsfwDefault.textContent = `Use the settings (${info.defaults.nsfw ? 'on' : 'off'})`;
 }
@@ -262,6 +266,7 @@ export async function openChatBattles() {
         ]);
     }
     field('Random encounters', 'encounters', [['default', ''], ['off', 'Off'], ['normal', 'Normal'], ['anywhere', 'Fight anywhere'], ['chaos', 'Chaos']]);
+    field('Encounter Method', 'encounterMethod', [['default', ''], ...Object.entries(ENCOUNTER_METHODS)]);
     field('NSFW battles (18+)', 'nsfw', [['default', ''], ['on', 'On'], ['off', 'Off']]);
     const hint = document.createElement('small');
     hint.textContent = 'Saved with this chat only; other chats keep using the extension settings. Encounters already rolled stay as they were. Also on the battle HUD (the ⚙ button, even mid-battle).';

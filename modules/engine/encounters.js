@@ -19,7 +19,19 @@ export const ENCOUNTER_MODES = {
     chaos: { chance: 50, anywhere: false, cooldown: 0, interrupt: false },
 };
 
+// Opening method is independent of roll frequency, scene gates and cooldowns.
+export const ENCOUNTER_METHODS = Object.freeze({
+    mixed: 'Mixed',
+    field: 'On-Field Only',
+    classic: 'Classic Sudden Only',
+});
+
+export function encounterMethod(value) {
+    return typeof value === 'string' && Object.hasOwn(ENCOUNTER_METHODS, value) ? value : 'mixed';
+}
+
 export const ENCOUNTER_DEFAULTS = {
+    method: 'mixed',
     mode: 'normal', // off | normal | anywhere | chaos | custom
     chance: 30,
     anywhere: false,
@@ -85,7 +97,7 @@ export const RANDOM_ENCOUNTER_TIERS = [
 
 /** Chance that a non-ambush solo ("1 enemy") random encounter spawns as a wandering MINI-BOSS elite/monster. */
 export const SOLO_MINIBOSS_CHANCE = 0.12;
-/** Share of successful rolls that start immediately. The rest appear on the field. */
+/** Enemy surprise chance on Mixed and Classic rolls, when automatic ambushes are enabled. */
 export const ON_FIELD_AMBUSH_CHANCE = 0.1;
 /** Random turn range an On-Field Encounter roams/lurks nearby before moving on (2–4 turns). */
 export const ON_FIELD_MIN_TURNS = 2;
@@ -163,6 +175,7 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
                   interrupt: Boolean(s.anywhere),
               }
             : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode] };
+    base.method = encounterMethod(s.method);
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
         return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart, ...ambPart };
@@ -214,10 +227,10 @@ export function rollEncounter(rules, rng, scene = null) {
     const female = (rules.female ?? 50) / 100;
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
-    // One encounter, one opening. Saved rolls still carry their original
-    // onField outcome, including older immediate starts without an ambush.
-    result.ambush = rules.ambushes !== false && rng() < ON_FIELD_AMBUSH_CHANCE;
-    if (!result.ambush) {
+    // A Classic opening skips the sighting, but need not give enemies
+    // initiative. Store only the outcome so later settings never reinterpret it.
+    result.ambush = rules.method !== 'field' && rules.ambushes !== false && rng() < ON_FIELD_AMBUSH_CHANCE;
+    if (rules.method !== 'classic' && !result.ambush) {
         result.onField = true;
         result.lurkTurns = ON_FIELD_MIN_TURNS + Math.floor(rng() * (ON_FIELD_MAX_TURNS - ON_FIELD_MIN_TURNS + 1));
     }
@@ -345,6 +358,7 @@ export function encounterLine(pending, zoneOrScene = null, extraScene = null) {
 
 /** Per-chat choices (saved in the chat's metadata) that win over the extension settings. */
 export const CHAT_ENCOUNTER_CHOICES = ['default', 'off', 'normal', 'anywhere', 'chaos'];
+const CHAT_METHOD_CHOICES = ['default', ...Object.keys(ENCOUNTER_METHODS)];
 export const CHAT_NSFW_CHOICES = ['default', 'on', 'off'];
 export const CHAT_BATTLE_LENGTH_CHOICES = [
     'default',
@@ -375,6 +389,7 @@ export function chatChoices(saved) {
     const pick = (value, list) => (list.includes(value) ? value : 'default');
     return {
         encounters: pick(saved?.encounters, CHAT_ENCOUNTER_CHOICES),
+        encounterMethod: pick(saved?.encounterMethod, CHAT_METHOD_CHOICES),
         nsfw: pick(saved?.nsfw, CHAT_NSFW_CHOICES),
         battleLength: pick(saved?.battleLength, CHAT_BATTLE_LENGTH_CHOICES),
         battleDensity: pick(saved?.battleDensity, CHAT_BATTLE_DENSITY_CHOICES),
@@ -395,7 +410,7 @@ export function chatEncounterSettings(
         saved === undefined &&
         nsfw &&
         !('female' in nsfw) &&
-        ('encounters' in nsfw || 'nsfw' in nsfw || 'battleLength' in nsfw || 'battleDensity' in nsfw)
+        ('encounters' in nsfw || 'encounterMethod' in nsfw || 'nsfw' in nsfw || 'battleLength' in nsfw || 'battleDensity' in nsfw)
     ) {
         saved = nsfw;
         nsfw = null;
@@ -406,10 +421,12 @@ export function chatEncounterSettings(
     const baseDensity =
         CHAT_BATTLE_DENSITY_CHOICES.includes(battleDensity) && battleDensity !== 'default' ? battleDensity : 'match';
     return {
-        encounters:
-            choice.encounters === 'default'
-                ? { ...ENCOUNTER_DEFAULTS, ...(encounters ?? {}) }
-                : { ...ENCOUNTER_DEFAULTS, ...(encounters ?? {}), mode: choice.encounters },
+        encounters: {
+            ...ENCOUNTER_DEFAULTS,
+            ...encounters,
+            ...(choice.encounters !== 'default' ? { mode: choice.encounters } : {}),
+            method: choice.encounterMethod === 'default' ? encounterMethod(encounters?.method) : choice.encounterMethod,
+        },
         nsfw:
             choice.nsfw === 'default'
                 ? { ...NSFW_DEFAULTS, ...(nsfw ?? {}) }
@@ -418,6 +435,7 @@ export function chatEncounterSettings(
         battleDensity: choice.battleDensity === 'default' ? baseDensity : choice.battleDensity,
         overridden:
             choice.encounters !== 'default' ||
+            choice.encounterMethod !== 'default' ||
             choice.nsfw !== 'default' ||
             choice.battleLength !== 'default' ||
             choice.battleDensity !== 'default',

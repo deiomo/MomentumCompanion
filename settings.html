@@ -299,6 +299,15 @@
                         <option value="custom">Custom</option>
                     </select>
                 </div>
+                <div class="momentum-field-row">
+                    <label for="momentum_enc_method">Encounter Method</label>
+                    <select id="momentum_enc_method" class="text_pole" aria-describedby="momentum_enc_method_hint">
+                        <option value="mixed">Mixed (Recommended)</option>
+                        <option value="field">On-Field Only</option>
+                        <option value="classic">Classic Sudden Only</option>
+                    </select>
+                </div>
+                <p id="momentum_enc_method_hint" class="momentum-sublabel" aria-live="polite"></p>
                 <div class="momentum-enc-custom">
                     <div class="momentum-field-row">
                         <label for="momentum_enc_chance">Chance per story reply (%)</label>
@@ -313,7 +322,6 @@
                         <input id="momentum_enc_cooldown" type="number" min="0" max="50" class="text_pole" />
                     </div>
                 </div>
-                <p class="momentum-sublabel">Random encounters combine on-field sightings and sudden starts. By default, about 90% appear nearby for 2–4 turns and 10% start as enemy ambushes. Adjust surprise ambushes in Master Control.</p>
                 <p class="momentum-sublabel momentum-enc-nsfw-note">NSFW battles are on: their themes and male/female mix are used.</p>
                 <div class="momentum-enc-general">
                 <label class="checkbox_label">

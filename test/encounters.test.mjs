@@ -47,6 +47,66 @@ test('modes match VOHAD encounter frequency defaults, and off is off', () => {
     assert.equal(resolveEncounterRules({ mode: 'custom', chance: 250 }).chance, 100);
 });
 
+test('encounter method defaults to Mixed and can be overridden independently of frequency', () => {
+    for (const method of [undefined, null, '__proto__', 'unknown', ['field']]) {
+        assert.equal(resolveEncounterRules({ method }).method, 'mixed');
+    }
+    const settings = { mode: 'custom', chance: 41, cooldown: 8, method: 'classic' };
+    const chat = chatEncounterSettings(settings, { encounterMethod: 'field' });
+    assert.equal(chat.overridden, true);
+    const rules = resolveEncounterRules(chat.encounters, { enabled: true });
+    assert.equal(rules.method, 'field');
+    assert.equal(rules.chance, 41);
+    assert.equal(rules.cooldown, 8);
+    assert.equal(chatEncounterSettings(settings, { encounters: 'chaos' }).encounters.method, 'classic');
+    assert.equal(chatEncounterSettings(settings, { encounterMethod: 'bogus' }).encounters.method, 'classic');
+    assert.equal(chatEncounterSettings(settings, { encounterMethod: 'mixed' }).encounters.method, 'mixed');
+    assert.equal(resolveEncounterRules(chatEncounterSettings(settings, { encounters: 'off', encounterMethod: 'field' }).encounters), null);
+    assert.equal(settings.method, 'classic');
+});
+
+test('On-Field always spots, Classic always opens battle and only rolls surprise when enabled', () => {
+    const field = always({ method: 'field', ambushes: true });
+    const classic = always({ method: 'classic', ambushes: true });
+    const noSurprise = always({ method: 'classic', ambushes: false });
+    const rng = makeRng(1234);
+    let surprises = 0;
+    for (let i = 0; i < 3000; i++) {
+        const sighting = rollEncounter(field, rng);
+        assert.equal(sighting.onField, true);
+        assert.equal(sighting.ambush, false);
+        assert.ok(sighting.lurkTurns >= 2 && sighting.lurkTurns <= 4);
+        const direct = rollEncounter(classic, rng);
+        assert.equal(direct.hit, true);
+        assert.equal(direct.onField, undefined);
+        assert.equal(direct.lurkTurns, undefined);
+        if (direct.ambush) surprises++;
+        const ordinary = rollEncounter(noSurprise, rng);
+        assert.equal(ordinary.ambush, false);
+        assert.equal(ordinary.onField, undefined);
+    }
+    assert.ok(surprises > 230 && surprises < 370, `Classic surprise rounds: ${surprises}/3000`);
+});
+
+test('switching encounter method keeps the original opening and countdown on saved rolls', () => {
+    for (const method of ['field', 'classic']) {
+        const msg = user('We walk.');
+        const chat = [ai('Hello.'), msg];
+        const original = play(chat, always({ method, ambushes: false })).state.encounter;
+        msg.extra = { momentum_encounter: { ...original.lastRoll.result, tracked: true } };
+        const switched = play(chat, always({ method: method === 'field' ? 'classic' : 'field' })).state.encounter;
+        assert.equal(switched.lastRoll.stored, true);
+        assert.equal(switched.pending.turnsLeft, original.pending.turnsLeft);
+        const prompt = encounterLine(switched.pending);
+        if (method === 'field') {
+            assert.match(prompt, /ON-FIELD SPOTTED.*RPG_SPOT/);
+        } else {
+            assert.match(prompt, /open a .* in this reply.*RPG_OPTIONS/);
+            assert.doesNotMatch(prompt, /RPG_SPOT|"ambush":true/);
+        }
+    }
+});
+
 test('a 30% roll hits about 30% of the time', () => {
     const rules = resolveEncounterRules({ mode: 'anywhere' });
     const rng = makeRng(7);
@@ -215,6 +275,7 @@ test('per-chat choices win over the settings; unknown values mean "use the setti
     assert.equal(resolveEncounterRules(chatEncounterSettings(settings, nsfw, { encounters: 'off' }).encounters), null);
     assert.deepEqual(chatChoices({ encounters: 'sometimes', nsfw: true }), {
         encounters: 'default',
+        encounterMethod: 'default',
         nsfw: 'default',
         battleLength: 'default',
         battleDensity: 'default',

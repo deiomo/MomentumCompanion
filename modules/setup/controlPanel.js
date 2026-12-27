@@ -2,6 +2,7 @@
 // and Extension Prompt Editor (section overrides + live [MOMENTUM ENGINE] preview).
 // No SillyTavern or DOM imports so it can be unit-tested directly in Node.
 
+import { ENCOUNTER_METHODS, encounterMethod } from '../engine/encounters.js';
 import { chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
 
@@ -34,7 +35,7 @@ export const CONTROL_PRESETS = [
     {
         id: 'full_code',
         label: '⚡ Full Code Engine',
-        description: 'Code enforces HP, rolls, gear caps, tactical habits, enemy adaptation, status combos, and on-field encounters.',
+        description: 'Code enforces HP, rolls, gear caps, tactical habits, enemy adaptation, status combos, and random encounter rolls.',
         fixes: [
             { setting: 'enabled', value: true },
             { setting: 'engine.enabled', value: true },
@@ -122,6 +123,16 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const codeGear = eng.codeGearScaling !== false;
     const forgiving = eng.forgiving !== false;
     const ambushes = eng.ambushes !== false;
+    const method = encounterMethod(enc.method);
+    const openings = {
+        mixed: ambushes
+            ? 'About 90% appear on the field for 2–4 turns and 10% start as sudden ambushes.'
+            : 'With automatic ambushes off, each rolled encounter appears on the field for 2–4 turns.',
+        field: 'All rolled encounters appear on the field for 2–4 turns.',
+        classic: ambushes
+            ? 'All rolled encounters start immediately. Enemies get a surprise round about 10% of the time.'
+            : 'All rolled encounters start immediately without a surprise round.',
+    };
     const enemyTraits = eng.enemyTraits !== false;
     const codeDef = eng.codeDefenseHabits !== false;
     const codeAdapt = eng.codeEnemyAdapt !== false;
@@ -212,12 +223,10 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             dimmed: !engineOn,
             detail: encMode === 'off'
                 ? 'Random rolls are off. The story AI can still start battles.'
-                : 'Code rolls encounter timing and cooldowns. ' + (ambushes
-                    ? 'About 90% appear on the field for 2–4 turns and 10% start as sudden ambushes.'
-                    : 'With automatic ambushes off, each rolled encounter appears on the field for 2–4 turns.'),
+                : `Code rolls encounter timing and cooldowns. ${openings[method]} Change this under Random Encounters → Encounter Method.`,
             choices: [
                 {
-                    label: 'Code (On-Field + Sudden)',
+                    label: `Code (${ENCOUNTER_METHODS[method]})`,
                     active: encMode !== 'off',
                     fixes: encMode === 'off' ? [{ setting: 'engine.encounters.mode', value: 'normal' }] : [],
                 },
@@ -236,7 +245,9 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             badge: !engineOn ? 'AI (ENGINE OFF)' : ambushes ? 'CODE' : 'AI',
             dimmed: !engineOn,
             detail: ambushes
-                ? 'Code rolls surprise ambush rounds on random encounters and auto-queues opening enemy attacks if omitted.'
+                ? method === 'field'
+                    ? 'On-Field Only skips random ambushes. Story enemies can still ambush the party.'
+                    : 'Code rolls surprise ambush rounds on random encounters and auto-queues opening enemy attacks if omitted.'
                 : 'Code never rolls random ambushes; ambushes occur only when the AI explicitly tags "ambush":true in story fights.',
             choices: [
                 {

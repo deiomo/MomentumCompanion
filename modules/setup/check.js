@@ -1,4 +1,4 @@
-import { chatChoices, chatEncounterSettings } from '../engine/encounters.js';
+import { ENCOUNTER_METHODS, chatChoices, chatEncounterSettings } from '../engine/encounters.js';
 
 const SHEETS = [
     { id: 'momentum-sheet-scene', name: /scene sheet/i, label: 'Scene Sheet' },
@@ -649,7 +649,9 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                     { label: 'Turn it on', prompts: turn([encPrompt], true) },
                 ]);
             } else if (encPrompt?.enabled) {
-                ok(`Random encounters are rolled by the engine${encChat}.`);
+                const method = ENCOUNTER_METHODS[own.encounters.method];
+                const source = choice.encounterMethod !== 'default' ? ' (this chat)' : '';
+                ok(`Random encounters are rolled by the engine${encChat}. Encounter method is ${method}${source}.`);
             }
         } else {
             info(`Random encounters are off${encChat}: only fights the story starts will happen.`);

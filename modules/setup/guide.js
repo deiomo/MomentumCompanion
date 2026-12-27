@@ -49,8 +49,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'The 🟢 Safe / 🟠 Dangerous, 🧭 Exploring / 💬 Conversation / 💤 Resting and 🔓 Free / 🔒 Captive badges (World Bar, HUD or Status ▾) pace random encounters: Normal mode never interrupts a real Conversation and rarely disturbs Resting, while Captive pauses ordinary encounters until you escape (captor and escape fights still happen). The AI updates them as the story moves; click a badge or use /momentum scene to correct it.',
             },
             {
-                lead: 'On-field sightings and sudden ambushes',
-                body: 'Hybrid uses one code-controlled encounter setting. About 90% of rolled encounters appear nearby for 2–4 turns. Ambush from cover for +25 Momentum and a free opening hit, confront or parley, sneak past, or wait them out. The other 10% start immediately as enemy ambushes. Disable automatic ambushes in Master Control to get only sightings from random rolls.',
+                lead: 'Choosing how random encounters start',
+                body: 'Under Random Encounters → Encounter Method, choose Mixed (about 90% sightings and 10% enemy ambushes), On-Field Only (2–4 turns to engage or avoid enemies), or Classic Sudden Only (immediate battles). Turning off automatic ambushes makes Mixed use only sightings. Classic battles still start immediately. Hybrid keeps rolls in code.',
             },
         ],
     },

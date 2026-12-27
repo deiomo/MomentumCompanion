@@ -6,6 +6,7 @@ import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
 import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, protectHistory, recordReplyRules, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
+import { encounterMethod } from './modules/engine/encounters.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
 import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSetupCheck } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
@@ -484,6 +485,26 @@ function bindSettingsUI() {
     // Random encounters (stored under the engine's settings)
     const enc = () => settings.engine.encounters;
     const modeSelect = document.getElementById('momentum_enc_mode');
+    const methodSelect = document.getElementById('momentum_enc_method');
+    const methodHint = document.getElementById('momentum_enc_method_hint');
+    const methodHints = {
+        mixed: 'By default, 90% of rolled encounters appear nearby for 2–4 turns and 10% start as enemy ambushes. With automatic ambushes off, all appear on the field.',
+        field: 'Every rolled encounter appears nearby for 2–4 turns. Approach, ambush, avoid or wait it out.',
+        classic: 'Rolled encounters go straight to battle. Enemy surprise rounds still follow Master Control → Enemy Surprise Ambushes.',
+    };
+    if (methodSelect) {
+        const showMethod = () => {
+            methodSelect.value = encounterMethod(enc().method);
+            if (methodHint) methodHint.textContent = methodHints[methodSelect.value];
+        };
+        showMethod();
+        methodSelect.addEventListener('change', () => {
+            enc().method = encounterMethod(methodSelect.value);
+            showMethod();
+            saveSettingsDebounced();
+            evaluateState();
+        });
+    }
     const customBox = document.querySelector('.momentum-enc-custom');
     const showCustom = () => customBox?.classList.toggle('displayNone', enc().mode !== 'custom');
     if (modeSelect) {

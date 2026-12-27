@@ -357,10 +357,21 @@ test('Hybrid enables preview and code-managed encounters, traits, adaptation, de
     for (const id of ['defense_habits', 'enemy_traits', 'enemy_adapt', 'auto_statuses', 'enemy_ambushes', 'random_encounters']) {
         assert.equal(row(id).owner, 'code', id);
     }
-    assert.deepEqual(row('random_encounters').choices.map(c => c.label), ['Code (On-Field + Sudden)', 'AI Only (No Rolls)']);
+    assert.deepEqual(row('random_encounters').choices.map(c => c.label), ['Code (Mixed)', 'AI Only (No Rolls)']);
     const explicit = buildOwnershipRows({ settings: { engine: { codeDefenseHabits: false, encounters: { mode: 'off' } } } });
     assert.equal(explicit.find(r => r.id === 'defense_habits').owner, 'ai');
     assert.equal(explicit.find(r => r.id === 'random_encounters').owner, 'ai');
+});
+
+test('Master Control describes the selected encounter method and surprise rules', () => {
+    const rows = (method, ambushes) => buildOwnershipRows({ settings: { engine: { encounters: { method }, ambushes } } });
+    const field = rows('field', true);
+    assert.equal(field.find(r => r.id === 'random_encounters').choices[0].label, 'Code (On-Field Only)');
+    assert.match(field.find(r => r.id === 'enemy_ambushes').detail, /skips random ambushes/);
+    const classic = rows('classic', false).find(r => r.id === 'random_encounters');
+    assert.equal(classic.choices[0].label, 'Code (Classic Sudden Only)');
+    assert.match(classic.detail, /immediately without a surprise round/);
+    assert.match(rows('classic', true).find(r => r.id === 'random_encounters').detail, /10%/);
 });
 
 test('Hybrid rolls traits and infers hit effects without changing fights saved with both off', () => {

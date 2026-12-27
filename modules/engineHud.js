@@ -1,3 +1,4 @@
+import { ENCOUNTER_METHODS } from './engine/encounters.js';
 import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
@@ -184,6 +185,10 @@ function renderChatPanel(chat, { inCombat = false } = {}) {
             ['normal', 'Normal'],
             ['anywhere', 'Anywhere'],
             ['chaos', 'Chaos'],
+        ]);
+        row('Encounter Method', 'encounterMethod', [
+            ['default', `Settings (${ENCOUNTER_METHODS[chat.defaults?.encounterMethod] ?? 'Mixed'})`],
+            ...Object.entries(ENCOUNTER_METHODS),
         ]);
         row('NSFW battles', 'nsfw', [
             ['default', `Settings (${chat.defaults?.nsfw ? 'On' : 'Off'})`],
