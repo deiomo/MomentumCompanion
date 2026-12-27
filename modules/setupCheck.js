@@ -35,7 +35,6 @@ const SETTING_INPUTS = {
     'engine.battleLength': '#momentum_engine_battlelength',
     'engine.battleDensity': '#momentum_engine_battledensity',
     'engine.encounters.mode': '#momentum_enc_mode',
-    'engine.encounters.onField': '#momentum_enc_onfield',
     'engine.nsfw.enabled': '#momentum_nsfw_enabled',
     'world.enabled': '#momentum_world_enabled',
     'modelSwitcher.enabled': '#momentum_ms_enabled',

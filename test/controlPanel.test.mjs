@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { replayChat } from '../modules/engine/core.js';
+import { HYBRID_COMBAT_DEFAULTS } from '../modules/engine/interpretation.js';
+import { ENCOUNTER_DEFAULTS, resolveEncounterRules } from '../modules/engine/encounters.js';
+import { turnRules } from '../modules/engine/turnRules.js';
 import {
     PROMPT_SECTION_DEFS,
     buildSamplePreviewPrompt,
@@ -243,10 +246,10 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
     });
     assert.equal(defaultRows.length, 21);
-    assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'code');
+    assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
     assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');
 
-    // Apply Hybrid preset fixes to a fresh settings object and verify ownership flips
+    // Applying Hybrid restores the fresh-install combat settings.
     const hybridSettings = { enabled: true, engine: { enabled: true, encounters: {} }, world: { enabled: false } };
     const hybridPreset = CONTROL_PRESETS.find((p) => p.id === 'hybrid_light');
     for (const fix of hybridPreset.fixes) {
@@ -295,11 +298,44 @@ test('chatbar profiles preserve the engine and gear controls and expose independ
         assert.equal(entries['engine.enabled'], true);
         assert.equal(entries['engine.codeGearScaling'], undefined);
         assert.equal(entries['engine.showChatPreview'], undefined);
-        assert.equal(entries['engine.codeEnemyAdapt'], choice.mode !== 'ai');
-        assert.equal(entries['engine.codeDefenseHabits'], choice.mode !== 'ai');
+        assert.equal(entries['engine.codeEnemyAdapt'], choice.mode === 'code');
+        assert.equal(entries['engine.codeDefenseHabits'], choice.mode === 'code');
         assert.equal(entries['engine.chatRecovery'], 'conservative');
     }
     const custom = buildOwnershipRows({ settings: { engine: { chatSkill: 'ai' } } });
     assert.equal(custom.find(r => r.id === 'chatProfile').badge, 'Custom');
     assert.equal(custom.find(r => r.id === 'chatSkill').owner, 'ai');
+});
+
+test('Hybrid is the recommended default with code-managed encounters and AI combat judgements', () => {
+    const hybrid = CONTROL_PRESETS.find(p => p.id === 'hybrid_light');
+    assert.match(hybrid.label, /Hybrid .*AI judgement for combat rules.*Recommended/);
+    assert.deepEqual(CONTROL_PRESETS.filter(p => p.label.includes('Recommended')), [hybrid]);
+    const fresh = { ...HYBRID_COMBAT_DEFAULTS, encounters: { ...ENCOUNTER_DEFAULTS } };
+    const settings = { enabled: false, engine: { enabled: false, encounters: { mode: 'off' } } };
+    for (const { setting, value } of hybrid.fixes) {
+        const path = setting.split('.');
+        const key = path.pop();
+        path.reduce((obj, part) => obj[part], settings)[key] = value;
+    }
+    assert.equal(settings.enabled, true);
+    assert.equal(settings.engine.encounters.mode, fresh.encounters.mode);
+    for (const [key, value] of Object.entries(HYBRID_COMBAT_DEFAULTS)) assert.equal(settings.engine[key], value);
+    const rules = turnRules({}, fresh);
+    const enc = resolveEncounterRules(fresh.encounters, null, rules);
+    assert.equal(enc.mode, 'normal');
+    assert.equal(enc.ambushes, true);
+    assert.equal(enc.chance, 30);
+    const rows = buildOwnershipRows({ settings });
+    const row = id => rows.find(r => r.id === id);
+    assert.equal(row('chatProfile').badge, 'Hybrid');
+    for (const id of ['defense_habits', 'enemy_adapt', 'auto_statuses', 'gear_scaling', 'enemy_traits']) {
+        assert.equal(row(id).owner, 'ai', id);
+    }
+    assert.equal(row('enemy_ambushes').owner, 'code');
+    assert.equal(row('random_encounters').owner, 'code');
+    assert.deepEqual(row('random_encounters').choices.map(c => c.label), ['Code (On-Field + Sudden)', 'AI Only (No Rolls)']);
+    const explicit = buildOwnershipRows({ settings: { engine: { codeDefenseHabits: true, encounters: { mode: 'off' } } } });
+    assert.equal(explicit.find(r => r.id === 'defense_habits').owner, 'code');
+    assert.equal(explicit.find(r => r.id === 'random_encounters').owner, 'ai');
 });

@@ -1,3 +1,18 @@
+// Shared by fresh installations and the recommended Master Control preset.
+// Saved settings and historical turn snapshots keep their explicit switches.
+export const HYBRID_COMBAT_DEFAULTS = {
+    enabled: true,
+    trimRules: true,
+    deltaScene: true,
+    forgiving: true,
+    ambushes: true,
+    enemyTraits: false,
+    codeDefenseHabits: false,
+    codeEnemyAdapt: false,
+    codeAutoStatuses: false,
+    codeGearScaling: false,
+};
+
 // Shared by Master Control, turn snapshots, prompts and replay. All modes use
 // the same combat engine. Only the source of a freeform decision changes.
 export const chatDefaults = {
@@ -25,7 +40,11 @@ export function chatProfile(mode) {
     if (mode === 'code' || mode === 'ai') {
         for (const key of Object.keys(rules)) if (key !== 'chatRecovery') rules[key] = mode;
     }
-    return { ...rules, codeDefenseHabits: mode !== 'ai', codeEnemyAdapt: mode !== 'ai' };
+    return {
+        ...rules,
+        codeDefenseHabits: mode === 'hybrid' ? HYBRID_COMBAT_DEFAULTS.codeDefenseHabits : mode === 'code',
+        codeEnemyAdapt: mode === 'hybrid' ? HYBRID_COMBAT_DEFAULTS.codeEnemyAdapt : mode === 'code',
+    };
 }
 
 // Conservative vetoes are shared across profiles. A tag must never execute

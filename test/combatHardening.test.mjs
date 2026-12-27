@@ -322,7 +322,7 @@ test('5. enemy ambush rounds: explicit ambush:true, missing RPG_ATTACK synthesis
     assert.equal(s2.combat.phase, 'player');
     assert.equal(currentActor(s2)?.name, 'Kai');
 
-    // Random encounter rolls ~10% sudden ambush in default On-Field mode (~30% in classic onField:false) and encounterLines instructs "ambush":true + opening RPG_ATTACK
+    // Combined encounter rolls give ~10% sudden ambushes with an opening RPG_ATTACK.
     const rules = resolveEncounterRules({ mode: 'custom', chance: 100 });
     const rng = makeRng(999);
     let ambushes = 0;
@@ -330,13 +330,12 @@ test('5. enemy ambush rounds: explicit ambush:true, missing RPG_ATTACK synthesis
         if (rollEncounter(rules, rng).ambush) ambushes++;
     }
     assert.ok(ambushes >= 8 && ambushes <= 38, `expected ~10% on-field random encounter ambushes, got ${ambushes}/200`);
-    const classicRules = resolveEncounterRules({ mode: 'custom', chance: 100, onField: false });
-    const classicRng = makeRng(999);
-    let classicAmbushes = 0;
+    const legacy = resolveEncounterRules({ mode: 'custom', chance: 100, onField: false });
+    const legacyRng = makeRng(999);
+    const combinedRng = makeRng(999);
     for (let i = 0; i < 200; i++) {
-        if (rollEncounter(classicRules, classicRng).ambush) classicAmbushes++;
+        assert.deepEqual(rollEncounter(legacy, legacyRng), rollEncounter(rules, combinedRng));
     }
-    assert.ok(classicAmbushes > 35 && classicAmbushes < 85, `expected ~30% classic random encounter ambushes, got ${classicAmbushes}/200`);
     const ambushPrompt = encounterLines({ foes: '2 enemies', ambush: true }, 'Dangerous').join(' ');
     assert.match(ambushPrompt, /"ambush":true/);
     assert.match(ambushPrompt, /RPG_ATTACK/);

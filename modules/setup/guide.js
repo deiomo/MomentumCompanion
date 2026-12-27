@@ -49,8 +49,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'The 🟢 Safe / 🟠 Dangerous, 🧭 Exploring / 💬 Conversation / 💤 Resting and 🔓 Free / 🔒 Captive badges (World Bar, HUD or Status ▾) pace random encounters: Normal mode never interrupts a real Conversation and rarely disturbs Resting, while Captive pauses ordinary encounters until you escape (captor and escape fights still happen). The AI updates them as the story moves; click a badge or use /momentum scene to correct it.',
             },
             {
-                lead: 'On-Field Encounters & Pre-emptive Ambushes',
-                body: 'Instead of pulling you into sudden blind battles every time, 90% of random encounters appear roaming nearby in story prose first with an "👁 Encounter Spotted: X turns until leaving" HUD counter (blocking any new random rolls while active; 10% roll as a sudden enemy ambush). Strike from stealth/cover for a Player Ambush (+25 Momentum, foes start OFF-BALANCE, free opening hit), confront or parley, sneak away unseen, or wait out the countdown until they move on.',
+                lead: 'On-field sightings and sudden ambushes',
+                body: 'Hybrid uses one code-controlled encounter setting. About 90% of rolled encounters appear nearby for 2–4 turns. Ambush from cover for +25 Momentum and a free opening hit, confront or parley, sneak past, or wait them out. The other 10% start immediately as enemy ambushes. Disable automatic ambushes in Master Control to get only sightings from random rolls.',
             },
         ],
     },
@@ -130,7 +130,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Master Control & Prompt Editor',
-                body: 'Open Master Control & Prompts (🎛 Master Control / 📝 Prompt Editor tabs, the wand menu, or /momentum control) to see what deterministic Code vs the AI handles, switch any component between Code and AI, and inspect or customize the extension\'s [MOMENTUM ENGINE] prompts.',
+                body: 'Open /momentum control from chat or the Wand menu. Hybrid (AI judgement for combat rules) is the recommended default. Companion rolls encounters and dice and tracks HP, levels and Momentum. The AI judges defense habits, adaptation, statuses, traits and gear stats. Use /momentum prompts to inspect or customize the live [MOMENTUM ENGINE] prompts.',
             },
             {
                 lead: 'Quick Slash Commands',

@@ -24,7 +24,6 @@ export const ENCOUNTER_DEFAULTS = {
     chance: 30,
     anywhere: false,
     cooldown: 5,
-    onField: true,
     themes: '',
     pickGender: false,
 };
@@ -86,10 +85,8 @@ export const RANDOM_ENCOUNTER_TIERS = [
 
 /** Chance that a non-ambush solo ("1 enemy") random encounter spawns as a wandering MINI-BOSS elite/monster. */
 export const SOLO_MINIBOSS_CHANCE = 0.12;
-/** Sudden enemy-ambush share when On-Field Encounters are active (10%; the other 90% appear on the field first). */
+/** Share of successful rolls that start immediately. The rest appear on the field. */
 export const ON_FIELD_AMBUSH_CHANCE = 0.1;
-/** Enemy-ambush share when classic sudden encounters (`onField: false`) are used. */
-export const CLASSIC_AMBUSH_CHANCE = 0.3;
 /** Random turn range an On-Field Encounter roams/lurks nearby before moving on (2–4 turns). */
 export const ON_FIELD_MIN_TURNS = 2;
 export const ON_FIELD_MAX_TURNS = 4;
@@ -155,7 +152,6 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
     const capPart = rawCap !== null && rawCap !== undefined ? { maxCompanions: clampMaxCompanions(rawCap) } : {};
     const rawAmb = ambushes ?? settings?.ambushes;
     const ambPart = typeof rawAmb === 'boolean' ? { ambushes: rawAmb } : {};
-    const onField = s.onField !== false;
     const resolvedMode = s.mode === 'custom' ? 'custom' : Object.hasOwn(ENCOUNTER_MODES, s.mode) ? s.mode : ENCOUNTER_DEFAULTS.mode;
     const base =
         resolvedMode === 'custom'
@@ -165,9 +161,8 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
                   anywhere: Boolean(s.anywhere),
                   cooldown: clampInt(s.cooldown, 0, 50, ENCOUNTER_DEFAULTS.cooldown),
                   interrupt: Boolean(s.anywhere),
-                  onField,
               }
-            : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode], onField };
+            : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode] };
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
         return { ...base, themes: nsfwThemeList(nsfw), pickGender: true, female, ...capPart, ...ambPart };
@@ -219,11 +214,10 @@ export function rollEncounter(rules, rng, scene = null) {
     const female = (rules.female ?? 50) / 100;
     result.gender = rules.pickGender ? (rng() < female ? 'female' : 'male') : null;
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
-    const onFieldMode = rules?.onField !== false;
-    const allowAmbush = rules?.ambushes !== false;
-    const ambushChance = !allowAmbush ? 0 : onFieldMode ? ON_FIELD_AMBUSH_CHANCE : CLASSIC_AMBUSH_CHANCE;
-    result.ambush = ambushChance > 0 && rng() < ambushChance;
-    if (onFieldMode && !result.ambush) {
+    // One encounter, one opening. Saved rolls still carry their original
+    // onField outcome, including older immediate starts without an ambush.
+    result.ambush = rules.ambushes !== false && rng() < ON_FIELD_AMBUSH_CHANCE;
+    if (!result.ambush) {
         result.onField = true;
         result.lurkTurns = ON_FIELD_MIN_TURNS + Math.floor(rng() * (ON_FIELD_MAX_TURNS - ON_FIELD_MIN_TURNS + 1));
     }

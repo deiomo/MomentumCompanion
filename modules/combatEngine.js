@@ -1,4 +1,4 @@
-import { chatDefaults, chatRules } from './engine/interpretation.js';
+import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
 import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced } from '../../../../../script.js';
@@ -34,7 +34,7 @@ const tagCache = new WeakMap();
 const replayCache = {};
 
 export const ENGINE_DEFAULTS = {
-    enabled: true,
+    ...HYBRID_COMBAT_DEFAULTS,
     baseMaxHp: 20,
     maxCompanions: 3,
     tagPrefix: 'RPG_',
@@ -47,22 +47,8 @@ export const ENGINE_DEFAULTS = {
     depth: 0,
     noGameOver: false,
     keyboard: true,
-    // Send only the marked preset blocks that match the next phase.
-    trimRules: true,
-    // Track location/time/weather/Safe-Dangerous zone via delta RPG_SCENE tags instead of full inline prose sheets.
-    deltaScene: true,
-    // Auto-recover missing combat tags when a smaller/cheaper model writes prose without tags.
-    forgiving: true,
-    // Enable surprise enemy Ambush rounds (~30%) and Armored/Cleave enemy spawn traits (~30%).
-    ambushes: true,
-    enemyTraits: true,
-    // Modular Code ↔ AI ownership switches (default true = Code enforces; false = AI decides via verdicts/tags).
     ...chatDefaults,
     showChatPreview: false,
-    codeDefenseHabits: true,
-    codeEnemyAdapt: true,
-    codeAutoStatuses: true,
-    codeGearScaling: true,
     // Optional per-section prompt overrides for [MOMENTUM ENGINE] ({ key: customString }).
     promptOverrides: {},
     // Numbered choices at the end of a story reply become buttons in the HUD.
@@ -293,6 +279,7 @@ export function computeEngine(upTo, previewChat = null) {
     const hornyPromptOn = choices.nsfw !== 'off' && hasHornyEnemiesPrompt(presetPrompts);
     const nsfwEnabled = Boolean(battles.nsfw?.enabled);
     const maxCompanions = clampMaxCompanions(settings.maxCompanions ?? ENGINE_DEFAULTS.maxCompanions);
+    const rules = turnRules(settings, ENGINE_DEFAULTS);
     return replayChat(previewChat ?? context.chat ?? [], {
         pcName: context.name1,
         baseMaxHp: Number(settings.baseMaxHp) || ENGINE_DEFAULTS.baseMaxHp,
@@ -301,18 +288,11 @@ export function computeEngine(upTo, previewChat = null) {
         noGameOver: Boolean(settings.noGameOver || nsfwEnabled || hornyPromptOn),
         nsfw: nsfwEnabled,
         suppressBloodied: Boolean(nsfwEnabled || hornyPromptOn),
-        forgiving: settings.forgiving !== false,
-        ambushes: settings.ambushes !== false,
-        enemyTraits: settings.enemyTraits !== false,
-        ...chatRules(settings),
-        codeDefenseHabits: settings.codeDefenseHabits !== false,
-        codeEnemyAdapt: settings.codeEnemyAdapt !== false,
-        codeAutoStatuses: settings.codeAutoStatuses !== false,
-        codeGearScaling: settings.codeGearScaling !== false,
+        ...rules,
         storyChoices: storyChoicesActive(presetPrompts),
         encounters: resolveEncounterRules(battles.encounters, battles.nsfw, {
             maxCompanions,
-            ambushes: settings.ambushes !== false,
+            ambushes: rules.ambushes,
         }),
         carry: context.chatMetadata?.momentum_carry?.engine ?? null,
         initialFixes: context.chatMetadata?.momentum_fixes ?? null,
@@ -454,14 +434,7 @@ export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = un
         noGameOver: Boolean(settings.noGameOver || nsfwEnabled || hornyPromptOn),
         nsfw: nsfwEnabled,
         suppressBloodied: Boolean(nsfwEnabled || hornyPromptOn),
-        forgiving: settings.forgiving !== false,
-        ambushes: settings.ambushes !== false,
-        enemyTraits: settings.enemyTraits !== false,
-        ...chatRules(settings),
-        codeDefenseHabits: settings.codeDefenseHabits !== false,
-        codeEnemyAdapt: settings.codeEnemyAdapt !== false,
-        codeAutoStatuses: settings.codeAutoStatuses !== false,
-        codeGearScaling: settings.codeGearScaling !== false,
+        ...turnRules(settings, ENGINE_DEFAULTS),
     };
     const promptOptions = {
         tagPrefix: settings.tagPrefix,

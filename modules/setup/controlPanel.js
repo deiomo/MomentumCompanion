@@ -2,7 +2,7 @@
 // and Extension Prompt Editor (section overrides + live [MOMENTUM ENGINE] preview).
 // No SillyTavern or DOM imports so it can be unit-tested directly in Node.
 
-import { chatRules, chatProfile } from '../engine/interpretation.js';
+import { chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
 
 function escapeHtml(text) {
@@ -22,8 +22,18 @@ export const PROMPT_PREVIEW_MODES = [
 
 export const CONTROL_PRESETS = [
     {
+        id: 'hybrid_light',
+        label: '🤝 Hybrid (AI judgement for combat rules) · Recommended',
+        description: 'Default. Code handles encounter rolls, HP, dice, Momentum and levels. AI judges defense repetition, adaptation, statuses, traits and gear stats.',
+        fixes: [
+            { setting: 'enabled', value: true },
+            ...Object.entries(HYBRID_COMBAT_DEFAULTS).map(([key, value]) => ({ setting: 'engine.' + key, value })),
+            { setting: 'engine.encounters.mode', value: 'normal' },
+        ],
+    },
+    {
         id: 'full_code',
-        label: '⚡ Full Code Engine (Recommended)',
+        label: '⚡ Full Code Engine',
         description: 'Code enforces HP, rolls, gear caps, tactical habits, enemy adaptation, status combos, and on-field encounters.',
         fixes: [
             { setting: 'enabled', value: true },
@@ -31,30 +41,11 @@ export const CONTROL_PRESETS = [
             { setting: 'engine.codeGearScaling', value: true },
             { setting: 'engine.forgiving', value: true },
             { setting: 'engine.encounters.mode', value: 'normal' },
-            { setting: 'engine.encounters.onField', value: true },
             { setting: 'engine.ambushes', value: true },
             { setting: 'engine.enemyTraits', value: true },
             { setting: 'engine.codeDefenseHabits', value: true },
             { setting: 'engine.codeEnemyAdapt', value: true },
             { setting: 'engine.codeAutoStatuses', value: true },
-            { setting: 'engine.deltaScene', value: true },
-            { setting: 'engine.trimRules', value: true },
-        ],
-    },
-    {
-        id: 'hybrid_light',
-        label: '🤝 AI judgment for combat rules',
-        description: 'Code tracks HP, 1d6 rolls, Momentum, levels, and scene state; AI judges defense repetition, adaptation, statuses, traits, and gear stats.',
-        fixes: [
-            { setting: 'enabled', value: true },
-            { setting: 'engine.enabled', value: true },
-            { setting: 'engine.codeGearScaling', value: false },
-            { setting: 'engine.forgiving', value: true },
-            { setting: 'engine.ambushes', value: false },
-            { setting: 'engine.enemyTraits', value: false },
-            { setting: 'engine.codeDefenseHabits', value: false },
-            { setting: 'engine.codeEnemyAdapt', value: false },
-            { setting: 'engine.codeAutoStatuses', value: false },
             { setting: 'engine.deltaScene', value: true },
             { setting: 'engine.trimRules', value: true },
         ],
@@ -119,11 +110,10 @@ function chatRows(eng, engineOn) {
  */
 export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const extOn = settings?.enabled !== false;
-    const eng = settings?.engine ?? {};
+    const eng = { ...HYBRID_COMBAT_DEFAULTS, ...settings?.engine };
     const engineOn = Boolean(extOn && eng.enabled !== false);
     const enc = eng.encounters ?? {};
     const encMode = enc.mode ?? 'normal';
-    const onField = enc.onField !== false;
     const worldOn = Boolean(extOn && settings?.world?.enabled);
     const promptChoiceOff =
         Array.isArray(prompts) && prompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
@@ -218,36 +208,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             group: 'Encounters, Tactics & Enforcement',
             title: 'Random Encounters & Field Pacing',
             owner: !engineOn || encMode === 'off' ? 'ai' : 'code',
-            badge: !engineOn
-                ? 'AI (ENGINE OFF)'
-                : encMode === 'off'
-                  ? 'AI ONLY'
-                  : onField
-                    ? 'CODE (ON-FIELD)'
-                    : 'CODE (CLASSIC)',
+            badge: !engineOn ? 'AI (ENGINE OFF)' : encMode === 'off' ? 'AI ONLY' : 'CODE',
             dimmed: !engineOn,
-            detail:
-                encMode === 'off'
-                    ? 'Code never rolls random encounters; battles happen only when the story AI initiates them.'
-                    : onField
-                      ? 'Code rolls encounter pacing, cooldowns, and 2–4 turn On-Field Spotted countdowns (10% sudden ambush); AI writes the roaming threat.'
-                      : 'Code rolls classic sudden random encounters (~30% ambush) when exploring Dangerous zones.',
+            detail: encMode === 'off'
+                ? 'Random rolls are off. The story AI can still start battles.'
+                : 'Code rolls encounter timing and cooldowns. ' + (ambushes
+                    ? 'About 90% appear on the field for 2–4 turns and 10% start as sudden ambushes.'
+                    : 'With automatic ambushes off, each rolled encounter appears on the field for 2–4 turns.'),
             choices: [
                 {
-                    label: 'Code (On-Field Spotted)',
-                    active: encMode !== 'off' && onField,
-                    fixes: [
-                        ...(encMode === 'off' ? [{ setting: 'engine.encounters.mode', value: 'normal' }] : []),
-                        { setting: 'engine.encounters.onField', value: true },
-                    ],
-                },
-                {
-                    label: 'Code (Classic Sudden)',
-                    active: encMode !== 'off' && !onField,
-                    fixes: [
-                        ...(encMode === 'off' ? [{ setting: 'engine.encounters.mode', value: 'normal' }] : []),
-                        { setting: 'engine.encounters.onField', value: false },
-                    ],
+                    label: 'Code (On-Field + Sudden)',
+                    active: encMode !== 'off',
+                    fixes: encMode === 'off' ? [{ setting: 'engine.encounters.mode', value: 'normal' }] : [],
                 },
                 {
                     label: 'AI Only (No Rolls)',

@@ -74,7 +74,8 @@ test('a hit is waiting after your message and the AI is told; a miss tells it no
     assert.match(prompt, /theme is "Duel"/);
     assert.doesNotMatch(buildStatePrompt(hit.state), /RANDOM ENCOUNTER:/);
 
-    const classic = play([ai('Hello.'), user('We walk.')], always({ onField: false, themes: 'Duel', pickGender: true }));
+    // An old saved direct start must still skip the spotting phase.
+    const classic = play([ai('Hello.'), userRolled(true, rolled({ ambush: false }))], always());
     const classicPrompt = buildStatePrompt(classic.state, { encounter: { zone: null } });
     assert.equal(classic.state.encounter.pending.onField, undefined);
     assert.match(classicPrompt, /RANDOM ENCOUNTER: open a NORMAL BATTLE in this reply with (1 enemy|2 enemies|3 enemies|4 enemies|a horde)/);
@@ -397,7 +398,7 @@ test('uncapped story enemy levels (LV 1 PC vs LV 20 NPC), outnumbered party-size
 });
 
 test('On-Field Encounters: 10% sudden ambush (0% when ambushes off), 2–4 turn countdown, no overlapping rolls, RPG_EVADE, and pre-emptive Player Ambush', () => {
-    // 1. Ambush probabilities: ~10% on-field default, 0% when ambushes:false, ~30% when onField:false (classic)
+    // 1. One shared roll gives ~10% sudden starts, or 0% when automatic ambushes are disabled.
     const rngDefault = makeRng(314);
     let defaultAmbushes = 0;
     const lurkValues = new Set();
@@ -422,11 +423,9 @@ test('On-Field Encounters: 10% sudden ambush (0% when ambushes off), 2–4 turn 
         assert.equal(r.onField, true);
     }
 
-    const classicRules = always({ onField: false });
-    const rngClassic = makeRng(314);
-    let classicAmbushes = 0;
-    for (let i = 0; i < 3000; i++) if (rollEncounter(classicRules, rngClassic).ambush) classicAmbushes++;
-    assert.ok(classicAmbushes > 800 && classicAmbushes < 1000, `30% classic ambush rate: got ${classicAmbushes}/3000`);
+    // The retired drawer checkbox cannot silently disable the combined setting.
+    assert.deepEqual(always({ onField: false }), always());
+    assert.deepEqual(always({ onField: true }), always());
 
     // 2. Full 3-turn On-Field countdown (spot -> lurk 3 -> lurk 2 -> final turn 1 -> moves on + breather cooldown)
     const savedOnField = rolled({
