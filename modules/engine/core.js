@@ -2,8 +2,8 @@
 // Pure module (no SillyTavern imports) so it can be tested in Node.
 
 import {
-    PC_ALIASES, PLACEHOLDER_NAMES, RESERVED_COMBAT_NAMES, nameChange, replyNameChanges,
-    attributedReveals, canonicalName, renameProblem, renameInCombat,
+    PC_ALIASES, PLACEHOLDER_NAMES, RESERVED_COMBAT_NAMES, nameChange, identityReports, separated, setLife, deceased,
+    attributedReveals, canonicalName, revealSource, renameProblem, renameInCombat,
 } from './npcIdentity.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
@@ -11,7 +11,7 @@ import {
     assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
 import { replayMessages } from '../replay.js';
-import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
+import { lastAiReplyBefore, resolveSelectedChoice, splitStoryChoices } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
 import { eventText, GAME_OVER } from './eventText.js';
@@ -780,7 +780,7 @@ function findNpcLevel(state, rawName) {
     return state.npcLevels.find((entry) => identityKey(entry.name) === key) ?? null;
 }
 
-function rememberNpcLevel(state, rawName, level, xp = null) {
+function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
     if (!state) return;
     const trimmed = isTrackableNpcName(rawName);
     if (!trimmed) return;
@@ -790,8 +790,16 @@ function rememberNpcLevel(state, rawName, level, xp = null) {
     const at = state.npcLevels.findIndex((entry) => identityKey(entry.name) === key);
     const prevXp = at >= 0 ? (state.npcLevels[at].xp ?? 0) : 0;
     const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, 40 * lv - 1);
+    // Keep the last rivalry after recruitment removes a former enemy
+    // from the random encounter pool.
+    const record = { name: trimmed, level: lv, xp: nextXp };
+    const rival = previous ?? state.npcLevels[at];
+    if (['defeated', 'yielded'].includes(rival?.rivalOutcome)) {
+        record.rivalOutcome = rival.rivalOutcome;
+        record.rivalCount = clamp(toInt(rival.rivalCount) ?? 1, 1, 999);
+    }
     if (at >= 0) state.npcLevels.splice(at, 1);
-    state.npcLevels.push({ name: trimmed, level: lv, xp: nextXp });
+    state.npcLevels.push(record);
     if (state.npcLevels.length > NPC_LOG_MAX) {
         state.npcLevels.splice(0, state.npcLevels.length - NPC_LOG_MAX);
     }
@@ -800,12 +808,31 @@ function rememberNpcLevel(state, rawName, level, xp = null) {
 // Replayed at the end of the revealing reply, after a possible defection.
 // The roster object stays in place, including its gear, wounds and turn state.
 function renameNpc(state, change, at, events) {
-    const link = nameChange(change?.from, change?.to);
-    if (!link || renameProblem(state, link)) return;
+    const link = nameChange(revealSource(state, change?.from), change?.to);
+    if (!link || renameProblem(state, { ...link, op: change.op })) return;
     const member = exactMatches(state.party, link.from)[0];
     const from = member?.name ?? link.from;
     const to = link.to;
+    const record = { from, to, at, ...(change.tracker ? { tracker: true } : {}) };
+    if (change.op === 'rename') record.manual = true;
+    if (change.public === false) {
+        (state.npcRenames ??= []).push({ ...record, private: true });
+        return;
+    }
     const old = identityKey(from);
+    for (const pair of state.npcApart ?? []) {
+        if (identityKey(pair.from) === old) pair.from = to;
+        if (identityKey(pair.to) === old) pair.to = to;
+    }
+    const life = state.npcLife?.find(n => identityKey(n.name) === old);
+    if (life) {
+        const target = state.npcLife.find(n => identityKey(n.name) === identityKey(to));
+        if (target && !life.locked) state.npcLife.splice(state.npcLife.indexOf(life), 1);
+        else {
+            if (target) state.npcLife.splice(state.npcLife.indexOf(target), 1);
+            life.name = to;
+        }
+    }
     const remembered = findNpcLevel(state, from);
     if (member) {
         renameInCombat(state, from, to);
@@ -819,10 +846,10 @@ function renameNpc(state, change, at, events) {
     if (remembered) state.npcLevels.splice(state.npcLevels.indexOf(remembered), 1);
     if (member || remembered) {
         const npc = member ?? remembered;
-        rememberNpcLevel(state, to, npc.level, npc.xp);
+        rememberNpcLevel(state, to, npc.level, npc.xp, remembered);
     }
     state.npcRenames ??= [];
-    state.npcRenames.push({ from, to, at, ...(change.tracker ? { tracker: true } : {}) });
+    state.npcRenames.push(record);
     if (member || change.op === 'rename') say(events, 'info', `${from} is now known as ${to}.`);
 }
 
@@ -965,7 +992,9 @@ export function snapshotState(state) {
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
             : {}),
-        ...(state.npcRenames?.length ? { npcRenames: state.npcRenames.map(({ from, to }) => ({ from, to })) } : {}),
+        ...(state.npcLife?.length ? { npcLife: structuredClone(state.npcLife) } : {}),
+        ...(state.npcApart?.length ? { npcApart: structuredClone(state.npcApart) } : {}),
+        ...(state.npcRenames?.length ? { npcRenames: state.npcRenames.map(({ from, to, private: hidden }) => ({ from, to, ...(hidden ? { private: true } : {}) })) } : {}),
         ...(Array.isArray(state.npcLevels) && state.npcLevels.length
             ? { npcLevels: state.npcLevels.map((n) => ({ ...n })) }
             : {}),
@@ -991,16 +1020,18 @@ function applyCarry(state, carry) {
         for (const raw of carry.npcLevels.slice(0, NPC_LOG_MAX)) {
             if (!raw || typeof raw !== 'object') continue;
             const lv = int(raw.level, 1, 2000, 0);
-            if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0));
+            if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0), raw);
         }
     }
     if (Array.isArray(carry.npcRenames)) {
         for (const row of carry.npcRenames.slice(-300)) {
             const link = nameChange(row?.from, row?.to);
-            if (!link || renameProblem(state, link)) continue;
-            (state.npcRenames ??= []).push({ ...link, at: -1 });
+            if (!link || renameProblem(state, { ...link, op: 'rename' })) continue;
+            (state.npcRenames ??= []).push({ ...link, at: -1, ...(row.private === true ? { private: true } : {}) });
         }
     }
+    if (Array.isArray(carry.npcLife)) for (const row of carry.npcLife.slice(-300)) setLife(state, row);
+    if (Array.isArray(carry.npcApart)) state.npcApart = carry.npcApart.slice(-300).map(r => nameChange(r?.from, r?.to)).filter(Boolean);
     const people = Array.isArray(carry.party) ? carry.party.filter((m) => m && typeof m === 'object') : [];
     const sizeUp = (member, from) => {
         const hasOwnLv = toInt(from.level) !== null;
@@ -1594,7 +1625,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const list = Array.isArray(data.enemies) ? data.enemies : data.enemy ? [data.enemy] : [];
     const entries = list
         .map((entry) => (typeof entry === 'string' ? { name: entry } : entry))
-        .filter((entry) => Boolean(cleanEntityName(entry?.name, 40)));
+        .filter((entry) => Boolean(cleanEntityName(entry?.name, 40)) && !deceased(state, entry.name));
 
     const notRandom = data.random === false || /^(false|no)$/i.test(String(data.random ?? ''));
     const pendingEnc = state.encounter?.pending;
@@ -7249,7 +7280,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     syncPcLevel(state);
     const name = canonicalName(state, cleanEntityName(data.name, 40));
     // Reject duplicate roster names while preserving distinct spellings.
-    if (!name || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
+    if (!name || deceased(state, name) || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
     const maxComp = getMaxCompanions(state);
     if (state.party.length > maxComp) {
         say(
@@ -7297,6 +7328,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     state.party.push(member);
     if (!state.combat) syncPartyFormation(state);
     else collapsePositions(state, null, { quiet: true, allowNullEnv: true });
+    const rival = state.nemeses?.find(n => identityKey(n.name) === identityKey(name));
     if (Array.isArray(state.nemeses)) {
         const key = identityKey(name);
         const filtered = state.nemeses.filter((n) => identityKey(n.name) !== key);
@@ -7314,7 +7346,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         }
     }
     logNpc(state, 'party', name);
-    rememberNpcLevel(state, name, joinLv, joinXp);
+    rememberNpcLevel(state, name, joinLv, joinXp, rival && { rivalOutcome: rival.outcome, rivalCount: rival.count });
     const lvNote = joinLv !== pcLv ? `LV ${joinLv} · ` : '';
     const posNote = member.pos !== 'near' ? ` · ${R.POS_LABELS[member.pos]}` : '';
     say(events, 'good', `${name} joined the party (${lvNote}HP ${maxHp}${posNote}).`);
@@ -8055,6 +8087,17 @@ function applyFix(state, fix, rng, events, index = -1) {
     syncPcLevel(state);
     const before = events.length;
     switch (fix?.op) {
+        case 'codex': {
+            if (fix.kind !== 'npcs') break;
+            const name = canonicalName(state, fix.from);
+            if (fix.action === 'separate') {
+                const pair = nameChange(name, canonicalName(state, fix.to));
+                if (pair && !separated(state.npcApart, pair.from, pair.to)) (state.npcApart ??= []).push(pair);
+            } else if (fix.action === 'edit' && Object.hasOwn(fix.fields ?? {}, 'lifeState')) {
+                setLife(state, { name, lifeState: fix.fields.lifeState, locked: fix.locks?.includes('lifeState') });
+            }
+            break;
+        }
         case 'rename':
             renameNpc(state, fix, index, events);
             break;
@@ -8424,6 +8467,11 @@ function settle(state, rng, events) {
     }
 }
 
+export function identityProse(mes) {
+    const visible = liveProse(mes).replace(/<(style|script|svt|trk|bst|svg)\b[\s\S]*?<\/\1>/gi, '');
+    return splitStoryChoices(visible)?.story ?? visible;
+}
+
 function liveProse(mes) {
     return eventText(mes)
         .replace(MOM_TAG_PREFIX, 'RPG_')
@@ -8720,13 +8768,26 @@ export function applyMessage(state, message, index, tags = null, answered = null
         say(events, 'warn', 'Unclear or invalid action. Your turn is still open. Choose a command or clarify your intent.');
     } else if (isAi) {
         const saved = message.extra?.momentum_world;
-        const npcs = saved?.update?.npcs && saved.hash === hashString(message.mes ?? '') ? saved.update.npcs : null;
-        let changes = replyNameChanges(found, npcs);
-        if (!changes.length && state.forgiving && !state.combat && state.party.some(m => !m.pc && / #?\d+$/.test(m.name)) &&
+        const update = saved && saved.hash === hashString(message.mes ?? '') ? saved.update : null;
+        let evidenceText;
+        const evidence = () => (evidenceText ??= identityProse(message.mes));
+        const reports = identityReports(found, update, evidence, {
+            strictTags: message.extra?.momentum_identity === 1, strictTracker: saved?.identityVersion === 1,
+        }).filter(r => r.kind === 'npcs');
+        let changes = reports.filter(r => r.status === 'confirmed');
+        if (!reports.length && state.forgiving && !state.combat && state.party.some(m => !m.pc && / #?\d+$/.test(m.name)) &&
             !found.some(tag => tag.name === 'RENAME') && /name/i.test(message.mes)) {
-            changes = attributedReveals(state.party, visible());
+            changes = attributedReveals(state.party, evidence());
         }
-        changes = changes.filter(link => !renameProblem(state, link, { joining: true }));
+        changes = changes.map(link => ({ ...link, from: revealSource(state, link.from) }))
+            .filter(link => !separated(state.npcApart, link.from, link.to) && !renameProblem(state, link, { joining: true }));
+        if (Array.isArray(update?.npcs)) {
+            for (const npc of update.npcs) {
+                if (!npc?.lifeState) continue;
+                const link = changes.find(r => identityKey(r.to) === identityKey(npc.name));
+                setLife(state, link ? { ...npc, name: link.from, evidenceName: npc.name } : npc, evidence);
+            }
+        }
         // Resolve a same-reply JOIN against the original enemy or companion.
         // A redundant JOIN under the new name cannot spend a second slot.
         const joinName = name => {
@@ -9510,7 +9571,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
               );
     if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
         const eligibleNemeses = state.nemeses.filter(
-            (n) => !state.party.some((m) => identityKey(m.name) === identityKey(n.name)),
+            (n) => !deceased(state, n.name) && !state.party.some((m) => identityKey(m.name) === identityKey(n.name)),
         );
         if (eligibleNemeses.length) {
             const nemRng = makeRng(hashString(`nemesis|${rollSeed}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
@@ -9725,9 +9786,12 @@ export function replayChat(chat, options = {}) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
             const worldNpcs = extra?.momentum_world?.update?.npcs;
-            const identities = Array.isArray(worldNpcs) && worldNpcs.length ? replyNameChanges([], worldNpcs) : null;
+            const world = extra?.momentum_world;
+            const identities = world?.update?.identities || worldNpcs?.length
+                ? [world.identityVersion, world.update.identities, Array.isArray(worldNpcs) && worldNpcs.map(n =>
+                    [n?.name, n?.previousName, n?.nickname, n?.aliases, n?.lifeState, n?.lifeEvidence])] : null;
             const hasExtra = Boolean(
-                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
+                extra && (extra.momentum_identity || extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
             );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
@@ -9739,7 +9803,7 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_defense_code,
                 extra?.momentum_rules,
                 extra?.momentum_seed,
-                extra?.momentum_reply_seed,
+                extra?.momentum_reply_seed, extra?.momentum_identity,
                 worldScene || identities?.length ? [extra.momentum_world.hash, worldScene, identities] : null,
             ]);
         },

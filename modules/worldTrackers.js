@@ -5,8 +5,8 @@
 import { extension_prompt_roles, extension_prompt_types } from '../../../../../script.js';
 import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
-import { replyNameChanges } from './engine/npcIdentity.js';
 import { isOutOfCharacter, isSystemMessage, nameKey } from './engine/text.js';
+import { profile, labels } from './trackers/profiles.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
@@ -87,12 +87,13 @@ function showCodex() {
     const chat = getContext().chat;
     if (latest) openCodex(latest.world, {
         onPin: pinNpc, getPins: chatPins,
-        onRename: onFixRef && (async (from, to) => {
-            if (getContext().chat !== chat || !latest?.world.npcs.some(n => n.name === from)) {
-                toastr.warning('The chat changed. Reopen the Codex before renaming.', 'Momentum');
+        onCorrect: onFixRef && (async fix => {
+            const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from);
+            if (getContext().chat !== chat || !entry || entry.id !== fix.id) {
+                toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
             }
-            const saved = await onFixRef({ op: 'rename', from, to });
+            const saved = await onFixRef(fix);
             return saved && getContext().chat === chat ? latest?.world : null;
         }),
     });
@@ -277,7 +278,7 @@ function runUpdate(index) {
             const swipe = Array.isArray(message.swipe_info) ? message.swipe_info[message.swipe_id] : null;
             if (swipe && typeof swipe === 'object') swipe.extra = structuredClone(message.extra);
             await now.saveChat();
-            if (getContext().chat?.[index] === message && (replyNameChanges([], previous?.npcs).length || replyNameChanges([], update?.npcs).length)) {
+            if (getContext().chat?.[index] === message && [previous, update].some(u => u?.identities?.length || u?.npcs?.length)) {
                 onIdentityUpdate?.();
             }
             setStatus('idle');
@@ -370,7 +371,13 @@ export function getWorldZone(end) {
 
 export function getWorldScene(end) {
     if (!isOn()) return null;
-    return compute(end).world?.scene ?? null;
+    const world = compute(end).world;
+    const scene = world.scene;
+    if (!scene?.location) return scene ?? null;
+    const place = profile(world.locations, scene.location);
+    if (!place?.aliases?.length) return scene;
+    const location = place.publicName || place.name;
+    return { ...scene, location, placeLabels: labels(place).filter(n => n !== location).map(from => ({ from, to: location })) };
 }
 
 export function getWorldStatePrompt() {

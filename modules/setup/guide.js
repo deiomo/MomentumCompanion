@@ -126,7 +126,11 @@ export const PLAYER_GUIDE_SECTIONS = [
         bullets: [
             {
                 lead: 'When a recruit reveals their name',
-                body: 'Use /momentum rename Pointman 2 -> Tomas if a name reveal was missed. Or open Codex → NPCs, select Pointman 2 and choose Rename / merge. Enter Tomas and confirm. The old label remains searchable. If both profiles exist, Tomas keeps his fields and inherits missing details from Pointman 2.',
+                body: 'Use /momentum rename Pointman 2 -> Tomas if a name reveal was missed. Or open Codex → NPCs, select Pointman 2 and choose Rename / merge. Enter Tomas and confirm. The old label remains searchable. Review conflicting fields before merging, or choose Keep separate if these are different people. For private reveals the party keeps the public name.',
+            },
+            {
+                lead: 'Codex continuity',
+                body: 'Use Edit profile to correct and lock NPC or location details. Expand Development history to review changes. Search or select Include archived to find minor NPCs after 30 inactive tracker updates. A deceased NPC needs an explained return or a profile correction before joining or spawning again.',
             },
             {
                 lead: 'World Trackers & Model Switcher',

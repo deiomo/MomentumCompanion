@@ -1,5 +1,8 @@
 // Text sent to the tracker AI, and the short world block the story AI reads.
 
+import { identityKey } from '../engine/text.js';
+import { namePattern } from '../engine/npcIdentity.js';
+import { profile } from './profiles.js';
 import { shortName } from './core.js';
 import { nameKey, NO_SPACES } from '../engine/text.js';
 
@@ -18,16 +21,18 @@ update from the newest message with stated or clearly implied facts, exact names
 * \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.
 * \`alife\`: active threads on and off screen (online, offline, goals, relations, factions, developments). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.
 * \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
-* if the story explicitly identifies an existing npc or companion by a newly revealed name, send one npc with the new \`name\` and the exact old roster label in \`previousName\` (keep any number). use the new name in scene.npcs. never guess from a shared role, nickname, or proximity. omit previousName otherwise.
+* use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
+* update personal bonds ("other person — trust or grievance"), memories (including mercy, betrayal, and prior defeats), ambition, loyalty, condition, knows, wrongBelief and secrets only when changed. send short additions to lists. keep each person's knowledge separate. lifeState is alive, missing or deceased. defeat, unconsciousness or absence alone do not mean death. a return from death requires lifeEvidence quoting the named character and explanation in the newest story.
 * when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
 * \`news\`: add new facts or rumours only, with \`Fact\` or \`Rumour\`.
-* when \`npcs\`, \`locations\`, or \`news\` have no updates, use \`[]\`.
+* when identities, \`npcs\`, \`locations\`, or \`news\` have no updates, use \`[]\`.
 
 **example** :
 {
 "scene":{"region":"","location":"","date":"Day 1, Monday","time":"6:02 PM","weather":"","npcs":["names present"],"tasks":["objectives"],"ooc":"GM intentions and notes","zone":"Dangerous","activity":"Exploring","captive":false},
 "alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
-"npcs":[{"name":"","nickname":"","tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
+"identities":[{"kind":"npcs","from":"Pointman 2","name":"Tomas","status":"confirmed","evidence":"Pointman 2 is Tomas.","public":false,"knownBy":["Mara"]}],
+"npcs":[{"name":"","nickname":"","lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
 "locations":[{"name":"","nickname":"","region":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
 "news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
 }`;
@@ -60,7 +65,9 @@ export function buildTrackerRequest(world, recent, companions = []) {
         ...(companions.length ? ['Current party companions: ' + companions.join(', ')] : []),
         `Scene: ${world.scene ? JSON.stringify(world.scene) : 'none yet'}`,
         `A-Life: ${world.alife ? JSON.stringify(world.alife) : 'none yet'}`,
-        ...knownNpcLines(world.npcs),
+        ...knownNpcLines(world.npcs.filter(n => !n.archived)),
+        ...world.npcs.filter(n => n.lifeState || n.publicName).slice(-24).map(n =>
+            [n.name, n.lifeState, n.publicName && 'public label ' + n.publicName].filter(Boolean).join(' · ')),
         knownLine('Known locations', world.locations.slice(-40), (place) => place.name),
         knownLine('Recent news', world.news.slice(-8), (item) => `${item.name} (${item.type ?? 'Fact'})`),
     ].map((line) => `*  ${line}`).join('\n');
@@ -72,12 +79,20 @@ export function buildTrackerRequest(world, recent, companions = []) {
 }
 
 function npcSummary(npc) {
-    const name = `*  ${npcLabel(npc)}`;
+    const context = [
+        npc.lifeState, npc.condition, npc.ambition && 'aim: ' + npc.ambition, npc.loyalty && 'loyalty: ' + npc.loyalty,
+        ...[['bonds', 'relationships'], ['memories', 'remembers'], ['knows', 'knows'], ['wrongBelief', 'mistakenly believes']]
+            .map(([key, label]) => npc[key]?.length && label + ': ' + cut(npc[key].slice(-2).join(' / '), 130)),
+    ].filter(Boolean);
+    const notes = context.length ? ' | ' + cut(context.join('; '), 550) : '';
+    const publicLabel = npc.publicName || npc.name;
+    const aliases = npc.aliases?.filter(label => label !== publicLabel && !Object.hasOwn(npc.hidden ?? {}, label));
+    const name = `*  ${npcLabel({ ...npc, name: publicLabel, aliases })}`;
     // A minor NPC gets one short note: who they are at a glance.
-    if (npc.major === false) return `${name} (minor): ${cut(npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}`;
+    if (npc.major === false) return `${name} (minor): ${cut(npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}${notes}`;
     const parts = [npc.psychology, npc.traits, npc.strengths && `strengths: ${npc.strengths}`, npc.weaknesses && `weaknesses: ${npc.weaknesses}`, npc.nemesis && `nemesis: ${npc.nemesis}`]
         .filter(Boolean).join('; ');
-    return `${name}: ${cut(parts || npc.physiology || 'no notes yet', 320)}`;
+    return `${name}: ${cut(parts || npc.physiology || 'no notes yet', 320)}${notes}`;
 }
 
 /** Majors first (up to `majors`), then minors (up to `minors`), each group in list order. */
@@ -140,7 +155,37 @@ const MAX_RECENT_MINORS = 10;
  *   battle: during a fight the engine block carries the battle, so only the scene, the NPCs
  *   in it and the place are sent (world activity, news and the known lists wait until after).
  */
-export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) {
+export function buildWorldPrompt(world, options = {}) {
+    let text = worldBlock(world, options);
+    if (!text) return text;
+    const present = world.scene?.npcs ?? [];
+    const witnessesHere = new Set(present.flatMap(n => {
+        const person = profile(world.npcs, n);
+        return [identityKey(n), ...(person ? [identityKey(person.name)] : [])];
+    }));
+    const witnesses = [];
+    const replacements = [];
+    for (const entry of [...world.npcs, ...world.locations]) {
+        for (const [secret, knownBy] of Object.entries(entry.hidden ?? {})) {
+            const label = entry.publicName || entry.name;
+            replacements.push([secret, label]);
+            const here = knownBy.map(n => profile(world.npcs, n) ?? { name: n })
+                .filter(n => witnessesHere.has(identityKey(n.name))).map(n => n.publicName || n.name);
+            if (here.length) witnesses.push(label + ' is ' + secret + ' (known here only by ' + here.join(', ') + ')');
+        }
+    }
+    // Also redact names repeated in news, relationships and A-Life text.
+    for (const [secret, label] of replacements.sort((a,b) => b[0].length - a[0].length)) {
+        text = text.replace(namePattern(secret, 'giu'), () => label);
+    }
+    if (witnesses.length) text += '\nPrivate identities. Keep public labels for actions. ' + witnesses.join(' | ');
+    if (world.npcs.some(n => n.lifeState || n.bonds || n.memories || n.knows || n.wrongBelief)) {
+        text += '\nFor TALK/ACT, recruitment and rival encounters, respect individual loyalties, memories, knowledge and mistaken beliefs. Missing people need a return scene. Deceased people cannot act again without an established explanation.';
+    }
+    return text;
+}
+
+function worldBlock(world, { mentions = '', battle = false } = {}) {
     const lines = [`#### Tracker: [Momentum WORLD]${battle ? ' (battle)' : ''}\nfollow these facts. leave sheets to the tracker.`];
     const scene = world.scene;
     if (scene) {
@@ -173,12 +218,12 @@ export function buildWorldPrompt(world, { mentions = '', battle = false } = {}) 
     // Newest first, so a recently met NPC wins over an old one with the same first name.
     const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
     if (named.length) lines.push('**NPCs just mentioned (off scene)** :', ...named.map(npcSummary));
-    const others = world.npcs.filter((npc) => !here.includes(npc) && !named.includes(npc));
+    const others = world.npcs.filter((npc) => !npc.archived && !here.includes(npc) && !named.includes(npc));
     if (others.length && !battle) {
         // Every major NPC stays in view however long ago they appeared; minor ones only while recent.
         const major = others.filter((npc) => npc.major !== false);
         const minor = others.filter((npc) => npc.major === false).slice(-MAX_RECENT_MINORS);
-        if (major.length) lines.push(`*  Other known NPCs: ${cut(major.slice(-MAX_KNOWN_MAJORS).map((npc) => npc.name).join(', '), 600)}`);
+        if (major.length) lines.push(`*  Other known NPCs: ${cut(major.slice(-MAX_KNOWN_MAJORS).map((npc) => npc.lifeState ? npc.name + ' (' + npc.lifeState + ')' : npc.name).join(', '), 600)}`);
         if (minor.length) lines.push(`*  ${major.length ? 'Minor NPCs met recently' : 'Other known NPCs'}: ${cut(minor.map((npc) => npc.name).join(', '), 200)}`);
     }
     const place = world.locations.find((loc) => scene && (norm(loc.name) === norm(scene.location) || (loc.nickname && norm(loc.nickname) === norm(scene.location))));

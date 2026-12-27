@@ -3351,3 +3351,38 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     max-height: 4.6em;
     overflow-y: auto;
 }
+
+.momentum-profile-editor,
+.momentum-profile-review,
+.momentum-profile-row {
+    display: grid;
+    gap: 8px;
+    width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.momentum-profile-row {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+}
+
+.momentum-profile-row .text_pole {
+    grid-column: 1 / -1;
+    resize: vertical;
+    margin: 0;
+}
+
+.momentum-profile-lock:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.momentum-codex [hidden] {
+    display: none;
+}
+
+.momentum-codex-history summary {
+    cursor: pointer;
+    padding-block: 6px;
+}

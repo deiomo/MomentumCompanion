@@ -1,3 +1,4 @@
+import { canonicalName, namePattern } from './npcIdentity.js';
 import { intentPrompt } from './interpretation.js';
 import {
     CHECK_ACT_RE,
@@ -1253,7 +1254,14 @@ function storyLines(
 }
 
 export function buildStatePrompt(s, options = {}) {
-    const text = statePrompt(s, options);
+    let text = statePrompt(s, options);
+    // A repeated name in a scene or last-event summary can otherwise undo
+    // the privacy of the roster. Only expose the public label to mechanics.
+    const hidden = (s.npcRenames ?? []).filter(link => link.private)
+        .map(link => ({ from: link.to, to: canonicalName(s, link.to) }));
+    for (const { from, to } of [...hidden, ...(options.placeLabels ?? options.encounter?.placeLabels ?? [])]) {
+        if (from !== to) text = text.replace(namePattern(from, 'giu'), () => to);
+    }
     return options.tagPrefix === 'MOM_' ? text.replaceAll('RPG_', 'MOM_') : text;
 }
 
@@ -1303,10 +1311,21 @@ function statePrompt(
         ...(condLine ? [condLine] : []),
     ];
     if (s.party.length > 1 || c) {
-        lines.push('When an NPC reveals a confirmed name, emit RPG_RENAME {"from":"exact old label","to":"revealed name"} once. Use the old label for actions and recruitment this reply, then use the new name. A reveal alone never triggers JOIN or LEAVE.');
+        lines.push('When an NPC reveals a confirmed name, emit RPG_RENAME {"from":"exact old label","to":"revealed name","public":true,"evidence":"exact story quote containing both labels"} once. For a private reveal use public:false and knownBy with exact witness names. Keep the public roster label for private names. Use the old label for actions and recruitment this reply, then use the new name only if public. A reveal alone never triggers JOIN or LEAVE.');
     }
-    if (s.npcRenames?.length) {
-        lines.push('Same people, use the current name on the right: ' + s.npcRenames.slice(-8).map(r => r.from + ' → ' + r.to).join(' | '));
+    const rivals = s.nemeses?.filter(n => c?.enemies.some(e => e.name === n.name) || s.encounter?.pending?.nemesis?.name === n.name);
+    if (rivals?.length) {
+        lines.push('Rivals remember previous encounters. Use this in TALK/ACT: ' +
+            rivals.map(n => n.name + ' previously ' + n.outcome + ' (' + n.count + ' encounters)').join(' | '));
+    }
+    const former = s.npcLevels?.filter(n => n.rivalOutcome && s.party.some(m => m.name === n.name));
+    if (former?.length) {
+        lines.push('Former rivals in the party remember their history: ' +
+            former.map(n => n.name + ' previously ' + n.rivalOutcome + ' (' + n.rivalCount + ' encounters)').join(' | '));
+    }
+    const publicNames = s.npcRenames?.filter(r => !r.private);
+    if (publicNames?.length) {
+        lines.push('Same people, use the current name on the right: ' + publicNames.slice(-8).map(r => r.from + ' → ' + r.to).join(' | '));
     }
     if (c && c.enemies.some((e) => s.party.some((m) => nameKey(m.name) === nameKey(e.name)))) {
         lines.push('Similar names present. Use exact spelling and include "targetSide":"party" or "targetSide":"enemy" for RPG_STATUS and RPG_POS.');

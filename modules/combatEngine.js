@@ -1,4 +1,4 @@
-import { renameProblem } from './engine/npcIdentity.js';
+import { revealSource, renameProblem } from './engine/npcIdentity.js';
 import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
@@ -328,10 +328,18 @@ export async function protectHistory() {
 
 // A greeting or an unsolicited reply can grant gear without a player turn.
 export function recordReplyRules(messageId) {
-    if (!isOn() || !hasChat()) return;
+    if ((!isOn() && !worldTrackersActive()) || !hasChat()) return;
     const chat = getContext().chat ?? [];
     const index = Number(messageId);
     if (!chat[index] || chat[index].is_user) return;
+    const message = chat[index];
+    if (/(?:MOM|RPG)_(?:RENAME|JOIN)/i.test(message.mes)) {
+        (message.extra ??= {}).momentum_identity = 1;
+        const swipe = message.swipe_info?.[message.swipe_id];
+        if (swipe) (swipe.extra ??= {}).momentum_identity = 1;
+        scheduleEngineSave();
+    }
+    if (!isOn()) return;
     const changes = ruleChanges(chat, currentRules(), { start: index, end: index + 1 });
     if (!changes.length) return;
     applyRuleChanges(changes);
@@ -585,6 +593,7 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
             battleDensity: chatBattleSettings().battleDensity,
             storyChoices: storyChoicesActive(presetPrompts),
             encounter,
+            placeLabels: sceneCtx.placeLabels,
             promptOverrides: engineSettings().promptOverrides,
         }),
     );
@@ -834,14 +843,15 @@ async function addFix(fix) {
     const context = getContext();
     const message = context.chat?.[context.chat.length - 1];
     if (fix.op === 'rename') {
-        const problem = renameProblem(computeEngine().state, fix);
+        const state = computeEngine().state;
+        const problem = renameProblem(state, { ...fix, from: revealSource(state, fix.from) });
         if (problem) throw new Error(problem);
     }
     if (message) {
         message.extra ??= {};
         const previous = message.extra.momentum_fixes;
         const active = message.swipe_info?.[message.swipe_id];
-        const swipe = fix.op === 'rename' && active && typeof active === 'object' ? active : null;
+        const swipe = ['codex', 'rename'].includes(fix.op) && active && typeof active === 'object' ? active : null;
         const oldSwipe = swipe?.extra;
         message.extra.momentum_fixes = appendOrCoalesceFix(previous, fix);
         try {

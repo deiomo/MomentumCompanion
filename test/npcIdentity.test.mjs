@@ -77,6 +77,8 @@ test('late tracker-only identity updates invalidate the combat cache, edits and 
     const before = play(chat, opts);
     for (const labels of [{ previousName: role }, { nickname: role }, { aliases: [role] }]) {
         chat.at(-1).extra.momentum_world = makeStored(chat.at(-1), normalizeUpdate({ npcs: [{ name: 'Tomas', ...labels }] }));
+        // Pre-evidence saves did not include a version marker.
+        delete chat.at(-1).extra.momentum_world.identityVersion;
         const linked = play(chat, opts);
         assert.equal(linked.state.party[1].name, 'Tomas');
         assert.deepEqual(linked.world.npcs.map(n => n.name), ['Tomas']);

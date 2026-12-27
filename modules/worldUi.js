@@ -3,7 +3,8 @@
 
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
-import { nameChange } from './engine/npcIdentity.js';
+import { NOTES, suggestions, apart } from './trackers/profiles.js';
+import { nameChange, LIFE_STATES } from './engine/npcIdentity.js';
 import { nameKey, identityKey } from './engine/text.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
 
@@ -142,6 +143,7 @@ const TABS = [
 ];
 
 const FIELD_LABELS = {
+    lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
     aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
 };
 
@@ -181,11 +183,73 @@ function entryDetails(entry, fields, tier = null) {
     box.append(title);
     if (entry.nickname) box.append(el('div', 'momentum-codex-sub', `"${entry.nickname}"`));
     if (tier) box.append(tier);
+    if (entry.publicName) box.append(field('PUBLIC NAME', entry.publicName));
+    if (entry.locks?.length) box.append(field('LOCKED', entry.locks.join(', ')));
+    if (entry.identities?.length) {
+        const reports = entry.identities.map(r => {
+            const scope = r.public ? 'public' : 'private' + (r.knownBy.length ? ' · witnesses ' + r.knownBy.join(', ') : '');
+            return r.from + ' → ' + r.to + ' · ' + r.status + ' · ' + scope + (r.evidence ? ' · “' + r.evidence + '”' : '');
+        });
+        box.append(field('IDENTITY REPORTS', reports.reverse()));
+    }
     for (const key of fields) {
         if (['name', 'nickname', 'colour'].includes(key) || !entry[key]) continue;
         box.append(field(FIELD_LABELS[key] ?? key.toUpperCase(), entry[key]));
     }
+    if (entry.history?.length) {
+        const history = el('details', 'momentum-codex-history');
+        history.append(el('summary', '', 'Development history (' + entry.history.length + ')'));
+        for (const h of [...entry.history].reverse()) history.append(field(h.key, (h.before || '—') + ' → ' + (h.after || '—')));
+        box.append(history);
+    }
     return box;
+}
+
+function editProfile(entry, keys, submit, cancel) {
+    const form = el('div', 'momentum-profile-editor');
+    const controls = new Map();
+    for (const key of keys.filter(k => !['name', 'aliases'].includes(k))) {
+        const label = FIELD_LABELS[key] ?? key.toUpperCase();
+        const row = el('div', 'momentum-profile-row');
+        const input = el(key === 'lifeState' ? 'select' : 'textarea', 'text_pole');
+        if (key === 'lifeState') {
+            for (const value of ['', ...LIFE_STATES]) {
+                const option = el('option', '', value || 'Unknown');
+                option.value = value;
+                input.append(option);
+            }
+        } else {
+            input.rows = NOTES.includes(key) ? 3 : 2;
+            input.maxLength = NOTES.includes(key) ? 1608 : 600;
+        }
+        input.setAttribute('aria-label', label);
+        input.value = NOTES.includes(key) ? (entry[key] ?? []).join('\n') : entry[key] ?? '';
+        const lock = el('input');
+        lock.type = 'checkbox';
+        lock.checked = entry.locks?.includes(key) ?? false;
+        lock.setAttribute('aria-label', 'Lock ' + label);
+        const toggle = el('label', 'momentum-profile-lock');
+        toggle.append(lock, ' Lock');
+        row.append(el('span', 'momentum-world-label', label), toggle, input);
+        form.append(row);
+        controls.set(key, { input, lock, initial: input.value });
+    }
+    const save = button('Save profile', 'momentum-world-btn', async () => {
+        const fields = {};
+        const locks = [];
+        for (const [key, { input, lock, initial }] of controls) {
+            if (lock.checked) locks.push(key);
+            if (input.value !== initial || (key === 'lifeState' && lock.checked !== !!entry.locks?.includes(key))) {
+                fields[key] = NOTES.includes(key) ? input.value.split(/\r?\n/) : input.value.trim();
+            }
+        }
+        save.disabled = true;
+        try { await submit({ action: 'edit', fields, locks }); }
+        finally { save.disabled = false; }
+    });
+    form.prepend(el('div', 'momentum-muted', 'Locked fields ignore tracker changes. Enter one note per line for lists, up to eight.'));
+    form.append(save, button('Cancel', 'momentum-world-btn', cancel));
+    return form;
 }
 
 /**
@@ -193,7 +257,7 @@ function entryDetails(entry, fields, tier = null) {
  * @param {{getPins?: () => object, onPin?: (npc: object, tier: string|null) => object}} [options]
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
-export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onRename = null } = {}) {
+export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
     const state = { tab: 'npcs', query: '', selected: null };
@@ -208,7 +272,12 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
     list.setAttribute('role', 'listbox');
     const details = el('div', 'momentum-codex-pane');
     body.append(list, details);
-    root.append(tabRow, search, body);
+    const archived = el('input');
+    archived.type = 'checkbox';
+    const showArchived = el('label', 'momentum-profile-lock');
+    showArchived.append(archived, ' Include archived');
+    root.append(tabRow, search, showArchived, body);
+    archived.addEventListener('change', () => draw());
 
     const draw = () => {
         tabRow.replaceChildren(...TABS.map((tab) => {
@@ -224,7 +293,9 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         }));
         const tab = TABS.find((t) => t.key === state.tab);
         const query = state.query.toLowerCase();
+        showArchived.hidden = tab.key !== 'npcs' || !world.npcs.some(n => n.archived);
         const matches = [...world[tab.key]].reverse()
+            .filter(entry => !entry.archived || archived.checked || query)
             .filter((entry) => !query || Object.values(entry).some((value) => String(value).toLowerCase().includes(query)));
         const npcs = tab.key === 'npcs';
         const majors = npcs ? matches.filter((entry) => entry.major !== false) : matches;
@@ -236,7 +307,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         }
         if (!entries.includes(state.selected)) state.selected = entries[0] ?? null;
         const item = (entry) => {
-            const label = entry.type ? `${entry.name} · ${entry.type}` : entry.name;
+            const label = entry.type ? `${entry.name} · ${entry.type}` : entry.name + (entry.archived ? ' · archived' : '');
             const node = button(label, 'momentum-codex-item', () => {
                 state.selected = entry;
                 draw();
@@ -270,40 +341,68 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 draw();
             }));
         }
-        if (tier && onRename) {
-            const from = state.selected.name;
-            tier.append(button('Rename / merge', 'momentum-world-btn', () => {
+        if (state.selected && tab.key !== 'news' && onCorrect) {
+            tier ??= el('div', 'momentum-codex-tier');
+            const entry = state.selected;
+            const from = entry.name;
+            const kind = tab.key;
+            const submit = async change => {
+                const op = npcs && change.action === 'rename' ? 'rename' : 'codex';
+                const next = await onCorrect({ op, kind, from, id: entry.id, ...change });
+                if (!next) return;
+                world = next;
+                if (change.action === 'rename') {
+                    state.selected = world[kind].find(n => identityKey(n.name) === identityKey(change.to));
+                    search.value = state.query = '';
+                }
+                draw();
+            };
+            const review = (proposed = '') => {
                 const input = el('input', 'text_pole');
-                input.placeholder = 'Revealed name or existing NPC';
+                input.placeholder = 'Revealed name or existing profile';
                 input.maxLength = 40;
+                input.value = proposed;
                 input.setAttribute('aria-label', 'New name for ' + from);
-                const note = el('span', 'momentum-muted');
+                const note = el('div', 'momentum-muted momentum-profile-review');
                 const save = button('Rename', 'momentum-world-btn', async () => {
                     const link = nameChange(from, input.value);
                     if (!link || save.disabled) return;
                     save.disabled = true;
-                    const next = await onRename(from, link.to);
-                    save.disabled = false;
-                    if (!next) return;
-                    world = next;
-                    state.selected = world.npcs.find(npc => identityKey(npc.name) === identityKey(link.to));
-                    search.value = state.query = '';
-                    draw();
+                    try { await submit({ action: 'rename', to: link.to }); }
+                    finally { save.disabled = false; }
                 });
+                const separate = button('Keep separate', 'momentum-world-btn', () => submit({ action: 'separate', to: input.value.trim() }));
                 const check = () => {
                     const link = nameChange(from, input.value);
-                    const target = link && world.npcs.find(n => identityKey(n.name) === identityKey(link.to));
+                    const target = link && world[kind].find(n => identityKey(n.name) === identityKey(link.to));
                     save.disabled = !link;
                     save.textContent = target ? 'Confirm merge' : 'Rename';
+                    separate.hidden = !target || apart(entry, target);
                     note.textContent = target
-                        ? `Merge ${from} into ${target.name}? Keep ${target.name}’s fields on conflicts and retain ${from} as an alias.`
-                        : 'Updates the party and Codex. The old name stays searchable.';
+                        ? `Merge ${from} into ${target.name}? Keep destination fields on conflicts. Source locks take priority. Lists combine. The old name stays searchable.`
+                        : 'The new name becomes public. The old name stays searchable.';
+                    if (target) {
+                        for (const key of tab.fields) {
+                            if (key === 'name' || !entry[key] || !target[key] || String(entry[key]) === String(target[key])) continue;
+                            note.append(field(key, [from + ' · ' + entry[key], target.name + ' · ' + target[key]]));
+                        }
+                    }
                 };
                 input.addEventListener('input', check);
                 check();
-                tier.replaceChildren(input, note, save, button('Cancel', 'momentum-world-btn', draw));
+                tier.replaceChildren(input, note, save, separate, button('Cancel', 'momentum-world-btn', draw));
                 input.focus();
+            };
+            tier.append(button('Rename / merge', 'momentum-world-btn', () => review()));
+            tier.append(button('Edit profile', 'momentum-world-btn', () => {
+                details.replaceChildren(editProfile(entry, tab.fields, submit, draw));
+                details.scrollTop = 0;
             }));
+            if (npcs) tier.append(button(entry.archived ? 'Restore' : 'Archive', 'momentum-world-btn',
+                () => submit({ action: 'archive', value: !entry.archived })));
+            for (const other of suggestions(world[kind], entry).slice(0, 4)) {
+                tier.append(button('Review ' + other.name, 'momentum-world-btn', () => review(other.name)));
+            }
         }
         details.replaceChildren(state.selected ? entryDetails(state.selected, tab.fields, tier) : el('div', 'momentum-muted', ''));
     };

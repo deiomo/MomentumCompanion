@@ -96,10 +96,23 @@ export function attributedReveals(party, prose) {
 }
 
 export function canonicalName(state, name) {
+    // Private names point back to the public roster label. They never
+    // replace it on the HUD or in the combat prompt.
     for (const link of state.npcRenames ?? []) {
+        if (link.private) {
+            if (identityKey(link.to) === identityKey(name)) name = link.from;
+            continue;
+        }
         if (identityKey(link.from) === identityKey(name)) name = link.to;
     }
     return name;
+}
+
+// Only private identities may use a non-roster label as the source of
+// another reveal. An old public alias must never redirect its successor.
+export function revealSource(state, name) {
+    return state.npcRenames?.some(link => link.private && identityKey(link.to) === identityKey(name))
+        ? canonicalName(state, name) : name;
 }
 
 export function renameProblem(state, change, { joining = false } = {}) {
@@ -116,7 +129,11 @@ export function renameProblem(state, change, { joining = false } = {}) {
         !(joining && e.state === 'active' && identityKey(e.name) === identityKey(from)))) {
         return 'Finish the encounter or recruit the enemy before renaming them.';
     }
-    if (canonicalName(state, from) !== from || canonicalName(state, to) !== to) {
+    if (change.op !== 'rename' && state.npcRenames?.some(r => !r.private && identityKey(r.to) === identityKey(to))) {
+        return 'That name was already revealed for a different NPC. Review the merge in the Codex.';
+    }
+    if (canonicalName(state, from) !== from || (canonicalName(state, to) !== to &&
+        identityKey(canonicalName(state, to)) !== identityKey(from))) {
         return 'A former name is already linked. Use the current name.';
     }
     return '';
@@ -148,4 +165,121 @@ export function renameInCombat(state, from, to) {
         if (Array.isArray(p.team)) p.team = p.team.map(replace);
         for (const pay of p.payments ?? []) pay.name = replace(pay.name);
     }
+}
+
+// The same validation runs in combat replay and in tracker-only chats. The
+// model interprets the scene, but must cite one passage in this actual reply.
+export const LIFE_STATES = ['alive', 'missing', 'deceased'];
+const statuses = ['confirmed', 'unknown', 'suspected', 'claimed', 'false'];
+const plain = (s, limit = 400) => typeof s === 'string' ? s.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, limit) : '';
+export function namePattern(label, flags = 'iu') {
+    const literal = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(?<![\\p{L}\\p{M}\\p{N}_])' + literal + '(?![\\p{L}\\p{M}\\p{N}_])', flags);
+}
+
+export function verifiedPassage(text, evidence, ...labels) {
+    const quote = plain(evidence);
+    if (!quote || !labels.every(n => n && namePattern(n).test(quote))) return false;
+    if (labels.length === 2) {
+        // "Tomas Vale" alone is not two separate references to Tomas and Tomas Vale.
+        const [long, short] = [...labels].sort((a, b) => b.length - a.length);
+        if (!namePattern(short).test(quote.replace(namePattern(long, 'giu'), ' '))) return false;
+    }
+    // Check the boundaries in the reply too. A truncated quote ending just
+    // before the "ina" in Tomasina must never validate Tomas.
+    const story = plain(text, Infinity);
+    let offset = story.indexOf(quote);
+    while (offset !== -1) {
+        const end = offset + quote.length;
+        const split = /[\p{L}\p{M}\p{N}_]$/u;
+        const starts = /^[\p{L}\p{M}\p{N}_]/u;
+        if (!(split.test(story.slice(0, offset)) && starts.test(quote)) &&
+            !(split.test(quote) && starts.test(story.slice(end)))) return true;
+        offset = story.indexOf(quote, offset + 1);
+    }
+    return false;
+}
+
+export function cleanIdentity(raw) {
+    const link = nameChange(raw?.from, raw?.to ?? raw?.name);
+    if (!link || (raw.kind && !['npcs', 'locations'].includes(raw.kind))) return null;
+    return {
+        ...link, kind: raw.kind || 'npcs', status: statuses.includes(raw.status) ? raw.status : 'unknown',
+        public: raw.public === true, evidence: plain(raw.evidence),
+        knownBy: Array.isArray(raw.knownBy) ? raw.knownBy.map(validName).filter(Boolean).slice(0, 12) : [],
+    };
+}
+
+export function identityReports(tags, update, prose, { strictTags = false, strictTracker = false } = {}) {
+    const reports = [];
+    const add = (raw, legacy, tracker) => {
+        const row = cleanIdentity(raw);
+        if (!row) return;
+        if (legacy) Object.assign(row, { status: 'confirmed', public: true, legacy: true });
+        else if (row.status === 'confirmed' && !verifiedPassage(prose(), row.evidence, row.from, row.to)) {
+            row.status = 'suspected';
+        }
+        if (tracker) row.tracker = true;
+        reports.push(row);
+    };
+    for (const { name, data } of tags) {
+        if (!data || !['RENAME', 'JOIN'].includes(name)) continue;
+        const from = name === 'JOIN' ? data.previousName : data.from;
+        if (!from) continue;
+        const legacy = !strictTags && data.status == null && data.evidence == null && data.public == null && !data.knownBy;
+        add({ ...data, from, kind: 'npcs', status: data.status ?? 'confirmed' }, legacy, false);
+    }
+    if (Array.isArray(update?.identities)) {
+        for (const report of update.identities.slice(0, 32)) add(report, false, true);
+    }
+    if (Array.isArray(update?.npcs)) {
+        for (const npc of update.npcs) {
+            const from = previousLabel(npc);
+            if (!from || reports.some(r => r.kind === 'npcs' && identityKey(r.from) === identityKey(from))) continue;
+            add({ from, to: npc.name, status: 'suspected' }, !strictTracker && !update.identities, true);
+        }
+    }
+    const unique = new Map();
+    for (const r of reports) {
+        const key = [r.kind, identityKey(r.from), identityKey(r.to)].join('|');
+        const prev = unique.get(key);
+        if (!prev) unique.set(key, r);
+        else {
+            // Duplicate channels must agree before a name becomes public.
+            const best = r.status === 'confirmed' ? r : prev;
+            unique.set(key, { ...best, public: prev.public && r.public,
+                status: prev.status === r.status ? best.status : 'suspected' });
+        }
+    }
+    const counts = new Map();
+    const keys = r => [r.from, r.to].map(n => r.kind + '|' + identityKey(n));
+    for (const r of unique.values()) {
+        if (r.status !== 'confirmed') continue;
+        for (const key of keys(r)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...unique.values()].map(r => r.status === 'confirmed' && keys(r).some(k => counts.get(k) > 1)
+        ? { ...r, status: 'suspected', conflict: true } : r);
+}
+
+export function separated(pairs, a, b) {
+    const matches = n => identityKey(n) === identityKey(a) || identityKey(n) === identityKey(b);
+    return pairs?.some(pair => identityKey(pair.from) !== identityKey(pair.to) && matches(pair.from) && matches(pair.to));
+}
+
+export function deceased(state, name) {
+    const key = identityKey(canonicalName(state, name));
+    return state.npcLife?.some(row => identityKey(row.name) === key && row.lifeState === 'deceased');
+}
+
+export function setLife(state, row, prose = null) {
+    const name = canonicalName(state, validName(row?.name));
+    if (!name || identityKey(name) === identityKey(state.party[0].name)) return;
+    const old = state.npcLife?.find(n => identityKey(n.name) === identityKey(name));
+    if (prose && (old?.locked || !LIFE_STATES.includes(row.lifeState))) return;
+    const lifeState = LIFE_STATES.includes(row.lifeState) ? row.lifeState : '';
+    if (prose && old?.lifeState === 'deceased' && lifeState !== 'deceased' &&
+        (lifeState !== 'alive' || !verifiedPassage(prose(), row.lifeEvidence, row.evidenceName ?? row.name))) return;
+    const next = { name, lifeState, locked: !prose && row.locked === true };
+    if (old) Object.assign(old, next);
+    else (state.npcLife ??= []).push(next);
 }

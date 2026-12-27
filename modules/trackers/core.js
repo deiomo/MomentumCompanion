@@ -3,18 +3,19 @@
 // Updates come from a separate AI call (saved on the message they describe)
 // or from sheets the story AI still writes in its replies.
 
-import { hashString, parseTags } from '../engine/core.js';
+import { hashString, parseTags, identityProse } from '../engine/core.js';
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../engine/rules.js';
 import { resolveSelectedChoice, splitStoryChoices } from '../engine/choices.js';
 import { replayMessages } from '../replay.js';
-import { nameChange, replyNameChanges } from '../engine/npcIdentity.js';
+import { apart, combineProfiles, matches, noteReport, observe, profile, restoreProfile, NOTES, PROFILE_KINDS } from './profiles.js';
+import { nameChange, replyNameChanges, identityReports, cleanIdentity, LIFE_STATES } from '../engine/npcIdentity.js';
 import { isSystemMessage, isOutOfCharacter, nameKey, identityKey } from '../engine/text.js';
 
 export const SCENE_FIELDS = ['region', 'location', 'date', 'time', 'weather', 'npcs', 'tasks', 'ooc', 'zone', 'activity', 'captive'];
 export const SCENE_LISTS = ['npcs', 'tasks'];
 export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'factions', 'developments'];
-export const NPC_FIELDS = ['name', 'nickname', 'aliases', 'colour', 'physiology', 'sociology', 'psychology', 'irrationality', 'strengths', 'weaknesses', 'traits', 'alife', 'nemesis', 'backstory'];
-export const LOCATION_FIELDS = ['name', 'nickname', 'region', 'layout', 'atmosphere', 'alife', 'nemesis', 'backstory'];
+export const NPC_FIELDS = ['name', 'nickname', 'aliases', 'colour', 'physiology', 'sociology', 'psychology', 'irrationality', 'strengths', 'weaknesses', 'traits', 'alife', 'nemesis', 'backstory', 'lifeState', 'condition', 'ambition', 'loyalty', ...NOTES];
+export const LOCATION_FIELDS = ['name', 'nickname', 'aliases', 'region', 'layout', 'atmosphere', 'alife', 'nemesis', 'backstory'];
 export const NEWS_FIELDS = ['name', 'date', 'type', 'origin', 'involved', 'event', 'effect', 'backstory'];
 
 const MAX_ENTRIES = { npcs: 300, locations: 200, news: 150 };
@@ -46,7 +47,7 @@ function cleanList(value, commas = false) {
 function fieldKey(raw) {
     const key = norm(raw);
     const aliases = {
-        color: 'colour', alifestatus: 'alife', npcspresent: 'npcs', presentnpcs: 'npcs', npc: 'npcs',
+        lifestate: 'lifeState', lifeevidence: 'lifeEvidence', wrongbelief: 'wrongBelief', relationships: 'bonds', color: 'colour', alifestatus: 'alife', npcspresent: 'npcs', presentnpcs: 'npcs', npc: 'npcs',
         task: 'tasks', objectives: 'tasks', notes: 'ooc', gmnotes: 'ooc', place: 'location',
         nick: 'nickname', alias: 'aliases', previousname: 'previousName', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
         relation: 'relations', goal: 'goals', zonetype: 'zone',
@@ -76,7 +77,21 @@ function cleanEntity(raw, fields) {
             if (typeof value === 'string' && value.trim()) entity.previousName = value.trim();
             continue;
         }
+        if (fields === NPC_FIELDS && key === 'lifeEvidence') {
+            entity.lifeEvidence = cleanText(value, 400);
+            continue;
+        }
         if (!fields.includes(key)) continue;
+        if (NOTES.includes(key)) {
+            const items = cleanList(value);
+            if (items.length) entity[key] = items;
+            continue;
+        }
+        if (key === 'lifeState') {
+            const life = cleanText(value).toLowerCase();
+            if (LIFE_STATES.includes(life)) entity.lifeState = life;
+            continue;
+        }
         if (key === 'aliases') {
             const labels = cleanList(value, true).filter(label => label.length <= 60);
             if (labels.length) entity.aliases = labels;
@@ -144,7 +159,9 @@ export function normalizeUpdate(raw) {
         locations: asArray(pick('locations', 'location', 'places')).map((e) => cleanEntity(e, LOCATION_FIELDS)).filter(Boolean),
         news: asArray(pick('news', 'rumours', 'rumors')).map((e) => cleanEntity(e, NEWS_FIELDS)).filter(Boolean),
     };
-    const empty = !update.scene && !update.alife && !update.npcs.length && !update.locations.length && !update.news.length;
+    const identities = asArray(pick('identities')).slice(0, 32).map(cleanIdentity).filter(Boolean);
+    if (identities.length) update.identities = identities;
+    const empty = !identities.length && !update.scene && !update.alife && !update.npcs.length && !update.locations.length && !update.news.length;
     return empty ? null : update;
 }
 
@@ -223,13 +240,19 @@ function prune(list, max, protect) {
     if (list.length > max) list.splice(0, list.length - max);
 }
 
-function mergeEntities(list, entries, max, at, { shortNames = false, protect = null } = {}) {
+function mergeEntities(list, entries, max, at, { shortNames = false, protect = null, strict = false, prose = null } = {}) {
     for (const raw of entries) {
         const { previousName: _previous, ...entry } = raw;
         if (shortNames && entry.aliases) {
             entry.aliases = cleanList(entry.aliases, true).filter(label => label.length <= 60);
         }
-        const found = findEntity(list, entry, shortNames);
+        // Modern updates can only match a primary name or a verified
+        // former name. Similar first names and nicknames go to review.
+        const found = strict ? profile(list, entry.name) : findEntity(list, entry, shortNames);
+        if (strict) {
+            delete entry.aliases;
+            if (found) entry.name = found.name;
+        }
         if (found) {
             if (shortNames) {
                 // A later observation under an old label must not undo a reveal.
@@ -237,10 +260,10 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
                     (found.aliases?.length && norm(entry.name) === norm(found.nickname))) entry.name = found.name;
                 if (entry.aliases) entry.aliases = aliasList(entry.name, [...(found.aliases ?? []), ...entry.aliases]);
             }
-            Object.assign(found, entry, { updatedAt: at });
+            observe(found, entry, at, prose);
             continue;
         }
-        const alias = shortNames ? findByShortName(list, entry) : null;
+        const alias = !strict && shortNames ? findByShortName(list, entry) : null;
         if (alias) {
             const { found: known, keepName } = alias;
             const oldName = known.name;
@@ -256,6 +279,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
             }
             continue;
         }
+        delete entry.lifeEvidence;
         list.push({ ...entry, updatedAt: at });
     }
     if (list.length > max) prune(list, max, protect);
@@ -427,26 +451,42 @@ function aliasList(name, labels) {
 // Keep the destination's profile and fill gaps from the old one. The old
 // label remains searchable and links late observations, tier pins and scenes.
 function renameWorldNpc(world, link, at) {
+    const kind = link.kind === 'locations' ? 'locations' : 'npcs';
+    const list = world[kind];
     const change = nameChange(link?.from, link?.to);
     if (!change) return;
     const { from, to } = change;
-    const exact = name => world.npcs.find(npc => identityKey(npc.name) === identityKey(name));
-    const old = exact(from);
-    const target = exact(to);
-    if (!old && world.npcs.some(npc => npc.aliases?.some(a => identityKey(a) === identityKey(from)))) return;
+    const old = profile(list, from);
+    const target = list.find(n => identityKey(n.name) === identityKey(to));
+    if (old && old === target && old.publicName && link.public === false) {
+        const witnesses = new Set([...(old.hidden?.[old.name] ?? []), ...(link.knownBy ?? [])]);
+        (old.hidden ??= {})[old.name] = [...witnesses].slice(-12);
+        return old;
+    }
+    if (old && old === target && (!old.publicName || link.private)) return;
+    if (old && !old.publicName && identityKey(old.name) !== identityKey(from) && !link.manual) return;
+    if (!target && profile(list, to) && profile(list, to) !== old) return;
+    if (apart(old, target) && !link.manual) return;
     const npc = { ...old, ...target, name: to, updatedAt: at };
-    npc.aliases = aliasList(to, [from, ...(target?.aliases ?? []), ...(old?.aliases ?? []), old?.nickname]);
+    npc.aliases = aliasList(to, [from, old?.name, old?.publicName, ...(target?.aliases ?? []), ...(old?.aliases ?? []), old?.nickname]);
+    combineProfiles(old, old === target ? null : target, npc, link, at);
     if (identityKey(npc.nickname) === identityKey(to) || npc.aliases.some(a => identityKey(a) === identityKey(npc.nickname))) delete npc.nickname;
     const seen = new Set([...(old?.seen ?? []), ...(target?.seen ?? [])]);
     if (seen.size) npc.seen = [...seen].slice(0, MAJOR_SCENES);
     if (old?.goals) npc.goals = true;
     if (old?.aiMajor || old?.tier === 'major') npc.aiMajor = true;
-    world.npcs = world.npcs.filter(other => other !== old && other !== target);
-    world.npcs.push(npc);
-    noteEvidence(world, { npcs: [npc] });
+    world[kind] = list.filter(other => other !== old && other !== target);
+    world[kind].push(npc);
+    if (kind === 'npcs') noteEvidence(world, { npcs: [npc] });
+    else if (world.scene && matches(npc, world.scene.location)) world.scene.location = npc.name;
+    return npc;
 }
 
 function canonicalScene(world) {
+    if (world.scene?.location) {
+        const location = profile(world.locations, world.scene.location);
+        if (location) world.scene.location = location.name;
+    }
     if (!world.scene?.npcs?.length || !world.npcs.some(npc => npc.aliases?.length)) return;
     const { index } = labelIndex(world.npcs);
     world.scene.npcs = [...new Set(world.scene.npcs.map(label => {
@@ -456,7 +496,7 @@ function canonicalScene(world) {
 }
 
 /** Applies one update to the world (mutates it). Given fields replace old ones; NPCs, places and news merge by name. */
-export function applyUpdate(world, update, at = 0, names = null, changes = replyNameChanges([], update?.npcs)) {
+export function applyUpdate(world, update, at = 0, names = null, changes = replyNameChanges([], update?.npcs), options = {}) {
     if (!update) return world;
     if (update.scene) world.scene = { ...(world.scene ?? {}), ...update.scene };
     if (update.alife) world.alife = { ...(world.alife ?? {}), ...update.alife };
@@ -464,10 +504,10 @@ export function applyUpdate(world, update, at = 0, names = null, changes = reply
     // At the cap, minor NPCs go first: a major one is never dropped for a newcomer.
     let counts = null;
     const protect = (npc) => Boolean(majorWhy(npc, npcLabels(npc, counts ??= shortCounts(world.npcs)), names ?? {}));
-    mergeEntities(world.npcs, update.npcs ?? [], MAX_ENTRIES.npcs, at, { shortNames: true, protect });
+    mergeEntities(world.npcs, update.npcs ?? [], MAX_ENTRIES.npcs, at, { shortNames: true, protect, ...options });
     noteEvidence(world, update);
-    if (changes.length || update.scene?.npcs) canonicalScene(world);
-    mergeEntities(world.locations, update.locations ?? [], MAX_ENTRIES.locations, at);
+    if (changes.length || update.scene?.npcs || update.scene?.location) canonicalScene(world);
+    mergeEntities(world.locations, update.locations ?? [], MAX_ENTRIES.locations, at, options);
     mergeEntities(world.news, update.news ?? [], MAX_ENTRIES.news, at);
     return world;
 }
@@ -620,7 +660,7 @@ export function storedUpdate(message) {
 
 /** What to save on a message after a tracker call. */
 export function makeStored(message, update) {
-    return { hash: hashString(message?.mes ?? ''), update, at: Date.now() };
+    return { hash: hashString(message?.mes ?? ''), identityVersion: 1, update, at: Date.now() };
 }
 
 /** The trackers as they stand, to carry into a new chat (see replayWorld's `start`). */
@@ -632,7 +672,69 @@ export function snapshotWorld(world) {
         const tier = major === undefined ? (aiMajor ? 'major' : npc.tier) : (major ? 'major' : 'minor');
         return tier ? { ...npc, tier } : npc;
     });
-    return { scene: world.scene ? { ...world.scene } : null, alife: world.alife ? { ...world.alife } : null, npcs, locations: strip(world.locations), news: strip(world.news) };
+    return { ...(world.tick ? { tick: world.tick } : {}), scene: world.scene ? { ...world.scene } : null, alife: world.alife ? { ...world.alife } : null, npcs, locations: strip(world.locations), news: strip(world.news) };
+}
+
+function stamp(world, at) {
+    for (const kind of PROFILE_KINDS) {
+        for (const entry of world[kind]) {
+            entry.id ??= kind + '-' + hashString(at + '|' + identityKey(entry.name)).toString(36);
+            if (kind === 'npcs' && (entry.updatedAt === at || world.scene?.npcs?.some(n => matches(entry, n)))) {
+                entry.lastSeen = world.tick ?? 0;
+            }
+        }
+    }
+}
+
+function correctProfile(world, fix, at) {
+    if (!PROFILE_KINDS.includes(fix.kind)) return;
+    const list = world[fix.kind];
+    const entry = profile(list, fix.from);
+    if (!entry || (fix.id && entry.id !== fix.id)) return;
+    if (fix.action === 'separate') {
+        const other = profile(list, fix.to);
+        if (!other || other === entry || apart(entry, other)) return;
+        (entry.apart ??= []).push(other.id);
+        (other.apart ??= []).push(entry.id);
+    } else if (fix.action === 'archive') {
+        entry.archive = fix.value === true;
+    } else if (fix.action === 'rename' && fix.kind === 'locations') {
+        renameWorldNpc(world, { ...fix, manual: true }, at);
+    } else if (fix.action === 'edit') {
+        const fields = fix.kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS;
+        const editable = fields.filter(k => !['name', 'aliases'].includes(k));
+        const patch = cleanEntity({ ...fix.fields, name: entry.name }, fields);
+        const changes = {};
+        for (const key of editable) {
+            if (Object.hasOwn(fix.fields ?? {}, key)) changes[key] = patch?.[key] ?? null;
+        }
+        if (Array.isArray(fix.locks)) entry.locks = editable.filter(k => fix.locks.includes(k));
+        observe(entry, changes, at, null, true);
+    }
+}
+
+function applyReports(world, reports, links, at) {
+    for (const r of reports) {
+        const list = world[r.kind];
+        const entry = profile(list, r.from);
+        const target = profile(list, r.to);
+        const accepted = r.status === 'confirmed' && !apart(entry, target) &&
+            (entry === target || !target?.aliases?.length || (r.kind === 'npcs' && links)) &&
+            (!entry || entry.publicName || identityKey(entry.name) === identityKey(r.from)) &&
+            (r.kind === 'locations' || !links || links.some(l => !l.manual && identityKey(l.to) === identityKey(r.to)));
+        const next = accepted && renameWorldNpc(world, r, at);
+        if (next) {
+            if (!r.legacy) noteReport(next, r);
+        } else if (entry && !matches(entry, r.to)) {
+            noteReport(entry, r.status === 'confirmed' ? { ...r, status: 'suspected', conflict: true } : r);
+        }
+    }
+    // Manual renames and forgiving recovery have no tracker report.
+    for (const link of links ?? []) {
+        if (!link.manual && !reports.some(r => r.kind === 'npcs' && identityKey(r.to) === identityKey(link.to))) {
+            renameWorldNpc(world, link, at);
+        }
+    }
 }
 
 /**
@@ -656,7 +758,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
     const applyWorldFixes = (result, fixes, at) => {
         if (!Array.isArray(fixes) || !fixes.length) return;
         for (const fix of fixes) {
-            if (fix?.op === 'rename' && !tiers?.renames) renameWorldNpc(result.world, fix, at);
+            if (fix?.op === 'codex') correctProfile(result.world, fix, at);
+            if (fix?.op === 'rename' && (!tiers?.renames || linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to))) {
+                renameWorldNpc(result.world, { ...fix, manual: true }, at);
+            }
             if (fix?.op !== 'scene') continue;
             if (fix.clear === true) {
                 result.world.scene = null;
@@ -681,29 +786,46 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             readSheets,
             start,
             tiers,
-            initialFixes: Array.isArray(initialFixes) ? initialFixes.filter((f) => f?.op === 'scene' || f?.op === 'rename') : null,
+            initialFixes: Array.isArray(initialFixes) ? initialFixes.filter((f) => ['scene', 'rename', 'codex'].includes(f?.op)) : null,
         },
         metadata: (message, index) => {
             const w = index === skipStoredAt ? undefined : message?.extra?.momentum_world;
             const worldFixes = Array.isArray(message?.extra?.momentum_fixes)
-                ? message.extra.momentum_fixes.filter((f) => f?.op === 'scene' || f?.op === 'rename')
+                ? message.extra.momentum_fixes.filter((f) => ['scene', 'rename', 'codex'].includes(f?.op))
                 : [];
-            if (w === undefined && !worldFixes.length) return undefined;
-            return JSON.stringify([w, worldFixes]);
+            const version = message?.extra?.momentum_identity;
+            if (!version && w === undefined && !worldFixes.length) return undefined;
+            return JSON.stringify([w, worldFixes, version]);
         },
         create() {
             const world = createWorld();
             // A carried snapshot is older than every message.
-            if (start) applyUpdate(world, normalizeUpdate(start), -1, names, []);
+            if (start) {
+                const data = normalizeUpdate(start);
+                if (data) {
+                    // Preserve distinct records even when they share a short name.
+                    applyUpdate(world, { ...data, npcs: [], locations: [] }, -1, names, []);
+                    if (Number.isSafeInteger(start.tick)) world.tick = start.tick;
+                    for (const kind of PROFILE_KINDS) {
+                        world[kind] = data[kind].slice(-MAX_ENTRIES[kind]);
+                        for (const entry of world[kind]) {
+                            const raw = Array.isArray(start[kind]) && start[kind].find(r => r?.name === entry.name);
+                            restoreProfile(entry, raw, kind === 'npcs' ? NPC_FIELDS : LOCATION_FIELDS);
+                        }
+                    }
+                    stamp(world, -1);
+                }
+            }
             const result = { world, lastTracked: -1, repliesSince: 0, pinnedZone: null };
             applyWorldFixes(result, initialFixes, -1);
-            for (const link of linksByIndex.get(-1) ?? []) renameWorldNpc(world, link, -1);
+            if (!start) for (const link of linksByIndex.get(-1) ?? []) renameWorldNpc(world, link, -1);
             canonicalScene(world);
             return result;
         },
         apply(result, message, index) {
             if (!message) return;
-            let links = linksByIndex.get(index) ?? [];
+            const links = tiers?.renames ? linksByIndex.get(index) ?? [] : null;
+            let reports = [];
             let sceneChanged = false;
             if (!message.is_user && !isSystemMessage(message) && !isAside(chat, index)) {
                 const prevLocKey = nameKey(result.world.scene?.location ?? '');
@@ -718,7 +840,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                         sheets = parseSheets(message.mes);
                         sheetCache?.set(message, { mes: message.mes, sheets });
                     }
-                    if (sheets) applyUpdate(result.world, structuredClone(sheets), index, names, []);
+                    if (sheets) {
+                        applyUpdate(result.world, structuredClone(sheets), index, names, [], { strict: true });
+                        sceneChanged = true;
+                    }
                 }
                 const tags = parseTags(message.mes);
                 for (const tag of tags) {
@@ -730,18 +855,21 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                             const cleanedTagScene = cleanScene(tag.data);
                             if (cleanedTagScene) {
                                 result.world.scene = { ...(result.world.scene ?? {}), ...cleanedTagScene };
-                                if (cleanedTagScene.npcs) sceneChanged = true;
+                                if (cleanedTagScene.npcs || cleanedTagScene.location) sceneChanged = true;
                                 if (cleanedTagScene.zone) explicitTagZone = cleanedTagScene.zone;
                             }
                         }
                     }
                 }
                 const stored = index === skipStoredAt ? null : storedUpdate(message);
-                if (!tiers?.renames) {
-                    links = replyNameChanges(tags, stored?.npcs ?? sheets?.npcs);
-                }
+                const prose = () => identityProse(message.mes);
+                const strict = message.extra?.momentum_world?.identityVersion === 1 || !!stored?.identities;
+                reports = identityReports(tags, stored ?? sheets, prose, {
+                    strictTags: message.extra?.momentum_identity === 1, strictTracker: strict || !stored,
+                });
                 if (stored) {
-                    applyUpdate(result.world, stored, index, names, []);
+                    result.world.tick = (result.world.tick ?? 0) + 1;
+                    applyUpdate(result.world, normalizeUpdate(stored), index, names, [], { strict, prose });
                     result.lastTracked = index;
                     result.repliesSince = 0;
                 }
@@ -757,9 +885,11 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     }
                 }
             }
-            for (const link of links) renameWorldNpc(result.world, link, index);
+            if (reports.length || links?.length) applyReports(result.world, reports, links, index);
+            if (reports.length || links?.length || sceneChanged || result.lastTracked === index) stamp(result.world, index);
             applyWorldFixes(result, message.extra?.momentum_fixes, index);
-            if (links.length || sceneChanged || message.extra?.momentum_fixes?.length) canonicalScene(result.world);
+            if (reports.length || links?.length || sceneChanged || message.extra?.momentum_fixes?.length) canonicalScene(result.world);
+            if (message.extra?.momentum_fixes?.length) stamp(result.world, index);
         },
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.
@@ -769,6 +899,10 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                 prune(result.world.npcs, MAX_ENTRIES.npcs, npc => majorWhy(npc, npcLabels(npc, counts), names));
             }
             rankNpcs(result.world, names);
+            for (const entry of result.world.npcs) {
+                const inactive = (result.world.tick ?? 0) - (entry.lastSeen ?? 0);
+                if (entry.archive ?? (!entry.major && inactive >= 30)) entry.archived = true;
+            }
             return result;
         },
     });
