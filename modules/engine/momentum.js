@@ -1,5 +1,5 @@
 // The player's command is the only source of tier, cost and intended target.
-import { nameKey } from './text.js';
+import { rosterMatches } from './text.js';
 import { canBuildResolve } from './rules.js';
 
 const PC_TARGET_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
@@ -10,19 +10,22 @@ export function skillScope(state, pending) {
     const isTeam = Array.isArray(pending.team) && pending.team.length > 0;
     const combat = state.combat;
     const rawKey = String(target ?? '').trim().toLowerCase();
-    const matches = (m) => nameKey(m.name) === nameKey(target);
     const active = combat.enemies.filter((e) => e.state === 'active');
     const enemies = [];
     if (Array.isArray(pending.multiTargets) && pending.multiTargets.length >= 2) {
         for (const tName of pending.multiTargets) {
-            const tKey = nameKey(tName);
-            const hit = active.find((e) => nameKey(e.name) === tKey);
+            const candidates = rosterMatches(active, tName);
+            const hit = candidates.length === 1 ? candidates[0] : undefined;
             if (hit && !enemies.includes(hit)) enemies.push(hit);
         }
     }
     const multi = enemies.length >= 2;
-    const enemy = active.find(matches) ?? (multi ? enemies[0] : undefined);
-    const ally = PC_TARGET_ALIASES.has(rawKey) ? state.party[0] : state.party.find(matches);
+    const pool = pending.targetSide === 'party' ? state.party
+        : pending.targetSide === 'enemy' || multi ? active : [...state.party, ...active];
+    const candidates = rosterMatches(pool, target);
+    const picked = candidates.length === 1 ? candidates[0] : undefined;
+    const enemy = active.includes(picked) ? picked : multi ? enemies[0] : undefined;
+    const ally = PC_TARGET_ALIASES.has(rawKey) ? state.party[0] : state.party.includes(picked) ? picked : undefined;
     return {
         enemy,
         enemies: multi ? enemies : enemy ? [enemy] : [],

@@ -1,6 +1,6 @@
 // Shared by the live prompt, damage preview and replay. A defense belongs to one
 // target of one attack. The model's short move label can supplement a declaration.
-import { nameKey, textOf } from './text.js';
+import { identityKey, nameKey, textOf } from './text.js';
 import {
     COVER_COUNTER_ATTACK_RE, DEFENSE_LOG_SIZE, findIntactCoverProp, isRangedEnemyAttack,
     isUsableCoverProp, matchCoverProp,
@@ -46,7 +46,7 @@ export function defenseInputs(combat, message, party = [], targets = null) {
         const clause = part.trim().replace(/^(?:and|while|as|then|but)\s+/i, '');
         const subject = subjectPattern.exec(clause.replace(/^[*"“(\[]\s*/, ''))?.[0];
         if (!subject) continue;
-        const who = /^(i|pc)$/i.test(subject) ? pc : roster.find((n) => nameKey(n) === nameKey(subject));
+        const who = /^(i|pc)$/i.test(subject) ? pc : roster.find((n) => identityKey(n) === identityKey(subject));
         if (!names.includes(who)) otherSpeaker = true;
         else inputs.set(who, [inputs.get(who), clause].filter(Boolean).join('. '));
     }

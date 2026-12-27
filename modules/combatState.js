@@ -1,3 +1,4 @@
+import { eventText, GAME_OVER } from './engine/eventText.js';
 import { BATTLE_CLASSES } from './engine/rules.js';
 import { isSystemMessage } from './engine/text.js';
 
@@ -18,12 +19,13 @@ export function parseCombatState(chat, stoppedMessages) {
         if (stoppedMessages?.has(message)) break;
         if (typeof message?.mes !== 'string' || message.is_user || isSystemMessage(message)) continue;
 
-        const text = message.mes;
+        const text = eventText(message.mes);
         if (!text.includes('<!--')) continue;
         const markers = [...text.matchAll(/<!--\s*(RPG_PLAYER_START|RPG_DEFENSE_START|RPG_RESULT_START|game_over)\s*-->/gi)];
         // Limit each field to its own block, even when a reply contains multiple phases.
         let end = text.length;
         for (const marker of markers.reverse()) {
+            if (marker[1].toUpperCase() === 'GAME_OVER' && !GAME_OVER.test(text)) continue;
             const block = text.slice(marker.index + marker[0].length, end);
             end = marker.index;
             const kind = marker[1].toUpperCase();

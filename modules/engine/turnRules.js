@@ -1,6 +1,6 @@
 // Store only the switches that affect replay of a turn. Never restore arbitrary
 // settings (profiles, prompts, content preferences, etc.) from chat metadata.
-import { isSystemMessage } from './text.js';
+import { isSystemMessage, storyIndex } from './text.js';
 
 const defaults = {
     codeDefenseHabits: true,
@@ -31,6 +31,14 @@ export function setTurnRules(state, rules) {
     }
 }
 
+export function turnSeed(message, reply = false) {
+    const seed = message?.extra?.momentum_seed;
+    if (!Number.isSafeInteger(seed) || seed < 0) return null;
+    if (!reply) return seed;
+    const original = message.extra.momentum_reply_seed;
+    return Number.isSafeInteger(original) && original > seed ? original : seed + 1;
+}
+
 // The player message owns its answer, including regenerated answers and swipes.
 // A greeting or an unprompted GM message needs a snapshot of its own.
 export function ruleChanges(chat, settings, { recalculate = false, start = 0, end = chat.length } = {}) {
@@ -39,10 +47,18 @@ export function ruleChanges(chat, settings, { recalculate = false, start = 0, en
     for (let i = start; i < end; i++) {
         const message = chat[i];
         if (!message || isSystemMessage(message)) continue;
-        if (!message.is_user && chat[i - 1]?.is_user) continue;
+        if (!message.is_user && chat[storyIndex(chat, i - 1)]?.is_user) continue;
         const previous = message.extra;
-        if (!recalculate && previous?.momentum_rules) continue;
-        const next = { ...previous, momentum_rules: { ...rules } };
+        const seed = turnSeed(message);
+        if (!recalculate && previous?.momentum_rules && seed != null) continue;
+        // Freeze the original RNG input so protecting existing turns preserves their rolls.
+        const saved = !recalculate && previous?.momentum_rules;
+        const next = { ...previous, momentum_rules: { ...(saved || rules) }, momentum_seed: seed ?? i };
+        if (seed == null && message.is_user && isSystemMessage(chat[i + 1])) {
+            let reply = i + 1;
+            while (reply < end && isSystemMessage(chat[reply])) reply++;
+            if (reply < end && chat[reply] && !chat[reply].is_user) next.momentum_reply_seed = reply;
+        }
         if (typeof previous?.momentum_defense_code === 'boolean') {
             if (recalculate) next.momentum_defense_code = rules.codeDefenseHabits;
             else next.momentum_rules.codeDefenseHabits = previous.momentum_defense_code;

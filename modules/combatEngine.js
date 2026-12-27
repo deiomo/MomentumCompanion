@@ -21,7 +21,7 @@ import { extractPresetPrompts } from './engine/planPrefill.js';
 import { gateMessages, rulePhases } from './engine/ruleGate.js';
 import { findChoices, lastAiReplyBefore } from './engine/choices.js';
 import { applyRuleChanges, previewRuleChanges, ruleChanges, ruleSummary, turnRules } from './engine/turnRules.js';
-import { isSystemMessage } from './engine/text.js';
+import { storyIndex, isSystemMessage } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
 import { clampMaxCompanions } from './engine/rules.js';
@@ -347,7 +347,7 @@ export function recordReplyRules(messageId) {
     if (!isOn() || !hasChat()) return;
     const chat = getContext().chat ?? [];
     const index = Number(messageId);
-    if (!chat[index] || chat[index].is_user || chat[index - 1]?.is_user) return;
+    if (!chat[index] || chat[index].is_user) return;
     const changes = ruleChanges(chat, currentRules(), { start: index, end: index + 1 });
     if (!changes.length) return;
     applyRuleChanges(changes);
@@ -398,7 +398,7 @@ export function engineDebug() {
     const { state, events } = computeEngine();
     const context = getContext();
     const chat = context.chat ?? [];
-    const upTo = chat.length - 1;
+    const upTo = storyIndex(chat, chat.length - 1);
     const playerMessage = chat[upTo]?.is_user ? chat[upTo].mes : '';
     const trimming = engineSettings().trimRules !== false;
     const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
@@ -469,7 +469,7 @@ export function getLiveEnginePromptPreview({ mode = 'live', promptOverrides = un
 
     if (mode === 'live' && openChat) {
         const chat = context.chat ?? [];
-        const upTo = chat.length - 1;
+        const upTo = storyIndex(chat, chat.length - 1);
         const answering = chat[upTo];
         const playerMessage = answering?.is_user ? answering.mes : '';
         const { state } = computeEngine();
@@ -566,13 +566,15 @@ export async function engineInterceptor(_chat, _contextSize, _abort, type) {
     }
     const context = getContext();
     const chat = context.chat ?? [];
-    const dropLast = (type === 'swipe' || type === 'continue' || type === 'regenerate') && chat.length && !chat[chat.length - 1].is_user;
-    const upTo = dropLast ? chat.length - 2 : chat.length - 1;
-    const { state } = computeEngine(dropLast ? upTo : undefined);
+    const tail = storyIndex(chat, chat.length - 1);
+    const dropLast = (type === 'swipe' || type === 'continue' || type === 'regenerate') && tail >= 0 && !chat[tail].is_user;
+    const last = dropLast ? tail - 1 : chat.length - 1;
+    const upTo = storyIndex(chat, last);
+    const { state } = computeEngine(dropLast ? last : undefined);
     const answering = chat[upTo];
     saveRoll(state, answering, upTo);
     if (type !== 'quiet' && type !== 'impersonate' && !state.paused && answering?.is_user) {
-        const changes = ruleChanges(chat, currentRules(), { start: Math.max(0, upTo - 1), end: upTo + 1 });
+        const changes = ruleChanges(chat, currentRules(), { start: Math.max(0, storyIndex(chat, upTo - 1)), end: upTo + 1 });
         if (changes.length) {
             applyRuleChanges(changes);
             if (state.combat?.phase === 'defense' && answering.extra.momentum_defense_code == null) {
@@ -656,9 +658,10 @@ function markEncounterTold(state, message, encounter) {
     if (!encounter || !message || !pending || state.combat) return;
     const told = Boolean(encounterLine(pending, encounter));
     const before = message.extra?.momentum_enc_told;
-    if (told ? before === pending.at : before === undefined) return;
+    const seed = pending.seed ?? pending.at;
+    if (told ? before === seed : before === undefined) return;
     message.extra ??= {};
-    if (told) message.extra.momentum_enc_told = pending.at;
+    if (told) message.extra.momentum_enc_told = seed;
     else delete message.extra.momentum_enc_told;
     scheduleEngineSave();
 }
@@ -781,7 +784,7 @@ export function refreshEngine() {
     }
     const context = getContext();
     const chat = context.chat ?? [];
-    const upTo = chat.length - 1;
+    const upTo = storyIndex(chat, chat.length - 1);
     const answering = chat[upTo];
     const playerMessage = answering?.is_user ? answering.mes : '';
     const msgIdx = Math.max(0, upTo);
@@ -983,7 +986,7 @@ function registerCommand() {
             if (!text || low === 'state') {
                 const context = getContext();
                 const chat = context.chat ?? [];
-                const upTo = chat.length - 1;
+                const upTo = storyIndex(chat, chat.length - 1);
                 const answering = chat[upTo];
                 const playerMessage = answering?.is_user ? answering.mes : '';
                 const { state } = computeEngine();

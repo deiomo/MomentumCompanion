@@ -1861,12 +1861,23 @@ export const COVER_COUNTER_ATTACK_RE =
 export const SCENE_ZONES = ['Safe', 'Dangerous'];
 export const SCENE_ACTIVITIES = ['Exploring', 'Conversation', 'Resting'];
 
+// Read the polarity of each phrase before interpreting aliases. A copied
+// option list or a contradictory description is not a scene transition.
+function sceneFlag(text, tokens, positive) {
+    let value = null;
+    for (const match of text.matchAll(tokens)) {
+        const prefix = text.slice(Math.max(0, match.index - 48), match.index);
+        const negated = /\b(?:not|never|no(?:\s+longer)?|isn['’]t|aren['’]t|wasn['’]t|weren['’]t)\s+(?:(?:a|an|the|being|held|currently|still|in|considered)\s+)*$/i.test(prefix);
+        const next = positive.test(match[0]) !== negated;
+        if (value !== null && next !== value) return null;
+        value = next;
+    }
+    return value;
+}
+
 export function normalizeSceneZone(raw) {
-    const s = String(raw ?? '').trim();
-    if (!s) return '';
-    if (/\bsafe\b/i.test(s)) return 'Safe';
-    if (/\b(danger(?:ous)?|hostile|hazard(?:ous)?|wild(?:erness)?)\b/i.test(s)) return 'Dangerous';
-    return '';
+    const value = sceneFlag(String(raw ?? ''), /\b(?:safe|unsafe|danger(?:ous)?|hostile|hazard(?:ous)?|wild(?:erness)?)\b/gi, /^safe$/i);
+    return value === null ? '' : value ? 'Safe' : 'Dangerous';
 }
 
 const SCENE_ACTIVITY_PATTERNS = [
@@ -1913,16 +1924,11 @@ export function normalizeSceneCaptive(raw) {
     if (!s) return null;
     if (/^(true|1|yes|y)$/i.test(s)) return true;
     if (/^(false|0|no|n)$/i.test(s)) return false;
-    if (/\b(not\s+captiv\w*|not\s+imprison\w*|free|freed|escaped|released|liberty|at\s+large|unrestrained|uncaptured)\b/i.test(s)) {
-        return false;
-    }
-    if (
-        /\b(captiv\w*|prison\w*|imprison\w*|caged|jailed|detain\w*|captured|enslav\w*|hostage|chained|shackled|locked\s+up|in\s+custody|under\s+guard|restrained)\b/i.test(
-            s,
-        )
-    ) {
-        return true;
-    }
-    return null;
+    if (/^(?:true|false|yes|no)\s*[/|]\s*(?:true|false|yes|no)$/i.test(s)) return null;
+    return sceneFlag(
+        s,
+        /\b(?:captive|captivity|prisoner|imprison\w*|caged|jailed|detain\w*|captured|enslav\w*|hostage|chained|shackled|locked\s+up|in\s+custody|under\s+guard|restrained|free|freed|escaped|released|liberty|at\s+large|unrestrained|uncaptured)\b/gi,
+        /^(?!free|escaped|released|liberty|at\s+large|unrestrained|uncaptured)/i,
+    );
 }
 

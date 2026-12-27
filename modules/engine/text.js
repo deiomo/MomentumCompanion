@@ -20,10 +20,28 @@ export function nameKey(value) {
     return textOf(value).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, '');
 }
 
+// Unlike a search alias, a storage key must preserve accents, punctuation,
+// decimal points and symbols. Canonically equivalent Unicode still matches.
+export const identityKey = (value) => textOf(value).normalize('NFC').trim().toLowerCase();
+
+export function exactMatches(list, name) {
+    const key = identityKey(name);
+    if (!key) return [];
+    return list.filter((entry) => identityKey(entry.name) === key);
+}
+
+// Roster queries can use a loose spelling only if there is no exact match.
+export function rosterMatches(list, name) {
+    const exact = exactMatches(list, name);
+    if (exact.length) return exact;
+    const alias = nameKey(name);
+    return alias ? list.filter((entry) => nameKey(entry.name) === alias) : [];
+}
+
 /** Scripts written without spaces between words, where names can't be found by word edges. */
 export const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 
-/** Only explicit author questions pause play. Ordinary freeform actions still default to FIGHT. */
+/** Only explicit author questions pause play. Unclear actions stay in play. */
 export function isOutOfCharacter(message) {
     return Boolean(message?.is_user && /^\s*(?:\[ooc\]|[[(]?ooc\s*:)/i.test(message.mes));
 }
@@ -51,4 +69,10 @@ export function isHiddenMessage(message) {
 /** A real system message: not part of the story (a hidden story message is not one). */
 export function isSystemMessage(message) {
     return Boolean(message?.is_system) && !isHiddenMessage(message);
+}
+
+// Hidden story turns count. Narrator notes, tool messages and comments do not own replies.
+export function storyIndex(chat, index) {
+    while (index >= 0 && (!chat[index] || isSystemMessage(chat[index]))) index--;
+    return index;
 }

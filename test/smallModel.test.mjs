@@ -7,7 +7,7 @@ import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
 const tag = (name, body) => `<!-- RPG_${name} ${JSON.stringify(body)} -->`;
 
-test('parseTags ignores draft tags in <think> and [PLAN]/<details>, with fallback when sole tags sit inside [PLAN]', () => {
+test('parseTags ignores draft tags in <think> and [PLAN]/<details>, including sole tags inside [PLAN]', () => {
     // 1. Draft tags inside <think> / <thinking> are unconditionally ignored
     const withThinkDraft =
         '<think>Maybe <!-- RPG_FIGHT {"target":"Goblin","verdict":"miss"} -->? No, let it connect.</think>\n' +
@@ -28,13 +28,10 @@ test('parseTags ignores draft tags in <think> and [PLAN]/<details>, with fallbac
     assert.equal(parsedPlan.length, 1);
     assert.equal(parsedPlan[0].data.verdict, 'hit');
 
-    // 3. Fallback: if a small model accidentally placed its ONLY tag inside <details> or [PLAN], it still resolves
+    // 3. A draft cannot grant gold even when the model omits a final event.
     const misplacedOnlyInPlan =
         '<details>\n[PLAN]\n- give loot <!-- RPG_GOLD {"amount":25} -->\n[/PLAN]\n</details>\nYou pocket the coins.';
-    const fallbackTags = parseTags(misplacedOnlyInPlan);
-    assert.equal(fallbackTags.length, 1);
-    assert.equal(fallbackTags[0].name, 'GOLD');
-    assert.equal(fallbackTags[0].data.amount, 25);
+    assert.deepEqual(parseTags(misplacedOnlyInPlan), []);
 });
 
 test('forgiving pseudo-JSON and sloppy tag wrapper repair handles small-model formatting quirks', () => {

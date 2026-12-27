@@ -30,7 +30,7 @@ test('scene normalizers: zone, primary-focus activity, captive, and copied optio
     assert.equal(normalizeSceneCaptive('locked up in the brig'), true);
     assert.equal(normalizeSceneCaptive('Free'), false);
     assert.equal(normalizeSceneCaptive('escaped'), false);
-    assert.equal(normalizeSceneCaptive('Free / Captive'), false, 'template default reads as Free');
+    assert.equal(normalizeSceneCaptive('Free / Captive'), null, 'a copied menu does not change captivity');
     assert.equal(normalizeSceneCaptive('maybe'), null);
 });
 

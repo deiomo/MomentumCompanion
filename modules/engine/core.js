@@ -8,9 +8,10 @@ import {
 } from './defense.js';
 import { replayMessages } from '../replay.js';
 import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
-import { setTurnRules, turnRules } from './turnRules.js';
+import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
-import { isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
+import { eventText, GAME_OVER } from './eventText.js';
+import { identityKey, exactMatches, rosterMatches, storyIndex, isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
 export const TAG_NAMES = [
     'ENCOUNTER',
@@ -52,9 +53,8 @@ const UNCLOSED_COMMENT_TAG = /<!--\s*RPG_[A-Z_]+\b(?:(?!-->)[\s\S])*$/;
 const ZERO_ARG_TAGS = new Set(['SKIP', 'TALK', 'ACT', 'FLEE', 'YIELD', 'GUARD', 'REST', 'END', 'SPOT', 'EVADE']);
 const LINE_TAG =
     /^[ \t]*(?:[-*•][ \t]+)?(?:\*{1,2}|`+)?(\[)?RPG_([A-Z_]+)\b(?:[ \t]*:?[ \t]*(\{[^\r\n]*\}))?[ \t]*(\])?(?:\*{1,2}|`+)?[ \t]*$/gm;
-const GAME_OVER = /<!--\s*game_over\s*-->/i;
+
 const THINK_BLOCK = /<think(?:ing)?\b[^>]*>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
-const DETAILS_OR_PLAN_BLOCK = /<details\b[^>]*>[\s\S]*?<\/details>|\[PLAN\][\s\S]*?\[\/PLAN\]/gi;
 const MOM_TAG_PREFIX = new RegExp(`\\bMOM_(?=(?:${TAG_NAMES.join('|')})\\b)`, 'g');
 const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 const PLACEHOLDER_NAMES = new Set([
@@ -376,19 +376,9 @@ function extractTagsFromSource(source) {
     return found.sort((a, b) => a.at - b.at);
 }
 
-/**
- * Finds every RPG tag in a message, in the order written.
- * Ignores draft tags inside <think> blocks, and prefers tags outside [PLAN]/<details> blocks
- * (only falling back to inside <details>/[PLAN] if a model placed its sole tags there).
- */
+// Drafts, examples and archived events never become authoritative on a tagless reply.
 export function parseTags(text) {
-    // Accept both prefixes across setting changes. Canonicalization keeps the dice stable.
-    const canonical = String(text ?? '').replace(MOM_TAG_PREFIX, 'RPG_');
-    const noThoughts = canonical.replace(THINK_BLOCK, (m) => ' '.repeat(m.length));
-    const outsidePlan = noThoughts.replace(DETAILS_OR_PLAN_BLOCK, (m) => ' '.repeat(m.length));
-    const found = extractTagsFromSource(outsidePlan);
-    if (found.length || outsidePlan === noThoughts) return found;
-    return extractTagsFromSource(noThoughts);
+    return extractTagsFromSource(eventText(text).replace(MOM_TAG_PREFIX, 'RPG_'));
 }
 
 // ---------- dice ----------
@@ -444,7 +434,7 @@ const cleanEntityName = (value, max = 40) => {
 const cleanItemName = (value, max = 40) => {
     if (typeof value === 'number') return '';
     const cleaned = cleanText(value, max);
-    if (!cleaned || !norm(cleaned) || /^-\d+(?:\.\d+)?$/.test(cleaned)) return '';
+    if (!cleaned || (!norm(cleaned) && !/\p{Extended_Pictographic}/u.test(cleaned)) || /^-\d+(?:\.\d+)?$/.test(cleaned)) return '';
     if (PLACEHOLDER_NAMES.has(cleaned.toLowerCase())) return '';
     return cleaned;
 };
@@ -790,7 +780,7 @@ const NPC_LOG_MAX = 100;
 function logNpc(state, list, name) {
     const log = state.npcLog?.[list];
     if (!log || !name) return;
-    const at = log.findIndex((n) => norm(n) === norm(name));
+    const at = log.findIndex((n) => identityKey(n) === identityKey(name));
     if (at >= 0) log.splice(at, 1);
     log.push(name);
     if (log.length > NPC_LOG_MAX) log.splice(0, log.length - NPC_LOG_MAX);
@@ -805,8 +795,8 @@ function isTrackableNpcName(rawName) {
 function findNpcLevel(state, rawName) {
     const trimmed = isTrackableNpcName(rawName);
     if (!trimmed || !Array.isArray(state?.npcLevels)) return null;
-    const key = norm(trimmed);
-    return state.npcLevels.find((entry) => norm(entry.name) === key) ?? null;
+    const key = identityKey(trimmed);
+    return state.npcLevels.find((entry) => identityKey(entry.name) === key) ?? null;
 }
 
 function rememberNpcLevel(state, rawName, level, xp = null) {
@@ -815,8 +805,8 @@ function rememberNpcLevel(state, rawName, level, xp = null) {
     if (!trimmed) return;
     const lv = clamp(Math.floor(Number(level) || 1), 1, 2000);
     state.npcLevels ??= [];
-    const key = norm(trimmed);
-    const at = state.npcLevels.findIndex((entry) => norm(entry.name) === key);
+    const key = identityKey(trimmed);
+    const at = state.npcLevels.findIndex((entry) => identityKey(entry.name) === key);
     const prevXp = at >= 0 ? (state.npcLevels[at].xp ?? 0) : 0;
     const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, 40 * lv - 1);
     if (at >= 0) state.npcLevels.splice(at, 1);
@@ -1029,7 +1019,7 @@ function applyCarry(state, carry) {
     for (const raw of people) {
         if (raw === pc || state.party.length > maxComp) continue;
         const name = cleanEntityName(raw.name, 40);
-        if (!name || state.party.some((m) => norm(m.name) === norm(name))) continue;
+        if (!name || state.party.some((m) => identityKey(m.name) === identityKey(name))) continue;
         const member = makeMember(name, 1);
         sizeUp(member, raw);
         state.party.push(member);
@@ -1044,7 +1034,7 @@ function applyCarry(state, carry) {
     for (const raw of items) {
         const cleaned = sanitizeCarriedItem(raw, { nsfw: allowNsfw });
         if (!cleaned) continue;
-        const key = norm(cleaned.name);
+        const key = identityKey(cleaned.name);
         const same = stacks.get(key);
         if (same) {
             same.qty = Math.min(MAX_ITEM_QTY, same.qty + cleaned.qty);
@@ -1066,7 +1056,7 @@ function applyCarry(state, carry) {
             const cls = R.normalizeClass(raw.cls);
             const count = int(raw.count, 1, 999, 1);
             const lv = toInt(raw.level);
-            if (!cleanedNemeses.some((n) => norm(n.name) === norm(name))) {
+            if (!cleanedNemeses.some((n) => identityKey(n.name) === identityKey(name))) {
                 const entry = { name, outcome, cls, count, ...(lv && lv >= 1 ? { level: clamp(lv, 1, 2000) } : {}) };
                 cleanedNemeses.push(entry);
                 if (entry.level) rememberNpcLevel(state, name, entry.level);
@@ -1114,8 +1104,8 @@ function findByName(list, name) {
     const query = cleanQueryName(name, 60);
     const key = norm(query);
     if (!key) return null;
-    const exact = list.find((item) => norm(item.name) === key);
-    if (exact) return exact;
+    const matches = rosterMatches(list, query);
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
     const qWords = wordKeys(query);
     if (qWords.length) {
         const wordHits = list.filter((item) => {
@@ -1147,18 +1137,20 @@ function findEnemy(combat, name, { activeOnly = false } = {}) {
 }
 
 /** Resolves a party member or enemy, preferring exact matches across both rosters before fuzzy word matching. */
-export function findCombatant(state, name, { activeEnemiesOnly = false } = {}) {
+export function findCombatant(state, name, { activeEnemiesOnly = false, side = name?.side } = {}) {
+    // A side plus the roster name identifies even an exact-name mirror opponent.
+    if (side === 'enemy') return findEnemy(state.combat, name, { activeOnly: activeEnemiesOnly });
+    if (side === 'party') return findMember(state, name);
     if (PC_ALIASES.has(textOf(name).trim().toLowerCase())) return state.party[0];
     const query = cleanQueryName(name, 60);
-    const key = norm(query);
-    if (!key) return null;
+    if (!query) return null;
     const foes = state.combat
         ? activeEnemiesOnly
             ? state.combat.enemies.filter((e) => e.state === 'active')
             : state.combat.enemies
         : [];
     const pool = [...state.party, ...foes];
-    return pool.find((item) => norm(item.name) === key) ?? findByName(pool, query);
+    return findByName(pool, query);
 }
 
 export function activeEnemies(state) {
@@ -1468,7 +1460,7 @@ function earnXp(state, count, events, underdogMult = 1) {
 
     const leveled = [];
     for (const member of state.party) {
-        if (state.combat?.enemies?.some((e) => e.defected && norm(e.name) === norm(member.name))) continue;
+        if (state.combat?.enemies?.some((e) => e.defected && identityKey(e.name) === identityKey(member.name))) continue;
         const before = getMemberLv(member, state);
         let lv = before;
         let xp = Math.max(0, (member.pc ? state.xp : (member.xp ?? 0)) + count);
@@ -1568,16 +1560,14 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         }
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
-        const answeredAction = answered?.is_user ? scrubStoryActionText(answered.mes) : '';
+        const answeredAction = answered?.is_user ? detectStoryOpeningStrike(state, answered.mes) : null;
         const onFieldPlayerAmbush = Boolean(
             !isBoolFalse(data.playerAmbush) &&
                 !isBoolTrue(data.ambush) &&
                 hasToldPending &&
                 pendingEnc?.onField &&
                 pendingEnc?.spotted &&
-                answeredAction &&
-                STORY_PLAYER_AMBUSH_RE.test(answeredAction) &&
-                !STORY_NEGATED_STRIKE_RE.test(answeredAction),
+                answeredAction?.ambush,
         );
         const playerAmbush = Boolean(
             isBoolTrue(data.playerAmbush) ||
@@ -1648,11 +1638,11 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     const hordeMin = getHordeThreshold(state);
     let droppedForCap = 0;
     const existingActive = activeEnemies(state);
-    const seenSpawnKeys = new Set(state.combat.enemies.map((e) => norm(e.name)));
+    const seenSpawnKeys = new Set(state.combat.enemies.map((e) => identityKey(e.name)));
     let incomingUniqueCount = 0;
     for (const entry of entries) {
         const nm = cleanEntityName(entry?.name, 40);
-        const key = nm ? norm(nm) : '';
+        const key = nm ? identityKey(nm) : '';
         if (!key || seenSpawnKeys.has(key)) continue;
         seenSpawnKeys.add(key);
         incomingUniqueCount += 1;
@@ -1675,7 +1665,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
     for (const entry of entries) {
         if (state.combat.enemies.length >= MAX_BATTLE_ENEMIES) break;
         const name = cleanEntityName(entry.name, 40);
-        if (!name || state.combat.enemies.some((e) => norm(e.name) === norm(name))) continue;
+        if (!name || state.combat.enemies.some((e) => identityKey(e.name) === identityKey(name))) continue;
         if (activeEnemies(state).length >= maxEnemies) {
             droppedForCap += 1;
             continue;
@@ -2176,7 +2166,7 @@ export function previewOutcome(state) {
     if (!c || c.phase !== 'player' || state.gameOver) return null;
     const p = c.pending;
     const actor = currentActor(state);
-    if (!actor || !p || p.invalid || !p.roll) return null;
+    if (!actor || !p || p.invalid || p.needsIntent || !p.roll) return null;
     const foes = activeEnemies(state);
     if (p.action === 'FIGHT' || p.action === 'SHOOT') {
         const ranged = p.action === 'SHOOT';
@@ -2265,7 +2255,7 @@ export function previewSurvival(state) {
     if (previewOutcome(state)) return null;
     const p = c.pending;
     const actor = currentActor(state);
-    if (!actor || !p || p.invalid || !p.roll) return null;
+    if (!actor || !p || p.invalid || p.needsIntent || !p.roll) return null;
     const foes = activeEnemies(state);
     if (!foes.length) return null;
 
@@ -2319,7 +2309,7 @@ export function previewDamageBreakdown(state) {
     if (!c || c.phase !== 'player' || state.gameOver) return null;
     const p = c.pending;
     const actor = currentActor(state);
-    if (!actor || !p || p.invalid || !p.roll) return null;
+    if (!actor || !p || p.invalid || p.needsIntent || !p.roll) return null;
     const foes = activeEnemies(state);
     if (!foes.length) return null;
 
@@ -2776,15 +2766,21 @@ const DIRECT_STRIKE_VERB_RE =
     /\b(attack|attacks|attacking|strike|strikes|striking|slash|slashes|slashing|stab|stabs|stabbing|swing|swings|swinging|sweep|sweeps|sweeping|hit|hits|hitting|punch|punches|punching|kick|kicks|kicking|shoot|shoots|shooting|fire\s+at|cast|casts|casting|smash|smashes|smashing|cleave|cleaves|lunge|lunges|lunging|charge\s+at|bash|bashes|cut|cuts|cutting|slice|slices|slam|slams|impale|crush|bite|claw|tackle|blast|blasts|throw\s+\S+\s+at|hurl)\b/i;
 
 const STORY_OPENING_STRIKE_RE =
-    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|stab|stabs|stabbed|slash|slashes|slashed|strike|strikes|struck|punch|punches|punched|kick|kicks|kicked|swing(?:s)?\s+at|attack|attacks|attacked|tackle|tackles|tackled|ambush|ambushes|ambushed|backstab|blindside|sucker[- ]punch|knock\s+(?:him|her|them|it|the\s+\w+)\s+out|bash|smash|cleave|impale|blast|cast(?:s|ing)?\s+[^,.!?]{1,32}\s+(?:at|on|into|against)|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst)|(?:my|the|a)\s+[\w -]{1,32}\s+at)|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|stab|stabs|stabbed|slash|slashes|slashed|strike|strikes|struck|punch|punches|punched|kick|kicks|kicked|swing(?:s)?\s+at|attack|attacks|attacked|tackle|tackles|tackled|ambush|ambushes|ambushed|backstab|blindside|sucker[- ]punch|knock\s+(?:him|her|them|it|the\s+\w+)\s+out|bash|smash|cleave|impale|blast|cast(?:s|ing)?\s+[^,.!?]{1,32}\s+(?:at|on|into|against)|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
 const STORY_RANGED_STRIKE_RE =
-    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst))|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|gun|pistol|rifle|shotgun|revolver|carbine|smg|glock|makarov|bow|arrow|crossbow|bolt|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
+    /\b(shoot|shoots|shot|shooting|fire\s+(?:at|on|upon|into|a\s+(?:shot|round|burst)|(?:my|the|a)\s+[\w -]{1,32}\s+at)|open\s+fire|pull\s+the\s+trigger|squeeze\s+the\s+trigger|loose(?:s|d)?\s+(?:an?\s+)?(?:arrow|bolt|shot)|snipe|gun|pistol|rifle|shotgun|revolver|carbine|smg|glock|makarov|bow|arrow|crossbow|bolt|(?:throw|throws|threw|hurl|hurls|hurled|lob|lobs|lobbed|toss|tosses|tossed)\s+(?:[^,.!?]{1,32}\s+)?(?:at|into|onto|toward|towards))\b/i;
 const STORY_PLAYER_AMBUSH_RE =
     /\b(ambush|sneak(?:ing)?\s+up|from\s+behind|from\s+(?:cover|the\s+shadows?|concealment|hiding|stealth)|catch(?:ing)?\s+(?:him|her|them|it|the\s+\w+)\s+off[- ]?guard|off[- ]?guard|before\s+(?:he|she|they|it)\s+(?:notices?|sees?|turns?|can\s+react|spots?)|backstab|blindside|sucker[- ]punch|surprise\s+(?:attack|strike|shot)|unaware|silenced\s+shot|get\s+the\s+drop\s+on)\b/i;
 const STORY_NEGATED_STRIKE_RE =
-    /\b(?:don'?t|do\s+not|won'?t|will\s+not|refuse\s+to|stop\s+(?:myself\s+)?from|hold\s+(?:my|our|your)\s+fire|avoid|not\s+(?:going\s+to\s+)?(?:shoot|attack|strike|fire|ambush)|what\s+if|in\s+case(?:\s+of)?|watch(?:ing)?\s+(?:out\s+)?for|guard(?:ing)?\s+against|look(?:ing)?\s+out\s+for|afraid\s+of|worried\s+about|warn(?:ing)?\s+(?:about|of)|(?:was|were|got|get|getting|been)\s+(?:ambushed|attacked|shot|stabbed))\b/i;
+    /\b(?:don'?t|do\s+not|won'?t|will\s+not|never|(?:refuse|decline|hesitate)\s+to|stop\s+(?:myself\s+)?from|hold\s+(?:my|our|your)\s+fire|avoid|not\s+(?:going\s+to\s+)?(?:shoot|attack|strike|fire|ambush)|what\s+if|in\s+case(?:\s+of)?|watch(?:ing)?\s+(?:out\s+)?for|guard(?:ing)?\s+against|look(?:ing)?\s+out\s+for|afraid\s+of|worried\s+about|warn(?:ing)?\s+(?:about|of)|(?:was|were|got|get|getting|been)\s+(?:ambushed|attacked|shot|stabbed))\b/i;
 const STORY_NONCOMBAT_IDIOM_RE = new RegExp(
     [
+        /\b(?:shoot|shoots|shooting|shot|take|snap)\s+(?:(?:a|an|the|another|some|quick|few|group|short|new)\s+)*(?:roll\s+of\s+film|photo(?:graph)?s?|selfies?|video|footage|film|portrait|picture|scene|movie|documentary|interview|hoops?)\b/.source,
+        /\b(?:flu|vaccine|booster|tetanus|insulin|allergy|rabies)\s+shots?\b/.source,
+        /\b(?:kick|kicks|kicked|shoot|shoots|hit|punch|throw|toss|strike)\s+(?:(?:a|the|my|our|his|her|their)\s+)?(?:ball|football|soccer ball|puck|shuttlecock|goal|penalty|home run)\b/.source,
+        /\b(?:attacks?|tackles?|challenges?)\s+(?:(?:the|an?|their|his|her|your|our|this|that)\s+)?(?:premise|argument|position paper|idea|plan|problem|issue|proposal|claim|thesis|theory|policy|logic|assumption|credibility|reputation|evidence|question|task|project|puzzle|work|meal)\b/.source,
+        /\bcast(?:s|ing)?\s+(?:(?:a|an|the|my|our|his|her|their|another|protective|greater|minor|mass)\s+)*(?:heal\w*|ward|shield|barrier|blessing|haste|regen\w*|cure|light|detect|restor\w*|protection|invisibility|disguise|translation|levitation|line|fishing\s+line|net|vote|ballot|shadow|glance|doubt)\b/.source,
+        /\b(?:throw|hurl|toss|lob)(?:s|ed|ing)?\s+[^,.!?]{1,36}\s+(?:into|onto|towards?)\s+(?:the\s+|a\s+)?(?:fire|campfire|sea|water|fountain|well|bin|basket|trash|river|lake|air|sky|ground)\b/.source,
         /\b(?:shoot|shoots|shot|shooting)\s+(?:(?:him|her|them|you|me|us|[a-z]+)\s+)?a\s+(?:quick\s+|sharp\s+|dirty\s+|brief\s+|warm\s+|wry\s+)?(?:look|glance|glare|smile|grin|wink|nod|smirk|scowl|text|message|signal)\b/.source,
         /\b(?:give|gave|worth|take|took|have|had|pour|pours|poured|order|orders|ordered|drink|drinks|drank|down|downs|downed|gulp|sip|grab|buy|bought|offer)\s+(?:(?:it|him|her|them|me|us|another)\s+)?(?:a|one|two|another)?\s*shots?(?:\s+of\b|\b)/.source,
         /\bshots?\s+of\s+(?:whiskey|whisky|bourbon|rum|vodka|tequila|gin|brandy|liquor|booze|sake|ale|espresso|caffeine|adrenaline|courage)\b/.source,
@@ -2802,9 +2798,15 @@ const STORY_NONCOMBAT_IDIOM_RE = new RegExp(
 
 function scrubStoryActionText(text) {
     const raw = String(text ?? '').trim();
-    if (!raw || isOutOfCharacter({ mes: raw })) return '';
+    if (!raw || isOutOfCharacter({ is_user: true, mes: raw })) return '';
     return raw
+        .replace(/’/g, "'")
         .replace(/"[^"\r\n]*"|“[^”\r\n]*”/g, ' ')
+        .replace(/\b(?:(?:can|could|should|would|may|do)\s+(?:i|we)\b|(?:i|we)\s+(?:watch|hear|see|notice|describe|discuss|ask|think\s+about|talk\s+about|(?:am\s+)?(?:plan|prepare|ready|preparing|planning)\s+to)\b|remember\w*|recall\w*|imagin\w*|dream\w*|flashback|yesterday|last\s+(?:night|week)|used\s+to|wonder\s+(?:if|whether)|consider\w*|pretend\w*|rehears\w*)\b[^.!?;]*/gi, ' ')
+        // A threat described by the player is not an attack by their character.
+        .replace(/(?:^|[.!?;]\s*)(?:he|she|they|it|(?:my|our|the)\s+(?:foe|opponent|enemy|enemies|guards?|monster))\s+(?:lands?|attacks?|shoots?|hits?|strikes?|stabs?|kicks?|punches?|casts?|fires?)\b[^,.!?;]*/gi, ' ')
+        .replace(/\bthe\s+\w+\s+(?:attacks?|shoots?|hits?|strikes?|stabs?|kicks?|punches?)\s+(?:me|us)\b/gi, ' ')
+        .replace(/\b(?:shoot|fire)\s+(?:a\s+)?(?:warning\s+shot|into\s+the\s+air)\b/gi, ' ')
         .replace(STORY_NONCOMBAT_IDIOM_RE, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -2818,7 +2820,12 @@ export function detectStoryOpeningStrike(state, text) {
     const cleaned = scrubStoryActionText(text);
     if (!cleaned) return null;
     if (STORY_NEGATED_STRIKE_RE.test(cleaned)) return null;
-    if (!STORY_OPENING_STRIKE_RE.test(cleaned)) return null;
+    const attack = cleaned.match(STORY_OPENING_STRIKE_RE)?.[0];
+    if (!attack) return null;
+    // A spell or a thrown object needs a directed target or an offensive payload.
+    if (/^(?:cast|throw|threw|hurl|lob|toss)/i.test(attack) &&
+        !/\b(?:at|against|grenade|bomb|knife|dagger|spear|axe|missile|bolt|blast|fireball|lightning|acid|flame|curse)\b/i.test(attack)) return null;
+    if (/^shot$/i.test(attack) && !/\b(?:shot\s+at|fire\w*|take\s+aim|headshot|silenced|surprise)\b/i.test(cleaned)) return null;
     const standing = (state?.party ?? []).filter((m) => !m.downed);
     const pc = standing.find((m) => m.pc) ?? state?.party?.[0];
     let opener = pc;
@@ -2904,8 +2911,7 @@ function itemActionClauses(text) {
         });
 }
 
-function itemUsePrevented(reply) {
-    const prose = String(reply ?? '').replace(THINK_BLOCK, '').replace(DETAILS_OR_PLAN_BLOCK, '').replace(/<!--[\s\S]*?-->/g, '');
+function itemUsePrevented(prose) {
     return /\b(?:untouched|unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject)\b/i.test(prose);
 }
 const ITEM_STOP_WORDS = new Set([
@@ -3218,14 +3224,19 @@ function matchItemClause(state, actor, stripped) {
         (it) => it && it.qty > 0 && !it.slot && (it.heal > 0 || it.cure || it.status || it.consumable),
     );
     const textNorm = norm(stripped);
+    const literal = identityKey(stripped);
     const textWords = new Set(wordKeys(stripped));
     let bestItem = null;
     let bestScore = 0;
     for (const it of consumables) {
         const iNorm = norm(it.name);
-        if (!iNorm) continue;
+        if (!iNorm && !literal.includes(identityKey(it.name))) continue;
         let score = 0;
-        if (textNorm.includes(iNorm)) {
+        if (literal.includes(identityKey(it.name))) {
+            score = 200 + it.name.length;
+        } else if (/\p{N}/u.test(it.name) && /\p{N}/u.test(stripped)) {
+            continue;
+        } else if (textNorm.includes(iNorm)) {
             score = 100 + iNorm.length;
         } else {
             const iWords = wordKeys(it.name).filter((w) => w.length >= 3 && !ITEM_STOP_WORDS.has(w));
@@ -3240,9 +3251,12 @@ function matchItemClause(state, actor, stripped) {
         if (score > bestScore) {
             bestScore = score;
             bestItem = it;
+        } else if (score && score === bestScore) {
+            bestItem = null;
         }
     }
     if (bestItem) return { actor: effActor, item: bestItem, target: recipient };
+    if (bestScore) return null;
 
     if (consumables.length) {
         if (/\b(antidote|remedy|panacea|cure|salts)\b/i.test(stripped)) {
@@ -3370,7 +3384,14 @@ export function matchFreeformEnemies(combatOrState, text) {
         return { foe, matched, isComplete, hasUniqueToken };
     });
 
-    const strong = entries.filter((x) => x.isComplete || x.hasUniqueToken);
+    // Word matching strips punctuation and accents. Keep only the named
+    // spelling when two enemies have the same search alias.
+    const literal = identityKey(raw);
+    const strong = entries.filter(({ foe, isComplete, hasUniqueToken }) => {
+        if (!isComplete && !hasUniqueToken) return false;
+        if (literal.includes(identityKey(foe.name))) return true;
+        return !active.some((other) => other !== foe && norm(other.name) === norm(foe.name) && literal.includes(identityKey(other.name)));
+    });
     if (strong.length > 0) {
         const unshadowed = strong.filter((entry) => {
             if (!entry.matched.length) return true;
@@ -3614,6 +3635,8 @@ const FREEFORM_STRONG_TIER_RE =
     /\b(?:strong|heavy|massive|powerful|devastating|full[- ]?(?:force|power|strength|weight)|charged|overpower(?:ing)?|great|giant|huge|colossal|collapse\s+the\s+(?:ceiling|roof|wall)|meteor|inferno|thunderstorm|blizzard)\b/i;
 const FREEFORM_SHOOT_RE =
     /\b(?:shoot|shoots|shooting|fire|fires|firing|snipe|snipes|sniping|aim|aims|aiming|loose|looses|loosing|nock|draw\s+(?:my\s+)?bow|pull\s+the\s+trigger|arrows?|bolts?|bullets?|shots?|longbow|shortbow|crossbow|bow|gun|pistol|revolver|rifle|shotgun|carbine|musket|blaster|sling|slingshot|shuriken|kunai|chakram|javelin|boomerang|blowgun)\b/i;
+const BASIC_ATTACK_RE =
+    /\b(?:fight|melee|headbutt|grapple|uppercut|haymaker|roundhouse|finish\s+(?:him|her|it|them)|fire\s+(?:my|the)\s+(?:gun|rifle|pistol|bow|weapon)|(?:put|send|drive)\s+(?:a|an|the|my)\s+(?:arrow|bolt|bullet|blade|knife)\s+(?:into|through)|maul|whack|bonk|clobber|pummel|lunge|thrust|skewer|pierce|stomp)\b/i;
 const MELEE_ONLY_VERB_RE =
     /\b(?:slash|slashes|slashing|stab|stabs|stabbing|punch|punches|punching|kick|kicks|kicking|swing|swings|swinging|cleave|cleaves|tackle|bite|claw|bash|headbutt|grapple)\b/i;
 
@@ -3765,7 +3788,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     if (!fullRaw) {
         if (movedPos === 'cover') return { action: 'DEFEND' };
         if (movedPos) return { action: 'TALK', description: '' };
-        return { action: 'FIGHT' };
+        return { action: 'FIGHT', needsIntent: true };
     }
 
     // 0. Another party member named as the acting subject on someone else's turn ("Mira shoots the archer" on Kai's turn)
@@ -3803,9 +3826,36 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         };
     }
 
-    const hasStrike = DIRECT_STRIKE_VERB_RE.test(raw);
+    const intent = scrubStoryActionText(raw);
+    const isSupport = FREEFORM_SUPPORT_SKILL_RE.test(raw);
+    const hasStrike = DIRECT_STRIKE_VERB_RE.test(intent) && !STORY_NEGATED_STRIKE_RE.test(intent);
+    // A clear peaceful action can spend a TALK turn. Unknown language or a custom
+    // ability is left for a tagged GM decision, never a guessed hit or surrender.
+    const peaceful = /\b(?:white flag|cease[- ]?fire|credentials|(?:lay|put|set|drop)\s+(?:down\s+)?(?:my|our|the)\s+(?:sword|gun|weapon|arms)\b|^(?:i\s+)?bow(?:\s+down)?[.!]?$)/i;
+    const refusal = /\b(?:refuse to|do not|don't|won't|will not|avoid|never|decline to)\s+(?:(?:want|intend|plan|wish|try|have)\s+to\s+)?(?:fight|attack|strike|shoot|fire|kill|cast|surrender|yield|hurt|harm|hit|punch|kick|stab|slash|throw|use)\b/i;
+    const declined = refusal.test(fullRaw.replace(/’/g, "'"));
+    const nonCombatUse = DIRECT_STRIKE_VERB_RE.test(raw) && !DIRECT_STRIKE_VERB_RE.test(intent);
+    const gesture = !isSupport && !FREEFORM_YIELD_RE.test(raw) &&
+        (peaceful.test(raw) || nonCombatUse || (!intent && !RECRUIT_INTENT_RE.test(raw)));
+    if (!hasStrike && (declined || gesture)) {
+        return { action: 'TALK', description: cleanText(fullRaw, 240) };
+    }
     const foes = activeEnemies(state);
     let matchedFoes = exclusion ? exclusion.remaining : matchFreeformEnemies(state, raw);
+    // Do not turn an ambiguous nickname into a hit on the first foe or an area attack.
+    if (hasStrike && !exclusion) {
+        for (const foe of matchedFoes) {
+            const alias = norm(foe.name);
+            const candidates = foes.filter((other) => norm(other.name) === alias);
+            if (candidates.length > 1 && norm(raw).includes(alias) &&
+                !candidates.some((other) => identityKey(raw).includes(identityKey(other.name)))) {
+                return {
+                    action: 'FIGHT', invalid: true,
+                    invalidReason: 'Use the exact target name. Possible matches include ' + candidates.map((other) => other.name).join(', ') + '.',
+                };
+            }
+        }
+    }
 
     if (exclusion && !exclusion.excluded.length && events) {
         say(events, 'info', `Could not tell who "${cleanText(exclusion.phrase, 40)}" is — treating it as every foe.`);
@@ -3916,7 +3966,6 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     const multiAll = matchedFoes.length >= 2 && matchedFoes.length === foes.length;
     const isNonAttack = isNonAttackFreeform(raw);
     const isMultiTarget = matchedFoes.length >= 2 && !isNonAttack;
-    const isSupport = FREEFORM_SUPPORT_SKILL_RE.test(raw);
     const isPartySupport = isSupport && FREEFORM_PARTY_SUPPORT_RE.test(raw);
     const isMagic = FREEFORM_MAGIC_SKILL_RE.test(raw);
     const arenaHook = !FREEFORM_COVER_MOVE_RE.test(raw) ? R.findArenaHook(raw, c.env) : null;
@@ -4119,6 +4168,8 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
             (hasStatus(actor, 'BOUND') && (actor.pos ?? 'near') === 'far'));
     return {
         action: wantsShoot ? 'SHOOT' : 'FIGHT',
+        ...(!hasStrike && !detectStoryOpeningStrike(state, raw) && !BASIC_ATTACK_RE.test(intent)
+            ? { needsIntent: true } : {}),
         ...(namedFoe ? { target: namedFoe.name } : {}),
         description: cleanText(fullRaw, 240),
     };
@@ -5049,10 +5100,13 @@ function demand(state, data, rng, events) {
 
 function findMatchingItem(list, name, { allowShorthand = true } = {}) {
     const key = norm(name);
-    if (!key) return null;
-    const exact = list.find((item) => norm(item.name) === key);
-    if (exact) return exact;
-    if (!allowShorthand) return null;
+    const exact = exactMatches(list, name);
+    if (exact.length) return exact.length === 1 ? exact[0] : null;
+    if (!key || !allowShorthand) return null;
+    // Never recover a different serial number or dosage by dropping separators.
+    if (/\p{N}/u.test(textOf(name))) return null;
+    const aliases = list.filter((item) => norm(item.name) === key);
+    if (aliases.length) return aliases.length === 1 ? aliases[0] : null;
     const qWords = wordKeys(name);
     if (qWords.length) {
         const wordHits = list.filter((item) => {
@@ -5317,7 +5371,7 @@ function doTalk(state, data, rng, events) {
     const why = [`${verdict} rolls ${lo}–${hi}%: ${gain}`];
     combat.actHistory ??= {};
     const actKeyWords = wordKeys(actName).slice(0, 6).join(' ') || norm(actName);
-    const histKey = `${norm(targetEnemy.name)}|${actKeyWords}`;
+    const histKey = `${identityKey(targetEnemy.name)}|${actKeyWords}`;
     const repeats = combat.actHistory[histKey] ?? 0;
     combat.actHistory[histKey] = repeats + 1;
 
@@ -5418,8 +5472,8 @@ function bindAttackDebuff(state, attacks, data) {
     const turns = toInt(data.turns);
     if (turns !== null && turns <= 0) return false;
     const status = partyDebuff(state, data.status ?? data.name);
-    const target = status && findMember(state, data.target);
-    if (!target) return false;
+    const target = status && findCombatant(state, data.target, { activeEnemiesOnly: true, side: data.targetSide });
+    if (!target || !state.party.includes(target)) return false;
     const source = data.attacker ?? data.actor;
     for (let i = attacks.length - 1; i >= 0; i--) {
         const attack = attacks[i];
@@ -6146,10 +6200,10 @@ function recordNemeses(state, combat) {
     let list = Array.isArray(state.nemeses) ? [...state.nemeses] : [];
     for (const enemy of combat.enemies) {
         const rawName = String(enemy?.name ?? '').trim();
-        const key = norm(rawName);
+        const key = identityKey(rawName);
         if (!key || RESERVED_COMBAT_NAMES.has(rawName.toLowerCase()) || /\s+#?\d+$/.test(rawName)) continue;
-        const idx = list.findIndex((entry) => norm(entry.name) === key);
-        const inParty = state.party.some((m) => norm(m.name) === key);
+        const idx = list.findIndex((entry) => identityKey(entry.name) === key);
+        const inParty = state.party.some((m) => identityKey(m.name) === key);
         if (enemy.state === 'killed' || enemy.defected || inParty) {
             if (idx >= 0) list.splice(idx, 1);
             continue;
@@ -6243,9 +6297,9 @@ function doStatus(state, data, events) {
     if (!rawInput) return;
     const rawTurns = toInt(data.turns);
     const turns = clamp(rawTurns ?? 1, 1, R.MAX_STATUS_TURNS);
-    const target = findCombatant(state, data.target, { activeEnemiesOnly: true });
+    const target = findCombatant(state, data.target, { activeEnemiesOnly: true, side: data.targetSide });
     if (!target) {
-        say(events, 'warn', `STATUS: unknown target "${cleanQueryName(data.target, 40) || '?'}".`);
+        say(events, 'warn', `STATUS: unknown or ambiguous target "${cleanQueryName(data.target, 40) || '?'}".`);
         return;
     }
     const isEnemy = target.line !== undefined;
@@ -6437,7 +6491,7 @@ const ACCESSORY_NAME_RE =
 
 /** Non-weapon ammo, magazines, attachments, holsters, cases, parts, or non-weapon tools that mention a firearm/weapon noun. */
 const NON_GEAR_ITEM_RE =
-    /\b(ammo|ammunition|magazines?|mags?|clips?|shells?|rounds?|bullets?|cartridges?|arrows?|bolts?|quivers?|pellets?|slugs?|canisters?|fuel|cells?|batter(?:y|ies)|holsters?|scabbards?|sheaths?|scopes?|sights?|optics?|suppressors?|silencers?|muzzles?|barrels?|stocks?|grips?|triggers?|receivers?|frames?|springs?|pins?|cases?|crates?|boxes?|chests?|lockers?|safes?|racks?|stands?|mounts?|straps?|(?:rifle|gun|shotgun|carbine|weapon)\s+slings?|parts?|pieces?|scraps?|shards?|fragments?|hilt|pommel|casing|powder|manual|schematic|blueprint|license|permit|cleaning|oil|kit|toy|replicas?|props?|models?|ornaments?|statues?|paintball|airsoft|(?:water|squirt|glue|caulk|radar|massage)\s+guns?|(?:butter|plastic|putty|palette)\s+knives?|(?:butter|plastic|putty|palette)\s+knife|broken|ruined)\b/i;
+    /\b((?:hair|silk|ribbon|satin|decorative|gift|velvet|lace)[ -]bows?|bow[ -]ties?|ammo|ammunition|magazines?|mags?|clips?|shells?|rounds?|bullets?|cartridges?|arrows?|bolts?|quivers?|pellets?|slugs?|canisters?|fuel|cells?|batter(?:y|ies)|holsters?|scabbards?|sheaths?|scopes?|sights?|optics?|suppressors?|silencers?|muzzles?|barrels?|stocks?|grips?|triggers?|receivers?|frames?|springs?|pins?|cases?|crates?|boxes?|chests?|lockers?|safes?|racks?|stands?|mounts?|straps?|(?:rifle|gun|shotgun|carbine|weapon)\s+slings?|parts?|pieces?|scraps?|shards?|fragments?|hilt|pommel|casing|powder|manual|schematic|blueprint|license|permit|cleaning|oil|kit|toy|replicas?|props?|models?|ornaments?|statues?|paintball|airsoft|(?:water|squirt|glue|caulk|radar|massage)\s+guns?|(?:butter|plastic|putty|palette)\s+knives?|(?:butter|plastic|putty|palette)\s+knife|broken|ruined)\b/i;
 
 /**
  * Physical weapon caliber / weight class modifier applied when rolling omitted weapon ATK:
@@ -6546,7 +6600,7 @@ function resolveGearSlot(data, name, { forceGear = false } = {}) {
     const rawSlot = cleanText(data.slot ?? data.type ?? data.kind, 24)
         .toLowerCase()
         .replace(/[^a-z]/g, '');
-    if (!forceGear && (rawSlot === 'none' || rawSlot === 'item' || rawSlot === 'consumable')) return null;
+    if (!forceGear && (['none', 'item', 'prop', 'quest', 'consumable'].includes(rawSlot))) return null;
     if (rawSlot && Object.hasOwn(SLOT_ALIASES, rawSlot)) return SLOT_ALIASES[rawSlot];
     if (isBoolTrue(data.ranged)) return 'ranged';
     if (isBoolTrue(data.weapon)) return 'weapon';
@@ -6739,13 +6793,13 @@ function buildGearItem(
 }
 
 function findKnownGearTemplate(state, name) {
-    const key = norm(name);
+    const key = identityKey(name);
     if (!key) return null;
-    const inInv = state.inventory.find((entry) => entry.slot && norm(entry.name) === key);
+    const inInv = state.inventory.find((entry) => entry.slot && identityKey(entry.name) === key);
     if (inInv) return inInv;
     for (const member of state.party) {
         for (const eq of equippedItems(member)) {
-            if (norm(eq.name) === key) return eq;
+            if (identityKey(eq.name) === key) return eq;
         }
     }
     return null;
@@ -6753,7 +6807,7 @@ function findKnownGearTemplate(state, name) {
 
 function returnGearToInventory(state, gearItem) {
     if (!gearItem || !gearItem.name) return;
-    const existing = state.inventory.find((entry) => norm(entry.name) === norm(gearItem.name));
+    const existing = state.inventory.find((entry) => identityKey(entry.name) === identityKey(gearItem.name));
     if (existing) {
         if (!existing.slot && !existing.consumable && !existing.heal && !existing.cure && !existing.status) {
             Object.assign(existing, { ...cloneGearItem(gearItem), name: existing.name, qty: existing.qty });
@@ -6786,7 +6840,8 @@ function doGive(
     const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
     const wantsCure = isBoolTrue(data.cure);
-    let item = state.inventory.find((entry) => norm(entry.name) === norm(name));
+    const key = identityKey(name);
+    let item = state.inventory.find((entry) => identityKey(entry.name) === key);
     if (item && !item.slot && !item.consumable && !item.heal && !item.cure && !item.status && !wantsHeal && !wantsCure) {
         const upgraded = buildGearItem(state, { ...data, item: item.name }, dice, { uncapped, dropTier });
         if (upgraded) Object.assign(item, { ...upgraded, qty: item.qty });
@@ -6882,7 +6937,7 @@ function doEquip(
         invItem.qty -= 1;
         state.inventory = state.inventory.filter((entry) => entry.qty > 0);
     } else {
-        const alreadyOnTarget = equippedItems(target).find((item) => norm(item.name) === norm(name));
+        const alreadyOnTarget = equippedItems(target).find((item) => identityKey(item.name) === identityKey(name));
         if (alreadyOnTarget) {
             say(events, 'info', `${target.name} already has ${alreadyOnTarget.name} equipped.`);
             return;
@@ -6890,7 +6945,7 @@ function doEquip(
         for (const other of state.party) {
             if (other === target) continue;
             const otherEq = ensureEquipment(other);
-            const heldSlot = R.EQUIP_SLOTS.find((s) => otherEq[s] && norm(otherEq[s].name) === norm(name));
+            const heldSlot = R.EQUIP_SLOTS.find((s) => otherEq[s] && identityKey(otherEq[s].name) === identityKey(name));
             if (heldSlot) {
                 gearToEquip = { ...cloneGearItem(otherEq[heldSlot]), qty: 1 };
                 otherEq[heldSlot] = null;
@@ -7014,8 +7069,8 @@ function doGold(state, data, events) {
 function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false } = {}) {
     syncPcLevel(state);
     const name = cleanEntityName(data.name, 40);
-    // Already in the party under any case or spelling of the name (or a reserved target keyword).
-    if (!name || state.party.some((member) => norm(member.name) === norm(name))) return false;
+    // Reject duplicate roster names while preserving distinct spellings.
+    if (!name || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
     const maxComp = getMaxCompanions(state);
     if (state.party.length > maxComp) {
         say(
@@ -7064,8 +7119,8 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     if (!state.combat) syncPartyFormation(state);
     else collapsePositions(state, null, { quiet: true, allowNullEnv: true });
     if (Array.isArray(state.nemeses)) {
-        const key = norm(name);
-        const filtered = state.nemeses.filter((n) => norm(n.name) !== key);
+        const key = identityKey(name);
+        const filtered = state.nemeses.filter((n) => identityKey(n.name) !== key);
         if (filtered.length) state.nemeses = filtered;
         else delete state.nemeses;
     }
@@ -7073,7 +7128,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         if (formerFoe) {
             formerFoe.state = 'yielded';
             formerFoe.defected = true;
-            state.combat.attacks = state.combat.attacks.filter((a) => norm(a.attacker) !== norm(formerFoe.name));
+            state.combat.attacks = state.combat.attacks.filter((a) => identityKey(a.attacker) !== identityKey(formerFoe.name));
         }
         if (deferTurnThisRound && !state.combat.acted.includes(member.name)) {
             state.combat.acted.push(member.name);
@@ -7092,9 +7147,9 @@ function doLeave(state, data, events) {
     if (!member || member.pc) return;
     if (
         state.combat?.pending &&
-        (norm(state.combat.pending.actor) === norm(member.name) ||
-            state.combat.pending.payments?.some((pay) => norm(pay.name) === norm(member.name)) ||
-            state.combat.pending.team?.some((n) => norm(n) === norm(member.name)))
+        (identityKey(state.combat.pending.actor) === identityKey(member.name) ||
+            state.combat.pending.payments?.some((pay) => identityKey(pay.name) === identityKey(member.name)) ||
+            state.combat.pending.team?.some((n) => identityKey(n) === identityKey(member.name)))
     ) {
         refundPendingSkill(state, state.combat.pending, events);
         delete state.combat.pending;
@@ -7143,12 +7198,12 @@ function clearCombatSpot(entity) {
 }
 
 function clearEngagementWith(state, targetName) {
-    const key = norm(targetName);
+    const key = identityKey(targetName);
     if (!key) return;
     const pool = [...(state?.party ?? []), ...(state?.combat?.enemies ?? [])];
     for (const entity of pool) {
         if (!entity) continue;
-        if (entity.engagedWith && norm(entity.engagedWith) === key) {
+        if (entity.engagedWith && identityKey(entity.engagedWith) === key) {
             delete entity.engagedWith;
             delete entity.spot;
         }
@@ -7191,7 +7246,7 @@ function doPosition(state, data, events) {
         const inferredCover =
             /^(?:behind|under|inside)\b/i.test(rawSpot) && R.matchCoverProp(rawSpot, state.combat.env) ? 'cover' : null;
         const fallbackWho = currentActor(state)?.name ?? state.party[0]?.name ?? 'PC';
-        const target = findCombatant(state, cleanQueryName(data?.target, 40) || fallbackWho, { activeEnemiesOnly: true });
+        const target = findCombatant(state, cleanQueryName(data?.target, 40) || fallbackWho, { activeEnemiesOnly: true, side: data.targetSide });
         pos = inferredCover ?? (target?.pos ?? 'near');
     }
     if (!pos) {
@@ -7203,6 +7258,7 @@ function doPosition(state, data, events) {
         return false;
     }
     if (!state.combat) {
+        if (data.targetSide === 'enemy') return false;
         const targetQuery = cleanQueryName(data?.target, 40);
         const target = targetQuery ? findMember(state, targetQuery) : state.party[0];
         if (!target) {
@@ -7241,7 +7297,7 @@ function doPosition(state, data, events) {
 
     const fallbackWho = currentActor(state)?.name ?? state.party[0]?.name ?? 'PC';
     const targetQuery = cleanQueryName(data?.target, 40);
-    const target = findCombatant(state, targetQuery || fallbackWho, { activeEnemiesOnly: true });
+    const target = findCombatant(state, targetQuery || fallbackWho, { activeEnemiesOnly: true, side: data.targetSide });
     if (!target) {
         say(events, 'warn', `POS: unknown combatant "${targetQuery || '?'}".`);
         return false;
@@ -7414,6 +7470,7 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
     if (locationMoved && !fromFix) delete state.pinnedSceneZone;
     if ('zone' in data) {
         const zone = R.normalizeSceneZone(data.zone);
+        if (!zone && data.zone && events) say(events, 'warn', 'Unclear zone. Confirm Safe or Dangerous in RPG_SCENE.');
         const keepPinned =
             fromAuxiliary &&
             !locationMoved &&
@@ -7439,6 +7496,7 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
     const rawCaptive = data.captive ?? data.freedom ?? data.prisoner;
     if (rawCaptive !== undefined) {
         const captive = R.normalizeSceneCaptive(rawCaptive);
+        if (captive === null && events) say(events, 'warn', 'Unclear captivity. Confirm captive as true or false in RPG_SCENE.');
         if (captive !== null && Boolean(next.captive) !== captive) {
             next.captive = captive;
             changed = true;
@@ -7816,7 +7874,7 @@ function applyFix(state, fix, rng, events) {
         case 'hp':
         case 'maxhp': {
             const value = toInt(fix.value);
-            const target = findCombatant(state, fix.target ?? 'PC');
+            const target = findCombatant(state, fix.target ?? 'PC', { side: fix.targetSide });
             if (!target || value === null) break;
             if (fix.op === 'maxhp') {
                 target.maxHp = clamp(value, 1, 9999);
@@ -7859,7 +7917,7 @@ function applyFix(state, fix, rng, events) {
         }
         case 'lv': {
             const rawVal = toInt(fix.value);
-            const target = findCombatant(state, fix.target ?? 'PC');
+            const target = findCombatant(state, fix.target ?? 'PC', { side: fix.targetSide });
             if (!target || rawVal === null) break;
             const newLv = clamp(rawVal, 1, 2000);
             if (target.line !== undefined) {
@@ -8179,20 +8237,11 @@ function settle(state, rng, events) {
     }
 }
 
-/**
- * Applies one chat message to the state (mutates it) and returns what happened.
- * @param {object} state
- * @param {{mes?: string, is_user?: boolean, is_system?: boolean, extra?: object}} message
- * @param {number} index
- */
-function hasVisibleCombatProse(mes) {
-    const stripped = String(mes ?? '')
+function liveProse(mes) {
+    return eventText(mes)
         .replace(MOM_TAG_PREFIX, 'RPG_')
-        .replace(THINK_BLOCK, ' ')
-        .replace(DETAILS_OR_PLAN_BLOCK, ' ')
-        .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-        .replace(LINE_TAG, ' ');
-    return cleanText(stripped, 40).length > 0;
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n')
+        .replace(LINE_TAG, '\n');
 }
 
 const PLAN_STOP_CLEAN_RE = /\b(?:clean(?:ly)?\s+(?:stop|break|cut|end|handoff|transition)|stop\s+clean(?:ly)?)\b/gi;
@@ -8299,11 +8348,7 @@ function inferForgivingDefenseVerdict(state, mes, attack, hit) {
         }
     }
 
-    const visibleProse = String(mes ?? '')
-        .replace(THINK_BLOCK, '\n')
-        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n')
-        .replace(LINE_TAG, '\n')
+    const visibleProse = liveProse(mes)
         .replace(/^\s*verdicts?\s*[:=][^\r\n]+(?:\r?\n\s*next\s*[:=][^\r\n]+)?/i, '\n');
     if (PROSE_DEFENSE_CLEAN_RE.test(visibleProse) && !PROSE_DEFENSE_HIT_RE.test(visibleProse)) {
         return 'clean';
@@ -8328,6 +8373,7 @@ function inferForgivingActionVerdict(mes, kind) {
     return 'hit';
 }
 
+/** Apply one chat message and return its events. Keep log positions separate from saved dice inputs. */
 export function applyMessage(state, message, index, tags = null, answered = null) {
     const events = [];
     if (!message) return events;
@@ -8340,7 +8386,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
     const isAi = isReply && !state.paused;
     if (isReply) delete state.paused;
 
-    if (message.is_user && !state.paused && currentActor(state)) reserve(state, message.mes, index, events);
+    const rollSeed = (!message.is_user && answered?.is_user ? turnSeed(answered, true) : turnSeed(message)) ?? index;
+    if (message.is_user && !state.paused && currentActor(state)) reserve(state, message.mes, rollSeed, events);
     if (message.is_user && !state.paused && state.combat?.phase === 'defense') {
         state.combat.lastDefenseInput = defenseText(message.mes);
         const savedMode = message.extra?.momentum_defense_code;
@@ -8372,6 +8419,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         let acted = false;
         const found = tags ?? parseTags(message.mes);
+        let prose;
+        const visible = () => (prose ??= liveProse(message.mes));
         const defenseByMember = phase === 'defense' && pendingDefInput && found.some((t) => t.name === 'POS')
             ? defenseInputs(state.combat, pendingDefInput, state.party)
             : null;
@@ -8383,7 +8432,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             phase === 'defense' &&
             pendingDefItem &&
             !found.some((t) => t.name === 'ITEM' && t.data) &&
-            (defenses.length > 0 || (state.forgiving && hasVisibleCombatProse(message.mes)))
+            (defenses.length > 0 || (state.forgiving && visible().trim()))
         ) {
             state.usesEngine = true;
             doItem(state, pendingDefItem, events);
@@ -8416,16 +8465,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const pendingJoinKeys = new Set(
             found
                 .filter((t) => t.name === 'JOIN' && t.data?.name !== undefined)
-                .map((t) => norm(cleanEntityName(t.data.name, 40)))
+                .map((t) => identityKey(cleanEntityName(t.data.name, 40)))
                 .filter(Boolean),
         );
         if (state.forgiving && !found.some((t) => t.name === 'JOIN')) {
-            const visibleForJoin = String(message.mes ?? '')
-                .replace(THINK_BLOCK, '\n')
-                .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-                .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+            const visibleForJoin = visible();
             for (const m of visibleForJoin.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
-                const k = norm(cleanEntityName(m[1], 40));
+                const k = identityKey(cleanEntityName(m[1], 40));
                 if (k) pendingJoinKeys.add(k);
             }
         }
@@ -8441,7 +8487,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const talkTagIdx = found.findIndex((t) => (t.name === 'TALK' || t.name === 'ACT') && t.data);
                 if (talkTagIdx >= 0) {
                     const talkTag = found[talkTagIdx];
-                    const tRng = makeRng(hashString(`${index}|${talkTagIdx}|${talkTag.raw}`));
+                    const tRng = makeRng(hashString(`${rollSeed}|${talkTagIdx}|${talkTag.raw}`));
                     HANDLERS.TALK(
                         state,
                         {
@@ -8459,7 +8505,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     const forgivingFallback = Boolean(
                         state.forgiving &&
                             !pendingJoinKeys.size &&
-                            hasVisibleCombatProse(message.mes) &&
+                            visible().trim() &&
                             (pending.isActCommand ||
                                 (pending.target && findEnemy(state.combat, pending.target, { activeOnly: true }))),
                     );
@@ -8472,7 +8518,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             team: pending.team,
                             forgivingFallback,
                         },
-                        makeRng(index),
+                        makeRng(rollSeed),
                         events,
                     );
                 }
@@ -8481,7 +8527,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 HANDLERS[name](
                     state,
                     { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk) },
-                    makeRng(index),
+                    makeRng(rollSeed),
                     events,
                 );
             }
@@ -8489,8 +8535,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         const awaitsJoin = (targetName) => {
             const cleaned = cleanEntityName(targetName, 40);
-            if (!cleaned || findMember(state, cleaned)) return false;
-            return pendingJoinKeys.has(norm(cleaned));
+            if (!cleaned || exactMatches(state.party, cleaned).length) return false;
+            return pendingJoinKeys.has(identityKey(cleaned));
         };
         const postJoinActions = [];
         const flushPostJoin = () => {
@@ -8537,7 +8583,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 say(events, 'warn', `RPG_${tag.name} had unreadable JSON and was ignored.`);
                 return;
             }
-            const rng = makeRng(hashString(`${index}|${n}|${tag.raw}`));
+            const rng = makeRng(hashString(`${rollSeed}|${n}|${tag.raw}`));
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
@@ -8664,7 +8710,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                 pending.description = pending.description || cleanText(data.name, 120) || 'Skill';
                                 pending.cost = cost;
                                 pending.payments = [{ name: a.name, cost }];
-                                pending.roll ??= rollInt(makeRng(hashString(index + '|roll|' + state.combat.seed)), 1, 6);
+                                pending.roll ??= rollInt(makeRng(hashString(rollSeed + '|roll|' + state.combat.seed)), 1, 6);
                                 acted = true;
                                 skill(state, data, rng, events);
                             } else {
@@ -8724,7 +8770,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                         }
                         if (name === 'FLEE') {
                             pending.action = 'FLEE';
-                            pending.roll = rollInt(makeRng(hashString(index + '|flee|' + state.combat.seed)), 1, 6);
+                            pending.roll = rollInt(makeRng(hashString(rollSeed + '|flee|' + state.combat.seed)), 1, 6);
                             pending.success =
                                 M.canFlee(state.combat, a) &&
                                 pending.roll >= (state.combat.cls === 'MINI-BOSS' ? 5 : 4);
@@ -8856,7 +8902,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 name === 'POS' &&
                 ((!state.combat &&
                     data?.target &&
-                    !findMember(state, data.target) &&
+                    (data.targetSide === 'enemy' || !findMember(state, data.target)) &&
                     found.slice(n + 1).some((t) => t.name === 'ENCOUNTER' && t.data)) ||
                     (R.normalizePosition(data?.pos ?? data?.position ?? data?.value) === 'cover' &&
                         !R.hasCoverProps(state.combat?.env) &&
@@ -8960,7 +9006,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     // mistakenly emitted RPG_TAKE instead of RPG_ITEM, consume & apply its healing/cure/buff via doItem!
                     const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
                     const takenItem = findItem(state, data.item ?? data.name);
-                    if (storyConsume?.item && takenItem && takenItem === storyConsume.item && !itemUsePrevented(message.mes)) {
+                    if (storyConsume?.item && takenItem && takenItem === storyConsume.item && !itemUsePrevented(visible())) {
                         const savedCombat = state.combat;
                         state.combat = null;
                         doItem(
@@ -8995,8 +9041,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
             !state.gameOver &&
             answered?.is_user &&
             !found.some((t) => t.name === 'ITEM' || t.name === 'TAKE' || t.name === 'REST') &&
-            !itemUsePrevented(message.mes) &&
-            hasVisibleCombatProse(message.mes)
+            !itemUsePrevented(visible()) &&
+            visible().trim()
         ) {
             const storyConsume = matchFreeformItem(state, state.party[0], answered.mes);
             if (storyConsume?.item) {
@@ -9007,10 +9053,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         // Forgiving party-banner recovery: if the AI announced `## <Name> joined the party.` (per preset rule)
         // without emitting an RPG_JOIN comment tag, register the join so the companion appears in the HUD.
         if (state.forgiving && !state.gameOver && !found.some((t) => t.name === 'JOIN')) {
-            const visibleProse = String(message.mes ?? '')
-                .replace(THINK_BLOCK, '\n')
-                .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-                .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+            const visibleProse = visible();
             for (const m of visibleProse.matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
                 if (doJoin(state, { name: m[1] }, events, { deferTurnThisRound: deferJoinTurn() })) {
                     state.usesEngine = true;
@@ -9035,7 +9078,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             const standing = state.party.filter((m) => !m.downed);
             if (dueFoes.length && standing.length) {
                 for (const foe of dueFoes) {
-                    const autoRng = makeRng(hashString(`${index}|ambush-attack|${foe.name}`));
+                    const autoRng = makeRng(hashString(`${rollSeed}|ambush-attack|${foe.name}`));
                     const target =
                         foe.cleave && standing.length > 1 ? 'ALL' : standing[Math.floor(autoRng() * standing.length)].name;
                     doAttack(state, { attacker: foe.name, target, name: 'Ambush Strike' }, autoRng, events);
@@ -9044,14 +9087,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
         // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
-        if (state.forgiving && !state.gameOver && state.combat && hasVisibleCombatProse(message.mes)) {
+        if (state.forgiving && !state.gameOver && state.combat && visible().trim()) {
             if (!phase && !acted && !state.combat.ambush && state.combat.phase === 'player' && answered?.is_user) {
                 const opening = detectStoryOpeningStrike(state, answered.mes);
                 if (opening) {
-                    const visibleOpenProse = String(message.mes ?? '')
-                        .replace(THINK_BLOCK, '\n')
-                        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-                        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                    const visibleOpenProse = visible();
                     const pausedOrMissed =
                         /\b(miss(?:es|ed)?\s+wide|whiff(?:s|ed)|jam(?:s|med)|click(?:s|ed)\s+empty|paus(?:es?|ed)\s+before\s+(?:the\s+)?(?:shot|blow|strike))\b/i.test(
                             visibleOpenProse,
@@ -9079,7 +9119,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                 target: proseTarget.name,
                                 verdict: inferForgivingActionVerdict(message.mes, 'FIGHT'),
                             },
-                            makeRng(hashString(`${index}|auto-opening-strike`)),
+                            makeRng(hashString(`${rollSeed}|auto-opening-strike`)),
                             events,
                             {
                                 ranged: opening.ranged,
@@ -9094,14 +9134,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const a = currentActor(state);
                 let proseTargets = null;
                 if ((!pending.target || pending.targetFlexible) && activeEnemies(state).length > 1) {
-                    const visibleProse = String(message.mes ?? '')
-                        .replace(THINK_BLOCK, '\n')
-                        .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-                        .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                    const visibleProse = visible();
                     const proseHits = matchFreeformEnemies(state, visibleProse);
                     if (proseHits.length >= 1) proseTargets = proseHits.map((e) => e.name);
                 }
-                if (a && (pending.action === 'FIGHT' || pending.action === 'SHOOT')) {
+                if (a && !pending.needsIntent && (pending.action === 'FIGHT' || pending.action === 'SHOOT')) {
                     acted = true;
                     state.usesEngine = true;
                     if (pending.freeform && joinedThisReply) {
@@ -9118,7 +9155,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                                     activeEnemies(state)[0]?.name,
                                 verdict: inferForgivingActionVerdict(message.mes, 'FIGHT'),
                             },
-                            makeRng(hashString(`${index}|auto-fight`)),
+                            makeRng(hashString(`${rollSeed}|auto-fight`)),
                             events,
                             { ranged: pending.action === 'SHOOT' },
                         );
@@ -9135,7 +9172,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                             verdict: inferForgivingActionVerdict(message.mes, 'SKILL'),
                             ...(proseTargets ? { targets: proseTargets } : {}),
                         },
-                        makeRng(hashString(`${index}|auto-skill`)),
+                        makeRng(hashString(`${rollSeed}|auto-skill`)),
                         events,
                     );
                     flushDeferredGear();
@@ -9145,7 +9182,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     demand(
                         state,
                         { enemy: proseTargets?.[0] || pending.target, verdict: 'refuses' },
-                        makeRng(hashString(`${index}|auto-surrender`)),
+                        makeRng(hashString(`${rollSeed}|auto-surrender`)),
                         events,
                     );
                     flushDeferredGear();
@@ -9155,7 +9192,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     doYield(
                         state,
                         { verdict: hasAttackTag ? 'refused' : 'accepted' },
-                        makeRng(hashString(`${index}|auto-yield`)),
+                        makeRng(hashString(`${rollSeed}|auto-yield`)),
                         events,
                     );
                     flushDeferredGear();
@@ -9172,7 +9209,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 doDefend(
                     state,
                     { results: autoResults, playerInput: pendingDefInput },
-                    makeRng(hashString(`${index}|auto-defend`)),
+                    makeRng(hashString(`${rollSeed}|auto-defend`)),
                     events,
                 );
                 defended = true;
@@ -9192,10 +9229,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const envCorpse = (state.combat.env?.objects ?? []).some((obj) =>
                     /\b(corpse|cadaver|dead\s+body|remains)\b/i.test(String(obj ?? '')),
                 );
-                const visibleReply = String(message.mes ?? '')
-                    .replace(THINK_BLOCK, '\n')
-                    .replace(DETAILS_OR_PLAN_BLOCK, '\n')
-                    .replace(/<!--[\s\S]*?(?:-->|$)/g, '\n');
+                const visibleReply = visible();
                 const proseCorpse =
                     /\b(dead\s+man|dead\s+woman|dead\s+guard|dead\s+soldier|dead\s+bandit|dead\s+body|lifeless\s+body|corpse|drops?\s+dead|dropped\s+dead|collapses?\s+dead|falls?\s+dead|lies\s+dead|slumps?\s+dead|stops?\s+breathing|blood\s+pools?\s+(?:dark\s+and\s+fast\s+)?beneath\s+(?:his|her|its|their)\s+(?:skull|head))\b/i.test(
                         visibleReply,
@@ -9224,7 +9258,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 } else if (dueFoes.length && standing.length) {
                     state.usesEngine = true;
                     for (const foe of dueFoes) {
-                        const autoRng = makeRng(hashString(`${index}|auto-attack|${foe.name}`));
+                        const autoRng = makeRng(hashString(`${rollSeed}|auto-attack|${foe.name}`));
                         const target =
                             foe.cleave && standing.length > 1
                                 ? 'ALL'
@@ -9259,14 +9293,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
             say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');
         if (state.combat && pending) {
             if (!acted && !pending.invalid && !pending.cost)
-                say(events, 'warn', 'Missing ' + pending.action + ' result. Retry this turn.');
+                say(events, 'warn', pending.needsIntent
+                    ? 'Unclear action. Your turn is still open. Choose a command or clarify your intent.'
+                    : 'Missing ' + pending.action + ' result. Retry this turn.');
             if (!acted && (pending.cost || pending.payments?.length)) {
                 refundPendingSkill(state, pending, events);
                 say(events, 'warn', 'Missing skill verdict. Refunded the cost. Retry this turn.');
             }
             delete state.combat.pending;
         }
-        const rng = makeRng(hashString(`${index}|settle|${state.combat?.seed ?? ''}`));
+        const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
         syncAuxiliaryScene(state, message);
     }
@@ -9274,8 +9310,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
     const fixes = message.extra?.momentum_fixes;
     if (Array.isArray(fixes) && fixes.length) {
         state.usesEngine = true;
-        fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${index}|fix|${n}`)), events));
-        settle(state, makeRng(hashString(`${index}|fixsettle`)), events);
+        fixes.forEach((fix, n) => applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events));
+        settle(state, makeRng(hashString(`${rollSeed}|fixsettle`)), events);
     }
     if (state.aftermath && state.aftermath.at == null) state.aftermath.at = index;
     trackSceneActivityAge(state, isAi);
@@ -9322,6 +9358,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
     // list or the settings later can't change a fight already under way.
     const stored = storedRoll(message.extra?.momentum_encounter);
     if (!stored && detectStoryOpeningStrike(state, message?.mes)) return;
+    const rollSeed = turnSeed(message) ?? index;
     // Otherwise tied to the message (not the reply), so swipes don't reroll; resending does.
     const withCap =
         rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
@@ -9336,15 +9373,15 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
             ? stored
             : rollEncounter(
                   liveRules,
-                  makeRng(hashString(`encounter|${index}|${message.send_date ?? message.mes ?? ''}`)),
+                  makeRng(hashString(`encounter|${rollSeed}|${message.send_date ?? message.mes ?? ''}`)),
                   state.scene,
               );
     if (!stored && result.hit && Array.isArray(state.nemeses) && state.nemeses.length) {
         const eligibleNemeses = state.nemeses.filter(
-            (n) => !state.party.some((m) => norm(m.name) === norm(n.name)),
+            (n) => !state.party.some((m) => identityKey(m.name) === identityKey(n.name)),
         );
         if (eligibleNemeses.length) {
-            const nemRng = makeRng(hashString(`nemesis|${index}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
+            const nemRng = makeRng(hashString(`nemesis|${rollSeed}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
             if (nemRng() < 0.2) {
                 const picked = eligibleNemeses[Math.floor(nemRng() * eligibleNemeses.length)];
                 result.nemesis = { name: picked.name, outcome: picked.outcome };
@@ -9362,6 +9399,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
     const clampedTurns = clamp(toInt(lurkTurns) ?? 3, 1, 8);
     enc.pending = {
         at: index,
+        ...(rollSeed !== index ? { seed: rollSeed } : {}),
         roll,
         foes,
         gender: gender ?? null,
@@ -9394,7 +9432,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
  */
 function encounterWasTold(pending, answered) {
     if (!pending.tracked || pending.spotted) return true;
-    return answered?.extra?.momentum_enc_told === pending.at;
+    return answered?.extra?.momentum_enc_told === (pending.seed ?? pending.at);
 }
 
 /** After any message: a fight that starts takes the rolled encounter's theme; on-field timers & rests tick. */
@@ -9475,7 +9513,7 @@ function encounterAfter(state, message, wasFighting, answered = null, events = n
         }
 
         const toldNow = enc.pending.tracked
-            ? answered?.extra?.momentum_enc_told === enc.pending.at
+            ? answered?.extra?.momentum_enc_told === (enc.pending.seed ?? enc.pending.at)
             : Boolean(encounterLine(enc.pending, state.scene));
         const sceneStillAllows = Boolean(encounterLine(enc.pending, state.scene));
         const nowSpotted = Boolean(enc.pending.spottedByTag || (toldNow && state.usesEngine && sceneStillAllows));
@@ -9554,7 +9592,7 @@ export function replayChat(chat, options = {}) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
             const hasExtra = Boolean(
-                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || worldScene),
+                extra && (extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene),
             );
             if (!message?.is_user && !hasExtra) return;
             if (!hasExtra) return String(message?.send_date ?? '');
@@ -9565,6 +9603,8 @@ export function replayChat(chat, options = {}) {
                 extra?.momentum_enc_told,
                 extra?.momentum_defense_code,
                 extra?.momentum_rules,
+                extra?.momentum_seed,
+                extra?.momentum_reply_seed,
                 worldScene ? [extra.momentum_world.hash, worldScene] : null,
             ]);
         },
@@ -9589,7 +9629,16 @@ export function replayChat(chat, options = {}) {
         }),
         apply(value, message, index) {
             const { state, events, battle } = value;
-            let answered = index > 0 ? chat[index - 1] : null;
+            if (!message || isSystemMessage(message)) {
+                // A correction can be attached to a system note. Keep the pending
+                // action, story choice, and turn rules intact across the note.
+                if (message?.extra?.momentum_fixes?.length) {
+                    const fixes = applyMessage(state, { ...message, is_user: false }, index);
+                    if (fixes.length) events.set(index, fixes);
+                }
+                return;
+            }
+            let answered = chat[storyIndex(chat, index - 1)] ?? null;
             const owner = !message?.is_user && answered?.is_user ? answered : message;
             const saved = owner?.extra?.momentum_rules;
             const rules = saved ? turnRules(saved, liveRules) : liveRules;

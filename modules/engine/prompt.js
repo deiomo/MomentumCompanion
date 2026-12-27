@@ -883,6 +883,42 @@ function formatInvEntry(item) {
     return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
 }
 
+// This is only a view. Never trim the bag used by the HUD, item matching or saves.
+const INVENTORY_BUDGET = 2400;
+function inventoryLine(state, playerMessage, lastAiMessage) {
+    const entries = state.inventory.map(formatInvEntry);
+    if (!entries.length) return 'empty';
+    const length = entries.reduce((sum, entry) => sum + entry.length + 2, -2);
+    if (length <= INVENTORY_BUDGET) return entries.join(', ');
+
+    const normalize = (s) => String(s ?? '').normalize('NFC').toLowerCase();
+    const choice = !state.combat && state.turnChoices !== false
+        ? resolveSelectedChoice(playerMessage, lastAiMessage)?.text : '';
+    const request = normalize(choice || playerMessage);
+    const recent = normalize(state.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text).join(' '));
+    const mention = normalize(lastAiMessage).slice(-3000);
+    const ranked = state.inventory.map((item, index) => {
+        const name = normalize(item.name);
+        const priority = request.includes(name) ? 100 + name.length
+            : recent.includes(name) ? 6
+            : mention.includes(name) ? 5
+            : /\b(?:quest|key|seal|clue|evidence|pass|permit|map|token|code|relic)\b/i.test(name) ? 4
+            : item.heal || item.cure || item.consumable ? 3
+            : item.slot ? 2 : 1;
+        return { index, priority };
+    });
+    ranked.sort((a, b) => b.priority - a.priority || b.index - a.index);
+    let remaining = INVENTORY_BUDGET - 80;
+    const shown = [];
+    for (const { index } of ranked) {
+        const cost = entries[index].length + 2;
+        if (cost > remaining) continue;
+        shown.push(entries[index]);
+        remaining -= cost;
+    }
+    return shown.join(', ') + ' … (' + (entries.length - shown.length) + ' more stacks in HUD, still owned)';
+}
+
 const OPEN_WORLD_LOCATION_RE =
     /\b(fields?|grass(?:lands?)?|meadows?|plains?|prairies?|steppes?|roads?|highways?|trails?|paths?|lanes?|streets?|alleys?|avenues?|markets?|plazas?|squares?|bridges?|crossroads?|forests?|woods?|jungles?|swamps?|marshes?|fens?|bogs?|deserts?|dunes?|wastes?|wastelands?|mountains?|hills?|ridges?|cliffs?|canyons?|valleys?|gorges?|passes?|caves?|caverns?|mines?|ruins?|dungeons?|sewers?|tunnels?|corridors?|stairwells?|coasts?|beaches?|shores?|docks?|harbors?|ports?|wilds?|wilderness|outskirts|frontier|sticks)\b/i;
 const SANCTUARY_LOCATION_RE =
@@ -990,7 +1026,7 @@ function defaultStoryRulesLine(s) {
         s?.codeGearScaling === false
             ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
             : 'or omit stats to let the engine scale & lock them by weapon class';
-    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; for weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
+    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/sold/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_GOLD {"amount":5}, RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
 }
 
 function defaultAftermathLine(s, { choicesActive = true } = {}) {
@@ -1255,13 +1291,16 @@ function statePrompt(
     const lines = [
         headerLine,
         'LV ' + s.level + ' · Party: ' + s.party.map((m) => brief(m, s, { nsfwEnemies })).join(' | '),
-        'Inventory: ' + (s.inventory.map(formatInvEntry).join(', ') || 'empty') +
+        'Inventory: ' + inventoryLine(s, playerMessage, lastAiMessage) +
             ' · ' + s.gold + ' ' + (s.currency || 'money'),
         ...(sceneLine ? [sceneLine] : []),
         ...(equipment.length ? ['Equipment: ' + equipment.join(' || ')] : []),
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
         ...(condLine ? [condLine] : []),
     ];
+    if (c && c.enemies.some((e) => s.party.some((m) => nameKey(m.name) === nameKey(e.name)))) {
+        lines.push('Similar names present. Use exact spelling and include "targetSide":"party" or "targetSide":"enemy" for RPG_STATUS and RPG_POS.');
+    }
     const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
     if (!c || c.phase !== 'defense') {
@@ -1437,6 +1476,15 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return finishCombat(lines.concat('Await a valid player command. No events.'));
+        if (p.needsIntent) {
+            return finishCombat(lines.concat(
+                'Freeform chat input for ' + actor.name + '. Interpret the player’s intent in their language. ' +
+                'Use RPG_TALK for gestures or dialogue, RPG_YIELD only for explicit surrender, ' +
+                (actor.momentum >= 25 && !actor.statuses?.SILENCED ? 'RPG_SKILL for a special ability, ' : '') +
+                'or RPG_FIGHT / RPG_SHOOT only for a clear attack. Give the matching action tag and any attacks due afterward. ' +
+                'If unclear, ask for clarification and emit no events. Never assume hostility.',
+            ));
+        }
         if (scenePlanOn) {
             lines.push(
                 'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain), and still append required <!-- RPG_... --> tag(s) at the very end after prose.',
