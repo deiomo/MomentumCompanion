@@ -4,6 +4,8 @@ import { identityKey } from '../engine/text.js';
 import { cleanIdentity, supportedReturn, verifiedPassage } from '../engine/npcIdentity.js';
 
 export const NOTES = ['bonds', 'memories', 'knows', 'wrongBelief', 'secrets'];
+// Named links describe the current location. A new list replaces the old one.
+export const PROFILE_LISTS = [...NOTES, 'people', 'contains'];
 export const PROFILE_KINDS = ['npcs', 'locations'];
 export const labels = entry => [entry.name, ...(entry.aliases ?? []), ...(entry.formerNames ?? []), entry.publicName].filter(Boolean);
 export const matches = (entry, name) => labels(entry).some(n => identityKey(n) === identityKey(name));
@@ -92,9 +94,9 @@ export function combineProfiles(old, target, next, link, at) {
         .filter(n => !retained.has(identityKey(n)));
     if (overflow.length) next.formerNames = overflow;
     else delete next.formerNames;
-    const locks = union(target?.locks, old?.locks, 32);
+    const locks = union(target?.locks, old?.locks, 64);
     if (locks.length) next.locks = locks;
-    for (const key of NOTES) {
+    for (const key of PROFILE_LISTS) {
         if (old?.[key] || target?.[key]) next[key] = union(old?.[key], target?.[key], 8);
     }
     for (const key of locks) {
@@ -217,6 +219,11 @@ export function reassignRole(world, actor, at) {
         if (same(old.publicName)) old.publicName = past;
         if (same(old.name)) old.name = past;
         old.archive = true;
+    }
+    for (const place of world.locations) {
+        if (!place.people?.some(same) || place.locks?.includes('people')) continue;
+        const people = [...new Set(place.people.map(n => same(n) ? old.publicName || old.name : n))];
+        observe(place, { people }, at);
     }
     history(old, 'role reassigned', actor.origin, old.name, at);
     world.npcs.push({ name: actor.origin, legacyId: actor.id, actorId: actor.id, firstSeen: at, updatedAt: at });

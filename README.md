@@ -168,7 +168,11 @@ For new reveals, quote both complete labels from the same visible reply. Missing
 
 ### Codex continuity
 
-Enable **World Trackers** for automatic profile updates. Your existing tracker call handles these details.
+Open **Codex** from the World bar or use `/momentum-world codex`. Expand a section to read it. **Edit profile** shows every section, including empty ones. The background tracker uses its existing call. If you use inline sheets, import the updated Simple or Unlimited preset to request the same details.
+
+- **NPCs** can record age, species, occupation, whereabouts, mood, ties to the main cast, behavioral triggers and voice. Automatic dialogue samples must match visible quoted speech or a named dialogue line. Check the speaker when several characters are talking. The story receives a short voice example only for a present major character outside combat.
+- **Locations** can record type, scale, parent and child places, routes, usual visitors, services, objects, dangers and schedules. Use exact names for **Part of**, **Contains** and **Notable people**. Select a linked name to open its profile. A reference alone never creates a profile, adds an NPC to the scene or awards an item.
+- **Related activity & news** shows matching A-Life threads and news for the selected profile. Open a headline to read the full report. These sections follow the active timeline without a separate AI call.
 
 - The Codex records confirmed, claimed, suspected, false and unknown identities. For a private reveal use `"public":false` and `"knownBy":["Mara"]`. The roster keeps its public name. The world prompt identifies the secret name only when a recorded witness is present. The profile editor shows the full record. Old chat text, lorebooks and other extensions can still reveal information to the model.
 - Relationships, memories, ambitions, loyalties, knowledge and mistaken beliefs inform conversations and TALK/ACT. Secrets stay out of the story prompt's profile summaries. A deceased NPC cannot join or spawn again until a story quote explicitly describes their successful return or you correct the life status. Defeat alone does not mean death. If a tracker reports an active companion dead, the party keeps that companion and the Codex flags the conflict. To confirm the death, remove the companion from the party and edit their life status. Return wording outside the recognized phrases may need manual correction.

@@ -58,8 +58,9 @@ function makeDom() {
         setAttribute(k, v) { this.attrs[k] = String(v); }
         getAttribute(k) { return this.attrs[k] ?? null; }
         append(...nodes) {
-            for (const n of nodes) {
+            for (let n of nodes) {
                 if (!n) continue;
+                if (typeof n === 'string') n = Object.assign(new FakeEl('#text'), { textContent: n });
                 if (n.parentElement) n.parentElement.children = n.parentElement.children.filter((x) => x !== n);
                 n.parentElement = this;
                 this.children.push(n);
@@ -2281,5 +2282,51 @@ test('offensive ITEM chips switch between foes, group aim and friendly recipient
         delete globalThis.document;
         delete globalThis.window;
         delete globalThis.CSS;
+    }
+});
+
+test('Codex groups, linked navigation and edits work across all three tabs', async () => {
+    const { registerHooks } = await import('node:module');
+    const hooks = registerHooks({
+        resolve(specifier, context, next) {
+            if (!context.parentURL?.endsWith('/worldUi.js') || specifier !== '../../../../extensions.js') return next(specifier, context);
+            const host = 'export const getContext = () => ({ POPUP_TYPE: {}, callGenericPopup: root => document.body.append(root) });';
+            return { url: 'data:text/javascript,' + encodeURIComponent(host), shortCircuit: true };
+        },
+    });
+    const { openCodex } = await import('../modules/worldUi.js').finally(() => hooks.deregister());
+    const { doc, body } = makeDom();
+    const oldDocument = globalThis.document;
+    globalThis.document = doc;
+    try {
+        const edits = [];
+        openCodex({
+            npcs: [{ name: 'Ava', role: 'Pilot', tone: 'low' }],
+            locations: [{ name: 'Port', people: ['Ava'], rules: 'No fire' }, { name: 'Dock', partOf: 'Port' }],
+            news: [{ name: 'Arrival', type: 'Fact', origin: 'Port', event: 'Ava returns' }],
+        }, { onCorrect: change => edits.push(change) && null });
+        const pane = () => body.querySelector('.momentum-codex-pane');
+        const headings = () => pane().querySelectorAll('summary').map(el => el.textContent);
+        const click = label => body.querySelectorAll('button').find(el => el.textContent === label).click();
+        assert.deepEqual(headings(), ['Identity', 'Voice & dialogue', 'Related activity & news']);
+        click('Edit profile');
+        assert.ok(headings().includes('Knowledge, beliefs & secrets'));
+        const control = name => pane().findAll(el => el.getAttribute('aria-label') === name)[0];
+        control('VOICE & TONE').value = 'dry';
+        control('Lock VOICE & TONE').checked = true;
+        click('Save profile');
+        assert.deepEqual(edits[0].fields, { tone: 'dry' });
+        assert.deepEqual(edits[0].locks, ['tone']);
+        click('Cancel');
+        click('Locations (2)');
+        pane().querySelectorAll('.momentum-codex-links button')[0].click();
+        assert.equal(pane().querySelector('.momentum-codex-title').textContent, 'Port');
+        assert.ok(headings().includes('Rules & dangers'));
+        pane().querySelectorAll('.momentum-codex-links button').find(el => el.textContent === 'Ava').click();
+        assert.equal(pane().querySelector('.momentum-codex-title').textContent, 'Ava');
+        click('Fact · Arrival');
+        assert.match(pane().textContent, /Ava returns/);
+    } finally {
+        globalThis.document = oldDocument;
     }
 });

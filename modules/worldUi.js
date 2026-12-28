@@ -6,7 +6,9 @@ import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
 import { mergeEntries, duplicatePairs, conflicts, mergeBlock, mergeExplanation } from './trackers/merges.js';
 import { undoDependencies } from './trackers/timeline.js';
 import { scanCodex } from './trackers/review.js';
-import { NOTES, suggestions, apart } from './trackers/profiles.js';
+import { NPC_SECTIONS, LOCATION_SECTIONS, profileFieldLength } from './trackers/schema.js';
+import { placeLinks, relatedActivity } from './trackers/references.js';
+import { NOTES, PROFILE_LISTS, suggestions, apart } from './trackers/profiles.js';
 import { nameChange, LIFE_STATES } from './engine/npcIdentity.js';
 import { nameKey, identityKey } from './engine/text.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
@@ -146,6 +148,11 @@ const TABS = [
 ];
 
 const FIELD_LABELS = {
+    race: 'RACE / SPECIES', role: 'ROLE / OCCUPATION', statusWhere: 'LAST KNOWN WHEREABOUTS',
+    statusFeel: 'EMOTIONAL STATE', connection: 'CONNECTION TO MAIN CAST', triggers: 'BEHAVIORAL TRIGGERS',
+    tone: 'VOICE & TONE', dialogue: 'EXAMPLE DIALOGUE', partOf: 'PART OF', traffic: 'USUAL OCCUPANTS & TRAFFIC',
+    people: 'NOTABLE PEOPLE', actions: 'ACTIVITIES & SERVICES', objects: 'OBJECTS & RESOURCES',
+    rules: 'RULES & DANGERS', time: 'SCHEDULE & CHANGES', access: 'WAYS IN, OUT & NEARBY DESTINATIONS',
     factionStanding: 'FACTION STANDING', lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
     aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
 };
@@ -179,7 +186,51 @@ function tierRow(npc, pinned, onPin) {
     return row;
 }
 
-function entryDetails(entry, fields, tier = null) {
+function section(title, open = false) {
+    const group = el('details', 'momentum-codex-section');
+    group.open = open;
+    group.append(el('summary', '', title));
+    return group;
+}
+
+function sectionsFor(fields) {
+    return fields === NPC_FIELDS ? NPC_SECTIONS : LOCATION_SECTIONS;
+}
+
+function profileSections(box, world, entry, tab, navigate) {
+    const links = tab.key === 'locations' ? placeLinks(world, entry) : {};
+    for (const [title, keys] of sectionsFor(tab.fields)) {
+        const group = section(title, keys.includes('name') || keys.includes('condition'));
+        for (const key of keys) {
+            if (['name', 'nickname', 'colour'].includes(key)) continue;
+            const label = FIELD_LABELS[key] ?? key.toUpperCase();
+            if (links[key]) {
+                if (!links[key].length) continue;
+                const row = el('div', 'momentum-world-field');
+                row.append(el('span', 'momentum-world-label', label));
+                const values = el('div', 'momentum-codex-links');
+                for (const { kind, target, label } of links[key]) {
+                    values.append(target ? button(label, 'momentum-world-btn', () => navigate(kind, target)) : el('span', '', label));
+                }
+                row.append(values);
+                group.append(row);
+            } else if (entry[key]?.length) group.append(field(label, entry[key]));
+        }
+        if (group.children.length > 1) box.append(group);
+    }
+    const { activity, news } = relatedActivity(world, tab.key, entry);
+    if (activity.length || news.length) {
+        const group = section('Related activity & news');
+        for (const { key, text } of activity) group.append(field(ALIFE_LABELS[key] ?? key, text));
+        for (const item of news) {
+            const label = [item.date, item.type, item.name].filter(Boolean).join(' · ');
+            group.append(button(label, 'momentum-world-btn', () => navigate('news', item)));
+        }
+        box.append(group);
+    }
+}
+
+function entryDetails(entry, tab, tier, world, navigate) {
     const box = el('div', 'momentum-codex-details');
     const title = el('div', 'momentum-codex-title', entry.name);
     if (entry.colour) title.style.borderLeftColor = entry.colour;
@@ -188,7 +239,7 @@ function entryDetails(entry, fields, tier = null) {
     if (tier) box.append(tier);
     if (entry.lifeReview) box.append(field('NEEDS REVIEW', entry.lifeReview));
     if (entry.publicName) box.append(field('PUBLIC NAME', entry.publicName));
-    if (entry.locks?.length) box.append(field('LOCKED', entry.locks.join(', ')));
+    if (entry.locks?.length) box.append(field('LOCKED', entry.locks.map(k => FIELD_LABELS[k] ?? k.toUpperCase()).join(', ')));
     if (entry.identities?.length) {
         const reports = entry.identities.map(r => {
             const scope = r.public ? 'public' : 'private' + (r.knownBy.length ? ' · witnesses ' + r.knownBy.join(', ') : '');
@@ -196,10 +247,11 @@ function entryDetails(entry, fields, tier = null) {
         });
         box.append(field('IDENTITY REPORTS', reports.reverse()));
     }
-    for (const key of fields) {
-        if (['name', 'nickname', 'colour'].includes(key) || !entry[key]) continue;
-        box.append(field(FIELD_LABELS[key] ?? key.toUpperCase(), entry[key]));
-    }
+    if (tab.key === 'news') {
+        for (const key of tab.fields) {
+            if (key !== 'name' && entry[key]) box.append(field(FIELD_LABELS[key] ?? key.toUpperCase(), entry[key]));
+        }
+    } else profileSections(box, world, entry, tab, navigate);
     const when = at => at < 0 ? 'Earlier chat or start' : 'Message ' + (at + 1);
     if (entry.firstSeen != null) {
         const timeline = el('details', 'momentum-codex-history');
@@ -219,7 +271,7 @@ function entryDetails(entry, fields, tier = null) {
     if (entry.history?.length) {
         const history = el('details', 'momentum-codex-history');
         history.append(el('summary', '', 'Development history (' + entry.history.length + ')'));
-        for (const h of [...entry.history].reverse()) history.append(field(when(h.at) + ' · ' + h.key, (h.before || '—') + ' → ' + (h.after || '—')));
+        for (const h of [...entry.history].reverse()) history.append(field(when(h.at) + ' · ' + (FIELD_LABELS[h.key] ?? h.key), (h.before || '—') + ' → ' + (h.after || '—')));
         box.append(history);
     }
     return box;
@@ -228,7 +280,7 @@ function entryDetails(entry, fields, tier = null) {
 function editProfile(entry, keys, submit, cancel) {
     const form = el('div', 'momentum-profile-editor');
     const controls = new Map();
-    for (const key of keys.filter(k => !['name', 'aliases'].includes(k))) {
+    const addControl = (group, key) => {
         const label = FIELD_LABELS[key] ?? key.toUpperCase();
         const row = el('div', 'momentum-profile-row');
         const input = el(key === 'lifeState' ? 'select' : 'textarea', 'text_pole');
@@ -239,20 +291,27 @@ function editProfile(entry, keys, submit, cancel) {
                 input.append(option);
             }
         } else {
-            input.rows = NOTES.includes(key) ? 3 : 2;
-            input.maxLength = NOTES.includes(key) ? 1608 : 600;
+            input.rows = PROFILE_LISTS.includes(key) ? 3 : 2;
+            input.maxLength = profileFieldLength(key);
         }
         input.setAttribute('aria-label', label);
-        input.value = NOTES.includes(key) ? (entry[key] ?? []).join('\n') : entry[key] ?? '';
+        input.value = PROFILE_LISTS.includes(key) ? (entry[key] ?? []).join('\n') : entry[key] ?? '';
         const lock = el('input');
         lock.type = 'checkbox';
         lock.checked = entry.locks?.includes(key) ?? false;
         lock.setAttribute('aria-label', 'Lock ' + label);
         const toggle = el('label', 'momentum-profile-lock');
         toggle.append(lock, ' Lock');
-        row.append(el('span', 'momentum-world-label', label), toggle, input);
-        form.append(row);
+        row.append(el('span', 'momentum-world-label', label + (PROFILE_LISTS.includes(key) ? ' · ONE PER LINE' : '')), toggle, input);
+        group.append(row);
         controls.set(key, { input, lock, initial: input.value });
+    };
+    for (const [title, fields] of sectionsFor(keys)) {
+        const group = section(title, fields.includes('name') || fields.includes('condition'));
+        for (const key of fields) {
+            if (key !== 'name' && key !== 'aliases') addControl(group, key);
+        }
+        form.append(group);
     }
     const save = button('Save profile', 'momentum-world-btn', async () => {
         const fields = {};
@@ -260,7 +319,7 @@ function editProfile(entry, keys, submit, cancel) {
         for (const [key, { input, lock, initial }] of controls) {
             if (lock.checked) locks.push(key);
             if (input.value !== initial || (key === 'lifeState' && lock.checked !== !!entry.locks?.includes(key))) {
-                fields[key] = NOTES.includes(key) ? input.value.split(/\r?\n/) : input.value.trim();
+                fields[key] = PROFILE_LISTS.includes(key) ? input.value.split(/\r?\n/) : input.value.trim();
             }
         }
         save.disabled = true;
@@ -305,17 +364,19 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         panel.hidden = false;
         panel.replaceChildren(el('strong', '', heading), button('Close review', 'momentum-world-btn', close), ...rows);
     };
+    const navigate = (kind, entry) => {
+        state.tab = kind;
+        state.selected = entry;
+        if (entry.archived) archived.checked = true;
+        search.value = state.query = '';
+        close();
+        draw();
+        details.scrollTop = 0;
+    };
     const scan = () => {
         const issues = scanCodex(world);
         display(issues.length ? 'Items to review (' + issues.length + ')' : 'No issues found', issues.map(({ entry, kind, reason }) =>
-            button(entry.name + ' · ' + reason, 'momentum-world-btn', () => {
-                state.tab = kind;
-                state.selected = entry;
-                if (entry.archived) archived.checked = true;
-                search.value = state.query = '';
-                close();
-                draw();
-            })));
+            button(entry.name + ' · ' + reason, 'momentum-world-btn', () => navigate(kind, entry))));
     };
     const log = () => {
         const rows = corrections();
@@ -695,7 +756,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 tier.append(button('Review ' + other.name, 'momentum-world-btn', () => npcs && onMerge ? mergePanel(entry, other) : review(other.name)));
             }
         }
-        details.replaceChildren(state.selected ? entryDetails(state.selected, tab.fields, tier) : el('div', 'momentum-muted', ''));
+        details.replaceChildren(state.selected ? entryDetails(state.selected, tab, tier, world, navigate) : el('div', 'momentum-muted', ''));
     };
     search.addEventListener('input', () => {
         state.query = search.value.trim();

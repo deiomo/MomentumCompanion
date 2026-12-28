@@ -100,6 +100,34 @@ function retention(world, names) {
     };
 }
 
+// Empty or omitted tracker fields are no-ops. Explicit removals survive
+// storage and normalization so a closed shop can actually lose its services.
+const CLEARABLE = ['statusWhere', 'statusFeel', 'condition', 'owner', 'partOf', 'contains',
+    'people', 'traffic', 'actions', 'objects', 'rules', 'time', 'access'];
+
+function checkProfilePatch(entry, found, prose) {
+    for (const key of CLEARABLE) {
+        if (entry[key] == null || String(entry[key]) !== '[clear]') continue;
+        if (found?.[key] != null) entry[key] = null;
+        else delete entry[key];
+    }
+    if (!entry.dialogue || !prose) return;
+    // Only a line of visible speech can serve as a voice sample. A hidden
+    // sheet, a suggested choice or an unquoted narrative phrase cannot.
+    const quotes = [['"', '"'], ['“', '”'], ['‘', '’'], ["'", "'"], ['「', '」'], ['『', '』'], ['«', '»']];
+    const wrapped = quotes.some(([left, right]) => entry.dialogue.startsWith(left) && entry.dialogue.endsWith(right));
+    const sample = wrapped ? entry.dialogue.slice(1, -1).trim() : entry.dialogue;
+    const story = prose().replace(/[ \t]+/g, ' ');
+    const spoken = story.split('\n').some(line => {
+        const pair = line.match(/^\s*(.{1,60}?)\s*[:：]\s*(.+)$/u);
+        const quoted = quotes.some(([left, right]) => line.includes(left + sample + right));
+        if (!pair) return quoted;
+        return identityKey(pair[1]) === identityKey(entry.name) && (quoted || pair[2].trim() === sample);
+    });
+    if (sample && spoken) entry.dialogue = sample;
+    else delete entry.dialogue;
+}
+
 function mergeEntities(list, entries, max, at, { shortNames = false, protect = null, strict = false, prose = null, recent = false } = {}) {
     for (const raw of entries) {
         const { previousName: _previous, correctedBeliefs, disclosedSecrets, ...entry } = raw;
@@ -109,6 +137,7 @@ function mergeEntities(list, entries, max, at, { shortNames = false, protect = n
         // Modern updates can only match a primary name or a verified
         // former name. Similar first names and nicknames go to review.
         const found = strict ? profile(list, entry.name) : findEntity(list, entry, shortNames);
+        checkProfilePatch(entry, found, prose);
         if (strict) {
             delete entry.aliases;
             if (found) entry.name = found.name;
@@ -375,7 +404,27 @@ function renameWorldNpc(world, link, at) {
         resolveBonds(world.npcs, at);
     }
     else if (world.scene && matches(npc, world.scene.location)) world.scene.location = npc.name;
+    refreshPlaceLinks(world, world.locations, at);
     return npc;
+}
+
+// Store public labels before an old role can be reused. Never create a
+// profile from a reference, infer a short name or rewrite locked fields.
+function refreshPlaceLinks(world, places, at, people) {
+    let locations;
+    for (const place of places) {
+        for (const key of ['people', 'partOf', 'contains']) {
+            if (!place[key] || place.locks?.includes(key)) continue;
+            const index = key === 'people' ? (people ??= labelIndex(world.npcs)) : (locations ??= labelIndex(world.locations));
+            const names = new Set();
+            for (const name of [place[key]].flat()) {
+                const target = index.lookup(name, false);
+                if (target !== place) names.add(target?.publicName || target?.name || name);
+            }
+            const next = key === 'partOf' ? [...names][0] : [...names];
+            if (JSON.stringify(place[key]) !== JSON.stringify(next)) observe(place, { [key]: names.size ? next : null }, at);
+        }
+    }
 }
 
 // Rewrite only the subject before a tracker delimiter. Leave quoted
@@ -429,6 +478,9 @@ export function applyUpdate(world, update, at = 0, names = null, changes = reply
     updateKnowledge(world, update, at, options.prose);
     const index = noteEvidence(world, update);
     mergeEntities(world.locations, update.locations ?? [], MAX_ENTRIES.locations, at, { ...options, recent: true });
+    if (update.locations?.some(p => p.partOf || p.people || p.contains)) {
+        refreshPlaceLinks(world, world.locations.filter(p => p.updatedAt === at), at, index);
+    }
     mergeEntities(world.news, update.news ?? [], MAX_ENTRIES.news, at, { strict: options.strict, recent: true });
     if (changes.length || update.scene?.npcs || update.scene?.location || update.alife) canonicalScene(world, index);
     // A partial update moving a named actor between lists supersedes their

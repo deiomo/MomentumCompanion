@@ -3408,6 +3408,28 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     display: none;
 }
 
+.momentum-codex-section {
+    min-width: 0;
+    border-top: 1px solid var(--SmartThemeBorderColor);
+    overflow-wrap: anywhere;
+}
+
+.momentum-codex-section summary {
+    font-weight: 600;
+}
+
+.momentum-codex-section > :is(.momentum-world-field, .momentum-profile-row, button) {
+    margin-block: 6px;
+}
+
+.momentum-codex-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.momentum-codex-section summary,
 .momentum-codex-history summary {
     cursor: pointer;
     padding-block: 6px;

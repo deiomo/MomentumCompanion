@@ -62,10 +62,11 @@ for (let day = crew.length * 2 + 1; day <= 5000; day++) {
     }
     emit(evidence, {
         scene: { npcs: [name, guest], date: 'Day ' + day, location: 'Gate ' + day % 250 },
-        npcs: [{ name, condition: token, knows: ['manifest-' + i] }, { name: guest }],
+        npcs: [{ name, statusWhere: 'Gate ' + day % 250, statusFeel: token, condition: token, knows: ['manifest-' + i] }, { name: guest }],
         alife: { online: [name + ' — ' + token], offline: [] },
         identities, news: [{ name: 'signal ' + day, event: token }],
-        locations: [{ name: 'Gate ' + day % 250, condition: token }],
+        locations: [{ name: 'Gate ' + day % 250, condition: token, partOf: 'Ring ' + day % 5,
+            people: [name], time: 'night shift', objects: 'beacon ' + day }],
     });
     if (day % 500 !== 0) continue;
     const { world } = read(true);
@@ -82,8 +83,13 @@ for (let day = crew.length * 2 + 1; day <= 5000; day++) {
         assert.equal(person.id, ids.get(actor));
         assert.equal(profile(world.npcs, role(j)), person);
         assert.equal(person.condition, recent.get(actor));
+        assert.equal(person.statusFeel, recent.get(actor));
         assert.deepEqual(person.memories, ['serial-' + j]);
     }
+    const gate = world.locations.at(-1);
+    assert.deepEqual(gate.people, [canonical]);
+    assert.equal(gate.name, world.npcs.find(n => n.name === canonical).statusWhere);
+    assert.equal(gate.objects, 'beacon ' + day);
     const block = buildWorldPrompt(world, { mentions: chat.at(-1).mes });
     assert.deepEqual(block.match(/manifest-\d+/g), ['manifest-' + i]);
     assert.ok(block.includes(token));

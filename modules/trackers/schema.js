@@ -4,17 +4,49 @@ import { eventText } from '../engine/eventText.js';
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../engine/rules.js';
 import { cleanIdentity, LIFE_STATES } from '../engine/npcIdentity.js';
 import { nameKey } from '../engine/text.js';
-import { NOTES } from './profiles.js';
+import { PROFILE_LISTS } from './profiles.js';
 
 export const SCENE_FIELDS = ['region', 'location', 'date', 'time', 'weather', 'npcs', 'tasks', 'ooc', 'zone', 'activity', 'captive'];
 export const SCENE_LISTS = ['npcs', 'tasks'];
 export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'factions', 'developments'];
-export const NPC_FIELDS = ['name', 'nickname', 'aliases', 'colour', 'physiology', 'sociology', 'psychology', 'irrationality', 'strengths', 'weaknesses', 'traits', 'alife', 'nemesis', 'backstory', 'lifeState', 'condition', 'ambition', 'loyalty', 'faction', 'factionStanding', ...NOTES];
-export const LOCATION_FIELDS = ['name', 'nickname', 'aliases', 'region', 'layout', 'atmosphere', 'condition', 'owner', 'access', 'alife', 'nemesis', 'backstory'];
+// The reader, editor and both update paths share the same profile fields.
+export const NPC_SECTIONS = [
+    ['Identity', ['name', 'nickname', 'aliases', 'age', 'race', 'role']],
+    ['Current status & whereabouts', ['lifeState', 'condition', 'statusWhere', 'statusFeel']],
+    ['Appearance', ['colour', 'physiology']],
+    ['Personality & behavior', ['psychology', 'traits', 'irrationality', 'triggers', 'ambition']],
+    ['Voice & dialogue', ['tone', 'dialogue']],
+    ['Relationships & allegiances', ['connection', 'bonds', 'sociology', 'loyalty', 'faction', 'factionStanding']],
+    ['Knowledge, beliefs & secrets', ['knows', 'wrongBelief', 'secrets']],
+    ['Memories & backstory', ['memories', 'backstory']],
+    ['Strengths & weaknesses', ['strengths', 'weaknesses']],
+    ['A-Life & Nemesis', ['alife', 'nemesis']],
+];
+export const LOCATION_SECTIONS = [
+    ['Identity & geography', ['name', 'nickname', 'aliases', 'type', 'scale', 'region', 'partOf', 'contains']],
+    ['Layout & accessibility', ['layout', 'access']],
+    ['Atmosphere', ['atmosphere']],
+    ['Occupants & notable people', ['traffic', 'people']],
+    ['Activities & services', ['actions']],
+    ['Objects & resources', ['objects']],
+    ['Rules & dangers', ['rules']],
+    ['Schedules & changes over time', ['time']],
+    ['Current condition & ownership', ['condition', 'owner']],
+    ['Backstory', ['backstory']],
+    ['A-Life & Nemesis', ['alife', 'nemesis']],
+];
+export const NPC_FIELDS = NPC_SECTIONS.flatMap(([, keys]) => keys);
+export const LOCATION_FIELDS = LOCATION_SECTIONS.flatMap(([, keys]) => keys);
 export const NEWS_FIELDS = ['name', 'date', 'type', 'origin', 'involved', 'event', 'effect', 'backstory'];
 
 const FIELD_LENGTH = 600;
 export const LIST_LENGTH = 8;
+
+export function profileFieldLength(key) {
+    if (PROFILE_LISTS.includes(key)) return LIST_LENGTH * 201;
+    if (key === 'dialogue') return 180;
+    return ['name', 'nickname', 'partOf'].includes(key) ? 60 : FIELD_LENGTH;
+}
 
 const norm = nameKey;
 
@@ -41,6 +73,10 @@ export function cleanList(value, commas = false) {
 function fieldKey(raw) {
     const key = norm(raw);
     const aliases = {
+        species: 'race', racespecies: 'race', occupation: 'role', roleoccupation: 'role',
+        statuswhere: 'statusWhere', whereabouts: 'statusWhere', statusfeel: 'statusFeel', emotionalstate: 'statusFeel',
+        behavioraltriggers: 'triggers', voice: 'tone', exampledialogue: 'dialogue',
+        partof: 'partOf', locationtype: 'type', schedule: 'time', services: 'actions', notablepeople: 'people',
         factionstanding: 'factionStanding', correctedbeliefs: 'correctedBeliefs', disclosedsecrets: 'disclosedSecrets',
         lifestate: 'lifeState', lifeevidence: 'lifeEvidence', wrongbelief: 'wrongBelief', relationships: 'bonds',
         color: 'colour', alifestatus: 'alife', npcspresent: 'npcs', presentnpcs: 'npcs', npc: 'npcs',
@@ -82,7 +118,7 @@ export function cleanEntity(raw, fields) {
             continue;
         }
         if (!fields.includes(key)) continue;
-        if (NOTES.includes(key)) {
+        if (PROFILE_LISTS.includes(key)) {
             const items = cleanList(value);
             if (items.length) entity[key] = items;
             continue;
@@ -97,7 +133,7 @@ export function cleanEntity(raw, fields) {
             if (labels.length) entity.aliases = labels;
             continue;
         }
-        const text = cleanText(value, key === 'name' || key === 'nickname' ? 60 : FIELD_LENGTH);
+        const text = cleanText(value, profileFieldLength(key));
         if (text && !EMPTY.test(text)) entity[key] = text;
     }
     if (entity.colour && !/^#[0-9a-f]{3,8}$/i.test(entity.colour)) delete entity.colour;
