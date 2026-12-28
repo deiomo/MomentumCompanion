@@ -28,7 +28,7 @@ const { showControlPanel } = await import('../modules/setupCheck.js').finally(()
 
 for (const mounted of [false, true]) {
     test('Hybrid preserves history before applying the whole chatbar profile once, drawer mounted = ' + mounted, async t => {
-        const settings = { enabled: true, engine: { ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('ai'),
+        const settings = { enabled: true, engine: { ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('code'),
             encounters: { mode: 'normal', method: 'classic' }, forgiving: false } };
         const events = [];
         const calls = [];
@@ -54,15 +54,15 @@ for (const mounted of [false, true]) {
             refresh() { calls.push('refresh'); events.push(structuredClone(settings.engine)); },
             async callGenericPopup() {
                 button.click();
-                assert.equal(settings.engine.chatAction, 'ai');
+                assert.equal(settings.engine.chatAction, 'code');
                 await new Promise(resolve => setImmediate(resolve));
             },
         };
         const result = await showControlPanel(() => settings);
         assert.deepEqual(calls, ['protect', 'save', 'refresh']);
-        assert.equal(events[0].chatAction, 'ai');
-        assert.deepEqual(events[1], { ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('hybrid'), encounters: { mode: 'normal', method: 'classic' } });
-        assert.match(result, /\[Hybrid\] Chatbar profile/i);
+        assert.equal(events[0].chatAction, 'code');
+        assert.deepEqual(events[1], { ...HYBRID_COMBAT_DEFAULTS, encounters: { mode: 'normal', method: 'classic' } });
+        assert.match(result, /\[AI-led\] Chatbar profile/i);
         if (mounted) assert.ok(input.checked);
     });
 }

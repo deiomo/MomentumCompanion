@@ -171,7 +171,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         if (busy) return;
         busy = true;
         try {
-            if (fixes.some((fix) => /^engine\.(code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
+            if (fixes.some((fix) => /^engine\.(contextualCombat|code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
                 fix.prompts?.['momentum-choices'] !== undefined)) await protectHistory();
             if (applyFixes(read(), fixes)) promptsChanged = true;
         } catch (error) {

@@ -28,10 +28,10 @@ export const CONTROL_PRESETS = [
     {
         id: 'hybrid_light',
         label: '🤝 Hybrid (AI judgement for combat rules) · Recommended',
-        description: 'Restores the Hybrid chatbar profile, Conservative recovery and Preview before sending. Code handles encounter rolls, combat math, enemy traits, adaptation, repeated defense penalties, statuses and combos. The AI judges how well actions work and sets gear stats.',
+        description: 'AI-led chat with preview. The GM interprets actions and items, chooses traits and status combinations, and judges repeated tactics. Companion handles turn order, inventory, Momentum, rolls, HP, status and combo calculations, and progression.',
         fixes: [
             { setting: 'enabled', value: true },
-            ...engineFixes({ ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('hybrid') }),
+            ...engineFixes(HYBRID_COMBAT_DEFAULTS),
             { setting: 'engine.encounters.mode', value: 'normal' },
         ],
     },
@@ -42,6 +42,7 @@ export const CONTROL_PRESETS = [
         fixes: [
             { setting: 'enabled', value: true },
             { setting: 'engine.enabled', value: true },
+            { setting: 'engine.contextualCombat', value: false },
             { setting: 'engine.codeGearScaling', value: true },
             { setting: 'engine.forgiving', value: true },
             { setting: 'engine.encounters.mode', value: 'normal' },
@@ -49,6 +50,7 @@ export const CONTROL_PRESETS = [
             { setting: 'engine.enemyTraits', value: true },
             ...engineFixes(chatProfile('code')),
             { setting: 'engine.codeAutoStatuses', value: true },
+            { setting: 'engine.codeStatusCombos', value: false },
             { setting: 'engine.deltaScene', value: true },
             { setting: 'engine.trimRules', value: true },
         ],
@@ -84,7 +86,7 @@ const chatFields = [
     },
     {
         key: 'chatItem', title: 'Consumable use',
-        detail: 'Every mode checks stock and target. Support items help allies. Offensive items hit one foe or, for area items, all enemies. Each attack uses one item, one action and zero Momentum.',
+        detail: 'Every mode checks stock and target. Support items help allies. Offensive items hit one foe or, for area items, all enemies. Each attack uses one item, one action and zero Momentum. Hybrid also lets you describe how to use an ordinary carried object and lets the GM judge its effect.',
         example: 'I give the medic a healing potion.',
         help: {
             code: 'Use a unique inventory match. Name the exact item if several potions fit.',
@@ -199,6 +201,8 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const codeDef = eng.codeDefenseHabits !== false;
     const codeAdapt = eng.codeEnemyAdapt !== false;
     const codeStatuses = eng.codeAutoStatuses !== false;
+    // Explicit settings predating the combo switch retain their original mode.
+    const hybridStatuses = !codeStatuses && (settings.engine?.codeStatusCombos ?? (settings.engine?.codeAutoStatuses == null));
     const deltaScene = eng.deltaScene !== false;
     const trimRules = eng.trimRules !== false;
     const sceneSources = [
@@ -213,19 +217,30 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             group: 'Core Combat & Math',
             title: 'Core Combat Engine (HP, Rolls, Momentum & Levels)',
             owner: engineOn ? 'hybrid' : 'ai',
-            badge: engineOn ? 'CODE + AI VERDICTS' : 'AI ONLY',
+            badge: !engineOn ? 'AI ONLY' : eng.contextualCombat ? 'HYBRID' : 'CODE + AI VERDICTS',
             dimmed: false,
             detail: engineOn
-                ? 'The AI judges how well your move works. The HUD tracks the result.'
+                ? 'Companion keeps turn order, inventory counts, Momentum, dice, HP, status calculations, XP and levels. Choose who interprets tactics and item uses. You can customize the individual controls below.'
                 : 'The AI narrates combat and keeps track of outcomes without the battle HUD.',
             choices: [
                 {
-                    label: 'Code Engine + HUD',
-                    help: 'The engine rolls a six-sided die and calculates damage, healing, HP, Momentum, XP and levels. The AI describes the action and judges its effectiveness.',
-                    active: engineOn,
+                    label: 'Hybrid · AI GM + HUD',
+                    help: 'Use AI-led chat. The GM interprets custom moves, props, enemy traits, adaptations, repeated defenses and status setups. The engine validates the result. Keeps your encounter and preview preferences.',
+                    active: engineOn && eng.contextualCombat,
                     fixes: [
                         { setting: 'enabled', value: true },
-                        { setting: 'engine.enabled', value: true },
+                        ...engineFixes({ enabled: true, contextualCombat: true, ...chatProfile('ai'),
+                            enemyTraits: false, codeAutoStatuses: false, codeStatusCombos: true, codeGearScaling: false }),
+                    ],
+                },
+                {
+                    label: 'Code Engine + HUD',
+                    help: 'Use Code-led chat, registered item effects, gear limits, automatic traits, combos, adaptation and defense penalties. The AI supplies action verdicts.',
+                    active: engineOn && !eng.contextualCombat,
+                    fixes: [
+                        { setting: 'enabled', value: true },
+                        ...engineFixes({ enabled: true, contextualCombat: false, ...chatProfile('code'),
+                            enemyTraits: true, codeAutoStatuses: true, codeStatusCombos: false, codeGearScaling: true }),
                     ],
                 },
                 {
@@ -348,7 +363,8 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             dimmed: !engineOn,
             detail: enemyTraits
                 ? 'Eligible enemies roll separately for Armored and Cleave.'
-                : 'Enemy descriptions and explicit traits can still grant abilities without random rolls.',
+                : eng.contextualCombat ? 'The GM assigns Armored and Cleave explicitly. Names and size alone grant neither trait.'
+                    : 'Enemy descriptions and explicit traits can still grant abilities without random rolls.',
             choices: [
                 {
                     label: 'Code (Auto-Roll)',
@@ -358,7 +374,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
                 },
                 {
                     label: 'AI (No Rolls)',
-                    help: 'Skip both random rolls. The AI can assign traits directly, and enemy names or size can still grant them.',
+                    help: 'Skip both random rolls. In Hybrid the AI must assign each trait explicitly. The structured engine also uses names and size.',
                     active: !enemyTraits,
                     fixes: [{ setting: 'engine.enemyTraits', value: false }],
                 },
@@ -418,24 +434,32 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             id: 'auto_statuses',
             group: 'Encounters, Tactics & Enforcement',
             title: 'Status Infliction & Tactical Combo Procs',
-            owner: !engineOn ? 'ai' : codeStatuses ? 'code' : 'ai',
-            badge: !engineOn ? 'AI (ENGINE OFF)' : codeStatuses ? 'CODE' : 'AI',
+            owner: !engineOn ? 'ai' : codeStatuses ? 'code' : hybridStatuses ? 'hybrid' : 'ai',
+            badge: !engineOn ? 'AI (ENGINE OFF)' : codeStatuses ? 'CODE' : hybridStatuses ? 'HYBRID' : 'AI',
             dimmed: !engineOn,
             detail: codeStatuses
                 ? 'The engine recognizes supported effects and triggers combinations automatically.'
-                : 'The AI must register effects explicitly. Equipment effects still apply.',
+                : hybridStatuses
+                  ? 'The GM sees what a condition means in the scene. Companion calculates damage, duration, stacking, wards and supported combos.'
+                  : 'The AI must register effects explicitly. Equipment effects still apply.',
             choices: [
                 {
                     label: 'Code (Auto-Infer & Combos)',
                     help: 'Infer effects from attack names, skills and battlefield objects. For example, shocking a Chilled target can trigger Conductive Shock.',
                     active: codeStatuses,
-                    fixes: [{ setting: 'engine.codeAutoStatuses', value: true }],
+                    fixes: engineFixes({ codeAutoStatuses: true, codeStatusCombos: false }),
+                },
+                {
+                    label: 'Hybrid (AI Effects & Code Combos)',
+                    help: 'The GM chooses the intended effect. Companion checks defenses and resolves combinations such as shock on a Chilled target. An ordinary attack name alone adds no debuff.',
+                    active: hybridStatuses,
+                    fixes: engineFixes({ codeAutoStatuses: false, codeStatusCombos: true }),
                 },
                 {
                     label: 'AI (Explicit Tags Only)',
                     help: 'Skip automatic combinations and name-based effects. The AI must attach hit effects to an attack so a successful defense can prevent them. Independent effects can be applied separately.',
-                    active: !codeStatuses,
-                    fixes: [{ setting: 'engine.codeAutoStatuses', value: false }],
+                    active: !codeStatuses && !hybridStatuses,
+                    fixes: engineFixes({ codeAutoStatuses: false, codeStatusCombos: false }),
                 },
             ],
         },
@@ -611,7 +635,7 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
             <p class="momentum-guide-intro">
                 <b>Code</b> applies fixed rules. <b>Hybrid</b> combines those rules with AI judgement.
                 <b>AI</b> lets the model decide from the story. You can mix settings.
-                The Hybrid and Full Code buttons also set your chatbar profile to Hybrid and Code-led, respectively.
+                Hybrid selects AI-led chat. Full Code selects Code-led chat.
                 AI-led chat keeps the engine running. Pure AI turns it off. Dimmed rules are saved for when you turn the engine back on.
             </p>
             <div class="momentum-cp-summary">

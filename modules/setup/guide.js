@@ -69,7 +69,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Preview before sending',
-                body: 'The Hybrid quick preset selects Hybrid chat and turns on the preview. Full Code selects Code-led chat. Both restore Conservative recovery. The preview shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
+                body: 'The Hybrid quick preset selects AI-led chat and turns on the preview. Full Code selects Code-led chat. Both restore Conservative recovery. The preview shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
             },
             {
                 lead: 'Mid-battle Prose Length (⚙)',
@@ -104,7 +104,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Defending as a party',
-                body: 'Name each defender and their action. For example, “I dodge right. Mira holds her shield against the arrows.” In Hybrid, the AI judges physical effectiveness. Companion checks each defender’s last three responses and lowers a confirmed repeat by one tier at most. Repeats lose the +5 variety bonus. Holding a shield that still stops the arrows is exempt from the downgrade. The HUD explains each result.',
+                body: 'Name each defender and their action. For example, “I dodge right. Mira holds her shield against the arrows.” In Hybrid, the AI judges physical effectiveness and repetition together. With Code defense penalties, Companion checks each defender’s last three responses and lowers a confirmed repeat by one tier at most. Repeats lose the +5 variety bonus. Holding a shield that still stops the arrows is exempt from the downgrade. The HUD explains each result.',
             },
         ],
     },
@@ -146,7 +146,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Master Control & Prompt Editor',
-                body: 'Open /momentum control from chat or the Wand menu. Hybrid (AI judgement for combat rules) is the recommended default. Companion rolls encounters and dice, tracks HP, levels and Momentum, and handles enemy traits, attack adaptation, repeated defense penalties, status effects and combos. The AI judges how well actions work and sets gear stats. Use /momentum prompts to inspect or customize the live [MOMENTUM ENGINE] prompts.',
+                body: 'Open /momentum control from chat or the Wand menu. Hybrid (AI judgement for combat rules) is the recommended default. Companion handles turn order, inventory, Momentum, battle math and status calculations. The GM sees active conditions in plain language and judges improvised actions, item uses, status setups and enemy adaptation. In ITEM, pick an ordinary prop and describe the attempt, or name the prop in chat. Use /momentum prompts to inspect or customize the live [MOMENTUM ENGINE] prompts.',
             },
             {
                 lead: 'Quick Slash Commands',

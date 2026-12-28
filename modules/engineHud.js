@@ -4,8 +4,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
-import { canBuildResolve, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
+import { activeEnemies, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, parseFixCommand, recapLine } from './engine/core.js';
+import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { placeHud } from './hudWindow.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
@@ -1827,10 +1827,13 @@ function playerMenu(state, actor, send, onFix = null) {
             ui.itemPick = chosenItem;
             const item = usableItems.find(entry => entry.name === chosenItem);
             const hostile = Boolean(item.offense);
-            const recipients = hostile ? [...activeEnemies(state)] : state.party;
+            const prop = state.contextualCombat && isImprovisedProp(item);
+            if (prop) text.placeholder = 'How do you use it? For example, loop the rope around their ankles.';
+            const recipients = prop ? [...activeEnemies(state), ...state.party.filter(m => !m.downed)]
+                : hostile ? [...activeEnemies(state)] : state.party;
             if (item.offense === 'area' && enemies.length > 1) recipients.push({ name: 'All enemies' });
             const chosenRecipient = recipients.some(r => r.name === ui.itemRecipient) ? ui.itemRecipient
-                : hostile ? selectedFoe : actor.name;
+                : hostile || prop ? selectedFoe : actor.name;
             ui.itemRecipient = chosenRecipient;
 
             const itemChips = usableItems.map((entry) => {
@@ -1853,13 +1856,14 @@ function playerMenu(state, actor, send, onFix = null) {
 
             const recipientChips = recipients.map((member) => {
                 const active = member.name === chosenRecipient;
+                const isFoe = hostile || (prop && enemies.includes(member.name));
                 const hpNote = member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`;
                 const chip = button(
-                    member.hp == null ? '⚔ All enemies' : `${hostile ? '⚔' : '🛡'} ${member.name} (${hpNote})`,
-                    `momentum-chip ${hostile ? 'is-foe' : 'is-ally'}${active ? ' is-selected' : ''}`,
+                    member.hp == null ? '⚔ All enemies' : `${isFoe ? '⚔' : '🛡'} ${member.name} (${hpNote})`,
+                    `momentum-chip ${isFoe ? 'is-foe' : 'is-ally'}${active ? ' is-selected' : ''}`,
                     () => {
                         ui.itemRecipient = member.name;
-                        if (hostile && member.hp != null) ui.targetEnemy = member.name;
+                        if (isFoe && member.hp != null) ui.targetEnemy = member.name;
                         ui.focusKey = `itemto:${member.name}`;
                         refreshHud();
                     },
@@ -1872,13 +1876,17 @@ function playerMenu(state, actor, send, onFix = null) {
 
             sub.append(
                 optionRow('Item', itemChips),
-                optionRow(hostile ? 'Enemy' : 'Ally', recipientChips),
+                optionRow(prop ? 'Target' : hostile ? 'Enemy' : 'Ally', recipientChips),
+                ...(prop ? [el('span', 'momentum-muted', 'Describe the use. The GM judges the effect and whether the object is spent. 1 action · 0 Momentum.'), text] : []),
                 ...(hostile ? [el('span', 'momentum-muted', '1 action · 1 item · 0 Momentum' +
                     (item.damage !== false && chosenRecipient === 'All enemies' ? ' · reduced damage per enemy' : ''))] : []),
                 optionButton(
                     `Use ${chosenItem} → ${chosenRecipient}`,
-                    () => sendAndClear(`[${actor.name} ITEM → ${chosenRecipient}] ${chosenItem}`, true),
-                    { className: 'momentum-submit-btn ' + (hostile ? 'is-foe' : 'is-ally') },
+                    () => {
+                        const how = prop && text.value.trim() ? ' | ' + text.value.trim() : '';
+                        sendAndClear(`[${actor.name} ITEM → ${chosenRecipient}] ${chosenItem}${how}`, true);
+                    },
+                    { className: 'momentum-submit-btn ' + (hostile || (prop && enemies.includes(chosenRecipient)) ? 'is-foe' : 'is-ally') },
                 ),
             );
         }
@@ -2217,7 +2225,7 @@ function defenseMenu(state, send) {
     const anyTactical = attacks.some((a) => a.nonDamaging);
     const allTactical = attacks.length > 0 && attacks.every((a) => a.nonDamaging);
     for (const attack of attacks) {
-        const synLabels = attack.nonDamaging || !(attack.autoStatuses ?? (state.codeAutoStatuses !== false))
+        const synLabels = attack.nonDamaging || !statusCombosEnabled(state, attack)
             ? []
             : [
                   ...new Set(

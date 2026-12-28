@@ -4,9 +4,11 @@ import { isSystemMessage, storyIndex } from './text.js';
 import { chatRules } from './interpretation.js';
 
 const defaults = {
+    contextualCombat: false,
     codeDefenseHabits: true,
     codeEnemyAdapt: true,
     codeAutoStatuses: true,
+    codeStatusCombos: false,
     codeGearScaling: true,
     forgiving: false,
     ambushes: false,

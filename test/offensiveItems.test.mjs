@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { replayChat, snapshotState, previewChatAction, parseFixCommand, previewOffensiveItem, previewTurn } from '../modules/engine/core.js';
 import { buildStatePrompt } from '../modules/engine/prompt.js';
-import { chatProfile, HYBRID_COMBAT_DEFAULTS } from '../modules/engine/interpretation.js';
+import { chatProfile } from '../modules/engine/interpretation.js';
 import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
 const ai = (mes, fixes = []) => ({ is_user: false, mes, extra: { momentum_fixes: fixes } });
@@ -16,7 +16,10 @@ const setup = (items = give(bomb), fixes = [], solo = false) => ai(
     (solo ? '' : tag('JOIN', { name: 'Mira' })) + items +
     tag('ENCOUNTER', { ambush: false, enemies: ['Raider', 'Scout'].map(name => ({ name, size: 'strong' })) }),
     [{ op: 'momentum', target: 'Sol', value: 0 }, ...fixes]);
-const run = (chat, settings = {}) => replayChat(chat, { pcName: 'Sol', ...HYBRID_COMBAT_DEFAULTS, enemyTraits: false, ...settings }).state;
+// The structured engine forecasts a registered stack before the reply.
+// Hybrid item verdicts have their own coverage in hybridCombat.test.mjs.
+const run = (chat, settings = {}) => replayChat(chat, { pcName: 'Sol', ...chatProfile('hybrid'),
+    codeAutoStatuses: true, codeGearScaling: false, forgiving: true, ambushes: true, enemyTraits: false, ...settings }).state;
 const damage = state => state.combat.enemies.map(e => e.maxHp - e.hp);
 const result = s => ({ damage: damage(s), qty: s.inventory.map(i => i.qty), acted: s.combat.acted,
     momentum: s.party.map(m => m.momentum), statuses: s.combat.enemies.map(e => e.statuses) });

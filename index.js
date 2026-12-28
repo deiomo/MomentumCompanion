@@ -70,6 +70,10 @@ function mergeDefaults(target, defaults) {
 
 function getSettings() {
     const settings = extension_settings[EXTENSION_NAME] ||= structuredClone(DEFAULT_SETTINGS);
+    // Existing installations keep their configured engine until Hybrid
+    // is selected. New installs already have the current default above.
+    if (settings.engine && settings.engine.contextualCombat == null) settings.engine.contextualCombat = false;
+    if (settings.engine && settings.engine.codeStatusCombos == null) settings.engine.codeStatusCombos = false;
     // The drawer's event handlers keep a reference to this object.
     return Object.assign(settings, mergeDefaults(settings, DEFAULT_SETTINGS));
 }

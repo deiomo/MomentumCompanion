@@ -1,19 +1,3 @@
-// Shared by fresh installations and the recommended Master Control preset.
-// Saved settings and historical turn snapshots keep their explicit switches.
-export const HYBRID_COMBAT_DEFAULTS = {
-    enabled: true,
-    trimRules: true,
-    deltaScene: true,
-    forgiving: true,
-    showChatPreview: true,
-    ambushes: true,
-    enemyTraits: true,
-    codeDefenseHabits: true,
-    codeEnemyAdapt: true,
-    codeAutoStatuses: true,
-    codeGearScaling: false,
-};
-
 // Shared by Master Control, turn snapshots, prompts and replay. All modes use
 // the same combat engine. Only the source of a freeform decision changes.
 export const chatDefaults = {
@@ -43,10 +27,27 @@ export function chatProfile(mode) {
     }
     return {
         ...rules,
-        codeDefenseHabits: mode === 'hybrid' ? HYBRID_COMBAT_DEFAULTS.codeDefenseHabits : mode === 'code',
-        codeEnemyAdapt: mode === 'hybrid' ? HYBRID_COMBAT_DEFAULTS.codeEnemyAdapt : mode === 'code',
+        codeDefenseHabits: mode !== 'ai',
+        codeEnemyAdapt: mode !== 'ai',
     };
 }
+
+// Core ownership and chat parsing are separate controls. Hybrid starts
+// with AI-led interpretation. The mixed parser remains independently available.
+export const HYBRID_COMBAT_DEFAULTS = {
+    enabled: true,
+    contextualCombat: true,
+    trimRules: true,
+    deltaScene: true,
+    forgiving: true,
+    showChatPreview: true,
+    ambushes: true,
+    enemyTraits: false,
+    codeAutoStatuses: false,
+    codeStatusCombos: true,
+    codeGearScaling: false,
+    ...chatProfile('ai'),
+};
 
 // Compare the effective rules so a loaded chat, the setup report and the
 // control panel agree even when a saved configuration omits newer fields.
@@ -119,16 +120,24 @@ export function intentPrompt(state, actor, pending) {
     const lines = [
         'Freeform chat input for ' + actor.name + '. Read the action in context and in the player’s language. No cost or damage is committed yet.',
         'Use exactly one matching player event before any due enemy attacks. Append it as an HTML comment with JSON after prose. Use exact roster names. Active opponents: ' + names + '.',
-        'For gestures, threats, offers and negotiation use RPG_TALK or RPG_ACT. For guarding use RPG_GUARD. Use RPG_FLEE for escape. RPG_YIELD requires unconditional player surrender (accepted or refused). RPG_SURRENDER is a demand to a foe (yields or refuses).',
-        'For a direct attack use RPG_FIGHT or RPG_SHOOT with target and verdict (miss, glancing, hit, critical). For immediate use give RPG_ITEM with actor, item and target using the exact carried consumable. Support items target party members. Offensive items target one active foe, or "All enemies" only for an area item explicitly aimed at the group. One action, one item, zero Momentum. Omit RPG_TAKE and extra hits or statuses for that use.',
+        ...(hint?.alternatives ? [] : [
+            'For gestures, threats, offers and negotiation use RPG_TALK or RPG_ACT. For guarding use RPG_GUARD. Use RPG_FLEE for escape. RPG_YIELD requires unconditional player surrender (accepted or refused). RPG_SURRENDER is a demand to a foe (yields or refuses).',
+            'For a direct attack use RPG_FIGHT or RPG_SHOOT with target and verdict (miss, glancing, hit, critical). For immediate use give RPG_ITEM with actor, item and target using the exact carried consumable. Support items target party members. Offensive items target one active foe, or "All enemies" only for an area item explicitly aimed at the group. One action, one item, zero Momentum. Omit RPG_TAKE and extra hits or statuses for that use.',
+        ]),
         'Treat conditions, memories and preparations as uncommitted. Never assume hostility. If unclear, ask for clarification and emit no events.',
     ];
-    if (actor.momentum >= 25 && !actor.statuses?.SILENCED) {
+    if (!hint?.alternatives && actor.momentum >= 25 && !actor.statuses?.SILENCED) {
         lines.push('For a committed special ability use RPG_SKILL with tier, name, effect, targets and verdict (clean, partial, fizzle). Quick costs 25, Strong 50, Ultimate 100 at LV 3+. Require explicit joint intent for team and deliberate scope for multiple targets.');
     }
     lines.push(waiting.length
         ? 'Stop after this decision. ' + waiting[0].name + ' still has a turn.'
         : 'If the battle continues, telegraph surviving enemies’ attacks with RPG_ATTACK. Never resolve defense here.');
+    if (state.contextualCombat && (hint?.offensive || (!hint?.action && !hint?.alternatives && state.inventory.some(it => it.offense)))) lines.push('For this offensive ITEM include verdict hit, glancing or miss. Only the stored effects can apply.');
+    if (hint?.alternatives) {
+        const choices = hint.alternatives.map(a => 'RPG_' + (a === 'DEFEND' ? 'GUARD' : a));
+        lines.push('For this input choose only ' + choices.join(' or ') + '. Use RPG_TALK or its alias RPG_ACT for an improvised trick. For a strike include target and verdict (miss, glancing, hit, critical).' +
+            (hint.target ? ' Keep the declared target ' + hint.target + '.' : ''));
+    }
     if (hint?.action) {
         const event = hint.action === 'DEFEND' ? 'GUARD' : hint.action;
         lines.push('Use RPG_' + event + (hint.target ? ' targeting ' + hint.target : '') + '. Preserve explicit choices.');

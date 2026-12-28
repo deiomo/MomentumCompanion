@@ -11,7 +11,7 @@ import {
     canMoveToPosition,
 } from '../modules/engine/core.js';
 import { canDemand, canFlee } from '../modules/engine/momentum.js';
-import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { activeStatusCues, buildStatePrompt } from '../modules/engine/prompt.js';
 import {
     PARTY_BUFFS,
     NSFW_PARTY_BUFFS,
@@ -34,6 +34,65 @@ function startFight({ nsfw = false, cls = 'NORMAL BATTLE', enemies = ['Guard'], 
     send(tag('ENCOUNTER', { class: cls, enemies }));
     return { s, send, user: (t) => send(t, true) };
 }
+
+function checkStatusReference(s, options = {}) {
+    const prompt = buildStatePrompt(s, options);
+    const pool = (base, extra) => s.nsfw ? [...base, ...extra] : base;
+    const expected = [
+        ['Party buffs', pool(PARTY_BUFFS, NSFW_PARTY_BUFFS)],
+        ['Party debuffs', pool(PARTY_DEBUFFS, NSFW_PARTY_DEBUFFS)],
+        ['Enemy statuses', pool(ENEMY_STATUSES, NSFW_ENEMY_STATUSES)
+            .filter(st => st !== 'FEAR' || !s.combat || s.combat.cls === 'NORMAL BATTLE')],
+    ];
+    for (const [label, statuses] of expected) {
+        const rows = prompt.split('\n').filter(line => line.startsWith(label + ': '));
+        assert.equal(rows.length, 1, label);
+        const list = rows[0].slice(label.length + 2).split(' (')[0];
+        assert.deepEqual(list.split(', '), statuses, label);
+    }
+    return prompt;
+}
+
+test('status reference follows inventory, player, enemy, defense and freeform prompts even with overrides', () => {
+    const story = createState({ pcName: 'Kai' });
+    assert.match(checkStatusReference(story), /FEAR only in normal battles/);
+    for (const nsfw of [false, true]) {
+        for (const codeAutoStatuses of [false, true]) {
+            const { s, send, user } = startFight({ nsfw });
+            s.codeAutoStatuses = codeAutoStatuses;
+            const opts = { promptOverrides: { enemyTactics: 'Custom tactics.', combatExtra: 'Custom rules.' } };
+            checkStatusReference(s, opts);
+            user('[DEFEND]');
+            checkStatusReference(s, opts);
+            send(tag('ATTACK', { attacker: 'Guard', target: 'Kai', name: 'Strike' }));
+            assert.equal(s.combat.phase, 'defense');
+            checkStatusReference(s, opts);
+
+            const enemy = startFight({ nsfw }).s;
+            enemy.codeAutoStatuses = codeAutoStatuses;
+            enemy.combat.phase = 'enemy';
+            assert.match(checkStatusReference(enemy, opts), /Custom tactics/);
+
+            const freeform = startFight({ nsfw }).s;
+            freeform.codeAutoStatuses = codeAutoStatuses;
+            freeform.combat.pending = { actor: 'Kai', action: 'INTENT', needsIntent: true };
+            assert.match(checkStatusReference(freeform, opts), /Freeform chat input/);
+        }
+    }
+});
+
+test('status names survive identity redaction and respect class and pause restrictions', () => {
+    const { s } = startFight({ cls: 'BOSS' });
+    const opts = { placeLabels: [{ from: 'Guarded', to: 'Outpost' }], tagPrefix: 'MOM_' };
+    const prompt = checkStatusReference(s, opts);
+    assert.doesNotMatch(prompt, /\bFEAR\b|RPG_/);
+    assert.match(prompt, /\bGUARDED\b/);
+    s.paused = true;
+    assert.doesNotMatch(buildStatePrompt(s), /Status reference/);
+    s.paused = false;
+    s.gameOver = true;
+    assert.doesNotMatch(buildStatePrompt(s), /Status reference/);
+});
 
 test('all Normal and NSFW statuses have non-fallback HUD descriptions', () => {
     for (const st of [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS, ...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS]) {
@@ -793,3 +852,21 @@ test('HESITANT status: meaningful TALK/ACT skips attack before 100% Resolve, alt
 
 
 
+
+test('Hybrid supplies a narrative cue for every active party and enemy condition without numeric mechanics', () => {
+    const { s } = startFight({ nsfw: true });
+    s.contextualCombat = true;
+    for (const [entity, pool] of [
+        [s.party[0], [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS, ...PARTY_DEBUFFS, ...NSFW_PARTY_DEBUFFS]],
+        [s.combat.enemies[0], [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES]],
+    ]) {
+        for (const status of pool) {
+            entity.statuses = { [status]: 2 };
+            const cue = activeStatusCues(s);
+            assert.ok(cue?.includes(entity.name + ': ' + status + ' ('), status);
+            assert.doesNotMatch(cue, /[\d×%]|half damage/);
+            entity.statuses = {};
+            assert.equal(activeStatusCues(s), null);
+        }
+    }
+});

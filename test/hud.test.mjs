@@ -2285,6 +2285,36 @@ test('offensive ITEM chips switch between foes, group aim and friendly recipient
     }
 });
 
+test('Hybrid ITEM shows both sides for a prop and sends the intended use with its target', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: s => s };
+    try {
+        const state = replayChat([{
+            is_user: false,
+            mes: '<!-- RPG_GIVE {"item":"Mirror","slot":"item"} -->' +
+                '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":["Scout"],"ambush":false} -->',
+        }], { pcName: 'Sol', contextualCombat: true }).state;
+        const sent = [];
+        renderHud(state, { enabled: true, collapsed: false, send: txt => sent.push(txt), onToggle() {} });
+        const hud = () => doc.getElementById('momentum-hud');
+        const key = name => hud().querySelector('[data-momentum-key="' + name + '"]');
+        key('cmd:ITEM').click();
+        assert.ok(key('itemto:Scout').classList.contains('is-foe'));
+        assert.ok(key('itemto:Sol').classList.contains('is-ally'));
+        key('itemto:Scout').click();
+        hud().querySelector('.momentum-draft-input').value = 'Reflect sunlight';
+        hud().querySelector('.momentum-submit-btn').click();
+        assert.deepEqual(sent, ['[Sol ITEM → Scout] Mirror | Reflect sunlight']);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
 test('Codex groups, linked navigation and edits work across all three tabs', async () => {
     const { registerHooks } = await import('node:module');
     const hooks = registerHooks({

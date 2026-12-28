@@ -149,7 +149,9 @@ test('2. Active-only status cues, compact status cheat-sheet, synonym normalizat
     // Only GUARDED is on the field -> only GUARDED cue is emitted
     const prompt1 = buildStatePrompt(s);
     assert.match(prompt1, /Active status cues: Warden: GUARDED/);
-    assert.doesNotMatch(prompt1, /POISONED|RIPOSTE|CONCEALED/);
+    assert.doesNotMatch(activeStatusCues(s), /POISONED|RIPOSTE|CONCEALED/);
+    assert.match(prompt1, /Party buffs: .*RIPOSTE.*CONCEALED/);
+    assert.match(prompt1, /Party debuffs: .*POISONED/);
     assert.match(prompt1, /Class pattern \(MINI-BOSS\): multi-part or pressured attacks/);
     assert.doesNotMatch(prompt1, /Class pattern \(NORMAL BATTLE\)/);
 

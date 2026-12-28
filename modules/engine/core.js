@@ -368,9 +368,11 @@ export function createState({
     forgiving = false,
     ambushes = false,
     enemyTraits = false,
+    contextualCombat = false,
     codeDefenseHabits = true,
     codeEnemyAdapt = true,
     codeAutoStatuses = true,
+    codeStatusCombos = false,
     codeGearScaling = true,
     maxCompanions = R.MAX_COMPANIONS,
     ...interpretation
@@ -398,9 +400,11 @@ export function createState({
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
         ...(enemyTraits ? { enemyTraits: true } : {}),
+        ...(contextualCombat === true ? { contextualCombat: true } : {}),
         ...(codeDefenseHabits === false ? { codeDefenseHabits: false } : {}),
         ...(codeEnemyAdapt === false ? { codeEnemyAdapt: false } : {}),
         ...(codeAutoStatuses === false ? { codeAutoStatuses: false } : {}),
+        ...(codeStatusCombos === true ? { codeStatusCombos: true } : {}),
         ...(codeGearScaling === false ? { codeGearScaling: false } : {}),
         ...(companionCap !== R.MAX_COMPANIONS ? { maxCompanions: companionCap } : {}),
         // Random encounters: story replies since the last fight, and a rolled fight not started yet.
@@ -997,6 +1001,7 @@ export function previewChatAction(state, input, { previous = '', choices = true 
     if (hint.action === 'ITEM') {
         const it = findItem(state, hint.description);
         parts.push(it ? describeItem(it, hint.target ?? (it.offense ? 'Clarify enemy' : p.actor)) : 'Clarify item');
+        if (hint.improvise) parts.push('GM judges use · 1 action · 0 M');
         if (it?.offense) parts.push(offensiveLabel(it, state.codeAutoStatuses), '1 action', '0 M');
     } else if (hint.target && !hint.targetFlexible) parts.push(hint.multiTargets?.join(', ') ?? hint.target);
     else if (hint.targetFlexible || ['FIGHT', 'SHOOT'].includes(hint.action)) {
@@ -1530,7 +1535,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             isBoolTrue(entry?.armored) ||
             rawTrait === 'guarded' ||
             rawTrait === 'armored' ||
-            (!isBoolFalse(entry?.guarded) &&
+            ((!state.contextualCombat || state.enemyTraits) && !isBoolFalse(entry?.guarded) &&
                 !isBoolFalse(entry?.armored) &&
                 (ARMORED_NAME_RE.test(name) ||
                     (state.enemyTraits === true &&
@@ -1539,7 +1544,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         const isCleave =
             isBoolTrue(entry?.cleave) ||
             rawTrait === 'cleave' ||
-            (!isBoolFalse(entry?.cleave) &&
+            ((!state.contextualCombat || state.enemyTraits) && !isBoolFalse(entry?.cleave) &&
                 (sizeKey === 'strong' ||
                     sizeKey === 'horde' ||
                     CLEAVE_NAME_RE.test(name) ||
@@ -1876,7 +1881,7 @@ function calcSkillStrike(
         !team &&
         Boolean(approach && target.adapt?.active && target.adapt.key === approach.key);
     const synergy =
-        state?.codeAutoStatuses !== false && !fromDefense && !adapted && approach && state
+        state && R.statusCombosEnabled(state) && !fromDefense && !adapted && approach
             ? R.detectSkillSynergy({
                   approach,
                   tierIndex,
@@ -2325,7 +2330,7 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
     }
     const autoStatuses = attack.autoStatuses ?? (state.codeAutoStatuses !== false);
     const rawEnemySyn =
-        autoStatuses && damage > 0
+        R.statusCombosEnabled(state, attack) && damage > 0
             ? R.detectEnemyAttackSynergy({
                   attackName: attack.name ?? '',
                   attackerName: attack.attacker ?? '',
@@ -2342,7 +2347,11 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
         why.push(`${enemySyn.label} ${times(enemySyn.mult)}`);
     }
     damage = damage > 0 ? Math.max(1, Math.round(damage)) : 0;
-    return { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn };
+    // Resolve a matching AI tag once, using the combo duration. A different
+    // explicit effect keeps the usual single-effect priority.
+    const tagged = hit.explicitStatus || attack.explicitStatus;
+    const explicitStatus = attack.autoCombos && tagged === rawEnemySyn?.status ? null : tagged;
+    return { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn, explicitStatus };
 }
 
 /**
@@ -2386,7 +2395,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                     return;
                 }
                 const memberPos = sim.pos ?? 'near';
-                const { damage: finalDmg, autoStatuses, synWard, enemySyn } =
+                const { damage: finalDmg, autoStatuses, synWard, enemySyn, explicitStatus } =
                     defenseDamage(simState, sim, attack, hit, verdict, isRangedAtk, isSweep);
                 const hpLeft = Math.max(0, sim.hp - finalDmg);
                 sim.hp = hpLeft;
@@ -2398,14 +2407,13 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                     useUp(sim, enemySyn.consumeStatus);
                 }
                 if (finalDmg > 0 && sim.hp > 0) {
-                    const explicitStatus = hit.explicitStatus || attack.explicitStatus;
                     if (explicitStatus) {
                         if (!memberResistingGear(sim, explicitStatus)) {
                             applyStatusEffect(simState, sim, explicitStatus, verdict === 'full' ? 2 : 1, {
                                 markFresh: false,
                             });
                         }
-                    } else if (autoStatuses) {
+                    } else if (autoStatuses || synWard || enemySyn?.status) {
                         if (!synWard && enemySyn?.status) {
                             const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
                             applyStatusEffect(simState, sim, enemySyn.status, synTurns, { markFresh: false });
@@ -2447,7 +2455,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
 }
 
 function checkBloodiedFury(state, enemy, events) {
-    if (state?.nsfw || state?.suppressBloodied) return;
+    if (state?.nsfw || state?.suppressBloodied || (state?.contextualCombat && state.codeAutoStatuses === false)) return;
     if (!enemy || enemy.state !== 'active' || enemy.hp <= 0 || enemy.bloodied || enemy.hp * 2 > enemy.maxHp) return;
     enemy.bloodied = true;
     applyStatusEffect(state, enemy, 'ENRAGED', 2, { markFresh: state.combat?.phase === 'defense' });
@@ -3663,6 +3671,17 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         (FREEFORM_YIELD_RE.test(fullRaw) || STRICT_CONSUME_VERB_RE.test(fullRaw) || SOFT_ITEM_USE_VERB_RE.test(fullRaw)))) {
         return { action: 'TALK', withheld: true, description: cleanText(fullRaw, 240) };
     }
+    if (state.contextualCombat && state.chatItem !== 'code' && !itemPostponed(fullRaw) &&
+        !ITEM_NEGATION.test(fullRaw) && !ITEM_SPECULATION.test(fullRaw) && !ITEM_DISCUSSION.test(fullRaw) &&
+        !/[?？]/u.test(fullRaw)) {
+        // An object in a later plan or incidental clause is not this turn's item.
+        const [attempt] = raw.split(/\b(?:then|while (?:holding|carrying|wearing))\b/i, 1);
+        const props = state.inventory.filter(it => isImprovisedProp(it) && mentionsProp(attempt, it.name));
+        if (props.length === 1) {
+            const targets = matchFreeformEnemies(state, attempt);
+            return { action: 'ITEM', description: props[0].name, target: targets.length === 1 ? targets[0].name : undefined };
+        }
+    }
     const thrown = thrownItemCommand(state, fullRaw);
     if (thrown) return thrown;
     if (protectiveStance(raw) && !DIRECT_STRIKE_VERB_RE.test(raw)) return { action: 'DEFEND' };
@@ -4125,6 +4144,13 @@ function deferChatAction(state, actor, p, text, seed) {
         description: p.action === 'ITEM' ? p.description : undefined,
         environment: Boolean(environment), contextualSkill,
     };
+    // A physical attempt may be a trick, a guard or a strike. Preserve the
+    // declared target and never turn a gesture into a paid move or surrender.
+    if (state.contextualCombat && state.chatAction === 'ai' && !hint.team && !p.needsIntent &&
+        ['FIGHT', 'SHOOT', 'DEFEND', 'TALK'].includes(hint.action)) {
+        hint.alternatives = [...new Set([hint.action, 'TALK', 'DEFEND'])];
+        delete hint.action;
+    }
     return pendingDecision(actor, cleanText(text, 600), seed, hint,
         environment ? 'Judge the environmental interaction in this scene. Use TALK for a harmless interaction.'
             : contextualSkill ? 'Distinguish a social gesture from a paid technique using the scene.' : '');
@@ -4140,6 +4166,8 @@ function decideChatAction(state, pending, tag) {
         (data.actor != null && !sameName(data.actor, actor.name))) return null;
     const action = eventAction(tag.name);
     if (hint.action && hint.action !== action) return null;
+    if (hint.alternatives && !hint.alternatives.includes(action)) return null;
+    if (state.contextualCombat && !hint.action && ['YIELD', 'FLEE', 'SURRENDER'].includes(action)) return null;
     if ((hint.environment || hint.contextualSkill) && !['FIGHT', 'SHOOT', 'SKILL', 'TALK', 'DEFEND'].includes(action)) return null;
     if (data.team != null && (!Array.isArray(data.team) || !hint.team ||
         data.team.length !== hint.team.length || !hint.team.every(n => data.team.some(m => sameName(n, m))))) return null;
@@ -4150,6 +4178,7 @@ function decideChatAction(state, pending, tag) {
     const target = rawTarget ?? hint.target;
     if (action === 'ITEM') {
         const it = carriedConsumable(state, data.item ?? data.name);
+        if (state.contextualCombat && it?.offense && !['hit', 'glancing', 'miss'].includes(data.verdict)) return null;
         if (!it || (hint.description && !sameName(hint.description, it.name)) ||
             (hint.candidates && !hint.candidates.includes(it.name)) || (hint.target && !sameName(target, hint.target)) ||
             (hint.offensive && !it.offense) || data.targets != null ||
@@ -4284,6 +4313,17 @@ function reserve(state, text, index, events, decision = null) {
         p.invalidReason = p.candidates ? 'Name one carried item.' : 'Choose a command or clarify the action.';
         say(events, 'warn', p.invalidReason);
         return;
+    }
+    if (state.contextualCombat && p.action === 'ITEM' && !decision && p.description) {
+        // The optional HUD suffix describes the attempt, separate from the stack key.
+        const [name, ...how] = p.description.split(' | ');
+        const matches = exactMatches(state.inventory, name);
+        if (matches.length === 1 && isImprovisedProp(matches[0])) {
+            const hint = { action: 'ITEM', description: matches[0].name, target: p.target,
+                improvise: true, explicit: Boolean(parsedCmd) };
+            c.pending = pendingDecision(a, cleanText(how.join(' | ') || strippedText, 600), index, hint);
+            return;
+        }
     }
     if (!parsedCmd && !p.withheld) {
         const deferred = deferChatAction(state, a, p, strippedText, index);
@@ -5154,6 +5194,62 @@ function findItem(state, name, options) {
     );
 }
 
+export function isImprovisedProp(item) {
+    return Boolean(item?.qty > 0 && !item.slot && !item.offense && !item.heal && !item.cure && !item.status);
+}
+
+function mentionsProp(text, name) {
+    if (NO_SPACES.test(name)) return identityKey(text).includes(identityKey(name));
+    const literal = escapeRe(identityKey(name));
+    return literal && new RegExp('(?:^|[^\\p{L}\\p{N}])' + literal + '(?=$|[^\\p{L}\\p{N}])', 'u').test(identityKey(text));
+}
+
+// Validate one bounded effect before accepting any other events. Improvising
+// never permanently changes the item's registered properties.
+function improvisedUse(state, hint, data) {
+    const items = exactMatches(state.inventory, hint.description);
+    if (items.length !== 1 || !isImprovisedProp(items[0]) || !sameName(data?.item, hint.description) ||
+        (data.actor != null && !sameName(data.actor, currentActor(state)?.name)) ||
+        typeof data.target !== 'string' || data.targets != null || data.team != null ||
+        (hint.target && !sameName(data.target, hint.target)) ||
+        (data.consume != null && typeof data.consume !== 'boolean') ||
+        !['hit', 'glancing', 'miss'].includes(data.verdict)) return null;
+    const effect = data.effect;
+    if (!['damage', 'status', 'buff', 'utility'].includes(effect)) return null;
+    const ally = effect === 'buff';
+    const pool = ally ? R.PARTY_BUFFS : R.ENEMY_STATUSES;
+    const extra = ally ? R.NSFW_PARTY_BUFFS : R.NSFW_ENEMY_STATUSES;
+    const status = data.status;
+    if (ally || effect === 'status') {
+        if (!pool.includes(status) && !(state.nsfw && extra.includes(status))) return null;
+        if (status === 'FEAR' && state.combat.cls !== 'NORMAL BATTLE') return null;
+    } else if (status != null) return null;
+    const targets = exactMatches(ally ? state.party.filter(m => !m.downed) :
+        effect === 'utility' ? [...activeEnemies(state), ...state.party] : activeEnemies(state), data.target);
+    if (targets.length !== 1) return null;
+    return { effect, status, verdict: data.verdict, target: targets[0].name,
+        consume: Boolean(items[0].consumable || data.consume === true) };
+}
+
+function resolveProp(state, actor, item, use, events) {
+    const { target, effect, status, verdict, consume } = use;
+    say(events, 'info', actor.name + ' used ' + item.name + ' → ' + target + ' (' + verdict + ').');
+    if (verdict !== 'miss') {
+        if (effect === 'damage') {
+            const foe = exactMatches(activeEnemies(state), target)[0];
+            const power = R.ITEM_BASE_POWER + R.fightPower(getMemberLv(actor, state), actor.pc);
+            strike(state, actor, foe, power, verdict === 'glancing' ? 0.5 : 1, events, { fromItem: true });
+            useUp(actor, 'CONCEALED');
+        } else if (status) {
+            doStatus(state, { actor: actor.name, target, targetSide: effect === 'buff' ? 'party' : 'enemy',
+                status, turns: verdict === 'glancing' ? 1 : 2 }, events);
+        }
+    }
+    if (consume && --item.qty === 0) state.inventory = state.inventory.filter(it => it !== item);
+    tally(state, 'items');
+    useTurn(state, actor, events);
+}
+
 function offensiveTargets(state, item, target) {
     if (state.combat?.phase !== 'player' || !item?.offense || !item.qty || item.slot || !target) return [];
     const foes = activeEnemies(state);
@@ -5164,16 +5260,18 @@ function offensiveTargets(state, item, target) {
 
 // Resolve only the stored effect. Share cover, resistances, combos, kill
 // credit and escalation with strikes, without weapon procs or skill costs.
-function useOffensiveItem(state, actor, item, target, events) {
+function useOffensiveItem(state, actor, item, target, events, verdict = 'hit') {
     const targets = offensiveTargets(state, item, target);
     if (!targets.length || !actor || actor !== currentActor(state)) return;
     const status = itemStatus(item, state.codeAutoStatuses !== false);
     const area = targets.length > 1;
+    const scale = (area ? R.ITEM_AREA_MULT : 1) * (verdict === 'glancing' ? 0.5 : 1);
     const base = R.ITEM_BASE_POWER + R.fightPower(getMemberLv(actor, state), actor.pc);
     const cue = [({ BURNING: 'fire', CHILLED: 'ice', SHOCKED: 'shock' })[status], item.name].join(' ');
     say(events, 'good', actor.name + ' used ' + item.name + ' → ' + target + '.');
-    for (const foe of targets) {
-        const hit = item.damage === false ? null : strike(state, actor, foe, base, area ? R.ITEM_AREA_MULT : 1, events, {
+    if (verdict === 'miss') say(events, 'info', item.name + ' missed.');
+    for (const foe of verdict === 'miss' ? [] : targets) {
+        const hit = item.damage === false ? null : strike(state, actor, foe, base, scale, events, {
             fromItem: true, mode: 'ranged', isAoE: area, skillText: cue,
         });
         if (status && foe.hp > 0 && hit?.synergy?.status !== status) {
@@ -5198,7 +5296,7 @@ function useOffensiveItem(state, actor, item, target, events) {
 // No inventory, status or turn changes reach the live state.
 export function previewOffensiveItem(state) {
     const p = state.combat?.pending;
-    if (!p?.offensive || p.invalid || p.needsIntent) return null;
+    if (state.contextualCombat || !p?.offensive || p.invalid || p.needsIntent) return null;
     const item = findItem(state, p.description);
     if (!item || !currentActor(state)) return null;
     const copy = { ...state, ...structuredClone({ party: state.party, combat: state.combat, inventory: [item] }) };
@@ -5216,7 +5314,9 @@ function doItem(state, data, events) {
     const actor = inCombat ? resolveActor(state, data, events) : state.party[0];
     if (!actor) return;
     const item = findItem(state, data.item ?? data.name);
-    if (item?.offense) return useOffensiveItem(state, actor, item, data.target, events);
+    const prop = state.combat?.pending?.propUse;
+    if (prop && isImprovisedProp(item)) return resolveProp(state, actor, item, prop, events);
+    if (item?.offense) return useOffensiveItem(state, actor, item, data.target, events, state.contextualCombat ? data.verdict : 'hit');
     if (!item) {
         say(events, 'warn', `There is no "${cleanQueryName(data.item ?? data.name, 40) || '?'}" in the inventory.`);
     } else {
@@ -5447,8 +5547,9 @@ function doTalk(state, data, rng, events) {
     combat.actHistory ??= {};
     const actKeyWords = wordKeys(actName).slice(0, 6).join(' ') || norm(actName);
     const histKey = `${identityKey(targetEnemy.name)}|${actKeyWords}`;
-    const repeats = combat.actHistory[histKey] ?? 0;
-    combat.actHistory[histKey] = repeats + 1;
+    const prior = combat.actHistory[histKey] ?? 0;
+    const repeats = state.contextualCombat && state.codeEnemyAdapt === false ? 0 : prior;
+    combat.actHistory[histKey] = prior + 1;
 
     let capped = false;
     if (gain > 0) {
@@ -5719,6 +5820,7 @@ function doAttack(state, data, rng, events) {
         attacker: attacker.name,
         name,
         autoStatuses,
+        ...(!autoStatuses && state.codeStatusCombos ? { autoCombos: true } : {}),
         ...(rangedAttack ? { ranged: true } : {}),
         ...(explicitHitStatus ? { explicitStatus: explicitHitStatus } : {}),
         hits: hits.map(({ why: _why, ...hit }) => hit),
@@ -5969,7 +6071,7 @@ function doDefend(state, data, rng, events) {
                     }
                 }
             }
-            const { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn } =
+            const { damage, why, autoStatuses, rawEnemySyn, synWard, enemySyn, explicitStatus } =
                 defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep);
             tally(state, 'taken', damage);
             member.hp = Math.max(0, member.hp - damage);
@@ -5997,7 +6099,6 @@ function doDefend(state, data, rng, events) {
                 );
             }
             if (damage > 0 && member.hp > 0) {
-                const explicitStatus = hit.explicitStatus || attack.explicitStatus;
                 if (explicitStatus) {
                     const statusTurns = verdict === 'full' ? 2 : 1;
                     const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
@@ -6018,7 +6119,7 @@ function doDefend(state, data, rng, events) {
                                 : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
                         );
                     }
-                } else if (autoStatuses) {
+                } else if (autoStatuses || synWard || enemySyn?.status) {
                     if (synWard) {
                         say(
                             events,
@@ -8261,7 +8362,10 @@ const HANDLERS = {
     ATTACK: (s, d, rng, ev) => doAttack(s, d, rng, ev),
     DEFEND: (s, d, rng, ev) => doDefend(s, d, rng, ev),
 
-    STATUS: (s, d, rng, ev) => doStatus(s, d, ev),
+    // Independent effects last one turn in Hybrid. Only engine-owned
+    // skills, items, combos and defended hits set their own durations.
+    STATUS: (s, d, rng, ev) => doStatus(s, s.contextualCombat && s.combat && toInt(d.turns) > 0
+        ? { ...d, turns: 1 } : d, ev),
     POS: (s, d, rng, ev) => doPosition(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
     SCENE: (s, d, rng, ev) => doScene(s, d, ev),
@@ -8517,6 +8621,7 @@ function inferForgivingActionVerdict(mes, kind) {
 }
 
 function carriedConsumable(state, name) {
+    if (typeof name !== 'string') return null;
     const hits = exactMatches(state.inventory, name);
     const it = hits.length === 1 && hits[0];
     return it && it.qty > 0 && !it.slot && (it.heal > 0 || it.cure || it.status || it.consumable) ? it : null;
@@ -8594,6 +8699,31 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
 function acceptChatReply(state, found, events, visible) {
     const pending = state.combat?.pending;
     if (pending?.action === 'ITEM' && pending.invalid) return false;
+    if (state.contextualCombat && (pending?.offensive || pending?.hint?.offensive)) {
+        const decisions = found.filter(t => playerEvents.has(t.name));
+        const tag = decisions[0];
+        const hint = pending.hint ?? pending;
+        const d = tag?.data;
+        if (decisions.length !== 1 || tag.name !== 'ITEM' || !d ||
+            (hint.description && !sameName(hint.description, d.item)) ||
+            typeof d.target !== 'string' || (hint.target && !sameName(hint.target, d.target)) || d.targets != null || d.team != null ||
+            (d.actor != null && !sameName(d.actor, pending.actor)) ||
+            !['hit', 'glancing', 'miss'].includes(d.verdict)) return false;
+    }
+    if (pending?.hint?.improvise) {
+        const decisions = found.filter(tag => playerEvents.has(tag.name));
+        if (decisions.length !== 1 || itemUsePrevented(visible())) return false;
+        const [tag] = decisions;
+        if (tag.name === 'ITEM') {
+            const propUse = improvisedUse(state, pending.hint, tag.data);
+            if (!propUse) return false;
+            state.combat.pending = { action: 'ITEM', actor: pending.actor, description: pending.hint.description,
+                target: propUse.target, propUse };
+            return true;
+        }
+        if (pending.hint.explicit || !['ACT', 'TALK'].includes(tag.name)) return false;
+        pending.hint = { action: 'TALK', target: pending.hint.target };
+    }
     if (!pending?.freeform) return true;
     if (pending.invalid) return false;
     const decisions = found.filter(tag => playerEvents.has(tag.name));
@@ -8678,6 +8808,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
     let prose;
     const visible = () => (prose ??= liveProse(message.mes));
     let found = isAi ? tags ?? parseTags(message.mes) : [];
+    const attempt = state.combat?.pending;
+    // A single item verdict owns both its effect and its inventory debit.
+    // Keep enemy responses and arena changes, discard duplicate side effects.
+    const itemVerdict = state.contextualCombat && (attempt?.hint?.improvise || attempt?.offensive ||
+        attempt?.hint?.offensive || (attempt?.needsIntent && found.some(t =>
+            t.name === 'ITEM' && carriedConsumable(state, t.data?.item ?? t.data?.name)?.offense)));
+    if (isAi && itemVerdict) {
+        found = found.filter(t => playerEvents.has(t.name) || ['ENV', 'ATTACK', 'OPTIONS'].includes(t.name));
+    }
     if (isAi && state.combat?.phase === 'player' && !acceptChatReply(state, found, events, visible)) {
         const p = state.combat.pending;
         if (p.cost || p.payments?.length) refundPendingSkill(state, p, events);
@@ -8836,7 +8975,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
                 HANDLERS[name](
                     state,
-                    { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk) },
+                    { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk),
+                        verdict: pending.offensive && state.contextualCombat ? found.find(t => t.name === 'ITEM')?.data?.verdict : undefined },
                     makeRng(rollSeed),
                     events,
                 );
@@ -9712,6 +9852,8 @@ export function replayChat(chat, options = {}) {
             ambushes: Boolean(ambushes),
             enemyTraits: Boolean(enemyTraits),
             ...chatRules(liveRules),
+            contextualCombat: liveRules.contextualCombat,
+            codeStatusCombos: liveRules.codeStatusCombos,
             codeDefenseHabits: codeDefenseHabits !== false,
             codeEnemyAdapt: codeEnemyAdapt !== false,
             codeAutoStatuses: codeAutoStatuses !== false,
@@ -9784,7 +9926,7 @@ export function replayChat(chat, options = {}) {
             let answered = chat[storyIndex(chat, index - 1)] ?? null;
             const owner = !message?.is_user && answered?.is_user ? answered : message;
             const saved = owner?.extra?.momentum_rules;
-            const rules = saved ? turnRules(saved, { ...liveRules, ...chatDefaults }) : liveRules;
+            const rules = saved ? turnRules(saved, { ...liveRules, ...chatDefaults, contextualCombat: false, codeStatusCombos: false }) : liveRules;
             if (saved || state.turnChoices != null) setTurnRules(state, rules);
             if (message?.is_user && saved) state.turnChoices = rules.storyChoices;
             else delete state.turnChoices;

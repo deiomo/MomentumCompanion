@@ -143,6 +143,13 @@ export function fightStreakAdaptChance(priorFights) {
     return Math.min(FIGHT_STREAK_MAX_CHANCE, FIGHT_STREAK_BASE_CHANCE + (n - 1) * FIGHT_STREAK_STEP_CHANCE);
 }
 
+// Full Code infers base effects and combos. Hybrid uses explicit base
+// effects but still resolves combos. An incoming attack owns its rules.
+export function statusCombosEnabled(state, attack) {
+    return attack?.autoCombos ?? attack?.autoStatuses ??
+        (state.codeAutoStatuses !== false || state.codeStatusCombos === true);
+}
+
 export const PARTY_BUFFS = [
     'SHIELDED',
     'EMPOWERED',

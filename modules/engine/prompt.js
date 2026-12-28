@@ -5,6 +5,7 @@ import {
     CHECK_ACT_RE,
     activeEnemies,
     currentActor,
+    isImprovisedProp,
     waitingMembers,
     canAttack,
     hesitantSkipsAttack,
@@ -33,6 +34,8 @@ import {
     NSFW_ENEMY_STATUSES,
     PARTY_BUFFS,
     NSFW_PARTY_BUFFS,
+    PARTY_DEBUFFS,
+    NSFW_PARTY_DEBUFFS,
     EQUIP_SLOTS,
     ADAPTED_SKILL_MULT,
     CREATIVE_SKILL_REFUNDS,
@@ -41,6 +44,7 @@ import {
     formatGearStats,
     classifySkillApproach,
     detectSkillSynergy,
+    statusCombosEnabled,
     detectEnemyAttackSynergy,
     findArenaHook,
     hasFlammableArena,
@@ -160,6 +164,40 @@ const ENEMY_STATUS_CUES = {
     SATISFIED: 'sated — sluggish single-target attacks only',
     ENTHRALLED: 'enthralled by desire',
     UNDRESSED: 'undressed and off-guard',
+};
+
+// Hybrid describes what the GM can observe. Timers, stat modifiers and
+// escalation checks stay in the simulation and the player's HUD.
+const HYBRID_PARTY_CUES = {
+    ...PARTY_STATUS_CUES,
+    EMPOWERED: 'striking with renewed strength',
+    INSPIRED: 'encouraged and fighting with confidence',
+    REGENERATING: 'wounds are closing',
+    SURGING: 'gathering momentum rapidly',
+    BRACED: 'braced to absorb the next impact',
+    SHIELDED: 'protected by a shield',
+    STRIPPED: 'clothing torn away or removed, leaving the character exposed. Follow the established outfit',
+    EDGED: 'struggling to maintain composure',
+    DISARMED: 'weapon knocked loose, cannot shoot',
+    CHILLED: 'numb with cold',
+    AROUSED: 'flushed and distracted',
+    BURNING: 'on fire',
+    POISONED: 'suffering ongoing effects of poison',
+    BLEEDING: 'losing blood from an open wound',
+    ALLURING: 'captivating and persuasive',
+};
+const HYBRID_ENEMY_CUES = {
+    ...ENEMY_STATUS_CUES,
+    STUNNED: 'unable to act',
+    FEAR: 'too frightened to attack',
+    CONFUSED: 'disoriented and liable to strike the wrong target',
+    BURNING: 'on fire',
+    POISONED: 'suffering ongoing effects of poison',
+    BLEEDING: 'losing blood from an open wound',
+    MARKED: 'singled out for focused attacks',
+    CHILLED: 'numb with cold',
+    SHOCKED: 'jolted and unable to maintain a guard',
+    TEASED: 'flustered and easier to sway',
 };
 
 const CLASS_PATTERN_CUES = {
@@ -519,21 +557,37 @@ export function analyzeDefenseHabits(
     return [line, ...checks].join(' ');
 }
 
+// A shared vocabulary for every gameplay phase, even when the preset's
+// status guide is trimmed or an unresolved chat action returns early.
+function statusReference(s) {
+    const pool = (base, extra) => s.nsfw ? [...base, ...extra] : base;
+    const enemies = pool(ENEMY_STATUSES, NSFW_ENEMY_STATUSES)
+        .filter(st => st !== 'FEAR' || !s.combat || s.combat.cls === 'NORMAL BATTLE');
+    return [
+        'Status reference by target. Read active effects from the roster. Respect action and item limits.',
+        'Party buffs: ' + pool(PARTY_BUFFS, NSFW_PARTY_BUFFS).join(', '),
+        'Party debuffs: ' + pool(PARTY_DEBUFFS, NSFW_PARTY_DEBUFFS).join(', '),
+        'Enemy statuses: ' + enemies.join(', ') + (s.combat ? '' : ' (FEAR only in normal battles)'),
+    ].join('\n');
+}
+
 /** Concise 1-line narrative/judgment cues ONLY for statuses currently active on the battlefield. */
 export function activeStatusCues(s) {
     if (!s?.combat) return null;
     const cues = [];
+    const party = s.contextualCombat ? HYBRID_PARTY_CUES : PARTY_STATUS_CUES;
+    const enemies = s.contextualCombat ? HYBRID_ENEMY_CUES : ENEMY_STATUS_CUES;
     for (const m of s.party) {
         if (m.downed) continue;
         const notes = Object.keys(m.statuses ?? {})
-            .filter((st) => m.statuses[st] > 0 && PARTY_STATUS_CUES[st])
-            .map((st) => `${st} (${PARTY_STATUS_CUES[st]})`);
+            .filter((st) => m.statuses[st] > 0 && party[st])
+            .map((st) => `${st} (${party[st]})`);
         if (notes.length) cues.push(`${m.name}: ${notes.join('; ')}`);
     }
     for (const e of activeEnemies(s)) {
         const notes = Object.keys(e.statuses ?? {})
-            .filter((st) => e.statuses[st] > 0 && ENEMY_STATUS_CUES[st])
-            .map((st) => `${st} (${ENEMY_STATUS_CUES[st]})`);
+            .filter((st) => e.statuses[st] > 0 && enemies[st])
+            .map((st) => `${st} (${enemies[st]})`);
         if (notes.length) cues.push(`${e.name}: ${notes.join('; ')}`);
     }
     return cues.length ? `Active status cues: ${cues.join(' | ')}.` : null;
@@ -666,12 +720,17 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
     const lv = m.line !== undefined ? (m.level ?? baseLv) : getMemberLv(m, s);
     const pos = s?.combat && !m.downed && m.pos && m.pos !== 'near' ? POS_LABELS[m.pos] : '';
     const cond = enemyConditionTag(m, { nsfwEnemies });
+    let health = m.hp + '/' + m.maxHp;
+    if (s?.contextualCombat && s.combat) {
+        health = m.hp * 3 <= m.maxHp ? 'barely standing' : m.hp < m.maxHp ? 'strained' : 'unhurt';
+        if (cond) health = ''; // The foe's condition already describes their health.
+    }
     const res = m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
     return [
         m.name,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
         pos ? `[${pos}]` : '',
-        m.downed ? 'down' : m.hp + '/' + m.maxHp,
+        m.downed ? 'down' : health,
         cond,
         res,
         m.momentum != null ? 'M ' + m.momentum : '',
@@ -679,7 +738,8 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
         m.armored && m.statuses?.GUARDED > 0 ? '[Armored]' : '',
         m.cleave ? '[Cleave]' : '',
         s?.codeEnemyAdapt !== false && m.adapt?.active ? `[ADAPTED:${m.adapt.label}]` : '',
-        ...Object.keys(m.statuses).map((st) => (st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st)),
+        ...Object.keys(m.statuses).filter(st => m.statuses[st] > 0)
+            .map(st => st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st),
     ].filter(Boolean).join(' ');
 };
 
@@ -706,16 +766,10 @@ function skillRules(s, actor, p) {
     }
     if (ally || (party && (tier.party || isTeam))) options.push(party ? 'heal — whole party' : 'heal — one member');
     if (ally || (party && isTeam)) {
-        const buffPool = s.nsfw ? [...PARTY_BUFFS, ...NSFW_PARTY_BUFFS] : PARTY_BUFFS;
-        options.push(
-            (party ? 'buff — whole standing party, add "buff" from ' : 'buff — add "buff" from ') +
-                buffPool.map((x) => x.toLowerCase()).join(', '),
-        );
+        options.push((party ? 'buff — whole standing party, add' : 'buff — add') + ' "buff" from Party buffs');
     }
     if (enemy && !multi) {
-        const pool = s.nsfw ? [...ENEMY_STATUSES, ...NSFW_ENEMY_STATUSES] : ENEMY_STATUSES;
-        const allowed = pool.filter((x) => x !== 'FEAR' || s.combat.cls === 'NORMAL BATTLE');
-        options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from ' + allowed.join(', '));
+        options.push('debuff — add "debuff":"exposed" or "weakened"', 'status — add "status" from Enemy statuses');
     }
     if (persuade) options.push('persuade or intimidate — ' +
         (p.tier === 2
@@ -740,7 +794,7 @@ function skillRules(s, actor, p) {
     const adaptedTargets = !isTeam && approach ? adapting.filter((e) => e.adapt.key === approach.key) : [];
     const brokenTargets = isTeam ? adapting : approach ? adapting.filter((e) => e.adapt.key !== approach.key) : [];
     const teamMembers = isTeam ? p.team.map((n) => s.party.find((m) => m.name === n)).filter(Boolean) : null;
-    const synergies = s.codeAutoStatuses !== false && approach
+    const synergies = statusCombosEnabled(s) && approach
         ? foeTargets
               .filter((e) => !adaptedTargets.includes(e))
               .map((e) => ({
@@ -769,6 +823,7 @@ function skillRules(s, actor, p) {
     const extraCues = [];
     if (adaptedTargets.length && approach) {
         extraCues.push(
+            s.contextualCombat ? 'ENEMY ADAPTED: ' + adaptedTargets.map(e => e.name).join(', ') + ' anticipate this approach and can partially counter it.' :
             `ENEMY ADAPTED: ${adaptedTargets.map((e) => e.name).join(', ')} is actively adapted against ${approach.label} skills (×${ADAPTED_SKILL_MULT} damage, 1t max status, no creative bonus) — show them anticipating and partially countering the repeated ${approach.label} approach.`,
         );
     }
@@ -782,6 +837,7 @@ function skillRules(s, actor, p) {
     if (synergies.length) {
         const synDesc = synergies
             .map(({ foe, syn }) =>
+                s.contextualCombat ? syn.label + ' on ' + foe + (syn.status ? ' causing ' + syn.status : '') :
                 syn.status
                     ? `${syn.label} on ${foe} (×${syn.mult} damage + ${syn.turns}t ${syn.status})`
                     : syn.consumeStatus
@@ -794,6 +850,7 @@ function skillRules(s, actor, p) {
     if (showCreativeField) {
         const refund = CREATIVE_SKILL_REFUNDS[p.tier] ?? 5;
         extraCues.push(
+            s.contextualCombat ? 'Set "creative":true only for a new tactical use of the scene, equipment, party setup or enemy weakness. Report changed surroundings via RPG_ENV.' :
             `Creative tactic check: set "creative":true (clean creative skills refund +${refund} Momentum${isTeam ? ' to each participating teammate' : ''}, and creative "damage" skills can also include an optional secondary "status" rider; emit updated RPG_ENV if an arena prop/hazard is consumed or altered) ONLY when the move exploits arena surroundings, enemy weaknesses/gear/stance, or party setups — reward tactical intent, NEVER verbosity or word count.`,
         );
     }
@@ -810,7 +867,8 @@ function skillRules(s, actor, p) {
           ? `Targets fixed to ${enemies.map((e) => e.name).join(' & ')}`
           : `Target fixed to ${p.target}`;
     const headerLine = isTeam
-        ? `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum${clampNote} and spend their turn) — ${targetClause}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
+        ? s.contextualCombat ? 'TEAM SKILL by ' + teamLabel + '. All participants paid for ' + tier.name + ' and act together. ' + targetClause :
+          `TEAM SKILL (${teamLabel} · ${p.team.length}-member combo, ×${teamMult} synergy power, pierces GUARDED at ×${TEAM_SKILL_GUARDED_MULT}; all ${p.team.length} members already paid ${tier.name} Momentum${clampNote} and spend their turn) — ${targetClause}. Scope: ${['a coordinated opening combo', 'a decisive combined maneuver', 'an extraordinary multi-hero ultimate feat'][p.tier]}. Choreograph EVERY listed teammate (${teamLabel}) combining their abilities together in this single technique.`
         : tier.name + ' already paid' + clampNote + '. ' + targetClause + '. Scope: ' +
             ['a small, precise opening', 'a decisive maneuver', 'an extraordinary feat'][p.tier] + '.';
     const templateTargets = multi ? enemies.map((e) => e.name) : [p.target];
@@ -829,6 +887,7 @@ function skillRules(s, actor, p) {
             }),
         ...(options.length ? ['Choose ONE matching effect:', ...options] : ['No compatible effect. Report the attempted effect as a fizzle.']),
         ...extraCues,
+        s.contextualCombat ? 'Judge ability, tier, preparation and opposition. Use partial for a limited success and fizzle for an incompatible aim. Respect the declared targets and effect.' :
         p.targetFlexible
             ? 'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Match "targets" to the combatant(s) described in the player\'s prose using exact roster names; never substitute a different effect to force success.'
             : 'Judge ability, tier, preparation and opposition. clean = full (exploit an open flank), partial = half (a braced target barely shifts), fizzle = none (a Quick move overwhelming an army). Overreach warrants partial or fizzle. Incompatible aims fizzle. Never substitute a different target or effect to force success.',
@@ -872,27 +931,31 @@ function formatPositionsLine(s) {
     return `Positions: ${partyBits.join(' | ')}${partyBits.length && foeBits.length ? ' || ' : ''}${foeBits.join(' | ')}`;
 }
 
-function formatMemberGear(member) {
+function formatMemberGear(member, contextual = false) {
     const eq = member?.equipment;
     if (!eq || !equippedItems(member).length) return '';
     const slots = EQUIP_SLOTS.filter((slot) => eq[slot]?.name).map((slot) => {
         const item = eq[slot];
-        const stats = formatGearStats(item, { showMitigation: true });
+        const stats = contextual
+            ? [item.inflict && 'can inflict ' + item.inflict,
+                Array.isArray(item.resist) && item.resist.length && 'resists ' + item.resist.join('/')].filter(Boolean).join(', ')
+            : formatGearStats(item, { showMitigation: true });
         return `${slot}: ${item.name}${stats ? ` (${stats})` : ''}`;
     });
     return slots.length ? `${member.name} [${slots.join(' | ')}]` : '';
 }
 
-function formatInvEntry(item, auto) {
+function formatInvEntry(item, auto, contextual) {
+    if (contextual && isImprovisedProp(item)) return item.name + ' ×' + item.qty + (item.consumable ? ' [single-use prop]' : ' [prop]');
     if (item.offense) return item.name + ' ×' + item.qty + ' [' + offensiveLabel(item, auto) + ']';
-    const stats = item.slot ? formatGearStats(item) : '';
+    const stats = item.slot && !contextual ? formatGearStats(item) : '';
     return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
 }
 
 // This is only a view. Never trim the bag used by the HUD, item matching or saves.
 const INVENTORY_BUDGET = 2400;
 function inventoryLine(state, playerMessage, lastAiMessage) {
-    const entries = state.inventory.map(it => formatInvEntry(it, state.codeAutoStatuses));
+    const entries = state.inventory.map(it => formatInvEntry(it, state.codeAutoStatuses, state.contextualCombat));
     if (!entries.length) return 'empty';
     const length = entries.reduce((sum, entry) => sum + entry.length + 2, -2);
     if (length <= INVENTORY_BUDGET) return entries.join(', ');
@@ -1064,6 +1127,16 @@ function defenseOwnership(code) {
     return `DEFENSE CONTROL · ${owner} Compare only this member’s moves. Preserve direction, method and prop in "move". No repeat penalty for still-effective cover, shield, ward, high guard, braced doorway or distance. Use "varied":false for repeats and held positions. Reserve true for effective creative changes.`;
 }
 
+function defenseOutcomeRow(r) {
+    const outcomes = ['full', 'glancing', 'clean', 'counter'].map(base => {
+        const result = r[base];
+        const label = result.verdict === base ? base : base + ' → ' + result.verdict;
+        return label + ' = ' + (result.downed ? 'DOWNED' : 'still fighting');
+    });
+    return r.attacker + ' / ' + r.attackName + ' → ' + r.target +
+        (r.priorHits ? ' (same verdict on earlier hits)' : '') + ' · ' + outcomes.join(', ');
+}
+
 function defenseForecastRow(r) {
     const hp = r.priorHits
         ? `start ${r.hp}/${r.maxHp} HP, cumulative for the same submitted verdict`
@@ -1077,6 +1150,38 @@ function defenseForecastRow(r) {
         ? 'clean/counter = 0 dmg'
         : `${show('clean')} | ${show('counter')}`;
     return `${r.attacker} / ${r.attackName} → ${r.target} (${hp}): ${show('full')} | ${show('glancing')} | ${avoided}`;
+}
+
+// Keep the GM's turn contract independent of optional preset blocks,
+// including the short return path for AI-led freeform decisions.
+function hybridTurn(s) {
+    const c = s.combat;
+    if (!c) return [
+        'Hybrid GM. Resolve only committed actions by intent and world logic. Preserve established abilities and limitations. Register changes once when caused. For a committed opening strike, include its FIGHT or SHOOT verdict immediately after RPG_ENCOUNTER and RPG_ENV. The engine owns rolls, resources and progression.',
+        'Record ordinary props with slot "item" and consumable true only for single uses. Keep equipment and established effects consistent.',
+        ...(!s.enemyTraits ? ['Assign armored or cleave on individual encounter entries only when justified by equipment, size or tactics.'] : []),
+    ];
+    const actor = currentActor(s);
+    const ready = waitingMembers(s).map(m => m.name);
+    const lines = [
+        'Hybrid GM · ' + (c.phase === 'player' ? 'Acting: ' + (actor?.name ?? 'none') + ' · Ready in order: ' + ready.join(', ') :
+            c.phase === 'defense' ? 'Resolve only the telegraphed attacks against the submitted defense.' : 'Enemy actions only.'),
+        'Narrate active conditions as facts about the scene. The status list is a vocabulary, not the active roster. Do not calculate or report damage, modifiers, ticks or durations. Never apply a second penalty for an effect the engine resolves.',
+        'Respect current HP, conditions, locations, gear and spent turns. Judge intent, timing, plausibility, resistance and consequences. Use one matching event per decision. Never assign damage numbers, pay rewards or choose the next player move.',
+    ];
+    if (c.phase === 'defense') return lines;
+    if (c.phase === 'player') lines.push(
+        'Accept unlisted actions. Use RPG_ACT for tricks, gestures or interactions with verdict ineffective/minor/meaningful/breakthrough/hostile. Use a paid SKILL for special powers. Update RPG_ENV when terrain or props change. Stop for each waiting ally.',
+        'Stop on the last foe’s defeat, surrender or escape. Otherwise telegraph attacks only after all ready actors act. Wait for a separate defense reply.');
+    if (s.codeEnemyAdapt === false && actor?.recent?.length) {
+        const recent = actor.recent.slice(0, 3).map(r => String(r.description || r.name || '').slice(0, 65)).filter(Boolean);
+        if (recent.length) lines.push('Recent moves by ' + actor.name + ': ' + recent.join(' / '));
+    }
+    if (s.codeEnemyAdapt === false) lines.push('Enemies learn from observed tactics. Bait repeated attacks and lower the verdict on predictable moves or repeated appeals when a foe can read them. Reward genuinely changed approaches.');
+    lines.push('On each enemy turn seek a plausible status setup or follow-up. Use available gear and terrain, exploit existing debuffs, coordinate allies and telegraph a counterplay. Never invent abilities to force a combo.');
+    if (s.codeAutoStatuses === false) lines.push(
+        'Choose one party debuff per fitting RPG_ATTACK via "status". Examples: dust → BLINDED, follow-up rush against BLINDED → RATTLED, shock against CHILLED → BOUND. An independent effect such as a furious foe becoming ENRAGED uses RPG_STATUS once without a duration.');
+    return lines;
 }
 
 function defaultEnemyTacticsLine(s, { hasOpenings = false } = {}) {
@@ -1271,6 +1376,9 @@ export function buildStatePrompt(s, options = {}) {
     for (const { from, to } of [...hidden, ...(options.placeLabels ?? options.encounter?.placeLabels ?? [])]) {
         if (from !== to) text = redactName(text, from, to);
     }
+    // Insert after the engine heading so final tag examples stay last.
+    // Do this after redaction so a private name like "Fear" can't rename a status.
+    if (!s.paused && !s.gameOver) text = text.replace('\n', () => '\n' + statusReference(s) + '\n');
     return options.tagPrefix === 'MOM_' ? text.replaceAll('RPG_', 'MOM_') : text;
 }
 
@@ -1303,7 +1411,7 @@ function statePrompt(
     const c = s.combat;
     const nsfwEnemies = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
     const scenePlanOn = isScenePlanEnabled(presetPrompts);
-    const equipment = s.party.map(formatMemberGear).filter(Boolean);
+    const equipment = s.party.map(m => formatMemberGear(m, s.contextualCombat)).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
@@ -1319,8 +1427,11 @@ function statePrompt(
         ...(sceneLine ? [sceneLine] : []),
         ...(equipment.length ? ['Equipment: ' + equipment.join(' || ')] : []),
         ...(clothing.length ? ['Clothing: ' + clothing.join(' | ')] : []),
+        ...(s.contextualCombat && s.nsfw && clothing.length
+            ? ['Keep recorded clothing until it changes in the story. A combat effect expiring does not restore clothing.'] : []),
         ...(condLine ? [condLine] : []),
     ];
+    if (s.contextualCombat) lines.push(...hybridTurn(s));
     if (s.party.length > 1 || c) {
         lines.push('When an NPC reveals a confirmed name, emit RPG_RENAME {"from":"exact old label","to":"revealed name","public":true,"evidence":"exact story quote containing both labels"} once. For a private reveal use public:false and knownBy with exact witness names. Keep the public roster label for private names. Use the old label for actions and recruitment this reply, then use the new name only if public. A reveal alone never triggers JOIN or LEAVE.');
     }
@@ -1341,12 +1452,19 @@ function statePrompt(
     if (c && c.enemies.some((e) => s.party.some((m) => nameKey(m.name) === nameKey(e.name)))) {
         lines.push('Similar names present. Use exact spelling and include "targetSide":"party" or "targetSide":"enemy" for RPG_STATUS and RPG_POS.');
     }
-    const last = s.lastEvents.filter((e) => !e.playerOnly).map((e) => e.text);
+    // Do not echo numerical combat log entries into Hybrid narration.
+    // Current conditions and outcomes are supplied directly from the roster.
+    const combatNumbers = /[×%]|[+-]\d|\b(?:HP|dealt|took|up to|healed|for)\s+\d|\d+\s*(?:turns?|rounds?|HP|damage|dmg|Momentum)\b/i;
+    const last = s.lastEvents
+        .filter(e => !e.playerOnly && !(s.contextualCombat && combatNumbers.test(e.text)))
+        .map(e => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
     if (!c || c.phase !== 'defense') {
         lines.push(
             (s.codeAutoStatuses === false
-                ? 'STATUS CONTROL: automatic status inference is off. No automatic combos. Specify intended effects in the action tag.'
+                ? statusCombosEnabled(s)
+                  ? 'STATUS CONTROL: choose base effects explicitly. The engine resolves supported combos from the named move, target conditions and terrain. Do not duplicate the combo effect.'
+                  : 'STATUS CONTROL: automatic status inference is off. No automatic combos. Specify intended effects in the action tag.'
                 : 'STATUS CONTROL: the engine infers effects from named attacks and resolves combos.') +
             ' Put hit-dependent effects in the attack tag’s "status" field. Wait for defense. Reserve RPG_STATUS for separate effects that already happened.',
         );
@@ -1431,9 +1549,9 @@ function statePrompt(
             const effect = hit.explicitStatus || attack.explicitStatus || attack.status;
             return effect ? [`${attack.name} → ${hit.name} (${effect})`] : [];
         }));
-        if (c.attacks.some((a) => a.autoStatuses ?? (s.codeAutoStatuses !== false))) {
+        if (c.attacks.some((a) => statusCombosEnabled(s, a))) {
             for (const attack of c.attacks) {
-                if (attack.nonDamaging || !(attack.autoStatuses ?? (s.codeAutoStatuses !== false))) continue;
+                if (attack.nonDamaging || !statusCombosEnabled(s, attack)) continue;
                 for (const hit of attack.hits) {
                     const member = s.party.find((m) => m.name === hit.name);
                     const syn = detectEnemyAttackSynergy({
@@ -1445,7 +1563,9 @@ function statePrompt(
                         nsfw: Boolean(s.nsfw),
                     });
                     if (syn) {
-                        const effectBit = syn.status
+                        const effectBit = s.contextualCombat
+                            ? (syn.status || 'breaks ' + syn.consumeStatus)
+                            : syn.status
                             ? `×${syn.mult} damage + ${syn.status}`
                             : `shatters ${syn.consumeStatus} for ×${syn.mult} damage`;
                         synAlerts.push(`${attack.name} → ${hit.name}: ${syn.label} (${effectBit})`);
@@ -1473,7 +1593,9 @@ function statePrompt(
             : '';
         const defForecast = previewDefenseBreakdown(s, declaration);
         const defForecastLine = defForecast
-            ? 'DEFENSE DAMAGE & HP FORECAST (submitted verdict → result, impact HP before next-round status ticks, keep numbers out of prose, DOWNED only at 0 HP): ' +
+            ? s.contextualCombat
+              ? 'Defense outcomes before ongoing conditions take effect. ' + defForecast.map(defenseOutcomeRow).join(' || ')
+              : 'DEFENSE DAMAGE & HP FORECAST (submitted verdict → result, impact HP before next-round status ticks, keep numbers out of prose, DOWNED only at 0 HP): ' +
               defForecast.map(defenseForecastRow).join(' || ')
             : '';
         const judgeTemplate = resolveOverride(overrides, 'defenseJudge', defaultDefenseJudgeLine());
@@ -1483,6 +1605,7 @@ function statePrompt(
         lines.push(
             ...(scenePlanOn
                 ? [
+                      s.contextualCombat ? 'Open with a 2-line [PLAN]...[/PLAN] locking the defense verdicts and who remains standing. Stop before the next turn. End with RPG_DEFEND.' :
                       'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking submitted verdict(s) and final outcome + post-hit party HP state from DEFENSE DAMAGE & HP FORECAST (ALIVE & fighting vs DOWNED) + clean stop before the next player turn (and still append required <!-- RPG_DEFEND ... --> at the very end after prose).',
                   ]
                 : []),
@@ -1521,11 +1644,25 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return finishCombat(lines.concat('Await a valid player command. No events.'));
-        if (p.needsIntent) return finishCombat(lines.concat(intentPrompt(s, actor, p)));
+        if (p.needsIntent) {
+            if (s.contextualCombat && waitingMembers(s).every(m => m === actor || p.hint?.team?.includes(m.name))) {
+                lines.push('If combat continues after this decision, append one <!-- RPG_ATTACK {"attacker":"foe name","name":"move","target":"party member","status":"party debuff"} --> per acting foe. Omit status when unwarranted. Stop before defense.');
+            }
+            if (p.hint?.improvise) {
+                const h = p.hint;
+                return finishCombat(lines.concat(
+                    'Improvised ITEM by ' + actor.name + ' using ' + h.description + (h.target ? ' on ' + h.target : '') + '. Attempt: ' + p.description,
+                    'Resolve one plausible use. Emit RPG_ITEM with actor, item, one exact target, verdict hit/glancing/miss, effect damage/status/buff/utility, consume true only when spent or destroyed. No extra TAKE or STATUS.',
+                    'Damage or status targets one active foe. Buff targets one standing ally. For status or buff include one matching "status". Utility changes the scene only. Miss spends the attempt. Use RPG_ENV for changed surroundings.',
+                    h.explicit ? 'If unclear, ask for clarification without events.' : 'For a mere gesture use RPG_ACT instead. If unclear, ask without events.'));
+            }
+            return finishCombat(lines.concat(intentPrompt(s, actor, p)));
+        }
         if (p.withheld) lines.push('Preparation, conditions and threats are uncommitted. Use RPG_TALK only. No attack, item use, spell or surrender.');
         if (p.freeform && s.chatRecovery === 'strict') lines.push('A matching player event is required for this turn.');
         if (scenePlanOn) {
             lines.push(
+                s.contextualCombat ? 'Open with a 2-line [PLAN]...[/PLAN] locking the verdict and who remains in the fight. Respect announced outcomes. End with the required events.' :
                 'COMBAT [PLAN] LOCK: before prose, open with a 2-line [PLAN]...[/PLAN] locking verdict + post-hit foe HP state from DAMAGE & HP FORECAST (ALIVE & fighting vs DEFEATED) + surviving foes\' next move (or battle end if 0 foes remain), and still append required <!-- RPG_... --> tag(s) at the very end after prose.',
             );
         }
@@ -1572,7 +1709,10 @@ function statePrompt(
         const adapt = p.adaptation;
         const foeListText = foes.map((e) => e.name).join(', ');
         const makeStrikeRule = (isRanged) => {
-            const rangedNote = isRanged
+            const rangedNote = s.contextualCombat
+                ? isRanged ? ' Fire from range using ' + (p.weapon || actor.equipment?.ranged?.name || 'the equipped weapon') + '. Respect cover and guard.'
+                    : ' Close to melee range for this strike. Respect the terrain.'
+                : isRanged
                 ? ` Ranged shot using ${p.weapon || actor.equipment?.ranged?.name || 'equipped ranged weapon'} — strikes from distance against FAR or GUARDED foes (pierces GUARDED at ×0.75 instead of ×0.5${targetPos === 'cover' ? `; ${target} is behind COVER for ×0.65 ranged mitigation` : ''}${(actor.pos ?? 'near') === 'far' ? '; firing from FAR vantage ×1.1' : ''}).`
                 : (targetPos === 'far'
                       ? ` Interpret unmarked attempts as FIGHT flavour. ${actor.name} rushes past the frontline to close with ${target} (×0.75 break-through rush, pulling ${target} to NEAR).`
@@ -1600,7 +1740,8 @@ function statePrompt(
                 rangedNote +
                 freeformNote +
                 (adapt?.kind === 'guard'
-                    ? ` ENEMY READ & GUARD (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the ${isRanged ? 'shot' : 'blow'} lands (${isRanged ? 'ranged shots pierce GUARDED at ×0.75; shatter GUARDED with a SKILL strike or counter' : 'halving basic FIGHT damage until shattered by a SKILL strike or counter'}) — show ${adapt.target} bracing into guard.`
+                    ? s.contextualCombat ? ' The foe reads the repeated attack and braces into GUARDED.' :
+                      ` ENEMY READ & GUARD (${adapt.streak} consecutive basic attacks without SKILL): ${adapt.target} reads ${actor.name}'s repetitive basic attacks and snaps into GUARDED right as the ${isRanged ? 'shot' : 'blow'} lands (${isRanged ? 'ranged shots pierce GUARDED at ×0.75; shatter GUARDED with a SKILL strike or counter' : 'halving basic FIGHT damage until shattered by a SKILL strike or counter'}) — show ${adapt.target} bracing into guard.`
                     : p.adaptRoll?.hit
                       ? ` ENEMY READ (${p.adaptRoll.streak} consecutive basic attacks without SKILL): an able target reads ${actor.name}'s repetitive basic attacks (${p.adaptRoll.preferGuard ? 'bracing into GUARDED' : 'dodging cleanly — set "verdict":"miss"'}).`
                       : '')
@@ -1617,6 +1758,7 @@ function statePrompt(
         const talkHesitantNote =
             explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe)
                 ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight`
+                : s.contextualCombat ? ' A persuasive appeal can make a foe HESITANT. Respect the engine’s attack eligibility.'
                 : ordinary(c.cls)
                   ? explicitTalkFoe && explicitTalkFoe.hesitantSkipRound === c.round - 1
                       ? ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line; ${explicitTalkFoe.name} skipped last round so they steel through with a weakened attack unless Resolve reaches 100%, which skips their attack)`
@@ -1630,12 +1772,14 @@ function statePrompt(
         const rules = {
             FIGHT: makeStrikeRule(false),
             SHOOT: makeStrikeRule(true),
-            ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + ' No verdict.',
+            ITEM: 'Echo ' + event('ITEM', { actor: actor.name, item: p.description, target: p.target || actor.name }) + (p.offensive && s.contextualCombat
+                ? ' Include "verdict":"hit", "glancing" or "miss". Keep stored effects. No extra TAKE or STATUS.'
+                : ' No verdict.'),
             DEFEND: 'Guard the next hit. Emit RPG_GUARD {} and telegraph any due attacks.',
             TALK:
                 `Non-attack / dialogue turn${p.target && !p.targetFlexible ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${talkWhoLabel} ${isTeamTalk ? 'are' : 'is'} speaking or acting non-violently rather than attacking (do NOT narrate ${talkWhoLabel} attacking and do NOT emit RPG_FIGHT).` +
                 talkResolveClause +
-                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS","turns":1}.`,
+                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS"${s.contextualCombat ? '' : ',"turns":1'}}.`,
             SKIP: p.talk
                 ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
                 : 'Wait. Emit RPG_SKIP {}.',
@@ -1659,7 +1803,7 @@ function statePrompt(
                 ' Narrate the effects without raw numbers. No additional RPG_TAKE, RPG_STATUS, skill or attack for this item.');
             if (endsBattle) return finishCombat(lines.concat('Victory. End the battle after RPG_ITEM. No enemy actions.'));
         }
-        const dmgForecast = previewDamageBreakdown(s);
+        const dmgForecast = s.contextualCombat ? null : previewDamageBreakdown(s);
         if (dmgForecast?.targets?.length) {
             const targetParts = dmgForecast.targets.map((row) =>
                 row.dodged
@@ -1895,11 +2039,11 @@ function statePrompt(
             }
         }
         const multiCoordBit =
-            s.codeAutoStatuses !== false && attackerFoes.length >= 2
+            statusCombosEnabled(s) && attackerFoes.length >= 2
                 ? ` With 2+ attackers, coordinate a setup + follow-up (one pins, blinds, chills, ${s.nsfw ? 'strips' : 'disarms'}, or rattles while another detonates the combo).`
                 : '';
         const openingsBit =
-            s.codeAutoStatuses !== false && enemyTacticCues.length
+            !s.contextualCombat && s.codeAutoStatuses !== false && enemyTacticCues.length
                 ? ` Active openings: ${enemyTacticCues.slice(0, 6).join('; ')}.`
                 : '';
         const tacticBase = resolveOverride(

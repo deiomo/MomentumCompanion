@@ -1,0 +1,259 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { replayChat, previewChatAction, previewDefenseBreakdown } from '../modules/engine/core.js';
+import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { HYBRID_COMBAT_DEFAULTS as hybrid } from '../modules/engine/interpretation.js';
+import { ruleChanges, previewRuleChanges } from '../modules/engine/turnRules.js';
+import { buildOwnershipRows, CONTROL_PRESETS } from '../modules/setup/controlPanel.js';
+import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
+
+const tag = (k, d) => '<!-- RPG_' + k + ' ' + JSON.stringify(d) + ' -->';
+const gm = mes => ({ mes, is_user: false });
+const user = mes => ({ mes, is_user: true });
+const setup = (cls = 'NORMAL BATTLE') => gm(tag('JOIN', { name: 'Mira' }) +
+    tag('GIVE', { item: 'Mirror', slot: 'item' }) +
+    tag('GIVE', { item: 'Pearl', slot: 'item', consumable: true, qty: 2 }) +
+    tag('GIVE', { item: 'Small Bomb', qty: 2 }) +
+    tag('ENCOUNTER', { class: cls, ambush: false, enemies: [{ name: 'Scout' }, { name: 'Knight', size: 'strong' }] }));
+const run = (chat, opts = {}) => replayChat(chat, { ...hybrid, pcName: 'Sol', ...opts }).state;
+const qty = (state, item) => state.inventory.find(i => i.name === item)?.qty ?? 0;
+const item = (opts = {}) => tag('ITEM', { actor: 'Sol', item: 'Mirror', target: 'Scout', effect: 'status',
+    status: 'BLINDED', verdict: 'hit', ...opts });
+const mirror = user('I angle my Mirror to flash sunlight into the Scout’s eyes.');
+
+test('Hybrid core is selectable with AI-led decisions while code and pure narrative options remain available', () => {
+    const rows = buildOwnershipRows({ settings: { enabled: true, engine: { ...hybrid } } });
+    const core = rows.find(row => row.id === 'core_engine');
+    assert.equal(core.choices.length, 3);
+    assert.match(core.choices.find(c => c.active).label, /Hybrid/);
+    assert.equal(rows.find(r => r.id === 'chatProfile').badge, 'AI-led');
+    assert.equal(rows.find(r => r.id === 'auto_statuses').owner, 'hybrid');
+    for (const key of ['enemy_traits', 'defense_habits', 'enemy_adapt', 'gear_scaling']) {
+        assert.equal(rows.find(r => r.id === key).owner, 'ai');
+    }
+    const fixes = CONTROL_PRESETS.find(p => p.id === 'full_code').fixes;
+    assert.equal(fixes.find(f => f.setting === 'engine.contextualCombat').value, false);
+    for (const preset of [loadPreset(), loadSimplePreset()].filter(Boolean)) {
+        const bridge = preset.prompts.find(p => p.identifier === 'momentum-bridge').content;
+        assert.match(bridge, /Hybrid GM mode/);
+        assert.match(bridge, /improvised ITEM/);
+    }
+});
+
+test('Hybrid carries actor, phase and available statuses through chat and HUD. A mirror can blind without being spent', () => {
+    for (const attempt of [mirror, user('[Sol ITEM → Scout] Mirror | Reflect sunlight')]) {
+        const before = run([setup()]);
+        const pending = run([setup(), attempt]);
+        const prompt = buildStatePrompt(pending);
+        assert.match(prompt, /Hybrid GM · Acting: Sol · Ready in order: Sol, Mira/);
+        assert.match(prompt, /Improvised ITEM by Sol using Mirror on Scout/);
+        assert.match(prompt, /Enemy statuses: .*BLINDED/);
+        assert.match(prompt, /status setup or follow-up/);
+        assert.match(previewChatAction(before, attempt.mes), /GM judges use/);
+        assert.deepEqual(before.inventory, pending.inventory);
+        const state = run([setup(), attempt, gm(item() + tag('STATUS', { target: 'Scout', status: 'STUNNED' }) +
+            tag('TAKE', { item: 'Mirror' }) + tag('ATTACK', { attacker: 'Knight', target: 'Mira', name: 'Bash' }))]);
+        assert.equal(qty(state, 'Mirror'), 1);
+        assert.deepEqual(state.combat.acted, ['Sol']);
+        assert.deepEqual(state.combat.enemies[0].statuses, { BLINDED: 2 });
+        assert.equal(state.combat.attacks.length, 0);
+        assert.equal(state.party[0].momentum, before.party[0].momentum);
+        assert.match(buildStatePrompt(state), /Scout: BLINDED \(blinded/);
+    }
+});
+
+test('bad item verdicts, changed targets, invented stacks and duplicate actions cannot cost a turn or apply secondary events', () => {
+    for (const invalid of ['', item({ actor: 'Mira' }), item({ item: 'Other' }), item({ target: 'Knight' }),
+        item({ target: 'All enemies' }), item({ team: ['Sol', 'Mira'] }), item({ target: { name: 'Scout' } }), item({ status: 'INVENTED' }), item({ status: 'FEAR' }), item({ status: 'TEASED' }),
+        item({ verdict: 'auto' }), item({ effect: 'heal' }), item() + item(), item() + tag('FIGHT', { target: 'Scout' })]) {
+        const start = setup('BOSS');
+        const state = run([start, mirror, gm(invalid + tag('TAKE', { item: 'Mirror' }) + tag('ATTACK', { attacker: 'Knight', target: 'Sol' }))]);
+        assert.equal(qty(state, 'Mirror'), 1);
+        assert.deepEqual(state.combat.acted, []);
+        assert.deepEqual(state.combat.enemies[0].statuses, {});
+        assert.equal(state.combat.attacks.length, 0);
+    }
+});
+
+test('Hybrid limits improvised damage and duration, keeps stock through replay and allows a buff or utility action', () => {
+    const start = setup();
+    const cache = {};
+    const act = user('[ITEM → Scout] Pearl | scatter fragments');
+    const chat = [start, act, gm(item({ item: 'Pearl', effect: 'damage', status: undefined, damage: 9999, consume: false }))];
+    const state = run(chat, { cache });
+    const foe = state.combat.enemies[0];
+    assert.equal(foe.maxHp - foe.hp, 6);
+    assert.equal(qty(state, 'Pearl'), 1);
+    chat.pop();
+    assert.equal(qty(run(chat, { cache }), 'Pearl'), 2);
+    chat.push(gm(item({ item: 'Pearl', verdict: 'glancing', turns: 99 })));
+    assert.deepEqual(run(chat, { cache }), run(chat));
+    assert.equal(run(chat).combat.enemies[0].statuses.BLINDED, 1);
+    const buff = run([start, user('[ITEM → Mira] Mirror | watch the flank'), gm(item({ effect: 'buff', target: 'Mira', status: 'FOCUSED' }))]);
+    assert.equal(buff.party[1].statuses.FOCUSED, 2);
+    const utility = run([start, mirror, gm(item({ effect: 'utility', status: undefined, consume: true }))]);
+    assert.deepEqual(utility.combat.acted, ['Sol']);
+    assert.equal(qty(utility, 'Mirror'), 0);
+    assert.deepEqual(utility.combat.enemies[0].statuses, {});
+});
+
+test('registered offensive items take a contextual verdict, never invented item stats', () => {
+    for (const mes of ['[ITEM → Scout] Small Bomb', 'I throw the Small Bomb at Scout.']) {
+        for (const [verdict, damage] of [['hit', 6], ['glancing', 3], ['miss', 0], ['unknown', 0]]) {
+            const next = run([setup(), user(mes), gm(item({ item: 'Small Bomb', verdict, damage: 10000, inflict: 'STUNNED' }))]);
+            const foe = next.combat.enemies[0];
+            assert.equal(foe.maxHp - foe.hp, damage);
+            assert.deepEqual(foe.statuses, {});
+            assert.equal(qty(next, 'Small Bomb'), verdict === 'unknown' ? 2 : 1);
+        }
+    }
+});
+
+test('freeform attacks may be tricks. The GM cannot redirect the action or choose surrender instead', () => {
+    const chat = [setup(), user('I kick loose sand into Scout’s eyes.')];
+    const prompt = buildStatePrompt(run(chat));
+    assert.match(prompt, /RPG_FIGHT or RPG_TALK/);
+    const result = data => run([...chat, gm(data)]);
+    const trick = result(tag('ACT', { target: 'Scout', verdict: 'meaningful' }));
+    assert.deepEqual(trick.combat.acted, ['Sol']);
+    assert.ok(trick.combat.enemies[0].resolve > 0);
+    for (const bad of [tag('FIGHT', { target: 'Knight', verdict: 'hit' }), tag('YIELD', { verdict: 'accepted' })]) {
+        assert.deepEqual(result(bad).combat.acted, []);
+    }
+});
+
+test('Hybrid requires explicit enemy traits and attack effects, and clean defense blocks the hit effect', () => {
+    const opening = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: true,
+        enemies: [{ name: 'Armored Knight', size: 'strong', armored: true }] }) +
+        tag('ATTACK', { attacker: 'Armored Knight', target: 'Sol', name: 'Flame Breath', status: 'BLINDED' }));
+    const before = run([opening]);
+    assert.equal(before.combat.enemies[0].armored, true);
+    assert.ok(!before.combat.enemies[0].cleave);
+    assert.match(buildStatePrompt(before), /AI owns repetition/);
+    const defend = verdict => run([opening, user('I dive behind the wall.'), gm(tag('DEFEND', {
+        results: [{ attacker: 'Armored Knight', target: 'Sol', verdict, move: 'cover' }],
+    }))]);
+    assert.ok(!defend('clean').party[0].statuses.BLINDED);
+    assert.ok(defend('full').party[0].statuses.BLINDED);
+    assert.ok(!defend('full').party[0].statuses.BURNING);
+});
+
+test('a saved turn keeps contextual rules on a swipe and old snapshots keep structured item results', () => {
+    const chat = [setup(), user('[ITEM → Scout] Small Bomb'), gm(item({ item: 'Small Bomb', verdict: 'miss' }))];
+    const saved = previewRuleChanges(chat, ruleChanges(chat, hybrid));
+    const cache = {};
+    const replay = () => run(saved, { contextualCombat: false, cache });
+    const foe = replay().combat.enemies[0];
+    assert.equal(foe.hp, foe.maxHp);
+    saved[2] = gm(item({ item: 'Small Bomb', verdict: 'glancing' }));
+    assert.equal(replay().combat.enemies[0].hp, foe.maxHp - 3);
+    delete saved[1].extra.momentum_rules.contextualCombat;
+    assert.equal(run(saved).combat.enemies[0].hp, foe.maxHp - 6);
+});
+
+test('Hybrid hands the last actor back to enemy telegraphs and respects intent across languages', () => {
+    const start = gm(tag('GIVE', { item: '手鏡', slot: 'item' }) +
+        tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Scout'], ambush: false }));
+    const attempt = user('手鏡で光を反射する');
+    const prompt = buildStatePrompt(run([start, attempt]));
+    assert.match(prompt, /Improvised ITEM by Sol using 手鏡/);
+    assert.match(prompt, /RPG_ATTACK .*"status":"party debuff"/);
+    const result = run([start, attempt, gm(item({ item: '手鏡' }) +
+        tag('ATTACK', { attacker: 'Scout', name: 'dust', target: 'Sol', status: 'BLINDED' }))]);
+    assert.equal(result.combat.phase, 'defense');
+    assert.equal(result.combat.enemies[0].statuses.BLINDED, 2);
+    assert.equal(qty(result, '手鏡'), 1);
+    for (const mes of ['I shoot Scout while holding my Mirror.', 'I shoot Scout then use my Mirror.']) {
+        assert.ok(!run([setup(), user(mes)]).combat.pending.hint?.improvise);
+    }
+});
+
+
+const incoming = (condition, name = 'Strike', status) => gm(
+    tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: true, enemies: ['Scout'] }) +
+    (condition ? tag('STATUS', { target: 'Sol', status: condition, turns: 99, independent: true }) : '') +
+    tag('ATTACK', { attacker: 'Scout', target: 'Sol', name, status }));
+const defend = (verdict = 'full') => [user('I roll away.'), gm(tag('DEFEND', {
+    results: [{ attacker: 'Scout', target: 'Sol', verdict, move: 'roll' }],
+}))];
+
+test('Hybrid GM sees the active condition and survival, while the HUD and engine retain the calculation', () => {
+    const opts = { nsfw: true };
+    const first = incoming('STRIPPED');
+    const before = run([first], opts);
+    const plain = run([incoming(), ...defend()], opts);
+    const after = run([first, ...defend()], opts);
+    assert.equal(before.party[0].statuses.STRIPPED, 1, 'the GM cannot assign a 99-turn duration');
+    assert.equal(plain.party[0].hp, 14);
+    assert.equal(after.party[0].hp, 12);
+    assert.ok(after.lastEvents.some(e => e.detail?.includes('STRIPPED ×1.25')));
+    assert.equal(previewDefenseBreakdown(before)[0].full.hpLeft, after.party[0].hp);
+    assert.match(buildStatePrompt(before), /full = still fighting/);
+    for (const state of [before, after, run([first, ...defend(), user('[FIGHT → Scout] punch')], opts)]) {
+        const prompt = buildStatePrompt(state);
+        assert.match(prompt, /Sol: STRIPPED \(clothing torn away or removed/);
+        assert.doesNotMatch(prompt, /×1\.25|\d+ turns?\b|STRIPPED\(\d+t\)|HP FORECAST|took \d+|up to 6\)|\d+ dmg|\d+\/20/);
+    }
+    assert.doesNotMatch(buildStatePrompt(run([first])), /STRIPPED/);
+    assert.equal(run([first, ...defend('clean')], opts).party[0].hp, 20);
+});
+
+test('Hybrid checks incoming combos once, including a matching explicit tag, and honors saved attack rules', () => {
+    for (const status of [undefined, 'BOUND']) {
+        const first = incoming('CHILLED', 'Shock Strike', status);
+        const pending = run([first]);
+        const prompt = buildStatePrompt(pending);
+        assert.match(prompt, /Conductive Shock \(BOUND\)/);
+        assert.doesNotMatch(prompt, /×1\.25|No automatic combo/);
+        const resolved = run([first, ...defend()]);
+        assert.equal(resolved.party[0].hp, 12);
+        assert.equal(resolved.party[0].statuses.BOUND, 1);
+        assert.equal(resolved.lastEvents.filter(e => e.text.includes('SYNERGY')).length, 1);
+        assert.doesNotMatch(buildStatePrompt(resolved), /×1\.25|took 8|1 turn\b/);
+        const clean = run([first, ...defend('clean')]);
+        assert.equal(clean.party[0].hp, 20);
+        assert.ok(!clean.party[0].statuses.BOUND);
+    }
+    const chat = [incoming('CHILLED', 'Shock Strike'), ...defend()];
+    const cache = {};
+    const saved = previewRuleChanges(chat, ruleChanges(chat.slice(0, 1), hybrid));
+    assert.equal(run(saved, { cache, codeStatusCombos: false }).party[0].hp, 12);
+    delete saved[0].extra.momentum_rules.codeStatusCombos;
+    const previous = run(saved, { cache });
+    assert.equal(previous.party[0].hp, 14);
+    assert.ok(!previous.party[0].statuses.BOUND);
+    assert.equal(run(chat, { cache, codeStatusCombos: false }).party[0].hp, 14);
+    assert.equal(run(chat, { cache }).party[0].hp, 12);
+});
+
+test('Hybrid calculates party item combinations with a single inventory debit and no duplicate status', () => {
+    const chat = [
+        gm(tag('GIVE', { item: 'Shock Grenade', qty: 2 }) +
+            tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: ['Scout'] }) +
+            tag('STATUS', { target: 'Scout', status: 'CHILLED' })),
+        user('[ITEM → Scout] Shock Grenade'),
+        gm(tag('ITEM', { item: 'Shock Grenade', actor: 'Sol', target: 'Scout', verdict: 'hit' })),
+    ];
+    const state = run(chat);
+    assert.equal(qty(state, 'Shock Grenade'), 1);
+    assert.equal(state.combat.enemies[0].hp, run(chat, { codeStatusCombos: false }).combat.enemies[0].hp - 2);
+    assert.equal(state.lastEvents.filter(e => e.text.includes('STUNNED')).length, 1);
+    assert.equal(state.combat.phase, 'player');
+    assert.doesNotMatch(buildStatePrompt(state), /×1\.25|dealt 8|1 round\b/);
+});
+
+test('expiring STRIPPED ends the combat penalty and preserves the recorded outfit across replay', () => {
+    const first = gm(tag('CLOTHING', { target: 'Sol', outfit: 'torn blue coat over a shirt' }) + incoming('STRIPPED').mes);
+    const chat = [first, ...defend('clean'), user('[DEFEND]'),
+        gm(tag('GUARD', {}) + tag('ATTACK', { attacker: 'Scout', name: 'Strike', target: 'Sol' })),
+        ...defend('clean')];
+    const opts = { nsfw: true, cache: {} };
+    const state = run(chat, opts);
+    assert.equal(state.party[0].statuses.STRIPPED, undefined);
+    assert.equal(state.party[0].clothing, 'torn blue coat over a shirt');
+    const prompt = buildStatePrompt(state);
+    assert.match(prompt, /Clothing: Sol: torn blue coat/);
+    assert.doesNotMatch(prompt, /Active status cues: Sol: STRIPPED/);
+    assert.equal(run(chat.slice(0, 3), opts).party[0].statuses.STRIPPED, 1);
+    assert.deepEqual(run(chat, opts), run(chat, { nsfw: true }));
+});

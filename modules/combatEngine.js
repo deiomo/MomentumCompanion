@@ -1,6 +1,6 @@
 import { revealSource, renameProblem } from './engine/npcIdentity.js';
 import { trackingPlan } from './trackers/coverage.js';
-import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
+import { HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
 import { extension_prompt_roles, extension_prompt_types, saveSettingsDebounced } from '../../../../../script.js';
@@ -49,7 +49,6 @@ export const ENGINE_DEFAULTS = {
     depth: 0,
     noGameOver: false,
     keyboard: true,
-    ...chatDefaults,
     // Optional per-section prompt overrides for [MOMENTUM ENGINE] ({ key: customString }).
     promptOverrides: {},
     // Numbered choices at the end of a story reply become buttons in the HUD.
