@@ -1,3 +1,4 @@
+import { recordFields } from '../identityReview.js';
 // Profile metadata is derived from the timeline or player corrections. It
 // must never be accepted as ordinary fields from a tracker completion.
 import { identityKey } from '../engine/text.js';
@@ -35,6 +36,7 @@ function history(entry, key, before, after, at) {
 }
 
 export function observe(entry, patch, at, prose, manual = false, reportedName = patch.name) {
+    recordFields(entry, patch, at);
     for (const [key, value] of Object.entries(patch)) {
         if (key === 'lifeEvidence' || (!manual && entry.locks?.includes(key))) continue;
         if (!manual && key === 'lifeState' && entry.lifeState === 'deceased' && value !== 'deceased' &&

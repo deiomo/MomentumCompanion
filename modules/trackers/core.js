@@ -1,5 +1,5 @@
 import { selectable } from './merges.js';
-import { reviewNames, resolveObservation } from '../identityReview.js';
+import { reviewNames, resolveObservation, bindObservations, finishObservations, observation, recordFields } from '../identityReview.js';
 // Momentum world trackers: scene, A-Life, NPCs, locations and news.
 // Pure module (no SillyTavern imports) so it can be tested in Node.
 // Updates come from a separate AI call (saved on the message they describe)
@@ -408,6 +408,7 @@ function renameWorldNpc(world, link, at) {
     if (old?.goals) npc.goals = true;
     if (old?.aiMajor || old?.tier === 'major') npc.aiMajor = true;
     world[kind] = list.filter(other => other !== old && other !== target);
+    if (old && target && old !== target) recordFields(npc, npc, at);
     world[kind].push(npc);
     if (kind === 'npcs') {
         noteEvidence(world, { npcs: [npc] });
@@ -482,7 +483,7 @@ export function applyUpdate(world, update, at = 0, names = null, changes = reply
     if (options.review && update.npcs?.length) {
         update = { ...update, npcs: reviewNames(world, update.npcs, at, {
             shortName, aliases: n => profileLabels(n).slice(1), hash: hashString, origin: options.origin,
-            reserved: options.reserved, links: update.identities,
+            reserved: options.reserved, source: options.source,
             // Check a deferred sample against the original reply. A player
             // may assign it much later, when this prose is out of scope.
             preparePending(row) {
@@ -668,7 +669,7 @@ function correctionProblem(world, fix, companions) {
     const list = world[fix.kind ?? 'npcs'];
     if (!Array.isArray(list)) return 'Unknown profile type';
     if (fix.action === 'resolve') {
-        if (!world.unresolved?.some(item => item.id === fix.observation)) return 'Observation changed or no longer ambiguous';
+        if (!observation(world, fix.observation)) return 'Observation changed or no longer ambiguous';
         if (fix.choice === 'create' && profile(list, fix.from)) return 'Name already in use';
     }
     const exists = (name, id) => {
@@ -888,6 +889,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             if (!message) return;
             for (const actor of recycled.get(index) ?? []) reassignRole(result.world, actor, index);
             const links = tiers?.renames ? linksByIndex.get(index) ?? [] : null;
+            const source = [message.send_date, message.swipe_id ?? 0];
             let reports = [];
             let sceneChanged = false;
             let visible;
@@ -906,14 +908,25 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                         sheets = parseSheets(message.mes);
                         sheetCache?.set(message, { mes: message.mes, sheets });
                     }
-                    if (sheets) {
-                        applyUpdate(result.world, structuredClone(sheets), index, names, [], {
-                            strict: true, prose, review: true, reserved: result.joined, origin: hashString(message.mes),
-                        });
-                        sceneChanged = true;
-                    }
                 }
                 const tags = parseTags(message.mes);
+                const stored = index === skipStoredAt ? null : storedUpdate(message);
+                const strict = message.extra?.momentum_world?.identityVersion === 1 || !!stored?.identities;
+                reports = identityReports(tags, stored ?? sheets, prose, {
+                    strictTags: message.extra?.momentum_identity === 1, strictTracker: strict || !stored,
+                });
+                // Only a verified reveal can reserve a new short label. When
+                // the RPG engine is active it also has to accept the link.
+                const revealed = reports.filter(r => r.kind === 'npcs' && r.status === 'confirmed' &&
+                    (!links || links.some(l => !l.manual && identityKey(l.to) === identityKey(r.to))));
+                const reserved = () => revealed.length
+                    ? new Set([...result.joined, ...revealed.map(r => identityKey(r.to))]) : result.joined;
+                if (sheets) {
+                    applyUpdate(result.world, structuredClone(sheets), index, names, [], {
+                        strict: true, prose, review: true, source, reserved: reserved(), origin: hashString(message.mes),
+                    });
+                    sceneChanged = true;
+                }
                 for (const tag of tags) {
                     if (tag.name === 'JOIN' && profile(result.world.npcs, tag.data?.name)?.lifeState !== 'deceased') result.joined.add(identityKey(tag.data?.name));
                     if (tag.name === 'LEAVE') result.joined.delete(identityKey(tag.data?.name));
@@ -933,11 +946,6 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                         }
                     }
                 }
-                const stored = index === skipStoredAt ? null : storedUpdate(message);
-                const strict = message.extra?.momentum_world?.identityVersion === 1 || !!stored?.identities;
-                reports = identityReports(tags, stored ?? sheets, prose, {
-                    strictTags: message.extra?.momentum_identity === 1, strictTracker: strict || !stored,
-                });
                 if (stored) {
                     result.world.tick = (result.world.tick ?? 0) + 1;
                     // Match combat replay. An explicit RPG_SCENE field wins
@@ -946,8 +954,8 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     if (update?.scene && cleared) update.scene = null;
                     else if (update?.scene && explicitScene) Object.assign(update.scene, explicitScene);
                     applyUpdate(result.world, update, index, names, [], { strict, prose,
-                        review: strict && message.extra.momentum_world.reviewNames, reserved: result.joined,
-                        origin: message.extra.momentum_world.hash });
+                        review: strict && message.extra.momentum_world.reviewNames, reserved: reserved(),
+                        source, origin: message.extra.momentum_world.hash });
                     result.lastTracked = index;
                     result.repliesSince = 0;
                 }
@@ -965,6 +973,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             }
             if (reports.length || links?.length) applyReports(result.world, reports, links, index);
             if (recycled.has(index) || reports.length || links?.length || sceneChanged || result.lastTracked === index) stamp(result.world, index, message);
+            bindObservations(result.world, index);
             applyWorldFixes(result, message.extra?.momentum_fixes, index);
             if (reports.length || links?.length || sceneChanged || message.extra?.momentum_fixes?.length) canonicalScene(result.world);
             if (message.extra?.momentum_fixes?.length) stamp(result.world, index, message);
@@ -972,6 +981,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.
             delete result.world.pending;
+            finishObservations(result.world);
             for (const kind of PROFILE_KINDS) for (const entry of result.world[kind]) delete entry.legacyId;
             if (result.world.npcs.length > MAX_ENTRIES.npcs) {
                 prune(result.world.npcs, MAX_ENTRIES.npcs, retention(result.world, names));

@@ -12,7 +12,7 @@ export function observationRows(world, save, buttonClass = '') {
             box.append(line);
         }
         const help = document.createElement('p');
-        help.textContent = 'Apply now as a new observation. This can replace current details. Identity links and life status require separate edits.';
+        help.textContent = 'Newer details take priority. Identity links and life status require separate edits.';
         box.append(help);
         function add(label, choice, target) {
             const button = document.createElement('button');
@@ -31,9 +31,15 @@ export function observationRows(world, save, buttonClass = '') {
             });
             box.append(button);
         }
-        for (const name of item.candidates) {
-            const target = world.npcs.find(n => n.name === name);
-            if (target?.id) add('Assign to ' + name, 'assign', target);
+        for (const [index, id] of item.targets.entries()) {
+            const target = world.npcs.find(n => n.id === id);
+            if (!target?.id) continue;
+            add('Assign to ' + target.name, 'assign', target);
+            if (item.newer[index].length) {
+                const hint = document.createElement('small');
+                hint.textContent = ' Keeping current ' + item.newer[index].join(', ');
+                box.append(hint);
+            }
         }
         if (!world.npcs.some(n => n.name === item.row.name)) add('Create ' + item.row.name, 'create');
         add('Dismiss', 'dismiss');

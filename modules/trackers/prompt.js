@@ -1,12 +1,19 @@
 // Text sent to the tracker AI, and the short world block the story AI reads.
 
 import { selectReport } from './coverage.js';
-import { identityKey } from '../engine/text.js';
+import { identityKey, NO_SPACES } from '../engine/text.js';
+import { mentionedProfiles } from '../identityReview.js';
 import { redactName } from '../engine/npcIdentity.js';
-import { profile } from './profiles.js';
-import { labelIndex } from './core.js';
+import { profile, labels } from './profiles.js';
+import { labelIndex, shortName } from './core.js';
 import { isMentioned, placeLinks } from './references.js';
 export { isMentioned } from './references.js';
+
+function mentionedNpcs(list, text, lookup) {
+    return mentionedProfiles(list, text, {
+        labels: entry => [...labels(entry), entry.nickname], lookup, shortName, unspaced: NO_SPACES,
+    });
+}
 
 const cut = (text, max) => {
     const value = String(text ?? '');
@@ -44,7 +51,7 @@ update from the newest message with stated or clearly implied facts, exact names
 * npc: age, race/species, role, statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
 * location: type, scale, partOf (direct parent), contains (direct sublocations), access (ways in/out and nearby destinations), traffic (usual occupants), people (associated npcs), actions (activities/services), objects (resources), rules (restrictions/dangers), time (hours, shifts or cycles). respect condition and local time. usual visitors are not necessarily present. keep neighboring places separate.
 * use exact names for links. replace people or contains with the full current list only when changed. send "[clear]" for explicitly removed whereabouts, emotion, condition, owner, links, traffic, services, objects, rules, schedule or access. omit guesses and unchanged details.
-* use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
+* use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels separately and directly stating they refer to the same person or place). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
 * update personal bonds ("other person — trust or grievance"), memories (including being spared, betrayed or defeated), ambition, loyalty, condition, knows, wrongBelief and secrets only when changed. send short additions to npc note lists. keep each person's knowledge separate. lifeState is alive, missing or deceased. defeat, unconsciousness or absence alone do not mean death. a return from death requires lifeEvidence quoting the named character and explanation in the newest story.
 * use one bond per person ("Mara — trusts her judgment but fears her temper"). update trust, affection, fear, respect, resentment and loyalty only as the story establishes them. keep personal bonds separate from faction membership and factionStanding. track a location's current owner, condition and access after destruction, repairs, abandonment or takeover.
 * use correctedBeliefs to remove exact old wrongBelief entries. put newly learned truths in knows. use disclosedSecrets only for exact secrets made public. for private information sharing, transfers must quote the newest reply with both names and the exact fact already held by the source. never spread knowledge to bystanders.
@@ -86,7 +93,7 @@ export function buildTrackerRequest(world, recent, companions = [], settings = {
     const recentText = recent.map(r => r.text).join(' ');
     const people = labelIndex(world.npcs);
     const currentPlace = world.scene?.location && profile(world.locations, world.scene.location);
-    const recentLower = recentText.toLowerCase();
+    const mentioned = mentionedNpcs(world.npcs, recentText, people.lookup);
     const current = [
         ...(companions.length ? ['Current party companions: ' + companions.join(', ')] : []),
         `Scene: ${world.scene ? JSON.stringify(world.scene) : 'none yet'}`,
@@ -94,7 +101,7 @@ export function buildTrackerRequest(world, recent, companions = [], settings = {
         ...knownNpcLines(world.npcs.filter(n => !n.archived)),
         ...world.npcs.filter(n => n.lifeState || n.publicName).slice(-24).map(n =>
             [n.name, n.lifeState, n.publicName && 'public label ' + n.publicName].filter(Boolean).join(' · ')),
-        ...world.npcs.filter(n => !n.archived && (n.bonds || n.wrongBelief || n.faction || n.statusWhere || n.statusFeel || n.role || n.triggers) && isMentioned(n, recentText, recentLower, people.lookup))
+        ...world.npcs.filter(n => !n.archived && (n.bonds || n.wrongBelief || n.faction || n.statusWhere || n.statusFeel || n.role || n.triggers) && mentioned.has(n))
             .slice(-5).map(n => cut([n.name, n.role, n.statusWhere && 'last known ' + cut(n.statusWhere, 48), n.statusFeel && cut(n.statusFeel, 32),
                 n.faction, n.factionStanding, n.bonds?.join(' / '), n.triggers && cut(n.triggers, 60),
                 n.wrongBelief && 'mistaken beliefs ' + n.wrongBelief.join(' / ')].filter(Boolean).join(' · '), 320)),
@@ -238,7 +245,8 @@ function worldBlock(world, { mentions = '', battle = false } = {}) {
     }
     if (here.length) lines.push('**NPCs present** :', ...byTier(here, battle ? 4 : 6, battle ? 2 : 4).map(n => npcSummary(n, true, battle)));
     // Newest first, so a recently met NPC wins over an old one with the same first name.
-    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && isMentioned(npc, mentions, mentionsLower, lookup)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
+    const mentioned = mentionedNpcs(world.npcs, mentions, lookup);
+    const named = byTier(world.npcs.filter((npc) => !here.includes(npc) && mentioned.has(npc)).reverse(), battle ? 2 : MAX_MENTIONED_NPCS, battle ? 1 : 2);
     if (named.length) lines.push('**NPCs just mentioned (off scene)** :', ...named.map(n => npcSummary(n, false, battle)));
     const others = world.npcs.filter((npc) => !npc.archived && !here.includes(npc) && !named.includes(npc));
     if (others.length && !battle) {
