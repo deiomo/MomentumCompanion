@@ -2231,3 +2231,55 @@ test('defense HUD shows the applied verdict, actor and reason for a repeat, reta
         delete globalThis.CSS;
     }
 });
+
+test('offensive ITEM chips switch between foes, group aim and friendly recipients at zero Momentum', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const state = replayChat(
+            [
+                {
+                    is_user: false,
+                    mes:
+                        '<!-- RPG_JOIN {"name":"Lyra","level":2} -->' +
+                        '<!-- RPG_GIVE {"item":"Small Bomb","qty":2} -->' +
+                        '<!-- RPG_GIVE {"item":"Throwing Knife"} -->' +
+                        '<!-- RPG_GIVE {"item":"Medkit","heal":4} -->' +
+                        '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":["Bandit","Shaman"]} -->' +
+                        '<!-- RPG_ENV {"objects":["Brazier"],"bystanders":["Mira"]} -->',
+                },
+            ],
+            { pcName: 'Sol' },
+        ).state;
+        state.party[0].momentum = 0;
+        state.party[1].hp = 12;
+
+        const sent = [];
+        renderHud(state, { enabled: true, collapsed: false, send: (txt, auto) => sent.push({ txt, auto }), onToggle() {} });
+        const hud = () => doc.getElementById('momentum-hud');
+        const key = name => hud().querySelector('[data-momentum-key="' + name + '"]');
+        key('cmd:ITEM').click();
+        assert.ok(key('itemto:Bandit').classList.contains('is-foe'));
+        assert.ok(!key('itemto:Lyra'));
+        assert.match(hud().textContent, /1 action · 1 item · 0 Momentum/);
+        key('item:Throwing Knife').click();
+        assert.ok(!key('itemto:All enemies'));
+        key('itemto:Shaman').click();
+        assert.equal(hud().querySelector('.momentum-submit-btn').textContent, 'Use Throwing Knife → Shaman');
+        key('item:Medkit').click();
+        assert.ok(key('itemto:Lyra'));
+        assert.ok(!key('itemto:Bandit'));
+        key('item:Small Bomb').click();
+        key('itemto:All enemies').click();
+        hud().querySelector('.momentum-submit-btn').click();
+        assert.deepEqual(sent, [{ txt: '[Sol ITEM → All enemies] Small Bomb', auto: true }]);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});

@@ -95,8 +95,12 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Free 0-turn toggle on your turn, paired with live Arena spot badges (@ pillar, @ upper catwalk, ⚔ clashing) on enemy and ally cards. Front screens backline allies from melee; Back gives ×1.1 SHOOT vantage while screened; Cover cuts incoming ranged/sweep damage by 35% and lets you pick or switch which Arena object you hide behind (if that specific cover prop is smashed, only whoever hid behind it is flushed out!).',
             },
             {
-                lead: 'ITEM, DEFEND, FLEE/SURRENDER & Defense Phase',
-                body: 'Click ITEM chips to heal, cure, or buff allies; DEFEND grants +20 M and halves the next hit; FLEE/SURRENDER lets you either roll to escape (Flee) or lay down arms and yield to the enemy (Surrender — ends combat immediately if accepted, even in Boss fights or while pinned). When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters.',
+                lead: 'Offensive items',
+                body: 'On your turn, choose ITEM, pick a throwing knife or bomb and select an enemy. Area items can also hit All enemies at reduced damage per foe. Each use spends one item and one action at zero Momentum. Damage scales with your level. Try “I throw my Small Bomb at the Scout.” Flashbangs blind without damage. For custom attacks, use Status → + Add Item and choose an Attack type.',
+            },
+            {
+                lead: 'Support items, DEFEND, FLEE/SURRENDER & Defense Phase',
+                body: 'Click ITEM chips to heal, cure, or buff allies. Only support items work during defense. DEFEND grants +20 M and halves the next hit. FLEE/SURRENDER lets you either roll to escape (Flee) or lay down arms and yield to the enemy (Surrender — ends combat immediately if accepted, even in Boss fights or while pinned). When enemies telegraph an incoming attack, type how your party dodges, parries, takes cover, or counters.',
             },
             {
                 lead: 'Defending as a party',

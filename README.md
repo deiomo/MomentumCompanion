@@ -58,7 +58,7 @@ Keep **Send only the rules each reply needs** enabled so story rules pause durin
 
 ### Momentum Combat Engine & Battle HUD
 A deterministic, replayable turn-based RPG engine driven by the extension while the LLM narrates and judges outcomes — designed to stay consistent even on smaller or cheaper models:
-- **Commands & Team Combos:** `FIGHT` (melee), `SHOOT` (ranged weapons), `SKILL` (`Quick` 25 / `Strong` 50 / `Ultimate` 100 Momentum; single target, `All enemies`, single ally, or `Party`), `TEAM SKILL` (multi-member combo attacks & party buffs), `ITEM` (clickable chips for healing, cures, or buffs), `DEFEND` (+20 Momentum, halves next hit), `TALK/ACT` & `TEAM TALK/ACT` (dialogue, creative acts, recruitment, enemy **Resolve** progress, and `HESITANT` turn-skipping when your words get through to a foe — without auto-attacking), `FLEE/SURRENDER` (escape roll or party `YIELD` surrender), and `DEMAND SURRENDER`.
+- **Commands & Team Combos:** `FIGHT` (melee), `SHOOT` (ranged weapons), `SKILL` (`Quick` 25 / `Strong` 50 / `Ultimate` 100 Momentum; single target, `All enemies`, single ally, or `Party`), `TEAM SKILL` (multi-member combo attacks & party buffs), `ITEM` (offensive consumables, healing, cures, and buffs), `DEFEND` (+20 Momentum, halves next hit), `TALK/ACT` & `TEAM TALK/ACT` (dialogue, creative acts, recruitment, enemy **Resolve** progress, and `HESITANT` turn-skipping when your words get through to a foe — without auto-attacking), `FLEE/SURRENDER` (escape roll or party `YIELD` surrender), and `DEMAND SURRENDER`.
 - **Tactical Positioning & Live Arena Spot Tracker (`Front` / `Back` / `Cover` & Spots):** 0-turn stance bar on the HUD and `Status ▾` drawer paired with a live combat `Positions:` tracker, HUD spot badges (`@ Concrete wall`, `@ Upper catwalk`, `⚔ Breacher`), and a 1-click **Cover prop picker** under `Stance` to pick or switch specific Arena objects. Frontline members screen `Back` allies from melee (`×1.1` `SHOOT` vantage); `Cover` cuts incoming ranged/sweep damage by 35% (while melee swings from cover deal reduced damage); melee rushes, cover flushes, and `MOUNTED` pins auto-sync spots, and destroying a specific Arena cover object flushes only the combatant(s) hiding behind that prop.
 - **Battle HUD** — Enemy cards are crimson, allies are green or teal, and bystanders are gold. Use grouped target chips or collapsible skill shortcuts to specify a move.
 - **Individual Companion & Enemy Levels:** Veteran companions (clamped safely to `PC LV + 10`) and story foes (uncapped `LV`, so a `LV 1` PC can clash with a `LV 20+` veteran, master, or apex monster) carry their own `LV`, scaling HP, outnumbered party-size sturdiness, `Ultimate` unlocks (`LV 3+`), and per-target level-gap damage. Each party member levels on their own XP threshold (`40 × LV`), defeating higher-level foes grants **Underdog XP** (up to `×2.5`), and recurring named NPCs/companions keep their recorded `LV` and `XP` across departures and multi-chat carry-over.
@@ -66,6 +66,19 @@ A deterministic, replayable turn-based RPG engine driven by the extension while 
 - **Enemy adaptation and status combos** — In Hybrid and Full Code Engine, enemies can dodge or guard against repeated `FIGHT` or `SHOOT` attacks. Intelligent foes can adapt after two matching solo skill hits. Switch approaches to break a stance like `ADAPTED: FIRE`. Companion also handles elemental combos (`CHILLED → Shatter / Freeze`, `Shock + CHILLED → Conductive Shock`, `Fire + POISON/BURNING → Volatile Ignition`), bloodied `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and NSFW escalations (`AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK`).
 - **Small-Model Resilience:** Pre-rolled dice, lethal outcome previews, pseudo-JSON repair, forgiving prose-to-tag recovery, and deterministic replay.
 - **Game Over & No-Game-Over Mode:** Dramatic game-over handling on party wipe, or toggle **No game over on party wipe** for knockout/capture/DoL aftermath scenes.
+
+### Offensive items
+
+On your turn, open **ITEM**, pick a consumable, then choose an enemy. A throwing knife hits one foe. A small bomb can target one foe or **All enemies**. A group hit deals 65% of normal damage to each enemy, rounded after combat modifiers. Each use spends **one item, one action and zero Momentum**. Damage scales with the acting character’s level. Only support items can target allies or be used during defense.
+
+In the chatbar, try “I throw my Small Bomb at the Scout” or “I lob my Small Bomb at all enemies.” For an exact command, use `[ITEM → Scout] Small Bomb`. A flashbang blinds without dealing direct damage. With automatic combos on, a shock grenade can stun chilled enemies.
+
+Use **Status → + Add Item** to give an unusual item the **Attack · One enemy** or **Attack · One or all enemies** type. Quick examples for custom items follow.
+
+- `/momentum give Sun Seal x2 offense single inflict BURNING` adds two single-target attacks.
+- `/momentum give Hush Orb offense area inflict BLINDED status-only` adds a group blinding effect without direct damage.
+
+For custom worlds, the GM can set `"offense":"single"` or `"offense":"area"` on a consumable in `RPG_GIVE` or a purchase in `RPG_TRADE`. Add `"inflict":"POISONED"` for a status or pair a status with `"damage":false` for utility items. The engine uses the effects stored on the stack. The GM only needs one `RPG_ITEM` event for a use.
 
 ### Playing from the chat box
 

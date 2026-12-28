@@ -1,4 +1,5 @@
 import { canonicalName, redactName } from './npcIdentity.js';
+import { offensiveLabel } from './offensiveItems.js';
 import { intentPrompt } from './interpretation.js';
 import {
     CHECK_ACT_RE,
@@ -9,6 +10,7 @@ import {
     hesitantSkipsAttack,
     wildAttack,
     previewOutcome,
+    previewOffensiveItem,
     previewSurvival,
     previewDamageBreakdown,
     previewDefenseBreakdown,
@@ -881,7 +883,8 @@ function formatMemberGear(member) {
     return slots.length ? `${member.name} [${slots.join(' | ')}]` : '';
 }
 
-function formatInvEntry(item) {
+function formatInvEntry(item, auto) {
+    if (item.offense) return item.name + ' ×' + item.qty + ' [' + offensiveLabel(item, auto) + ']';
     const stats = item.slot ? formatGearStats(item) : '';
     return `${item.name} ×${item.qty}${item.slot ? ` [${item.slot}${stats ? `: ${stats}` : ''}]` : ''}`;
 }
@@ -889,7 +892,7 @@ function formatInvEntry(item) {
 // This is only a view. Never trim the bag used by the HUD, item matching or saves.
 const INVENTORY_BUDGET = 2400;
 function inventoryLine(state, playerMessage, lastAiMessage) {
-    const entries = state.inventory.map(formatInvEntry);
+    const entries = state.inventory.map(it => formatInvEntry(it, state.codeAutoStatuses));
     if (!entries.length) return 'empty';
     const length = entries.reduce((sum, entry) => sum + entry.length + 2, -2);
     if (length <= INVENTORY_BUDGET) return entries.join(', ');
@@ -1029,7 +1032,7 @@ function defaultStoryRulesLine(s) {
         s?.codeGearScaling === false
             ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
             : 'or omit stats to let the engine scale & lock them by weapon class';
-    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (consumes item & applies heal/cure/buff when drunk or used), RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
+    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (support items heal/cure/buff party). For offensive consumables include "slot":"item","offense":"single" or "area" on RPG_GIVE or purchases. Optional "inflict":"POISONED" or another enemy debuff, "damage":false for status only. Use this for unusual setting-specific items too. Attacks require a player turn in combat. Never set damage amounts, RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
 }
 
 function defaultAftermathLine(s, { choicesActive = true } = {}) {
@@ -1366,8 +1369,9 @@ function statePrompt(
 
     const foes = activeEnemies(s), p = c.pending;
     const maxEnemies = getMaxEnemies(s);
+    const itemPreview = previewOffensiveItem(s);
     const outcome = previewOutcome(s);
-    const endsBattle = Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
+    const endsBattle = itemPreview ? !itemPreview.foes.length : Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
     const isPeakTurn = Boolean(
         endsBattle ||
             (p?.action === 'SKILL' && (p.tier === 2 || (Array.isArray(p.team) && p.team.length >= 2))) ||
@@ -1376,11 +1380,13 @@ function statePrompt(
     const isQuickBeat = Boolean(
         c.phase === 'player' && (p?.action === 'SKIP' || p?.action === 'DEFEND' || p?.action === 'ITEM'),
     );
-    const outcomeRule = endsBattle
-        ? 'Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
-        : outcome
-          ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
-          : 'Leave injuries, defeat and victory open until confirmed by the engine.';
+    const outcomeRule = itemPreview
+        ? 'Follow the confirmed ITEM result below, including any defeats.'
+        : endsBattle
+          ? 'Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
+          : outcome
+            ? 'Narrate a target\'s defeat directly when your verdict matches the OUTCOME PREVIEW below; otherwise leave defeat and victory open until confirmed by the engine.'
+            : 'Leave injuries, defeat and victory open until confirmed by the engine.';
     const arenaTemplate = resolveOverride(overrides, 'combatArena', defaultCombatArenaLine(s));
     const arenaSuffix = arenaTemplate.includes('{OUTCOME_RULE}')
         ? arenaTemplate.replace('{OUTCOME_RULE}', outcomeRule)
@@ -1648,6 +1654,11 @@ function statePrompt(
                     : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
+        if (itemPreview) {
+            lines.push('Confirmed ITEM result (1 action, 1 item, 0 Momentum): ' + itemPreview.summary +
+                ' Narrate the effects without raw numbers. No additional RPG_TAKE, RPG_STATUS, skill or attack for this item.');
+            if (endsBattle) return finishCombat(lines.concat('Victory. End the battle after RPG_ITEM. No enemy actions.'));
+        }
         const dmgForecast = previewDamageBreakdown(s);
         if (dmgForecast?.targets?.length) {
             const targetParts = dmgForecast.targets.map((row) =>
@@ -1706,9 +1717,11 @@ function statePrompt(
         ));
         if (p.action === 'SURRENDER') surrenderNote = { target, others };
     }
-    const attackerFoes = foes.filter((e) => canAttack(s, e));
+    const survivors = itemPreview?.foes ?? foes;
+    const afterAction = itemPreview?.state ?? s;
+    const attackerFoes = survivors.filter((e) => canAttack(afterAction, e));
     const attackers = attackerFoes.map((e) => e.name);
-    const statusNotes = skippedAttackNotes(s, foes);
+    const statusNotes = skippedAttackNotes(afterAction, survivors);
     if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
     if (attackers.length) {
         lines.push(classCue);

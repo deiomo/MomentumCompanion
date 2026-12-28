@@ -1,4 +1,5 @@
 import { ENCOUNTER_METHODS } from './engine/encounters.js';
+import { offensiveLabel } from './engine/offensiveItems.js';
 import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
@@ -942,13 +943,15 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         const kindSel = el('select', 'text_pole momentum-quick-select');
         kindSel.setAttribute('aria-label', 'Item type');
         kindSel.dataset.momentumKey = 'add-item-kind';
-        const activeKind = ['auto', 'heal', 'cure', 'heal_cure'].includes(ui.addItemKind) ? ui.addItemKind : 'auto';
+        const activeKind = ['auto', 'heal', 'cure', 'heal_cure', 'single', 'area'].includes(ui.addItemKind) ? ui.addItemKind : 'auto';
         ui.addItemKind = activeKind;
         for (const [val, label] of [
             ['auto', 'Item / Gear'],
             ['heal', 'Healing item'],
             ['cure', 'Cure item'],
             ['heal_cure', 'Heal + Cure'],
+            ['single', 'Attack · One enemy'],
+            ['area', 'Attack · One or all enemies'],
         ]) {
             kindSel.append(makeOption(val, label, val === activeKind));
         }
@@ -981,6 +984,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             const fix = {
                 ...baseFix,
                 qty: parsed && parsed.qty > 1 ? parsed.qty : qty,
+                ...(['single', 'area'].includes(kind) ? { offense: kind, slot: 'item' } : {}),
                 ...(kind === 'heal' || kind === 'heal_cure' ? { heal: baseFix.heal || true } : {}),
                 ...(kind === 'cure' || kind === 'heal_cure' ? { cure: true } : {}),
             };
@@ -1033,7 +1037,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
                 }
                 list.append(chip);
             } else {
-                const effects = [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
+                const effects = item.offense ? offensiveLabel(item, state.codeAutoStatuses) : [item.heal ? `heals ${item.heal}` : '', item.cure ? 'cures' : '', item.status ? item.status : '']
                     .filter(Boolean)
                     .join(', ');
                 list.append(el('span', 'momentum-inv-chip', `${item.name} ×${item.qty}${effects ? ` (${effects})` : ''}`));
@@ -1071,6 +1075,7 @@ function selectEnemyTarget(enemyName) {
     const openDraft = document.getElementById(HUD_ID)?.querySelector('.momentum-draft-input');
     if (openDraft) ui.draftText = openDraft.value;
     ui.targetEnemy = enemyName;
+    if (ui.menu === 'ITEM') ui.itemRecipient = enemyName;
     if (ui.menu === 'SKILL') ui.skillTarget = null;
     if (ui.menu === 'TALK') ui.talkTarget = `enemy:${enemyName}`;
     ui.focusKey = `target:${enemyName}`;
@@ -1383,8 +1388,9 @@ function envPanel(env, prefix, send, ideas = []) {
     return box;
 }
 
-function formatConsumableHint(item) {
+function formatConsumableHint(item, auto) {
     const bits = [];
+    if (item.offense) bits.push(offensiveLabel(item, auto));
     if ((item.qty ?? 1) > 1) bits.push(`×${item.qty}`);
     if (item.heal) bits.push(`+${item.heal} HP`);
     if (item.momentum) bits.push(`+${item.momentum}M`);
@@ -1819,15 +1825,21 @@ function playerMenu(state, actor, send, onFix = null) {
             const validNames = usableItems.map((i) => i.name);
             const chosenItem = validNames.includes(ui.itemPick) ? ui.itemPick : validNames[0];
             ui.itemPick = chosenItem;
-            const chosenRecipient = allies.includes(ui.itemRecipient) ? ui.itemRecipient : actor.name;
+            const item = usableItems.find(entry => entry.name === chosenItem);
+            const hostile = Boolean(item.offense);
+            const recipients = hostile ? [...activeEnemies(state)] : state.party;
+            if (item.offense === 'area' && enemies.length > 1) recipients.push({ name: 'All enemies' });
+            const chosenRecipient = recipients.some(r => r.name === ui.itemRecipient) ? ui.itemRecipient
+                : hostile ? selectedFoe : actor.name;
             ui.itemRecipient = chosenRecipient;
 
             const itemChips = usableItems.map((entry) => {
                 const active = entry.name === chosenItem;
                 const chip = button(
-                    formatConsumableHint(entry),
+                    formatConsumableHint(entry, state.codeAutoStatuses),
                     `momentum-chip${active ? ' is-selected' : ''}`,
                     () => {
+                        if (ui.itemPick !== entry.name) ui.itemRecipient = null;
                         ui.itemPick = entry.name;
                         ui.focusKey = `item:${entry.name}`;
                         refreshHud();
@@ -1839,18 +1851,19 @@ function playerMenu(state, actor, send, onFix = null) {
                 return chip;
             });
 
-            const recipientChips = state.party.map((member) => {
+            const recipientChips = recipients.map((member) => {
                 const active = member.name === chosenRecipient;
                 const hpNote = member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`;
                 const chip = button(
-                    `🛡 ${member.name} (${hpNote})`,
-                    `momentum-chip is-ally${active ? ' is-selected' : ''}`,
+                    member.hp == null ? '⚔ All enemies' : `${hostile ? '⚔' : '🛡'} ${member.name} (${hpNote})`,
+                    `momentum-chip ${hostile ? 'is-foe' : 'is-ally'}${active ? ' is-selected' : ''}`,
                     () => {
                         ui.itemRecipient = member.name;
+                        if (hostile && member.hp != null) ui.targetEnemy = member.name;
                         ui.focusKey = `itemto:${member.name}`;
                         refreshHud();
                     },
-                    { title: `Give ${chosenItem} to ${member.name}` },
+                    { title: `Use ${chosenItem} on ${member.name}` },
                 );
                 chip.setAttribute('aria-pressed', String(active));
                 chip.dataset.momentumKey = `itemto:${member.name}`;
@@ -1859,11 +1872,13 @@ function playerMenu(state, actor, send, onFix = null) {
 
             sub.append(
                 optionRow('Item', itemChips),
-                optionRow('Ally', recipientChips),
+                optionRow(hostile ? 'Enemy' : 'Ally', recipientChips),
+                ...(hostile ? [el('span', 'momentum-muted', '1 action · 1 item · 0 Momentum' +
+                    (item.damage !== false && chosenRecipient === 'All enemies' ? ' · reduced damage per enemy' : ''))] : []),
                 optionButton(
                     `Use ${chosenItem} → ${chosenRecipient}`,
                     () => sendAndClear(`[${actor.name} ITEM → ${chosenRecipient}] ${chosenItem}`, true),
-                    { className: 'momentum-submit-btn is-ally' },
+                    { className: 'momentum-submit-btn ' + (hostile ? 'is-foe' : 'is-ally') },
                 ),
             );
         }

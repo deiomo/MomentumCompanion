@@ -1083,6 +1083,7 @@ const USAGE = [
     '/momentum gold <n>',
     '/momentum reward <typical normal victory amount or auto>',
     '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|ranged|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
+    '/momentum give <item> [x<qty>] offense single|area [inflict <status>] [status-only]',
     '/momentum take <item> [x<qty>]',
     '/momentum equip [name:] <item> [weapon|ranged|armor|accessory] [atk <n>] [def <n>] [inflict <status>] [resist <status>]',
     '/momentum unequip [name:] <weapon|ranged|armor|accessory|all|item>',

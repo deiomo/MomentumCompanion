@@ -6,6 +6,7 @@ import {
     attributedReveals, canonicalName, revealSource, renameProblem, renameInCombat,
 } from './npcIdentity.js';
 import { currencyAliases, setCurrency, tradeEvents, wholeAmount } from './economy.js';
+import { familiarOffense, offensiveFields, offensiveLabel, itemStatus } from './offensiveItems.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
 import {
@@ -643,6 +644,8 @@ function sanitizeCarriedItem(raw, { forceSlot = null, nsfw = true } = {}) {
     const buffStatus = buffPool.includes(status) ? status : null;
     const heal = int(raw.heal, 0, 999, 0);
     const cure = isBoolTrue(raw.cure);
+    const offense = !heal && !cure && !buffStatus && offensiveFields(name, raw);
+    if (offense) return { name, qty, heal: 0, cure: false, status: null, consumable: true, ...offense };
     return {
         name,
         qty,
@@ -993,7 +996,8 @@ export function previewChatAction(state, input, { previous = '', choices = true 
     const parts = [p.actor, hint.action ?? 'Clarify action'];
     if (hint.action === 'ITEM') {
         const it = findItem(state, hint.description);
-        parts.push(it ? describeItem(it, hint.target ?? p.actor) : 'Clarify item');
+        parts.push(it ? describeItem(it, hint.target ?? (it.offense ? 'Clarify enemy' : p.actor)) : 'Clarify item');
+        if (it?.offense) parts.push(offensiveLabel(it, state.codeAutoStatuses), '1 action', '0 M');
     } else if (hint.target && !hint.targetFlexible) parts.push(hint.multiTargets?.join(', ') ?? hint.target);
     else if (hint.targetFlexible || ['FIGHT', 'SHOOT'].includes(hint.action)) {
         const foes = activeEnemies(state);
@@ -1023,6 +1027,10 @@ export function previewTurn(state, playerMessage = '') {
             : 1
         : countCommandTeamActors(state, playerMessage);
     const due = waiting <= teamSize && anyCanAttack;
+    if (due && pending?.offensive) {
+        const preview = previewOffensiveItem(state);
+        return { attacksDue: Boolean(preview?.foes.some(e => canAttack(preview.state, e))) };
+    }
     if (pending?.action === 'SURRENDER') {
         const foes = activeEnemies(state);
         const target =
@@ -2744,7 +2752,7 @@ function itemActionClauses(text) {
 }
 
 function itemUsePrevented(prose) {
-    return /\b(?:untouched|unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject)\b/i.test(prose);
+    return /\b(?:untouched|unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject|throw|toss|hurl|lob|deploy)\b/i.test(prose);
 }
 const ITEM_STOP_WORDS = new Set([
     'the',
@@ -3040,6 +3048,50 @@ export function matchFreeformItem(state, actor, text) {
     return null;
 }
 
+// Parse the object and destination separately so an enemy name inside an
+// item name cannot pick a target. Never turn an unavailable bomb into FIGHT.
+function thrownItemCommand(state, raw) {
+    const clause = raw.match(/\b(?:throw|hurl|toss|lob|use|deploy|detonate|launch|fling)\s+([^,.;!?]+)/i);
+    if (!clause) return null;
+    const prefix = raw.slice(0, clause.index);
+    if (DIRECT_STRIKE_VERB_RE.test(prefix) || STRICT_CONSUME_VERB_RE.test(prefix)) return null;
+    const [object, destination] = clause[1].split(/\s+(?:at|on|against|toward[s]?|into|to|under)\s+/i, 2);
+    const name = object.replace(/^(?:(?:my|our|the|a|an|one|of|last|remaining|another)\s+)+/i, '').trim();
+    const words = wordKeys(name);
+    const exact = exactMatches(state.inventory, name);
+    if (exact.length && !exact.some(it => it.offense)) return null;
+    // A generic noun like "bomb" can match Small Bomb. A shared adjective
+    // like "healing" or a carried tool named "Torch" must not spend it.
+    const items = exact.length ? exact : state.inventory.filter(it => {
+        if (!it.offense || it.slot || !it.qty || !words.length) return false;
+        const parts = wordKeys(it.name);
+        return parts.at(-1) === words.at(-1) && words.every(w => parts.includes(w));
+    });
+    if (!items.length && !familiarOffense(name)) return null;
+    const invalid = invalidReason => ({ action: 'ITEM', invalid: true, invalidReason });
+    const firstMove = clause[0].split(/\s+(?:and\s+)?then\b/i, 1)[0];
+    if (!itemActionClauses(raw).some(part => part.includes(firstMove)) || itemPostponed(raw) ||
+        /\b(?:except|excluding|without|instead of|not|but not|for later|to keep)\b/i.test(raw) ||
+        /\b(?:to|might|would|almost|will|could|should|pretend|never)\s*$/i.test(prefix) ||
+        /\bbut\s+(?:I\s+)?(?:stop|hesitate|wait|hold|reconsider)\b/i.test(raw) ||
+        /\s+to\s+/i.test(clause[1])) return invalid('No item attack committed.');
+    if (!items.length) return invalid('No offensive item named "' + name + '" in inventory.');
+    const foes = activeEnemies(state);
+    const aim = (destination ?? '').split(/\s+(?:and\s+)?then\b/i, 1)[0].replace(/^the\s+/i, '').trim();
+    const all = /^(?:all (?:the )?(?:enemies|foes|opponents)|everyone|all of them|both (?:enemies|foes))$/i.test(aim);
+    const hits = exactMatches(foes, aim);
+    const targets = hits.length ? hits : aim ? matchFreeformEnemies(state, aim) : foes;
+    const target = all ? 'All enemies' : targets.length === 1 ? targets[0].name : undefined;
+    if (all && (items.every(it => it.offense !== 'area') || (/^both/i.test(aim) && foes.length !== 2))) {
+        return invalid('Choose one enemy or an area item.');
+    }
+    if (!target && (state.chatTarget === 'code' || (aim && !PRONOUN_TARGET_RE.test(aim)))) {
+        return invalid('Choose an active enemy or All enemies for an area item.');
+    }
+    return { action: 'ITEM', offensive: true, description: items.length === 1 ? items[0].name : undefined,
+        target, candidates: items.length > 1 ? items.map(it => it.name) : undefined, needsIntent: items.length > 1 || !target };
+}
+
 function matchItemClause(state, actor, stripped) {
     const hasStrict = STRICT_CONSUME_VERB_RE.test(stripped);
     const hasStrike = DIRECT_STRIKE_VERB_RE.test(stripped);
@@ -3058,7 +3110,7 @@ function matchItemClause(state, actor, stripped) {
     });
 
     const consumables = (state?.inventory ?? []).filter(
-        (it) => it && it.qty > 0 && !it.slot && (it.heal > 0 || it.cure || it.status || it.consumable),
+        (it) => it && it.qty > 0 && !it.slot && !it.offense && (it.heal > 0 || it.cure || it.status || it.consumable),
     );
     // Prefer an entire carried name. Never heal with a different potion
     // simply because it shares one noun or has a similar effect.
@@ -3611,8 +3663,10 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         (FREEFORM_YIELD_RE.test(fullRaw) || STRICT_CONSUME_VERB_RE.test(fullRaw) || SOFT_ITEM_USE_VERB_RE.test(fullRaw)))) {
         return { action: 'TALK', withheld: true, description: cleanText(fullRaw, 240) };
     }
+    const thrown = thrownItemCommand(state, fullRaw);
+    if (thrown) return thrown;
     if (protectiveStance(raw) && !DIRECT_STRIKE_VERB_RE.test(raw)) return { action: 'DEFEND' };
-    const first = raw.split(/,?\s+(?:and\s+)?then\s+(?:i\s+)?(?=drink|use|apply|swallow|eat|chug|take)/i)[0];
+    const first = raw.split(/,?\s+(?:and\s+)?then\s+(?:i\s+)?(?=drink|use|apply|swallow|eat|chug|take|throw|lob|toss|hurl)/i)[0];
     if (/\bthen\b/i.test(raw) && matchFreeformEnemies(state, raw).length > 1 &&
         raw.split(/\bthen\b/i).filter(part => matchFreeformEnemies(state, part).length).length > 1) {
         return { action: 'TALK', invalid: true, invalidReason: 'One action per turn. Choose the first move and its target.' };
@@ -4063,8 +4117,9 @@ function deferChatAction(state, actor, p, text, seed) {
             (state.chatEnvironment === 'hybrid' && !prop)));
     if (!ask) return null;
     const hint = {
-        action: (p.needsIntent && !p.candidates) || environment || contextualSkill ? undefined : p.action,
-        target: p.targetFlexible || (indirect && state.chatTarget === 'ai') ? undefined : p.target,
+        action: (p.needsIntent && !p.candidates && !p.offensive) || environment || contextualSkill ? undefined : p.action,
+        offensive: p.offensive,
+        target: p.targetFlexible || (!p.offensive && indirect && state.chatTarget === 'ai') ? undefined : p.target,
         team: p.team, multiTargets: p.multiTargets,
         tier: p.tier, candidates: p.candidates,
         description: p.action === 'ITEM' ? p.description : undefined,
@@ -4097,7 +4152,10 @@ function decideChatAction(state, pending, tag) {
         const it = carriedConsumable(state, data.item ?? data.name);
         if (!it || (hint.description && !sameName(hint.description, it.name)) ||
             (hint.candidates && !hint.candidates.includes(it.name)) || (hint.target && !sameName(target, hint.target)) ||
-            exactMatches(state.party, target).length !== 1 || itemPostponed(pending.description) ||
+            (hint.offensive && !it.offense) || data.targets != null ||
+            (it.offense ? !offensiveTargets(state, it, target).length ||
+                (hint.offensive && !hint.target && sameName(target, 'All enemies'))
+                : exactMatches(state.party, target).length !== 1) || itemPostponed(pending.description) ||
             (!hint.action && (ITEM_NEGATION.test(pending.description) || pending.description.includes('?')))) return null;
         return { ...cmd, description: it.name, target };
     }
@@ -4221,7 +4279,7 @@ function reserve(state, text, index, events, decision = null) {
         say(events, 'warn', p.invalidReason);
         return;
     }
-    if (!parsedCmd && p.needsIntent && (p.candidates ? state.chatItem : state.chatAction) === 'code') {
+    if (!parsedCmd && p.needsIntent && (p.candidates ? state.chatItem : p.offensive ? state.chatTarget : state.chatAction) === 'code') {
         p.invalid = true;
         p.invalidReason = p.candidates ? 'Name one carried item.' : 'Choose a command or clarify the action.';
         say(events, 'warn', p.invalidReason);
@@ -4330,7 +4388,18 @@ function reserve(state, text, index, events, decision = null) {
     }
     if (p.action === 'ITEM') {
         const foundItem = p.description ? findItem(state, p.description) : null;
-        if (!foundItem || foundItem.slot || (p.target && !findMember(state, p.target))) {
+        if (foundItem?.offense) {
+            const targets = offensiveTargets(state, foundItem, p.target);
+            if (!targets.length) {
+                p.invalid = true;
+                p.invalidReason = 'Choose an active enemy' + (foundItem.offense === 'area' ? ' or All enemies.' : '.');
+                say(events, 'warn', p.invalidReason);
+                return;
+            }
+            p.description = foundItem.name;
+            p.target = sameName(p.target, 'All enemies') ? 'All enemies' : targets[0].name;
+            p.offensive = true;
+        } else if (!foundItem || foundItem.slot || (p.target && !findMember(state, p.target))) {
             p.invalid = true;
             say(
                 events,
@@ -4471,6 +4540,7 @@ function strike(
     {
         rng = null,
         procMult = 1,
+        fromItem = false,
         fromDefense = false,
         skillText = '',
         tierIndex = 0,
@@ -4500,7 +4570,7 @@ function strike(
         clearCombatSpot(e);
         clearEngagementWith(state, e.name);
     }
-    if (hasStatus(e, 'MARKED')) {
+    if (!fromItem && hasStatus(e, 'MARKED')) {
         for (const m of participants) M.change(m, 10, events);
     }
     const detailNotes = [`${base} ${times(scale)}`];
@@ -5084,6 +5154,59 @@ function findItem(state, name, options) {
     );
 }
 
+function offensiveTargets(state, item, target) {
+    if (state.combat?.phase !== 'player' || !item?.offense || !item.qty || item.slot || !target) return [];
+    const foes = activeEnemies(state);
+    if (sameName(target, 'All enemies')) return item.offense === 'area' ? foes : [];
+    const hits = exactMatches(foes, target);
+    return hits.length === 1 ? hits : [];
+}
+
+// Resolve only the stored effect. Share cover, resistances, combos, kill
+// credit and escalation with strikes, without weapon procs or skill costs.
+function useOffensiveItem(state, actor, item, target, events) {
+    const targets = offensiveTargets(state, item, target);
+    if (!targets.length || !actor || actor !== currentActor(state)) return;
+    const status = itemStatus(item, state.codeAutoStatuses !== false);
+    const area = targets.length > 1;
+    const base = R.ITEM_BASE_POWER + R.fightPower(getMemberLv(actor, state), actor.pc);
+    const cue = [({ BURNING: 'fire', CHILLED: 'ice', SHOCKED: 'shock' })[status], item.name].join(' ');
+    say(events, 'good', actor.name + ' used ' + item.name + ' → ' + target + '.');
+    for (const foe of targets) {
+        const hit = item.damage === false ? null : strike(state, actor, foe, base, area ? R.ITEM_AREA_MULT : 1, events, {
+            fromItem: true, mode: 'ranged', isAoE: area, skillText: cue,
+        });
+        if (status && foe.hp > 0 && hit?.synergy?.status !== status) {
+            // Debuffs used during this enemy phase expire at the round boundary.
+            // Keep an opening for the next attacker if this is the last party turn.
+            const markFresh = waitingMembers(state).length === 1 &&
+                ['EXPOSED', 'OFF-BALANCE', 'MARKED', 'CORRODED', 'SHOCKED'].includes(status);
+            doStatus(state, { actor: actor.name, target: foe.name, targetSide: 'enemy', status, turns: 1 }, events, { markFresh });
+        }
+    }
+    if (item.damage !== false) {
+        useUp(actor, 'OVERWATCH');
+        useUp(actor, 'CONCEALED');
+    }
+    item.qty -= 1;
+    if (!item.qty) state.inventory = state.inventory.filter(entry => entry !== item);
+    tally(state, 'items');
+    useTurn(state, actor, events);
+}
+
+// Forecast from the same resolver, including stuns and lethal area hits.
+// No inventory, status or turn changes reach the live state.
+export function previewOffensiveItem(state) {
+    const p = state.combat?.pending;
+    if (!p?.offensive || p.invalid || p.needsIntent) return null;
+    const item = findItem(state, p.description);
+    if (!item || !currentActor(state)) return null;
+    const copy = { ...state, ...structuredClone({ party: state.party, combat: state.combat, inventory: [item] }) };
+    const events = [];
+    useOffensiveItem(copy, currentActor(copy), copy.inventory[0], p.target, events);
+    return { state: copy, foes: activeEnemies(copy), summary: events.map(e => e.text).join(' ') };
+}
+
 function doItem(state, data, events) {
     const inCombat = Boolean(state.combat);
     if (inCombat && !['player', 'defense'].includes(state.combat.phase)) {
@@ -5093,6 +5216,7 @@ function doItem(state, data, events) {
     const actor = inCombat ? resolveActor(state, data, events) : state.party[0];
     if (!actor) return;
     const item = findItem(state, data.item ?? data.name);
+    if (item?.offense) return useOffensiveItem(state, actor, item, data.target, events);
     if (!item) {
         say(events, 'warn', `There is no "${cleanQueryName(data.item ?? data.name, 40) || '?'}" in the inventory.`);
     } else {
@@ -6244,7 +6368,7 @@ function endCombat(state, outcome, rng, events) {
     syncPartyFormation(state);
 }
 
-function doStatus(state, data, events) {
+function doStatus(state, data, events, { markFresh } = {}) {
     const rawInput = cleanText(data.status ?? data.name, 24);
     if (!rawInput) return;
     const rawTurns = toInt(data.turns);
@@ -6278,7 +6402,7 @@ function doStatus(state, data, events) {
           currentActor(state);
     const { status, escalatedFrom, blockedBy } = applyStatusEffect(state, target, rawStatus, turns, {
         actor,
-        markFresh: !(isEnemy && rawStatus === 'HESITANT' && state.combat?.phase === 'player'),
+        markFresh: markFresh ?? !(isEnemy && rawStatus === 'HESITANT' && state.combat?.phase === 'player'),
     });
     if (blockedBy) {
         say(events, 'good', `${target.name}'s ${blockedBy} protected against ${status}!`);
@@ -6792,8 +6916,14 @@ function doGive(
     const qty = clamp(toInt(data.qty ?? data.quantity) ?? 1, 1, uncapped ? MAX_ITEM_QTY : 99);
     const wantsHeal = isBoolTrue(data.heal) || (toInt(data.heal) ?? 0) > 0;
     const wantsCure = isBoolTrue(data.cure);
+    const offense = !wantsHeal && !wantsCure && !isBoolFalse(data.consumable) &&
+        !R.PARTY_BUFFS.includes(cleanText(data.status, 24).toUpperCase()) && offensiveFields(name, data);
     const key = identityKey(name);
     let item = state.inventory.find((entry) => identityKey(entry.name) === key);
+    if (offense && !item && !findKnownGearTemplate(state, name)) {
+        item = { name, qty: 0, heal: 0, cure: false, status: null, consumable: true, ...offense };
+        state.inventory.push(item);
+    }
     if (item && !item.slot && !item.consumable && !item.heal && !item.cure && !item.status && !wantsHeal && !wantsCure) {
         const upgraded = buildGearItem(state, { ...data, item: item.name }, dice, { uncapped, dropTier });
         if (upgraded) Object.assign(item, { ...upgraded, qty: item.qty });
@@ -6837,7 +6967,8 @@ function doGive(
         state.inventory.push(item);
     }
     item.qty = Math.min(MAX_ITEM_QTY, item.qty + qty);
-    const statLabel = item.slot ? ` (${item.slot}: ${R.formatGearStats(item, { showMitigation: true })})` : '';
+    const statLabel = item.offense ? ' (' + offensiveLabel(item, state.codeAutoStatuses) + ')'
+        : item.slot ? ` (${item.slot}: ${R.formatGearStats(item, { showMitigation: true })})` : '';
     say(events, 'good', `Got ${item.name}${qty > 1 ? ` ×${qty}` : ''}${statLabel}.`);
 
     if (item.slot && isTruthyEquipFlag(data.equip)) {
@@ -7597,6 +7728,9 @@ function readModifierTail(words, start, op) {
             units.push({ kind: 'def', value: Number(words[++i]), word });
         else if ((low === 'chance' || low === 'proc') && Number.isFinite(Number(words[i + 1])))
             units.push({ kind: 'chance', value: Number(words[++i]), word });
+        else if (op === 'give' && low === 'offense' && /^(single|area)$/i.test(words[i + 1]))
+            units.push({ kind: 'offense', value: words[++i].toLowerCase(), word });
+        else if (op === 'give' && low === 'status-only') units.push({ kind: 'status-only', word });
         else if (low === 'inflict' && words[i + 1])
             units.push({ kind: 'inflict', value: words[++i].toUpperCase(), word });
         else if ((low === 'resist' || low === 'ward') && words[i + 1])
@@ -7642,6 +7776,8 @@ function parseGearTokens(words, fix) {
         else if (u.kind === 'atk') fix.atk = u.value;
         else if (u.kind === 'def') fix.def = u.value;
         else if (u.kind === 'chance') fix.chance = u.value;
+        else if (u.kind === 'offense') fix.offense = u.value;
+        else if (u.kind === 'status-only') fix.damage = false;
         else if (u.kind === 'inflict') fix.inflict = u.value;
         else if (u.kind === 'resist') {
             fix.resist ??= [];
@@ -8392,6 +8528,9 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
     const phase = state.combat?.phase;
     if (phase === 'player') {
         return found.filter(t => {
+            if (pending?.offensive && t.name === 'STATUS' && !isBoolTrue(t.data?.independent) && t.data?.targetSide !== 'party' &&
+                offensiveTargets(state, findItem(state, pending.description), pending.target)
+                    .some(e => sameName(e.name, t.data?.target))) return false;
             if (t.name !== 'TAKE') return true;
             const it = findItem(state, t.data?.item ?? t.data?.name);
             if (!it || !carriedConsumable(state, it.name)) return true;
@@ -8414,7 +8553,7 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
         (typeof name === 'string' && exactMatches(state.party, name).length === 1 && (!expected || sameName(name, expected)));
     const valid = tags.find(({ data }) => {
         const it = carriedConsumable(state, data.item ?? data.name);
-        if (!it || (declared && it.name !== declared)) return false;
+        if (!it || it.offense || (declared && it.name !== declared)) return false;
         if (match?.candidates && (state.chatItem === 'code' || !match.candidates.includes(it.name))) return false;
         return allowedMember(data.target, target) && allowedMember(data.actor, actor);
     });
@@ -8426,6 +8565,7 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
         if (t.name !== 'TAKE' || !t.data) return true;
         const it = findItem(state, t.data.item ?? t.data.name);
         if (!it) return true;
+        if (it.offense && tags.some(tag => sameName(tag.data.item, it.name))) return false;
         if (transfer) return true;
         if (it.name === chosen || match?.candidates?.includes(it.name)) return false;
         return !(blocked && carriedConsumable(state, it.name) && (match || identityKey(input).includes(identityKey(it.name))));
@@ -8453,6 +8593,7 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
 // An invalid decision must not allow a second action, a hit or a resource debit.
 function acceptChatReply(state, found, events, visible) {
     const pending = state.combat?.pending;
+    if (pending?.action === 'ITEM' && pending.invalid) return false;
     if (!pending?.freeform) return true;
     if (pending.invalid) return false;
     const decisions = found.filter(tag => playerEvents.has(tag.name));
@@ -8469,6 +8610,10 @@ function acceptChatReply(state, found, events, visible) {
         return !state.combat.pending.invalid;
     }
     if (pending.action === 'ITEM' && itemUsePrevented(visible())) return false;
+    if (pending.offensive && decisions.length && (decisions.length !== 1 || decisions[0].name !== 'ITEM' ||
+        !sameName(decisions[0].data?.item, pending.description) ||
+        !sameName(decisions[0].data?.target, pending.target) || decisions[0].data?.targets != null ||
+        (decisions[0].data?.actor && !sameName(decisions[0].data.actor, pending.actor)))) return false;
     if (pending.withheld && decisions.some(t => eventAction(t.name) !== 'TALK')) return false;
     const tag = decisions.find(t => t.data && eventAction(t.name) === pending.action);
     if (state.chatRecovery === 'strict') {

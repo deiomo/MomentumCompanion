@@ -84,7 +84,7 @@ const chatFields = [
     },
     {
         key: 'chatItem', title: 'Consumable use',
-        detail: 'Every mode checks your inventory and the recipient before using an item.',
+        detail: 'Every mode checks stock and target. Support items help allies. Offensive items hit one foe or, for area items, all enemies. Each attack uses one item, one action and zero Momentum.',
         example: 'I give the medic a healing potion.',
         help: {
             code: 'Use a unique inventory match. Name the exact item if several potions fit.',

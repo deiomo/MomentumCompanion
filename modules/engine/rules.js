@@ -114,6 +114,10 @@ export const ITEM_DROP_CHANCE = {
 export const ITEM_HEAL_CAP = 0.5;
 export const MIN_ITEM_HEAL_CAP = 4;
 
+// Offensive consumables add the user's level-based fight power, without weapon stats.
+export const ITEM_BASE_POWER = 5;
+export const ITEM_AREA_MULT = 0.65;
+
 /** FIGHT damage is (1d6 + attack) times this. */
 export const FIGHT_VERDICTS = { miss: 0, glancing: 0.5, hit: 1, critical: 1.5 };
 
