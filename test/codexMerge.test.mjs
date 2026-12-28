@@ -95,3 +95,20 @@ test('automatic matching needs a unique verified public alias and respects exclu
     }
     assert.equal(auto([{ ...a, traits: 'quiet' }, { ...b, traits: 'loud' }]).length, 0);
 });
+
+test('manual merge uses reviewed scalar fields, preserves locks and rejects oversized lists', () => {
+    const { read, extra } = campaign([{ ...short, role: 'Guard', tone: 'Quiet' }, { ...full, role: 'Baker', tone: 'Loud' }]);
+    const { entries, companions } = read();
+    const [drop, keep] = entries;
+    const pair = { drop, keep, take: ['role'] };
+    extra.momentum_fixes = mergeCorrections(entries, [pair], companions);
+    assert.equal(read().entries.length, 1);
+    assert.equal(read().entries[0].role, 'Guard');
+    assert.equal(read().entries[0].tone, 'Loud');
+    assert.equal(read().state.party[1].name, keep.name);
+    keep.locks = ['role'];
+    assert.throws(() => mergeCorrections(entries, [pair], companions), /conflicting fields/);
+    drop.memories = Array.from({ length: 8 }, (_, i) => 'memory ' + i);
+    keep.memories = ['One more'];
+    assert.throws(() => mergeCorrections(entries, [pair], companions), /Shorten/);
+});

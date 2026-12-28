@@ -1,3 +1,5 @@
+import { selectable } from './merges.js';
+import { reviewNames, resolveObservation } from '../identityReview.js';
 // Momentum world trackers: scene, A-Life, NPCs, locations and news.
 // Pure module (no SillyTavern imports) so it can be tested in Node.
 // Updates come from a separate AI call (saved on the message they describe)
@@ -111,7 +113,10 @@ function checkProfilePatch(entry, found, prose) {
         if (found?.[key] != null) entry[key] = null;
         else delete entry[key];
     }
-    if (!entry.dialogue || !prose) return;
+    if (entry.dialogue && prose) checkDialogue(entry, prose);
+}
+
+function checkDialogue(entry, prose) {
     // Only a line of visible speech can serve as a voice sample. A hidden
     // sheet, a suggested choice or an unquoted narrative phrase cannot.
     const quotes = [['"', '"'], ['“', '”'], ['‘', '’'], ["'", "'"], ['「', '」'], ['『', '』'], ['«', '»']];
@@ -385,6 +390,11 @@ function renameWorldNpc(world, link, at) {
     const npc = { ...old, ...target, name: to, updatedAt: at };
     npc.aliases = aliasList(to, [from, old?.name, old?.publicName, ...(target?.aliases ?? []), ...(old?.aliases ?? [])]);
     combineProfiles(old, old === target ? null : target, npc, link, at);
+    if (link.manual && old && target && Array.isArray(link.take)) {
+        for (const key of link.take) {
+            if (selectable(old, target, key, kind)) npc[key] = old[key];
+        }
+    }
     if (link.merge && link.keepParty && target) {
         npc.id = target.id;
         npc.legacyId = target.legacyId;
@@ -469,6 +479,17 @@ function canonicalScene(world, index) {
 /** Applies one update to the world (mutates it). Given fields replace old ones; NPCs, places and news merge by name. */
 export function applyUpdate(world, update, at = 0, names = null, changes = replyNameChanges([], update?.npcs), options = {}) {
     if (!update) return world;
+    if (options.review && update.npcs?.length) {
+        update = { ...update, npcs: reviewNames(world, update.npcs, at, {
+            shortName, aliases: n => profileLabels(n).slice(1), hash: hashString, origin: options.origin,
+            reserved: options.reserved, links: update.identities,
+            // Check a deferred sample against the original reply. A player
+            // may assign it much later, when this prose is out of scope.
+            preparePending(row) {
+                if (row.dialogue && options.prose) checkDialogue(row, options.prose);
+            },
+        }) };
+    }
     if (update.scene) world.scene = { ...(world.scene ?? {}), ...update.scene };
     if (update.alife) world.alife = { ...(world.alife ?? {}), ...update.alife };
     for (const link of changes) renameWorldNpc(world, link, at);
@@ -600,7 +621,7 @@ export function storedUpdate(message) {
 
 /** What to save on a message after a tracker call. */
 export function makeStored(message, update) {
-    return { hash: hashString(message?.mes ?? ''), identityVersion: 1, update, at: Date.now() };
+    return { hash: hashString(message?.mes ?? ''), identityVersion: 1, reviewNames: true, update, at: Date.now() };
 }
 
 /** The trackers as they stand, to carry into a new chat (see replayWorld's `start`). */
@@ -646,6 +667,10 @@ function stamp(world, at, message) {
 function correctionProblem(world, fix, companions) {
     const list = world[fix.kind ?? 'npcs'];
     if (!Array.isArray(list)) return 'Unknown profile type';
+    if (fix.action === 'resolve') {
+        if (!world.unresolved?.some(item => item.id === fix.observation)) return 'Observation changed or no longer ambiguous';
+        if (fix.choice === 'create' && profile(list, fix.from)) return 'Name already in use';
+    }
     const exists = (name, id) => {
         if (id === 'party:' + identityKey(name)) {
             // The engine validates membership at the original turn. The
@@ -687,6 +712,12 @@ function correctProfile(world, fix, at) {
     if (!PROFILE_KINDS.includes(fix.kind)) return;
     const list = world[fix.kind];
     const entry = profile(list, fix.from);
+    if (fix.action === 'resolve' && fix.kind === 'npcs') {
+        resolveObservation(world, { ...fix, target: fix.id, name: fix.from }, row => {
+            applyUpdate(world, { npcs: [row] }, at, null, [], { strict: true });
+        });
+        return;
+    }
     if (!entry) return;
     if (fix.action === 'cleanLinks') {
         entry.apart = (entry.apart ?? []).filter(id => list.some(e => e.id === id));
@@ -876,7 +907,9 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                         sheetCache?.set(message, { mes: message.mes, sheets });
                     }
                     if (sheets) {
-                        applyUpdate(result.world, structuredClone(sheets), index, names, [], { strict: true, prose });
+                        applyUpdate(result.world, structuredClone(sheets), index, names, [], {
+                            strict: true, prose, review: true, reserved: result.joined, origin: hashString(message.mes),
+                        });
                         sceneChanged = true;
                     }
                 }
@@ -912,7 +945,9 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                     const update = normalizeUpdate(stored);
                     if (update?.scene && cleared) update.scene = null;
                     else if (update?.scene && explicitScene) Object.assign(update.scene, explicitScene);
-                    applyUpdate(result.world, update, index, names, [], { strict, prose });
+                    applyUpdate(result.world, update, index, names, [], { strict, prose,
+                        review: strict && message.extra.momentum_world.reviewNames, reserved: result.joined,
+                        origin: message.extra.momentum_world.hash });
                     result.lastTracked = index;
                     result.repliesSince = 0;
                 }

@@ -2,10 +2,10 @@
 // but neither is evidence for unattended identity changes.
 import { identityKey } from '../engine/text.js';
 import { nameChange } from '../engine/npcIdentity.js';
-import { apart, labels, profile, suggestionIndex } from './profiles.js';
-import { NPC_FIELDS } from './schema.js';
+import { apart, labels, profile, suggestionIndex, PROFILE_LISTS } from './profiles.js';
+import { NPC_FIELDS, LOCATION_FIELDS, LIST_LENGTH } from './schema.js';
 
-export const mergeExplanation = 'Merge combines two NPC records. Pick the public name to keep. The other name stays searchable. The chosen profile wins conflicts unless a field is locked. If both lock it, the other profile’s lock wins. Notes combine within their limits. A companion keeps their party slot, stats and gear. Undo in Correction history.';
+export const mergeExplanation = 'Merge combines two NPC records. Pick the public name to keep. The other name stays searchable. Choose individual values on review. Locked fields take priority. If both lock it, the other profile’s lock wins. Shorten oversized lists before merging. A companion keeps their party slot, stats and gear. Undo in Correction history.';
 
 // A recruit can join before the tracker writes a profile. Make the party
 // name available in the picker without creating a permanent empty record.
@@ -14,9 +14,22 @@ export function mergeEntries(npcs, companions = []) {
         .map(name => ({ name, id: 'party:' + identityKey(name), rosterOnly: true }))];
 }
 
-export function conflicts(a, b) {
-    return NPC_FIELDS.filter(k => !['name', 'aliases'].includes(k) && a[k] && b[k] &&
+export function conflicts(a, b, kind = 'npcs') {
+    const fields = kind === 'locations' ? LOCATION_FIELDS : NPC_FIELDS;
+    return fields.filter(k => !['name', 'aliases'].includes(k) && a[k] && b[k] &&
         JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+}
+
+// Only explicitly conflicting scalar fields are selectable. Combat life
+// status has its own validation and cannot be changed by a profile choice.
+export function selectable(a, b, key, kind = 'npcs') {
+    return key !== 'lifeState' && !PROFILE_LISTS.includes(key) && !a.locks?.includes(key)
+        && !b.locks?.includes(key) && conflicts(a, b, kind).includes(key);
+}
+
+export function overflowProblem(a, b) {
+    const full = PROFILE_LISTS.filter(k => new Set([...(a[k] ?? []), ...(b[k] ?? [])]).size > LIST_LENGTH);
+    return full.length ? 'Shorten these lists before merging (maximum ' + LIST_LENGTH + ' unique items) · ' + full.join(', ') : '';
 }
 
 export function mergeBlock(a, b, companions = []) {
@@ -27,7 +40,7 @@ export function mergeBlock(a, b, companions = []) {
     const party = [a, b].filter(e => active.includes(identityKey(e.publicName || e.name)));
     if (party.length > 1) return 'Two active companions cannot be merged.';
     if (party.length && [a, b].some(e => e.lifeState === 'deceased')) return 'Correct the death record before merging with a companion.';
-    return '';
+    return overflowProblem(a, b);
 }
 
 function aliasOf(owner, other) {
@@ -82,7 +95,7 @@ export function mergeCorrections(entries, selections, companions, automatic = fa
     const allowed = automatic ? duplicatePairs(entries, companions).filter(p => p.auto) : null;
     const used = new Set();
     const fixes = [];
-    for (const { drop, keep } of selections) {
+    for (const { drop, keep, take = [] } of selections) {
         const find = original => entries.find(e => e.id === original.id && e.name === original.name);
         const a = find(drop);
         const b = find(keep);
@@ -99,7 +112,8 @@ export function mergeCorrections(entries, selections, companions, automatic = fa
             if (used.has(e.id)) throw new Error('Select each NPC only once per batch.');
             used.add(e.id);
         }
-        fixes.push({ op: 'rename', action: 'rename', kind: 'npcs', merge: true, automatic,
+        if (take.some(key => automatic || !selectable(a, b, key))) throw new Error('Review the conflicting fields again.');
+        fixes.push({ ...(take.length && { take }), op: 'rename', action: 'rename', kind: 'npcs', merge: true, automatic,
             from: a.name, to: b.name, id: a.id, targetId: b.id,
             keepParty: companions.some(n => identityKey(n) === identityKey(b.name)) });
     }

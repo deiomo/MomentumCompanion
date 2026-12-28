@@ -1,3 +1,5 @@
+import { plain, namePattern, verifiedPassage, verifiedIdentity } from '../identityReview.js';
+export { namePattern, verifiedPassage };
 // Only explicit identity links are authoritative. A shared role, first name,
 // or appearance in the same scene is insufficient to merge two actors.
 import { identityKey, nameKey, NO_SPACES } from './text.js';
@@ -182,12 +184,6 @@ export function renameInCombat(state, from, to) {
 // model interprets the scene, but must cite one passage in this actual reply.
 export const LIFE_STATES = ['alive', 'missing', 'deceased'];
 const statuses = ['confirmed', 'unknown', 'suspected', 'claimed', 'false'];
-const plain = (s, limit = 400) => typeof s === 'string' ? s.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, limit) : '';
-export function namePattern(label, flags = 'iu') {
-    const literal = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp('(?<![\\p{L}\\p{M}\\p{N}_])' + literal + '(?![\\p{L}\\p{M}\\p{N}_])', flags);
-}
-
 // Redaction errs on the side of privacy in languages without word
 // separators. Evidence matching remains strict even for short names.
 export function redactName(text, name, label) {
@@ -197,32 +193,6 @@ export function redactName(text, name, label) {
     return text.replace(pattern, () => label);
 }
 
-export function verifiedPassage(text, evidence, ...labels) {
-    const quote = plain(evidence);
-    if (!quote || !labels.every(n => n && namePattern(n).test(quote))) return false;
-    if (labels.length === 2) {
-        // "Tomas Vale" alone is not two separate references to Tomas and Tomas Vale.
-        const [long, short] = [...labels].sort((a, b) => b.length - a.length);
-        if (!namePattern(short).test(quote.replace(namePattern(long, 'giu'), ' '))) return false;
-    }
-    // Check the boundaries in the reply too. A truncated quote ending just
-    // before the "ina" in Tomasina must never validate Tomas.
-    const story = plain(text, Infinity);
-    let offset = story.indexOf(quote);
-    while (offset !== -1) {
-        const end = offset + quote.length;
-        const split = /[\p{L}\p{M}\p{N}_]$/u;
-        const starts = /^[\p{L}\p{M}\p{N}_]/u;
-        if (!(split.test(story.slice(0, offset)) && starts.test(quote)) &&
-            !(split.test(quote) && starts.test(story.slice(end)))) return true;
-        offset = story.indexOf(quote, offset + 1);
-    }
-    return false;
-}
-
-// A quote can contain both labels while explicitly denying the link.
-// This is a veto for obvious contradictions, not a classifier of intent.
-const DENIAL = /\b(?:not|never|isn['’]t|wasn['’]t|aren['’]t|is\s+no|unrelated|different\s+(?:person|people)|den(?:y|ies|ied)|impostor|pretend(?:s|ed|ing)?|no\s+es|n['’]est\s+pas|ist\s+nicht)\b|ではない|じゃない|不是|并非/iu;
 const FAILED = /\b(?:not|couldn['’]t|didn['’]t|failed|attempt(?:ed|s)?|try|tried|hopes?|wish(?:es)?|might|may|would|could|if|will|unable|refused|rumou?red|unsuccessful(?:ly)?|wasn['’]t)\b|[?？]/iu;
 const RETURN_PATIENT = /\b(?:revived|resurrected|reanimated|revives|resurrects|reanimates|resucitó|ressuscit[eé])\s+@|\b(?:brought|restored|brings)\s+@\s+(?:back\s+)?(?:to\s+life|from\s+the\s+dead)/iu;
 const RETURN_SUBJECT = /@\s+(?:(?:(?:is|was|has been|had been|got)\s+(?:successfully\s+)?(?:revived|resurrected|reanimated))|(?:(?:is|was|came|returned|has returned|was brought|was restored)\s+(?:back\s+)?(?:to life|from the dead|alive (?:again|after all)))|survived|faked (?:his|her|their|the) death|never died|revivió|wurde wiederbelebt)\b|@['’]s death was (?:faked|a mistake)\b/iu;
@@ -254,7 +224,7 @@ export function identityReports(tags, update, prose, { strictTags = false, stric
         const row = cleanIdentity(raw);
         if (!row) return;
         if (legacy) Object.assign(row, { status: 'confirmed', public: true, legacy: true });
-        else if (row.status === 'confirmed' && (DENIAL.test(row.evidence) || !verifiedPassage(prose(), row.evidence, row.from, row.to))) {
+        else if (row.status === 'confirmed' && !verifiedIdentity(prose(), row.evidence, row.from, row.to)) {
             row.status = 'suspected';
         }
         if (tracker) row.tracker = true;

@@ -196,13 +196,24 @@ function showCodex() {
         health: { inspect, perform },
         onCorrect: onFixRef && (async fix => {
             const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from);
+            if (fix.action === 'resolve') {
+                if (!current() || saving || !compute().world.unresolved?.some(r => r.id === fix.observation)
+                    || (fix.choice === 'assign' && (!entry || entry.id !== fix.id))
+                    || (fix.choice === 'create' && profile(latest.world.npcs, fix.from))) {
+                    throw new Error('Observation or profile changed. Reopen the Codex.');
+                }
+                saving = true;
+                try {
+                    return await onFixRef(fix) && current() ? latest?.world : null;
+                } finally { saving = false; }
+            }
             if (!current() || saving || !entry || entry.id !== fix.id) {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
             }
             if (fix.op === 'rename') {
                 const keep = mergeEntries(latest.world.npcs, tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
-                if (keep) return mergeNpcs(chat, [{ drop: entry, keep }]);
+                if (keep) return mergeNpcs(chat, [{ drop: entry, keep, take: fix.take }]);
             }
             if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(latest.world.npcs, name) === entry)) {
                 toastr.warning('Remove this companion from the active party before marking them deceased.', 'Momentum');

@@ -951,7 +951,7 @@ async function addFix(fix) {
         message.extra.momentum_fixes = updated(previous);
         try {
             if (swipe) swipe.extra = { ...oldSwipe, ...message.extra, momentum_fixes: structuredClone(message.extra.momentum_fixes) };
-            await context.saveChat();
+            if (await context.saveChat() === false) throw new Error('Chat save failed.');
         } catch (error) {
             if (previous === undefined) delete message.extra.momentum_fixes;
             else message.extra.momentum_fixes = previous;

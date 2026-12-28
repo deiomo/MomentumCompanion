@@ -1,9 +1,10 @@
+import { observationRows } from './observationUi.js';
 // The scene bar above the chat box and the NPC / location / news codex.
 // Everything is built with DOM calls and textContent: all of it comes from an AI.
 
 import { getContext } from '../../../../extensions.js';
 import { LOCATION_FIELDS, NEWS_FIELDS, NPC_FIELDS } from './trackers/core.js';
-import { mergeEntries, duplicatePairs, conflicts, mergeBlock, mergeExplanation } from './trackers/merges.js';
+import { mergeEntries, duplicatePairs, conflicts, mergeBlock, mergeExplanation, selectable, overflowProblem } from './trackers/merges.js';
 import { undoDependencies } from './trackers/timeline.js';
 import { scanCodex } from './trackers/review.js';
 import { NPC_SECTIONS, LOCATION_SECTIONS, profileFieldLength } from './trackers/schema.js';
@@ -428,6 +429,28 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             return line;
         }));
     };
+    function conflictChoices(box, drop, keep, take, kind) {
+        for (const key of conflicts(drop, keep, kind)) {
+            const line = el('div');
+            line.append(field(key, [drop.name + ' · ' + drop[key], keep.name + ' · ' + keep[key]]));
+            if (selectable(drop, keep, key, kind)) {
+                const pick = el('select', 'text_pole');
+                pick.setAttribute('aria-label', 'Keep ' + key + ' from');
+                pick.append(new Option('Use ' + keep.name, 'keep'), new Option('Use ' + drop.name, 'drop'));
+                pick.addEventListener('change', () => {
+                    if (pick.value === 'drop') take.add(key);
+                    else take.delete(key);
+                });
+                line.append(pick);
+            } else {
+                const locked = [drop, keep].find(entry => entry.locks?.includes(key));
+                line.append(el('small', '', locked ? 'Locked · ' + locked.name
+                    : PROFILE_LISTS.includes(key) ? 'Combine lists' : 'Life status · ' + keep.name));
+            }
+            box.append(line);
+        }
+    }
+
     function mergePanel(first = null, second = null) {
         const companions = getCompanions();
         const entries = mergeEntries(world.npcs, companions);
@@ -473,7 +496,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const save = button('Confirm merge (' + chosen.length + ')', 'momentum-world-btn', async () => {
                 save.disabled = true;
                 try {
-                    const next = await onMerge(chosen);
+                    const next = await onMerge(chosen.map(pair => ({ ...pair, take: [...pair.take] })));
                     if (!next) return;
                     world = next;
                     const kept = chosen[0].keep.name;
@@ -486,11 +509,11 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                     toastr.success('Merged ' + chosen.length + ' pair(s). Undo in Correction history.', 'Momentum');
                 } finally { save.disabled = false; }
             });
-            const summaries = chosen.map(({ drop, keep }) => {
+            const summaries = chosen.map(pair => {
+                const { drop, keep } = pair;
+                pair.take = new Set();
                 const summary = el('div', '', label(drop) + ' → ' + label(keep));
-                for (const key of conflicts(drop, keep)) {
-                    summary.append(field(key, [drop.name + ' · ' + drop[key], keep.name + ' · ' + keep[key]]));
-                }
+                conflictChoices(summary, drop, keep, pair.take, 'npcs');
                 return summary;
             });
             display('Confirm public names', [help, ...summaries, save,
@@ -615,6 +638,18 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         display('Codex Health & Repair · ' + count + ' to review', rows);
         panel.scrollTop = 0;
     }
+    const unresolved = button('Unresolved names', 'momentum-world-btn', () => {
+        display('Unresolved names', observationRows(world, async decision => {
+            const next = await onCorrect({ op: 'codex', kind: 'npcs', action: 'resolve',
+                from: decision.name, id: decision.target, observation: decision.observation, choice: decision.choice });
+            if (!next) return;
+            world = next;
+            close();
+            draw();
+            if (world.unresolved?.length) unresolved.click();
+        }, 'momentum-world-btn'));
+    });
+    if (onCorrect) tools.append(unresolved);
     if (health) tools.append(button('Codex Health & Repair', 'momentum-world-btn', healthPanel));
     if (onMerge) tools.append(button('Merge duplicates', 'momentum-world-btn', () => mergePanel()));
     tools.append(button('Check consistency', 'momentum-world-btn', scan));
@@ -623,6 +658,8 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
     archived.addEventListener('change', () => draw());
 
     const draw = () => {
+        unresolved.hidden = !world.unresolved?.length;
+        unresolved.textContent = 'Unresolved names (' + (world.unresolved?.length ?? 0) + ')';
         tabRow.replaceChildren(...TABS.map((tab) => {
             const node = button(`${tab.label} (${world[tab.key].length})`, 'momentum-codex-tab', () => {
                 state.tab = tab.key;
@@ -710,32 +747,30 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 input.value = proposed;
                 input.setAttribute('aria-label', 'New name for ' + from);
                 const note = el('div', 'momentum-muted momentum-profile-review');
+                const take = new Set();
                 const save = button('Rename', 'momentum-world-btn', async () => {
                     const link = nameChange(from, input.value);
                     if (!link || save.disabled) return;
                     save.disabled = true;
-                    try { await submit({ action: 'rename', to: link.to }); }
+                    try { await submit({ action: 'rename', to: link.to, take: [...take] }); }
                     finally { save.disabled = false; }
                 });
                 const separate = button('Keep separate', 'momentum-world-btn', () => submit({ action: 'separate', to: input.value.trim() }));
                 const check = () => {
                     const link = nameChange(from, input.value);
                     const target = link && pool.find(n => identityKey(n.name) === identityKey(link.to));
-                    const problem = npcs && target ? mergeBlock(entry, target, getCompanions()) : '';
+                    take.clear();
+                    const problem = !target ? '' : npcs ? mergeBlock(entry, target, getCompanions())
+                        : apart(entry, target) ? 'Undo Keep separate first.' : overflowProblem(entry, target);
                     save.disabled = !link || Boolean(problem);
                     save.textContent = target ? 'Confirm merge' : 'Rename';
                     separate.hidden = !target || apart(entry, target);
                     note.textContent = target
-                        ? `Merge ${from} into ${target.name}? Keep destination fields on conflicts. Source locks take priority. Lists combine. The old name stays searchable.`
+                        ? `Merge ${from} into ${target.name}? Choose which conflicting values to keep. Source locks take priority. Lists combine. The old name stays searchable.`
                         : 'The new name becomes public. The old name stays searchable.';
                     if (problem) note.textContent = problem;
                     else if (target && npcs) note.append(el('p', '', mergeExplanation));
-                    if (target) {
-                        for (const key of tab.fields) {
-                            if (key === 'name' || !entry[key] || !target[key] || String(entry[key]) === String(target[key])) continue;
-                            note.append(field(key, [from + ' · ' + entry[key], target.name + ' · ' + target[key]]));
-                        }
-                    }
+                    if (target) conflictChoices(note, entry, target, take, kind);
                 };
                 input.addEventListener('input', check);
                 check();
