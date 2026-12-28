@@ -40,6 +40,23 @@ export function sceneState(scene) {
     return { zone, activity, captive };
 }
 
+// The World Bar and HUD must agree on when an on-field encounter is visible.
+export function activeSpottedEncounter(state, scene = null) {
+    if (!state || state.combat || state.gameOver) return null;
+    const p = state.encounter?.pending;
+    if (!p || !p.onField || !p.spotted || !(p.turnsLeft >= 1)) return null;
+    if (!state.usesEngine && !p.label) return null;
+    if (!p.anywhere && scene) {
+        const s = sceneState(scene);
+        if (s.zone === 'Safe' || s.captive) return null;
+    }
+    return p;
+}
+
+export function spottedCountdown({ turnsLeft }) {
+    return `${turnsLeft} ${turnsLeft === 1 ? 'turn' : 'turns'} left`;
+}
+
 /** True when the scene has anything worth showing. */
 export function hasSceneState(scene) {
     if (!scene) return false;
@@ -58,21 +75,27 @@ export function hasSceneState(scene) {
  * The three clickable pills. With onFix, clicking cycles the value through
  * {op:'scene', ...}; without it they're read-only labels.
  */
-export function renderSceneBadges(scene, { onFix = null, className = '' } = {}) {
+export function renderSceneBadges(scene, { onFix = null, className = '', spotted = null } = {}) {
     const { zone, activity, captive } = sceneState(scene);
     const box = document.createElement('div');
     box.className = `momentum-scene-badges ${className}`.trim();
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', 'Scene state');
 
-    if (zone || onFix) {
-        const label = zone === 'Safe' ? '🟢 Safe' : zone === 'Dangerous' ? '🟠 Dangerous' : '⚪ Zone?';
+    if (zone || onFix || spotted) {
+        const label = spotted
+            ? `👁 Random Enemy Spotted: ${spottedCountdown(spotted)}`
+            : zone === 'Safe' ? '🟢 Safe' : zone === 'Dangerous' ? '🟠 Dangerous' : '⚪ Zone?';
+        const zoneTitle = zone ? `Zone: ${zone}` : 'Zone not set';
+        const hint = spotted
+            ? `${label}${spotted.label ? ' · ' + spotted.label : ''} · ${zoneTitle}`
+            : `${zoneTitle} — Safe zones never roll random encounters`;
         const next = zone === 'Dangerous' ? 'Safe' : 'Dangerous';
         box.append(
             pill(label, {
-                extraClass: 'momentum-world-zone is-zone',
+                extraClass: spotted ? 'momentum-world-zone is-zone is-spotted' : 'momentum-world-zone is-zone',
                 onClick: onFix ? () => onFix({ op: 'scene', zone: next }) : null,
-                title: `${zone ? `Zone: ${zone}` : 'Zone not set'} — Safe zones never roll random encounters${onFix ? ` · click to switch to ${next}` : ''}`,
+                title: `${hint}${onFix ? ` · click to switch to ${next}` : ''}`,
                 data: { zone: zone === 'Safe' ? 'safe' : zone === 'Dangerous' ? 'danger' : 'unknown', momentumKey: 'scene:zone' },
             }),
         );

@@ -8,7 +8,7 @@ import { activeEnemies, isImprovisedProp, canMoveToPosition, currentActor, eligi
 import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { placeHud } from './hudWindow.js';
-import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
+import { activeSpottedEncounter, hasSceneState, renderSceneBadges, sceneState, spottedCountdown } from './sceneBadges.js';
 import { notifyHudCutout } from './visualFx.js';
 
 const HUD_ID = 'momentum-hud';
@@ -355,25 +355,13 @@ function statusChips(entity, isEnemy, allowAdapt = true) {
     return box;
 }
 
-function activeSpottedEncounter(state, scene = null) {
-    if (!state || state.combat || state.gameOver) return null;
-    const p = state.encounter?.pending;
-    if (!p || !p.onField || !p.spotted || !(p.turnsLeft >= 1)) return null;
-    if (!state.usesEngine && !p.label) return null;
-    if (!p.anywhere && scene) {
-        const s = sceneState(scene);
-        if (s.zone === 'Safe' || s.captive) return null;
-    }
-    return p;
-}
-
 function renderSummary(state, { captive = false, spotted = null } = {}) {
     const pc = state.party[0];
     const box = el('span', 'momentum-hud-summary');
     const spotPill = spotted
         ? (() => {
               const t = Math.max(1, spotted.turnsLeft ?? 1);
-              const node = el('span', 'momentum-hud-spotted-pill', `👁 ${t}t`);
+              const node = el('span', 'momentum-hud-spotted-pill', `👁 Spotted · ${spottedCountdown(spotted)}`);
               node.title = spotted.label
                   ? `Encounter Spotted (${spotted.label}): ${t} ${t === 1 ? 'turn' : 'turns'} until leaving`
                   : `Encounter Spotted: ${t} ${t === 1 ? 'turn' : 'turns'} until leaving`;
@@ -487,16 +475,16 @@ function gaugeRow(label, readout, value, max, barClass) {
 }
 
 /** Scene State strip on the HUD: location · date/time/weather · Zone · Activity · Freedom (when the World Bar is hidden). */
-function renderSceneStateBar(scene, { onFix = null, showLocation = true } = {}) {
+function renderSceneStateBar(scene, { onFix = null, showLocation = true, spotted = null } = {}) {
     const bar = el('div', 'momentum-hud-scene-bar');
     if (showLocation && scene?.location) bar.append(el('span', 'momentum-hud-scene-where', String(scene.location)));
     const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
     if (meta) bar.append(el('span', 'momentum-hud-scene-meta', meta));
-    bar.append(renderSceneBadges(scene, { onFix }));
+    bar.append(renderSceneBadges(scene, { onFix, spotted }));
     return bar;
 }
 
-function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true, scene = null } = {}) {
+function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true, scene = null, spotted = null } = {}) {
     const pc = state.party[0];
     const nextXp = 40 * state.level;
     const equipTarget = state.party.find((m) => m.name === ui.equipMember) ?? pc;
@@ -555,7 +543,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         if (scene?.location) sceneRow.append(el('span', 'momentum-hud-scene-where', String(scene.location)));
         const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
         if (meta) sceneRow.append(el('span', 'momentum-hud-scene-meta', meta));
-        sceneRow.append(renderSceneBadges(scene, { onFix: state.combat || !canChangeGear ? null : onFix }));
+        sceneRow.append(renderSceneBadges(scene, { spotted, onFix: state.combat || !canChangeGear ? null : onFix }));
         box.append(sceneRow);
     }
 
@@ -2480,6 +2468,7 @@ export function renderHud(
                 onFix,
                 canChangeGear: !writing && !state.gameOver && state.combat?.phase !== 'defense',
                 scene: activeScene,
+                spotted,
             }),
         );
     if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat, { inCombat: Boolean(state.combat) }));
@@ -2505,7 +2494,9 @@ export function renderHud(
         ui.stagedPos = null;
         ui.stagedSpot = null;
         ui.draftText = '';
-        if (!worldBarShown && !ui.detailsOpen && hasSceneState(activeScene)) hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix }));
+        if (!worldBarShown && !ui.detailsOpen && (spotted || hasSceneState(activeScene))) {
+            hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix, spotted }));
+        }
         if (spotted) hud.append(renderSpottedEncounterBar(spotted, state, { send, writing, onFix: sceneFix }));
         if (state.aftermath?.recap && ui.recapClosed !== recapKey(state.aftermath)) hud.append(renderRecap(state, keyboard));
         if (storyChoices && ui.choicesClosed !== storyChoices.key) hud.append(renderChoices(storyChoices, send));

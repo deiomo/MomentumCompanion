@@ -87,7 +87,7 @@ export function removeWorldBar() {
 }
 
 /** Draws the scene bar (hidden during battles, where the combat HUD takes over). */
-export function renderWorldBar(world, { show, inCombat, status, open, onToggle, onUpdate, onCodex, onShowReply, onFix = null }) {
+export function renderWorldBar(world, { show, inCombat, spotted = null, status, open, onToggle, onUpdate, onCodex, onShowReply, onFix = null }) {
     const host = document.getElementById('form_sheld');
     if (!show || inCombat || !host) {
         removeWorldBar();
@@ -116,7 +116,7 @@ export function renderWorldBar(world, { show, inCombat, status, open, onToggle, 
     row.append(where);
     const meta = [scene?.date, scene?.time, scene?.weather].filter(Boolean).join(' · ');
     if (meta) row.append(el('span', 'momentum-world-meta', meta));
-    if (hasSceneState(scene) || onFix) row.append(renderSceneBadges(scene, { onFix, className: 'momentum-world-scene' }));
+    if (spotted || hasSceneState(scene) || onFix) row.append(renderSceneBadges(scene, { onFix, spotted, className: 'momentum-world-scene' }));
     const tools = el('div', 'momentum-world-tools');
     if (status?.text) {
         const note = el('span', `momentum-world-status is-${status.kind}`, status.kind === 'error' ? 'Update failed' : status.text);

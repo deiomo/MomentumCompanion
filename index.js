@@ -4,7 +4,7 @@ import { getConnectionProfiles, resolveConnectionProfile, updateProfileForState,
 import { updateAudioForState, applyVolumeFromSettings, stopAllAudio } from './modules/audioManager.js';
 import { bindAudioSource } from './modules/audioUpload.js';
 import { DEFAULT_VISUAL_THEME, VISUAL_THEMES, resolveVisualTheme, updateVisualFxForState, clearVisualFx } from './modules/visualFx.js';
-import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, gateRulePrompts, initEngine, openChatBattles, protectHistory, recordReplyRules, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
+import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, SHRINK_MODES, applyEngineFix, engineInterceptor, engineNpcInfo, engineSpottedEncounter, gateRulePrompts, initEngine, openChatBattles, protectHistory, recordReplyRules, refreshEngine, redrawEngine, resetEngineBattle, resetHudWindow } from './modules/combatEngine.js';
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { encounterMethod } from './modules/engine/encounters.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
@@ -680,6 +680,7 @@ async function init() {
     initWorld(getSettings, {
         inCombat: () => Boolean(currentState.inCombat),
         npcInfo: engineNpcInfo,
+        spottedEncounter: engineSpottedEncounter,
         onIdentity: refreshEngine,
         onFix: applyEngineFix,
     });

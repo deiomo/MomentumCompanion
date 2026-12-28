@@ -13,6 +13,7 @@ import {
 } from '../modules/engine/prompt.js';
 import { extractPresetPrompts } from '../modules/engine/planPrefill.js';
 import { NSFW_PARTY_DEBUFFS } from '../modules/engine/rules.js';
+import { activeSpottedEncounter } from '../modules/sceneBadges.js';
 import { renderHud, removeHud } from '../modules/engineHud.js';
 
 function makeDom() {
@@ -2186,12 +2187,13 @@ test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions,
             'Encounter Spotted (Unit Two Patrol): 1 turn until leaving',
         );
 
-        // Collapsed HUD shows compact 👁 1t pill in the summary bar
+        // The compact pill shows the same countdown as the zone badge.
         renderHud(s, { enabled: true, collapsed: true, worldBarShown: true, send: () => {}, onToggle: () => {} });
         hud = doc.getElementById('momentum-hud');
         const pill = hud.querySelector('.momentum-hud-spotted-pill');
         assert.ok(pill, 'Collapsed HUD displays compact spotted pill');
-        assert.equal(pill.textContent, '👁 1t');
+        assert.equal(pill.textContent, '👁 Spotted · 1 turn left');
+        assert.match(pill.title, /1 turn until leaving/);
     } finally {
         removeHud();
         delete globalThis.document;
@@ -2315,7 +2317,7 @@ test('Hybrid ITEM shows both sides for a prop and sends the intended use with it
     }
 });
 
-test('Codex groups, linked navigation and edits work across all three tabs', async () => {
+async function loadWorldUi() {
     const { registerHooks } = await import('node:module');
     const hooks = registerHooks({
         resolve(specifier, context, next) {
@@ -2324,7 +2326,83 @@ test('Codex groups, linked navigation and edits work across all three tabs', asy
             return { url: 'data:text/javascript,' + encodeURIComponent(host), shortCircuit: true };
         },
     });
-    const { openCodex } = await import('../modules/worldUi.js').finally(() => hooks.deregister());
+    return import('../modules/worldUi.js').finally(() => hooks.deregister());
+}
+
+test('spotted badge counts down remaining turns, survives redraws, and restores the zone on expiry or evasion', async () => {
+    const { renderWorldBar } = await loadWorldUi();
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.CSS = { escape: s => s };
+    try {
+        const gm = mes => ({ is_user: false, mes });
+        const wait = { is_user: true, mes: 'I watch the patrol.' };
+        const start = gm('<!-- RPG_SCENE {"zone":"Dangerous"} --><!-- RPG_SPOT {"foes":"Patrol","turns":3} -->');
+        const chat = [start];
+        const cache = {};
+        const play = () => replayChat(chat, { pcName: 'Sol', cache }).state;
+        const hud = () => doc.getElementById('momentum-hud');
+        const zone = root => root.querySelector('[data-momentum-key="scene:zone"]');
+        const fixes = [];
+        const opts = { enabled: true, collapsed: false, onFix: f => fixes.push(f), send() {}, onToggle() {} };
+        const world = state => {
+            const spotted = activeSpottedEncounter(state, state.scene);
+            renderWorldBar({ scene: state.scene }, { show: true, inCombat: Boolean(state.combat), spotted });
+            return doc.getElementById('momentum-world');
+        };
+        const first = play();
+        assert.equal(zone(world(first)).textContent, '👁 Random Enemy Spotted: 3 turns left');
+        assert.equal(zone(world(first)).tagName, 'SPAN');
+        assert.equal(zone(world({ ...first, encounter: {} })).textContent, '🟠 Dangerous');
+        assert.equal(world({ ...first, combat: {} }), null);
+
+        for (const remaining of ['3 turns left', '2 turns left', '1 turn left']) {
+            const state = play();
+            renderHud(state, opts);
+            renderHud(state, opts);
+            const badge = zone(hud());
+            assert.equal(badge.textContent, '👁 Random Enemy Spotted: ' + remaining);
+            assert.ok(badge.classList.contains('is-spotted'));
+            assert.equal(badge.dataset.zone, 'danger');
+            assert.match(badge.title, /Patrol/);
+            assert.ok(badge.title.includes(remaining));
+            if (remaining === '3 turns left') {
+                badge.click();
+                assert.deepEqual(fixes, [{ op: 'scene', zone: 'Safe' }]);
+                hud().querySelector('[data-momentum-key="details"]').click();
+                assert.equal(zone(hud()).textContent, badge.textContent);
+                hud().querySelector('[data-momentum-key="details"]').click();
+            }
+            chat.push(wait, gm('The patrol keeps moving.'));
+        }
+        renderHud(play(), opts);
+        assert.equal(zone(hud()).textContent, '🟠 Dangerous');
+        chat.splice(1);
+        renderHud(play(), opts);
+        assert.match(zone(hud()).textContent, /3 turns left/);
+        chat.push(wait, gm('<!-- RPG_EVADE {} -->'));
+        renderHud(play(), opts);
+        assert.equal(zone(hud()).textContent, '🟠 Dangerous');
+        chat[2] = gm('<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":["Patrol"]} -->');
+        const engaged = play();
+        assert.ok(engaged.combat);
+        renderHud(engaged, opts);
+        assert.doesNotMatch(hud().textContent, /Random Enemy Spotted/);
+        assert.equal(activeSpottedEncounter(first, { zone: 'Safe' }), null);
+        assert.equal(activeSpottedEncounter(first, { captive: true }), null);
+        first.encounter.pending.spotted = false;
+        assert.equal(activeSpottedEncounter(first), null);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+
+test('Codex groups, linked navigation and edits work across all three tabs', async () => {
+    const { openCodex } = await loadWorldUi();
     const { doc, body } = makeDom();
     const oldDocument = globalThis.document;
     globalThis.document = doc;

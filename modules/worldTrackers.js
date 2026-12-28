@@ -38,6 +38,7 @@ export const WORLD_DEFAULTS = {
 
 let getSettingsRef = () => ({ world: WORLD_DEFAULTS });
 let isInCombat = () => false;
+let getSpottedEncounter = null;
 let npcInfo = () => null;
 let onFixRef = null;
 let onIdentityUpdate = null;
@@ -283,6 +284,7 @@ function draw() {
     renderWorldBar(latest?.world, {
         show: settings.showBar !== false,
         inCombat: isInCombat(),
+        spotted: getSpottedEncounter?.(latest?.world?.scene),
         status: status.kind === 'idle' ? { kind: 'idle', text: idleText } : status,
         open: Boolean(settings.barOpen),
         onToggle: () => {
@@ -583,7 +585,7 @@ function registerCommand() {
     }));
 }
 
-export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix, onIdentity } = {}) {
+export function initWorld(getSettings, { inCombat, spottedEncounter, npcInfo: readNpcInfo, onFix, onIdentity } = {}) {
     getSettingsRef = getSettings;
     // 1.2.0 allowed 1500 tokens, too little for thinking models: move that default up once.
     const world = getSettings().world;
@@ -593,6 +595,7 @@ export function initWorld(getSettings, { inCombat, npcInfo: readNpcInfo, onFix, 
         getContext().saveSettingsDebounced();
     }
     isInCombat = inCombat;
+    getSpottedEncounter = spottedEncounter ?? null;
     if (readNpcInfo) npcInfo = readNpcInfo;
     onFixRef = onFix ?? null;
     onIdentityUpdate = onIdentity ?? null;

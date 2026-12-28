@@ -1008,6 +1008,16 @@ button.momentum-scene-pill:focus-visible {
     border-style: dashed;
 }
 
+.momentum-scene-pill.is-spotted {
+    max-width: 100%;
+    white-space: normal;
+    color: #f5b942;
+    background: rgba(245, 185, 66, 0.12);
+    border-style: solid;
+    opacity: 1;
+    font-variant-numeric: tabular-nums;
+}
+
 .momentum-scene-pill[data-activity='exploring'] {
     color: #e6d38a;
 }

@@ -28,6 +28,7 @@ import { storyIndex, isSystemMessage, identityKey } from './engine/text.js';
 import { undoRange } from './engine/undo.js';
 import { ENCOUNTER_DEFAULTS, ENCOUNTER_METHODS, encounterMethod, NSFW_DEFAULTS, chatChoices, chatEncounterSettings, encounterLine, resolveEncounterRules } from './engine/encounters.js';
 import { clampMaxCompanions, DEFAULT_REWARD_BASE, MAX_REWARD_BASE, rewardBase, victoryReward } from './engine/rules.js';
+import { activeSpottedEncounter } from './sceneBadges.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { canFloat, defaultRect } from './hudWindow.js';
 
@@ -746,6 +747,13 @@ function safeWorldScene(upTo) {
         console.warn('[Momentum Companion] Could not read the world scene.', error);
         return null;
     }
+}
+
+// Reuse the latest replay for the World Bar. Reading the world again here
+// would start another tracker pass just to draw the zone badge.
+export function engineSpottedEncounter(scene) {
+    const state = latest?.state;
+    return isOn() && state ? activeSpottedEncounter(state, { ...state.scene, ...scene }) : null;
 }
 
 function mergedScene(upTo, state) {
