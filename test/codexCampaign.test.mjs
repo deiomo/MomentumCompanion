@@ -216,3 +216,38 @@ test('many manual life changes validate at their own turn after deletion and cac
     assert.deepEqual(after, run(chat));
     assert.ok(after.world.npcs.every(n => n.lifeState === 'missing'));
 });
+
+test('swiping between incompatible identity reveals, deleting and restoring keeps one recruited actor', () => {
+    const role = 'Pointman 2';
+    const chat = [
+        reply(tag('ENCOUNTER', { enemies: [{ name: role, level: 6 }] }), { npcs: [{ name: role }] }),
+        reply(tag('JOIN', { name: role }), { npcs: [{ name: role, memories: ['rescued at the bridge'] }], scene: { npcs: [role] } }),
+    ];
+    const caches = { engine: {}, world: {} };
+    const base = run(chat, undefined, caches);
+    const actor = base.state.party[1].actorId;
+    assert.ok(actor);
+    const alternatives = [reveal(role, 'Tomas'), reveal(role, 'Emi'), reply('He declines to answer.')];
+    const message = { swipes: alternatives.map(m => m.mes) };
+    chat.push(message);
+    for (const i of [0, 1, 2, 1, 0]) {
+        Object.assign(message, structuredClone(alternatives[i]), { swipe_id: i });
+        const current = run(chat, undefined, caches);
+        assert.deepEqual(current, run(chat));
+        const { state, world } = current;
+        const name = ['Tomas', 'Emi', role][i];
+        assert.equal(state.party[1].name, name);
+        assert.equal(state.party[1].actorId, actor);
+        assert.deepEqual(world.npcs.map(n => [n.name, n.actorId, n.memories]), [[name, actor, ['rescued at the bridge']]]);
+        assert.deepEqual(duplicatePairs(world.npcs), []);
+        const prompt = buildWorldPrompt(world, { mentions: name });
+        for (const other of ['Tomas', 'Emi'].filter(n => n !== name)) {
+            assert.ok(!labels(world.npcs[0]).includes(other));
+            assert.ok(!prompt.includes(other));
+        }
+    }
+    chat.pop();
+    assert.deepEqual(run(chat, undefined, caches), base);
+    chat.push(message);
+    assert.deepEqual(run(chat, undefined, caches), run(chat));
+});

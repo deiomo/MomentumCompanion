@@ -298,3 +298,83 @@ test('incidental names and unaffordable scenery tricks cannot trigger a substitu
     assert.equal(transfer.after.items[0][1], 1);
     assert.deepEqual(transfer.after.hp, [6, 6]);
 });
+
+test('explicit retractions keep the turn open even with a fabricated hit or automatic recovery', () => {
+    for (const profile of ['code', 'hybrid', 'ai']) {
+        for (const input of [
+            'I was going to attack the Raider, but I changed my mind.',
+            'I strike the Raider. Actually, cancel that.',
+            'I cast fireball, then take that back.',
+            'I drink a Healing Potion. Actually, I changed my mind.',
+        ]) {
+            for (const reply of ['You hold back.', hit(), item(), hit() + attack]) {
+                const opts = chatProfile(profile);
+                const chat = setup();
+                const before = play(chat, opts);
+                const result = play([...chat, user(input), ai(reply)], opts);
+                assert.deepEqual(snap(result), snap(before), profile + ': ' + input);
+                assert.match(previewChatAction(before, input), /cancel|no action/i);
+            }
+        }
+    }
+});
+
+test('resolve the immediate action without importing a conditional target or a later plan', () => {
+    for (const profile of ['code', 'hybrid', 'ai']) {
+        for (const input of [
+            'I attack the Raider until he falls.',
+            'I attack the Raider. If he survives, I call for help.',
+            'I attack the Raider, then plan to shoot the Scout next turn.',
+        ]) {
+            const opts = chatProfile(profile);
+            const s = play([...setup(), user(input), ai(hit())], opts);
+            assert.ok(s.combat.enemies[0].hp < s.combat.enemies[0].maxHp, profile + ': ' + input);
+            assert.equal(s.combat.enemies[1].hp, s.combat.enemies[1].maxHp);
+        }
+        for (const phase of phases) {
+            const opts = chatProfile(profile);
+            const chat = setup({ phase });
+            const tail = phase === 'defense' ? defense : '';
+            const s = play([...chat, user('I drink the Healing Potion now. If it works, I will run.'), ai(item() + tail)], opts);
+            assert.equal(s.inventory[0].qty, 1, profile + ' ' + phase);
+            for (const wait of ['I drink the Healing Potion. Actually I changed my mind.', 'I drink the Healing Potion only if needed.']) {
+                assert.equal(play([...chat, user(wait), ai(item() + tail)], opts).inventory[0].qty, 2);
+            }
+        }
+    }
+    for (const input of ['If he moves, I attack the Raider.', 'I attack the Raider if he moves.', 'I wait until dawn to attack the Raider.']) {
+        assert.ok(noDamage(run(input, { reply: hit() }).after), input);
+    }
+});
+
+test('past denials and aborted attacks cannot be turned into opening damage', () => {
+    for (const input of ["I didn't attack the Raider.", 'I did not attack the Raider.', 'I attack the Raider. Cancel that.']) {
+        assert.ok(noDamage(run(input, { reply: hit() }).after));
+        const story = setup({ phase: 'story' });
+        const opening = tag('ENCOUNTER', { enemies: ['Raider'], ambush: false }) + hit();
+        const s = play([...story, user(input), ai(opening)]);
+        assert.ok(noDamage(snap(s)), input);
+    }
+    const literal = run('I drink the Healing Potion, then plan to rest.', { reply: item() });
+    assert.equal(literal.after.items[0][1], 1);
+});
+
+test('multilingual item requests require a valid decision, a real recipient and an available item', () => {
+    const start = setup();
+    const before = snap(play(start));
+    for (const input of ['わたしはミラに回復薬を飲ませる。', 'أعطي ميرا جرعة الشفاء.', 'Даю Мире зелье лечения.', 'Dou uma poção de cura para Mira.']) {
+        const chat = [...start, user(input)];
+        assert.equal(play(chat, chatProfile('code')).combat.pending.invalid, true, input);
+        for (const mode of ['hybrid', 'ai']) {
+            const rules = chatProfile(mode);
+            assert.equal(play(chat, rules).combat.pending.action, 'INTENT', input);
+            for (const invalid of ['…', item('Healing Potion', 'Ghost'), item('Elixir', 'Mira')]) {
+                assert.deepEqual(snap(play([...chat, ai(invalid)], rules)), before, input + ' ' + invalid);
+            }
+            const after = snap(play([...chat, ai(item('Healing Potion', 'Mira'))], rules));
+            assert.deepEqual(after.hp, [6, 16], input);
+            assert.deepEqual(after.items, [['Healing Potion', 1], ...before.items.slice(1)], input);
+            assert.ok(noDamage(after), input);
+        }
+    }
+});

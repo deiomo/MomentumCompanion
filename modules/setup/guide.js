@@ -65,11 +65,11 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Chatbar interpretation',
-                body: 'Open /momentum control to choose a chatbar profile. Hybrid handles direct actions and asks the GM to interpret unusual ones in the same reply. Code-led prefers explicit commands. AI-led asks for a GM decision on freeform actions while Companion enforces costs and rolls. Pure AI disables the engine.',
+                body: 'Open /momentum control to choose a chatbar profile. Hybrid handles direct actions and asks the GM to interpret unusual ones in the same reply. Code-led prefers explicit commands. AI-led asks for a GM decision on freeform actions while Companion enforces costs and rolls. Pure AI disables the engine and HUD while keeping your saved rules.',
             },
             {
                 lead: 'Preview before sending',
-                body: 'Hybrid shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
+                body: 'The Hybrid quick preset selects Hybrid chat and turns on the preview. Full Code selects Code-led chat. Both restore Conservative recovery. The preview shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
             },
             {
                 lead: 'Mid-battle Prose Length (⚙)',

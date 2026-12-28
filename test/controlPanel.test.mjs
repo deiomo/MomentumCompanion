@@ -414,3 +414,87 @@ test('every Master Control option has a readable comparison before players switc
         assert.match(html, /Pure AI turns it off/);
     }
 });
+
+function applySettings(settings, fixes) {
+    for (const { setting, value } of fixes) {
+        const keys = setting.split('.');
+        const leaf = keys.pop();
+        keys.reduce((o, key) => o[key] ??= {}, settings)[leaf] = value;
+    }
+}
+
+test('quick presets reset the matching chatbar rules from every profile and preserve independent preferences', async () => {
+    const { chatProfile } = await import('../modules/engine/interpretation.js');
+    const { checkSetup } = await import('../modules/setup/check.js');
+    for (const from of ['code', 'hybrid', 'ai', 'custom']) {
+        for (const preset of CONTROL_PRESETS) {
+            const settings = {
+                enabled: true,
+                engine: {
+                    ...(from === 'custom' ? { chatRecovery: 'strict', chatItem: 'ai' } : chatProfile(from)),
+                    encounters: { mode: 'off', method: 'field' }, showChatPreview: false, baseMaxHp: 42,
+                },
+                world: { enabled: true, readSheets: false },
+            };
+            const before = structuredClone(settings);
+            applySettings(settings, preset.fixes);
+            const rows = buildOwnershipRows({ settings });
+            const row = key => rows.find(r => r.id === key);
+            const checks = checkSetup({ settings, prompts: [{ identifier: 'momentum-bridge', enabled: true }] });
+            assert.deepEqual(settings.world, before.world);
+            assert.equal(settings.engine.baseMaxHp, 42);
+            assert.equal(settings.engine.encounters.method, 'field');
+            assert.equal(row('world_trackers').owner, 'code');
+            if (preset.id === 'pure_ai') {
+                assert.deepEqual(settings.engine, { ...before.engine, enabled: false });
+                assert.ok(checks.some(r => r.level === 'ok' && /Pure AI/i.test(r.text)));
+                assert.ok(!checks.some(r => r.level === 'warn' && r.fixes?.some(f => f.setting === 'engine.enabled')));
+                assert.equal(row('chatProfile').badge, 'Engine off');
+                assert.equal(row('showChatPreview').owner, 'off');
+                assert.ok(!row('story_choices').badge.includes('HUD'));
+                assert.ok(!row('chatProfile').choices.some(c => c.active));
+                continue;
+            }
+            const mode = preset.id === 'hybrid_light' ? 'hybrid' : 'code';
+            for (const [key, value] of Object.entries(chatProfile(mode))) assert.equal(settings.engine[key], value, from + ' → ' + mode + ' ' + key);
+            assert.equal(row('chatProfile').choices.find(c => c.active)?.mode, mode);
+            assert.ok(checks.some(r => r.text.includes('Chatbar profile') && r.text.includes(row('chatProfile').badge)));
+            assert.equal(settings.engine.showChatPreview, mode === 'hybrid');
+            assert.equal(settings.engine.codeGearScaling, mode === 'code');
+            assert.equal(settings.engine.encounters.mode, 'normal');
+        }
+    }
+});
+
+test('all 1,944 chatbar and habit combinations show exactly their matching profile or Custom', () => {
+    const choices = ['code', 'hybrid', 'ai'];
+    for (let i = 0; i < 3 ** 5; i++) {
+        const values = Array.from({ length: 5 }, (_, k) => choices[Math.floor(i / (3 ** k)) % 3]);
+        const [chatAction, chatTarget, chatItem, chatSkill, chatEnvironment] = values;
+        for (let flags = 0; flags < 8; flags++) {
+            const engine = { chatAction, chatTarget, chatItem, chatSkill, chatEnvironment,
+                chatRecovery: flags & 1 ? 'strict' : 'conservative',
+                codeDefenseHabits: !!(flags & 2), codeEnemyAdapt: !!(flags & 4) };
+            const rows = buildOwnershipRows({ settings: { enabled: true, engine } });
+            const profile = rows.find(r => r.id === 'chatProfile');
+            const expected = flags === 6 && values.every(v => v === 'code') ? 'Code-led'
+                : flags === 0 && values.every(v => v === 'ai') ? 'AI-led'
+                : flags === 6 && values.slice(0, 4).every(v => v === 'hybrid') && chatEnvironment === 'ai' ? 'Hybrid' : 'Custom';
+            assert.equal(profile.badge, expected);
+            assert.deepEqual(profile.choices.filter(c => c.active).map(c => c.label), expected === 'Custom' ? [] : [expected]);
+        }
+    }
+});
+
+test('Pure AI reports only enabled prose choices and never promises a HUD or active scene deltas', () => {
+    for (const storyChoices of [true, false]) for (const enabled of [true, false, undefined]) {
+        const settings = { enabled: true, engine: { enabled: false, storyChoices, deltaScene: true } };
+        const prompts = enabled === undefined ? [] : [{ identifier: 'momentum-choices', enabled }];
+        const rows = buildOwnershipRows({ settings, prompts });
+        const choice = rows.find(r => r.id === 'story_choices');
+        assert.equal(choice.badge, enabled ? 'ON (PROSE ONLY)' : 'OFF (OPEN PROSE)');
+        const scene = rows.find(r => r.id === 'scene_tracking');
+        assert.doesNotMatch(scene.detail, /engine remembers/i);
+        assert.doesNotMatch(scene.badge, /SHEETS/);
+    }
+});

@@ -287,3 +287,34 @@ test('menu filtering preserves short footers, prose, unrelated lists and the tai
         assert.equal(storyText(text), text);
     }
 });
+
+test('discarded plans and examples cannot change sheets, recruitment or tracker context', async () => {
+    const { replayChat } = await import('../modules/engine/core.js');
+    const sheet = '<!--\n**scene**:\nLocation: Cell\nCaptive: true\n**npc**:\nName: Mara\nLife State: deceased\n**a-life**:\nOffline: flee\n**news**:\nName: Defeat\n**location**:\nName: Prison\n-->';
+    const recruit = { is_user: false, mes: '<!-- RPG_JOIN {"name":"Mara"} -->' };
+    for (const [open, close] of [['[PLAN]', '[/PLAN]'], ['<think>', '</think>'], ['<details>', '</details>'],
+        ['~~~', '~~~'], ['```', '```'], ['<blockquote>', '</blockquote>'], ['<code>', '</code>']]) {
+        const mes = [open, 'Abandoned ending.', sheet, close, 'Mara waves from the dock.'].join('\n');
+        const chat = [{ is_user: false, mes }, recruit];
+        assert.equal(parseSheets(mes), null, open);
+        assert.deepEqual(replayWorld(chat).world, createWorld(), open);
+        assert.equal(trackerText(chat, 0), 'Mara waves from the dock.');
+        const { state } = replayChat(chat);
+        assert.equal(state.party[1]?.name, 'Mara', open);
+        assert.ok(!state.scene?.captive);
+    }
+    const chat = [{ is_user: false, mes: sheet }, recruit];
+    assert.equal(replayChat(chat).state.party.length, 1);
+    const off = replayChat(chat, { readSheets: false }).state;
+    assert.equal(off.party[1].name, 'Mara');
+    assert.ok(!off.scene?.captive);
+});
+
+test('tracker JSON comes from the final answer, including a fenced answer after a draft', () => {
+    const draft = '{"scene":{"location":"Prison"}}';
+    const answer = '{"scene":{"location":"Garden"}}';
+    for (const block of ['[PLAN]' + draft + '[/PLAN]', '<details>' + draft + '</details>', '<thinking>' + draft + '</thinking>']) {
+        assert.equal(parseTrackerReply(block), null);
+        assert.equal(parseTrackerReply(block + '\n```json\n' + answer + '\n```').scene.location, 'Garden');
+    }
+});

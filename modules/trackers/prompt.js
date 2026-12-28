@@ -1,5 +1,6 @@
 // Text sent to the tracker AI, and the short world block the story AI reads.
 
+import { selectReport } from './coverage.js';
 import { identityKey, NO_SPACES } from '../engine/text.js';
 import { redactName } from '../engine/npcIdentity.js';
 import { profile, labels } from './profiles.js';
@@ -10,35 +11,46 @@ const cut = (text, max) => {
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 };
 
-export const TRACKER_INSTRUCTIONS = `#### Tracker: Momentum world update
+const example = {
+    "scene":{"region":"","location":"","date":"Day 1, Monday","time":"6:02 PM","weather":"","npcs":["names present"],"tasks":["objectives"],"ooc":"GM intentions and notes","zone":"Dangerous","activity":"Exploring","captive":false},
+    "alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
+    "identities":[{"kind":"npcs","from":"Pointman 2","name":"Tomas","status":"confirmed","evidence":"Pointman 2 is Tomas.","public":false,"knownBy":["Mara"]}],
+    "transfers":[{"from":"","to":"","fact":"","evidence":""}],
+    "npcs":[{"name":"","nickname":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
+    "locations":[{"name":"","nickname":"","region":"","owner":"","condition":"","access":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
+    "news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
+};
+
+function trackerInstructions(settings) {
+    const fields = selectReport(example, settings);
+    if (settings.trackProfiles === false) {
+        delete fields.npcs;
+        delete fields.locations;
+    }
+    if (settings.trackAlife === false) delete fields.alife;
+    if (settings.trackNews === false) delete fields.news;
+    const lines = [`#### Tracker: Momentum world update
 track the living world of a text rpg using the setting and tone of the current character card.
 update from the newest message with stated or clearly implied facts, exact names, and brief entries; leave unknown fields out.
 * treat proposed actions as possibilities until chosen and resolved.
 * return ONE JSON object only, from { to }, plain json without markdown or commentary.
 
 **fields**:
-* \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.
-* \`alife\`: active threads on and off screen (online, offline, goals, relations, factions, developments). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.
-* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
+* \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.`];
+    if (fields.alife) lines.push(`* \`alife\`: active threads on and off screen (online, offline, goals, relations${settings.trackNews === false ? '' : ', factions, developments'}). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.`);
+    if (fields.npcs) lines.push(`* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. track npc physiology, sociology, psychology, traits, alife, and nemesis; track location layout, atmosphere, alife, and nemesis.
 * use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
 * update personal bonds ("other person — trust or grievance"), memories (including mercy, betrayal, and prior defeats), ambition, loyalty, condition, knows, wrongBelief and secrets only when changed. send short additions to lists. keep each person's knowledge separate. lifeState is alive, missing or deceased. defeat, unconsciousness or absence alone do not mean death. a return from death requires lifeEvidence quoting the named character and explanation in the newest story.
 * use one bond per person ("Mara — trusts her judgment but fears her temper"). update trust, affection, fear, respect, resentment and loyalty only as the story establishes them. keep personal bonds separate from faction membership and factionStanding. track a location's current owner, condition and access after destruction, repairs, abandonment or takeover.
 * use correctedBeliefs to remove exact old wrongBelief entries. put newly learned truths in knows. use disclosedSecrets only for exact secrets made public. for private information sharing, transfers must quote the newest reply with both names and the exact fact already held by the source. never spread knowledge to bystanders.
 * a denial, disguise, rumor or hypothetical is never confirmation. lifeEvidence must explicitly describe a successful return to life in the same sentence as the character's name. never declare an active companion dead from a tracker inference.
-* when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.
-* \`news\`: add new facts or rumours only, with \`Fact\` or \`Rumour\`.
-* when transfers, identities, \`npcs\`, \`locations\`, or \`news\` have no updates, use \`[]\`.
+* when creating or changing an npc tier, use \`major\` for recurring or important characters and \`minor\` for passersby and random foes.`);
+    if (fields.news) lines.push(`* \`news\`: add new facts or rumours only, with \`Fact\` or \`Rumour\`.`);
+    lines.push('* Return only the requested fields. Use [] for unchanged lists.', '', '**example** :', JSON.stringify(fields));
+    return lines.join('\n');
+}
 
-**example** :
-{
-"scene":{"region":"","location":"","date":"Day 1, Monday","time":"6:02 PM","weather":"","npcs":["names present"],"tasks":["objectives"],"ooc":"GM intentions and notes","zone":"Dangerous","activity":"Exploring","captive":false},
-"alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
-"identities":[{"kind":"npcs","from":"Pointman 2","name":"Tomas","status":"confirmed","evidence":"Pointman 2 is Tomas.","public":false,"knownBy":["Mara"]}],
-"transfers":[{"from":"","to":"","fact":"","evidence":""}],
-"npcs":[{"name":"","nickname":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
-"locations":[{"name":"","nickname":"","region":"","owner":"","condition":"","access":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
-"news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
-}`;
+export const TRACKER_INSTRUCTIONS = trackerInstructions({});
 
 function knownLine(label, list, describe) {
     if (!list.length) return `${label}: none yet`;
@@ -63,7 +75,9 @@ function knownNpcLines(npcs) {
  * @param {object} world the trackers before the newest reply
  * @param {{name: string, text: string}[]} recent the latest messages, oldest first
  */
-export function buildTrackerRequest(world, recent, companions = []) {
+export function buildTrackerRequest(world, recent, companions = [], settings = {}) {
+    const filtered = settings.trackProfiles === false || settings.trackAlife === false || settings.trackNews === false;
+    if (filtered) world = selectReport(world, settings);
     const recentText = recent.map(r => r.text).join(' ');
     const current = [
         ...(companions.length ? ['Current party companions: ' + companions.join(', ')] : []),
@@ -80,7 +94,7 @@ export function buildTrackerRequest(world, recent, companions = []) {
     ].map((line) => `*  ${line}`).join('\n');
     const story = recent.map((entry) => `${entry.name}: ${entry.text}`).join('\n\n');
     return [
-        { role: 'system', content: TRACKER_INSTRUCTIONS },
+        { role: 'system', content: filtered ? trackerInstructions(settings) : TRACKER_INSTRUCTIONS },
         { role: 'user', content: `#### Tracker: current world\n${current}\n\n**story (oldest first)** :\n${story}\n\nreturn the tracker update as JSON only.` },
     ];
 }

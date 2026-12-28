@@ -22,8 +22,7 @@ import {
 const GLOBAL_ORDER_ID = '100001';
 
 // Settings a fix may change, and the control in the settings panel that saves each one.
-// The fix changes the control and fires its change event, so the panel's own code saves it
-// and updates whatever depends on it, exactly as if you had clicked it.
+// Keep mounted controls in sync and let their listeners update dependent UI.
 const SETTING_INPUTS = {
     enabled: '#momentum_enabled',
     'engine.enabled': '#momentum_engine_enabled',
@@ -81,35 +80,43 @@ export function setPrompts(wanted) {
     return true;
 }
 
-function setSetting(getSettings, path, value) {
-    const input = document.querySelector(SETTING_INPUTS[path] ?? '#momentum-none');
-    if (input) {
-        if (input.type === 'checkbox') input.checked = Boolean(value);
-        else input.value = String(value);
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        return;
-    }
-    // Setting without a drawer input (or drawer not mounted): update directly and refresh engine.
-    const keys = path.split('.');
-    let target = getSettings();
-    for (const key of keys.slice(0, -1)) {
-        if (target && (target[key] === undefined || target[key] === null || typeof target[key] !== 'object')) {
-            target[key] = {};
+// A quick preset can change many rules. Write the whole profile before any
+// drawer listener replays the campaign and batch settings without listeners.
+function applyFixes(settings, fixes) {
+    const inputs = [];
+    const prompts = {};
+    let direct = false;
+    for (const fix of fixes) {
+        if (fix.prompts) Object.assign(prompts, fix.prompts);
+        if (!fix.setting) continue;
+        const keys = fix.setting.split('.');
+        const leaf = keys.pop();
+        let target = settings;
+        for (const key of keys) {
+            if (!target[key] || typeof target[key] !== 'object') target[key] = {};
+            target = target[key];
         }
-        target = target?.[key];
+        if (target[leaf] === fix.value) continue;
+        target[leaf] = fix.value;
+        const selector = SETTING_INPUTS[fix.setting];
+        const input = selector && document.querySelector(selector);
+        if (input) {
+            if (input.type === 'checkbox') input.checked = Boolean(fix.value);
+            else input.value = String(fix.value);
+        }
+        // These two listeners would asynchronously protect history a second
+        // time. Here it was already saved and choice prompts are in the fix.
+        if (!input || fix.setting === 'engine.forgiving' || fix.setting === 'engine.storyChoices') direct = true;
+        else inputs.push(input);
     }
-    if (target) target[keys[keys.length - 1]] = value;
-    saveSettingsDebounced();
-    refreshEngine();
-}
-
-/** Runs one fix from checkSetup() or Master Control. Returns true if it touched the preset's prompts. */
-async function applyFix(getSettings, fix) {
-    let touchedPrompts = false;
-    if (fix.prompts) touchedPrompts = setPrompts(fix.prompts);
-    if (fix.setting) setSetting(getSettings, fix.setting, fix.value);
-    if (fix.chat) setChatChoice(fix.chat, fix.value);
-    return touchedPrompts;
+    const changedPrompts = Object.keys(prompts).length > 0 && setPrompts(prompts);
+    for (const input of inputs) input.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const fix of fixes) if (fix.chat) setChatChoice(fix.chat, fix.value);
+    if (direct) {
+        saveSettingsDebounced();
+        refreshEngine();
+    }
+    return changedPrompts;
 }
 
 /** The check's results on the live setup (also for Copy debug info). */
@@ -166,9 +173,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         try {
             if (fixes.some((fix) => /^engine\.(code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
                 fix.prompts?.['momentum-choices'] !== undefined)) await protectHistory();
-            for (const fix of fixes) {
-                if (await applyFix(read, fix)) promptsChanged = true;
-            }
+            if (applyFixes(read(), fixes)) promptsChanged = true;
         } catch (error) {
             console.error('[Momentum Companion] A setup fix failed.', error);
             toastr.error(String(error?.message ?? error), 'Momentum: could not fix that');

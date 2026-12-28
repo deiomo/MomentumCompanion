@@ -21,6 +21,8 @@ Choose one of the two presets and import it under **Chat Completion Presets**:
 - **[Momentum RPG Unlimited.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Unlimited.json)** — Full granular WBU V5 Story & World Tones, Premade & Build-Your-Own narrator traits, independent Response Length & Paragraph Density controls, and Combat Choreography / Violence Intensity toggles.
 - **[Momentum RPG (Simple).json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20(Simple).json)** — Streamlined RPG Campaign Themes (with built-in combat choreography & violence intensity), GM/Narrator Lenses + Classic Premade Narrators, unified Prose Pacing presets, and 1-click setup pickers right inside **Check my setup**.
 
+Both presets keep the narrator’s voice through story and combat. The narrator follows your selected point of view and narrative mode. In Roleplay, you decide what your character thinks, says and does. NPCs learn secrets through the story, even when the Codex already records them.
+
 Allow the preset's bundled regexes (which format WBU trackers/scene plans and hide `RPG_*` engine tags from model history while keeping saved chat intact for deterministic replay).
 
 ### 3. Verify your setup & open the in-app Player Guide
@@ -75,9 +77,13 @@ Open `/momentum control` and choose a **Chatbar profile**. Each profile enables 
 | Hybrid (default) | Direct commands work immediately. The GM interprets unfamiliar abilities, indirect references, social tactics and improvised uses of the scenery. Companion handles enemy adaptation and repeated defense penalties. |
 | AI-led | The GM supplies a structured decision for freeform actions. Companion checks that the actor, targets, equipment and cost are legal before applying it. The GM also judges defense habits and enemy adaptation. |
 
-Adjust actions, targets, items, skills, environmental interactions and missing events separately. **Conservative** allows recovery for clear actions. **Strict** requires a matching GM event for chatbar actions. If a required decision is missing or conflicts with the command, clarify the move or use a HUD command. The separate **Pure AI** preset turns the combat engine and HUD off.
+Adjust actions, targets, items, skills, environmental interactions and missing events separately. **Conservative** allows recovery for clear actions. **Strict** requires a matching GM event for chatbar actions. If a required decision is missing or conflicts with the command, clarify the move or use a HUD command. **Pure AI** turns off the combat engine and HUD while keeping your rules saved. Background World Trackers can still run.
 
-**Preview before sending** is on by default. Selecting **Hybrid** in Master Control turns it on again. Switching just the chatbar profile preserves your preview setting. It shows a local estimate of the action, target, stack or cost while you type. Indirect references and mixed actions can still be finicky. For exact team costs or surrender, I recommend mainly using the Battle HUD. A held spell, conditional offer or planned handoff can count as dialogue without spending the item or spell. For a question that should pause the turn, use `((OOC: ...))` or `[OOC]`.
+The **Hybrid** and **Full Code Engine** quick presets select Hybrid and Code-led chat respectively. Both restore Conservative recovery and Normal encounter rolls while keeping your encounter method. **Custom** means your chatbar rules, defense penalties or enemy adaptation differ from all three profiles.
+
+**Preview before sending** is on by default. Selecting **Hybrid** in Master Control turns it on again. Switching just the chatbar profile preserves your preview and gear settings. It shows a local estimate of the action, target, stack or cost while you type. Indirect references and mixed actions can still be finicky. For exact team costs or surrender, I recommend mainly using the Battle HUD. A held spell, conditional offer or planned handoff can count as dialogue without spending the item or spell. For a question that should pause the turn, use `((OOC: ...))` or `[OOC]`.
+
+Write the immediate action first. In “I attack the Raider. If he survives, I call for help,” the attack is the current move. “I attack the Raider if he moves” leaves the attack conditional. An explicit retraction like “Actually, cancel that” in the same chatbar message leaves your player turn open.
 
 ### Responding to an incoming attack
 
@@ -111,7 +117,18 @@ By default, the GM estimates a basic meal in your world's currency with `RPG_SET
 - **Use local meal price** or `/momentum reward auto` requests a fresh estimate on a future story reply. The first valid estimate sticks for that currency. A manual amount stays in effect until you change it. Use `/momentum reward 16` for the original distribution.
 - Only future victory money changes. Existing balances, shop prices, scripted transactions, XP and item rolls are unchanged. The amount follows chat history and carries over with `/momentum continue`.
 
+Companion recognizes common currency labels such as JPY, ¥ and yen. Fictional currencies can declare equivalent names in `RPG_SETUP {"currency":"Lunar chits","currencyAliases":["LC","月貨"],"mealPrice":2500}`. Switching between established aliases preserves the payout scale. It does not convert the balance.
+
+**Shopping** uses one event per completed exchange. For example, `RPG_TRADE {"side":"buy","item":"Entry Pass","qty":2,"total":500}` charges 500 for both passes. Selling uses `"side":"sell"` and the exact item name from the bag. Unequip gear before selling it. Insufficient funds or stock cancel the whole exchange. Keep gifts, losses and separate payments in their own events.
+
 ### Encounters, A-Life Simulation & World Trackers
+
+Run `/momentum check` to see what updates each part of the world. With Hybrid rule trimming, **Delta scene tracking** replaces only the Scene Sheet. The other enabled sheets stay in the story prompt until you enable background tracking. This can increase story token use.
+
+**Read inline sheets in the engine and Codex** applies to old and new story replies. Turn it off to ignore those sheets during replay. Saved background reports and `RPG_SCENE` tags still count. To stop generating sheets, change the preset prompts or rule trimming.
+
+Under **World Trackers**, adjust A-Life, NPC and location profiles, and news separately. Faction developments require both news and A-Life. These switches apply to new background reports and to inline sheets when rule trimming is on. Existing saved history stays available. If a background request is still running when another story reply arrives, Companion checks the latest eligible reply once the request finishes. A frequency of zero keeps background updates manual.
+
 - **Random encounters** — In **Random Encounters**, set **How often** for frequency and **Encounter Method** for how battles start. Hybrid keeps rolls in code. You can override either setting in **This Chat’s Battles** or the HUD ⚙ outside combat.
   - **Mixed** (default) gives about 90% field sightings and 10% sudden enemy ambushes. With automatic ambushes off, all rolls that hit give sightings.
   - **On-Field Only** gives you 2–4 turns to approach, talk, sneak away, wait, or ambush from cover for +25 Momentum and a free opening strike.

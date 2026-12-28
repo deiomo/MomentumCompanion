@@ -1,4 +1,5 @@
 import { revealSource, renameProblem } from './engine/npcIdentity.js';
+import { trackingPlan } from './trackers/coverage.js';
 import { chatDefaults, HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
 
@@ -99,10 +100,6 @@ function worldBarShown() {
     return Boolean(worldTrackersActive() && settings.world?.showBar !== false);
 }
 
-function skipInlineSheets() {
-    return worldTrackersActive() || engineSettings().deltaScene !== false;
-}
-
 function storyChoicesActive(presetPrompts = null) {
     if (engineSettings().storyChoices === false) return false;
     if (Array.isArray(presetPrompts) && presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false)) {
@@ -113,7 +110,7 @@ function storyChoicesActive(presetPrompts = null) {
 
 function liveRuleOptions(playerMessage, messageIndex, presetPrompts = null) {
     return {
-        sheets: !skipInlineSheets(),
+        sheets: trackingPlan(getSettingsRef(), presetPrompts ?? []).inline,
         choices: storyChoicesActive(presetPrompts),
         trimStatusRef: true,
         trimDirector: true,

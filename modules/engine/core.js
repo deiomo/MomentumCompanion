@@ -5,6 +5,7 @@ import {
     PC_ALIASES, PLACEHOLDER_NAMES, RESERVED_COMBAT_NAMES, nameChange, identityReports, separated, setLife, deceased,
     attributedReveals, canonicalName, revealSource, renameProblem, renameInCombat,
 } from './npcIdentity.js';
+import { currencyAliases, setCurrency, tradeEvents, wholeAmount } from './economy.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
 import {
@@ -15,7 +16,7 @@ import { replayMessages } from '../replay.js';
 import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
-import { chatDefaults, chatRules, withheldAction, itemPostponed, protectiveStance, pendingDecision, playerEvents } from './interpretation.js';
+import { chatDefaults, chatRules, actionClause, retractedAction, withheldAction, itemPostponed, protectiveStance, pendingDecision, playerEvents } from './interpretation.js';
 import { identityKey, exactMatches, rosterMatches, storyIndex, isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
 import { parseTags, hashString, identityProse, liveProse, THINK_BLOCK } from './tags.js';
@@ -362,6 +363,7 @@ export function createState({
     noGameOver = false,
     nsfw = false,
     suppressBloodied = false,
+    readSheets = true,
     forgiving = false,
     ambushes = false,
     enemyTraits = false,
@@ -390,6 +392,7 @@ export function createState({
         usesEngine: false,
         noGameOver: Boolean(noGameOver || nsfw),
         nsfw: Boolean(nsfw),
+        ...(readSheets === false ? { ignoreSheets: true } : {}),
         ...(suppressBloodied || nsfw ? { suppressBloodied: true } : {}),
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
@@ -666,6 +669,7 @@ export function snapshotState(state) {
         level: state.level,
         gold: state.gold,
         currency: state.currency,
+        ...(state.currencyAliases ? { currencyAliases: [...state.currencyAliases] } : {}),
         ...(state.rewardBase ? { rewardBase: state.rewardBase, rewardManual: !!state.rewardManual } : {}),
         party: state.party.map((member) => {
             const eq = ensureEquipment(member);
@@ -728,6 +732,8 @@ function applyCarry(state, carry) {
         state.rewardManual = carry.rewardManual === true;
     }
     state.currency = cleanText(carry.currency, 20) || state.currency;
+    const aliases = currencyAliases(carry.currencyAliases);
+    if (aliases.length) state.currencyAliases = aliases;
     if (Array.isArray(carry.npcActors)) {
         state.actorSerial = int(carry.actorSerial, 0, 1000000000, 0);
         state.spawnSerial = int(carry.spawnSerial, 0, 1000000000, 0);
@@ -2643,7 +2649,7 @@ function scrubStoryActionText(text) {
  */
 export function detectStoryOpeningStrike(state, text) {
     if (withheldAction(text)) return null;
-    const cleaned = scrubStoryActionText(text);
+    const cleaned = scrubStoryActionText(actionClause(text));
     if (!cleaned) return null;
     if (STORY_NEGATED_STRIKE_RE.test(cleaned)) return null;
     const attack = cleaned.match(STORY_OPENING_STRIKE_RE)?.[0];
@@ -3021,7 +3027,7 @@ function matchFreeformAlly(state, actor, text) {
  * against usable non-equipment consumables in `state.inventory`.
  */
 export function matchFreeformItem(state, actor, text) {
-    const raw = String(text ?? '').trim();
+    const raw = actionClause(text);
     if (!raw || M.command(raw) || itemPostponed(raw) || (!STRICT_CONSUME_VERB_RE.test(raw) && !SOFT_ITEM_USE_VERB_RE.test(raw))) return null;
     const { rest } = M.extractPosPrefix(raw);
     for (const clause of itemActionClauses(rest)) {
@@ -3577,7 +3583,7 @@ function noteUnresolvedTarget(state, raw, events) {
  */
 export function inferFreeformCommand(state, actor, strippedText, { movedPos = null, events = null } = {}) {
     const c = state?.combat;
-    const fullRaw = String(strippedText ?? '').trim();
+    const fullRaw = actionClause(strippedText);
     if (!c || !actor) return { action: 'FIGHT' };
     if (!fullRaw) {
         if (movedPos === 'cover') return { action: 'DEFEND' };
@@ -4140,8 +4146,15 @@ function reserve(state, text, index, events, decision = null) {
     if (c.pending?.cost || c.pending?.payments?.length) {
         refundPendingSkill(state, c.pending, events);
     }
-    const { pos: prefixPos, spot: prefixSpot, invalidPos, rest: strippedText } = M.extractPosPrefix(text);
+    const { pos: prefixPos, spot: prefixSpot, invalidPos, rest } = M.extractPosPrefix(text);
     const parsedCmd = decision ?? M.command(text);
+    const strippedText = parsedCmd ? rest : actionClause(rest);
+    if (!parsedCmd && retractedAction(strippedText)) {
+        const invalidReason = 'Action canceled. Your turn is still open.';
+        c.pending = { actor: a.name, freeform: true, invalid: true, invalidReason };
+        say(events, 'info', invalidReason);
+        return;
+    }
     if (parsedCmd?.commandActor && a) {
         const namedMember = findMember(state, parsedCmd.commandActor);
         if (namedMember && namedMember !== a) {
@@ -6990,6 +7003,33 @@ function doTake(state, data, events) {
     say(events, 'warn', `Could not remove "${cleanQueryName(query, 40) || '?'}": not in the inventory.`);
 }
 
+// One completed shop exchange. Validate both sides before touching either
+// ledger. Use exact bag names for sales, never a similarly named equipped item.
+function doTrade(state, data, rng, events) {
+    const label = data.item ?? data.name;
+    const item = typeof label === 'string' && label.trim().length <= 40 ? cleanItemName(label) : '';
+    const total = wholeAmount(data.total);
+    const qty = wholeAmount(data.qty ?? data.quantity ?? 1);
+    const buying = data.side === 'buy';
+    const held = findItem(state, item, { allowShorthand: false });
+    const reject = reason => say(events, 'warn', 'Trade canceled. ' + reason);
+    if (!item || !total || !qty || (!buying && data.side !== 'sell')) {
+        return reject('Use buy or sell, an exact item name, a positive quantity and a whole total price.');
+    }
+    if (buying) {
+        if (state.gold < total) return reject('Not enough money for ' + item + '.');
+        if (qty > (state.codeGearScaling === false ? MAX_ITEM_QTY : 99) || (held?.qty ?? 0) + qty > MAX_ITEM_QTY) {
+            return reject('The full quantity of ' + item + ' would exceed the item limit.');
+        }
+        doGive(state, { ...data, item, qty }, events, { rng });
+    } else {
+        if (!held || held.qty < qty) return reject('Not enough ' + item + ' in the bag.');
+        if (!Number.isSafeInteger(state.gold + total)) return reject('The balance would exceed the money limit.');
+        doTake(state, { item, qty }, events);
+    }
+    doGold(state, { amount: buying ? -total : total }, events);
+}
+
 function doGold(state, data, events) {
     const amount = toInt(data.amount ?? data.value);
     if (!amount) return;
@@ -7342,10 +7382,7 @@ function doPosition(state, data, events) {
 function doSetup(state, data, events) {
     const rawCur = cleanQueryName(data.currency, 20);
     const currency = rawCur && (norm(rawCur) || /^\p{Sc}+$/u.test(rawCur)) ? rawCur : '';
-    if (currency && identityKey(currency) !== identityKey(state.currency) && !state.rewardManual) {
-        delete state.rewardBase;
-    }
-    if (currency) state.currency = currency;
+    if (currency) setCurrency(state, currency, data.currencyAliases);
     // Only the first estimate for a currency sets the rate. A player override
     // is a timeline correction and cannot be replaced by repeated setup tags.
     const price = R.rewardBase(data.mealPrice);
@@ -7479,14 +7516,11 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
     }
 }
 
-const INLINE_SCENE_HEADER_RE = /^\s*(?:[-•]\s+)?\*\*\s*scene\s*:?\s*\*\*\s*:?\s*$/i;
-const INLINE_SCENE_FIELD_RE = /^\s*(?:[-*•]\s*)?\*{0,2}([A-Za-z][A-Za-z \-]{0,24}?)\*{0,2}\s*:\s*(.*)$/;
-
 /** Folds inline `<!-- **scene**: ... -->` sheets and saved World Tracker scene updates into `state.scene` when `RPG_SCENE` did not already supply them on this message. */
-function syncAuxiliaryScene(state, message) {
+function syncAuxiliaryScene(state, message, tags, sheet) {
     if (!message || message.is_user) return;
     const explicitSceneData = {};
-    for (const tag of parseTags(message.mes)) {
+    for (const tag of tags) {
         if (tag.name === 'SCENE' && tag.data && typeof tag.data === 'object') {
             // A cleared scene must not spring back from the same reply's
             // tracker or inline sheet. Subsequent explicit tags already ran.
@@ -7495,34 +7529,12 @@ function syncAuxiliaryScene(state, message) {
         }
     }
     const merged = {};
-    for (const comment of String(message.mes ?? '').matchAll(/<!--([\s\S]*?)-->/g)) {
-        let inScene = false;
-        for (const line of comment[1].split(/\r?\n/)) {
-            if (INLINE_SCENE_HEADER_RE.test(line)) {
-                inScene = true;
-                continue;
-            }
-            if (/^\s*(?:[-•]\s+)?\*\*\s*(a-?life|npc|location|news)\s*:?\s*\*\*\s*:?\s*$/i.test(line)) {
-                inScene = false;
-                continue;
-            }
-            if (!inScene) continue;
-            const m = line.match(INLINE_SCENE_FIELD_RE);
-            if (!m) continue;
-            const key = norm(m[1]);
-            const val = m[2].trim();
-            if (!val) continue;
-            if (['location', 'region', 'date', 'time', 'weather'].includes(key)) merged[key] = val;
-            else if (key === 'zone' || key === 'zonetype') merged.zone = val;
-            else if (key === 'activity' || key === 'sceneactivity' || key === 'focus') merged.activity = val;
-            else if (key === 'captive' || key === 'freedom' || key === 'captivity') merged.captive = val;
-        }
-    }
     const savedWorld = message.extra?.momentum_world;
-    if (savedWorld && savedWorld.hash === hashString(message.mes ?? '') && savedWorld.update?.scene) {
-        const ws = savedWorld.update.scene;
+    const saved = savedWorld && savedWorld.hash === hashString(message.mes ?? '') ? savedWorld.update?.scene : null;
+    for (const scene of [sheet, saved]) {
+        if (!scene) continue;
         for (const k of ['location', 'region', 'date', 'time', 'weather', 'zone', 'activity', 'captive']) {
-            if (ws[k] !== undefined && ws[k] !== null && ws[k] !== '') merged[k] = ws[k];
+            if (scene[k] !== undefined && scene[k] !== null && scene[k] !== '') merged[k] = scene[k];
         }
     }
     for (const k of Object.keys(explicitSceneData)) {
@@ -8124,6 +8136,7 @@ const HANDLERS = {
     GIVE: (s, d, rng, ev) => doGive(s, d, ev, { rng }),
     TAKE: (s, d, rng, ev) => doTake(s, d, ev),
     GOLD: (s, d, rng, ev) => doGold(s, d, ev),
+    TRADE: doTrade,
     JOIN: (s, d, rng, ev, idx) => doJoin(s, d, ev, { at: idx }),
     LEAVE: (s, d, rng, ev) => doLeave(s, d, ev),
     REST: (s, d, rng, ev) => {
@@ -8137,7 +8150,7 @@ const HANDLERS = {
         }
         say(ev, 'good', 'Rested. Party HP restored.');
     },
-    SETUP: (s, d, rng, ev) => doSetup(s, { currency: d.currency, mealPrice: d.mealPrice }, ev),
+    SETUP: (s, d, rng, ev) => doSetup(s, { currency: d.currency, currencyAliases: d.currencyAliases, mealPrice: d.mealPrice }, ev),
 };
 
 /** Things that hold no matter which tags came in. */
@@ -8540,7 +8553,8 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         changes = changes.map(link => ({ ...link, from: revealSource(state, link.from) }))
             .filter(link => !separated(state.npcApart, link.from, link.to) && !renameProblem(state, link, { joining: true }));
-        const inline = !state.ignoreNpcSheets && /life[ -]?state/i.test(message.mes) ? parseSheets(message.mes)?.npcs : null;
+        const sheets = state.ignoreSheets ? null : parseSheets(message.mes);
+        const inline = sheets?.npcs;
         const pendingDepartures = [];
         if (inline || Array.isArray(update?.npcs)) {
             for (const npc of [...(inline ?? []), ...(Array.isArray(update?.npcs) ? update.npcs : [])]) {
@@ -8578,7 +8592,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         let acted = false;
         if (answered?.is_user || pendingDefInput) {
-            found = itemEvents(state, found, answered?.mes ?? pendingDefInput, pending, pendingDefItem, visible);
+            found = itemEvents(state, found, actionClause(answered?.mes ?? pendingDefInput), pending, pendingDefItem, visible);
         }
         const defenseByMember = phase === 'defense' && pendingDefInput && found.some((t) => t.name === 'POS')
             ? defenseInputs(state.combat, pendingDefInput, state.party)
@@ -8729,7 +8743,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
             runOpeningStrike(pendingStrike.name, pendingStrike.data, pendingStrike.rng);
         };
         const incomingAttacks = [];
+        const trades = !phase && found.some(t => t.name === 'TRADE' || t.name === 'GOLD')
+            ? tradeEvents(found, answered?.is_user ? String(answered.mes ?? '') : '') : null;
         found.forEach((tag, n) => {
+            if (trades?.has(tag)) {
+                tag = trades.get(tag);
+                if (!tag) return;
+            }
             if (!tag.data) {
                 say(events, 'warn', `RPG_${tag.name} had unreadable JSON and was ignored.`);
                 return;
@@ -9261,7 +9281,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
-        syncAuxiliaryScene(state, message);
+        syncAuxiliaryScene(state, message, found, sheets?.scene);
         for (const row of pendingDepartures) setLife(state, row, evidence);
         for (const link of changes) renameNpc(state, link, index, events);
     }
@@ -9585,7 +9605,6 @@ export function replayChat(chat, options = {}) {
         },
         create() {
             const state = createState(options);
-            if (options.readSheets === false) state.ignoreNpcSheets = true;
             if (carry) applyCarry(state, carry);
             if (Array.isArray(initialFixes) && initialFixes.length) {
                 const initEv = [];

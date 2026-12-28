@@ -1,5 +1,6 @@
 // One parser for the inline story sheets and background tracker updates.
 // Both replays consume the same cleaned facts.
+import { eventText } from '../engine/eventText.js';
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from '../engine/rules.js';
 import { cleanIdentity, LIFE_STATES } from '../engine/npcIdentity.js';
 import { nameKey } from '../engine/text.js';
@@ -179,9 +180,10 @@ const FIELD_LINE = /^\s*(?:[-*•]\s*)?\*{0,2}([A-Za-z][A-Za-z \-]{0,24}?)\*{0,2
  * slips: "-" bullets, missing or reordered lines, values that run onto the next line.
  */
 export function parseSheets(text) {
+    if (typeof text !== 'string' || !text.includes('<!--') || !text.includes('**')) return null;
     const raw = { scene: null, alife: null, npcs: [], locations: [], news: [] };
     let found = false;
-    for (const comment of String(text ?? '').matchAll(/<!--([\s\S]*?)-->/g)) {
+    for (const comment of eventText(text).matchAll(/<!--([\s\S]*?)-->/g)) {
         let section = null;
         let fields = null;
         let last = null;

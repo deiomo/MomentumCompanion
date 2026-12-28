@@ -3,6 +3,7 @@
 // Updates come from a separate AI call (saved on the message they describe)
 // or from sheets the story AI still writes in its replies.
 
+import { eventText } from '../engine/eventText.js';
 import { hashString, parseTags, identityProse } from '../engine/tags.js';
 import { resolveSelectedChoice, splitStoryChoices } from '../engine/choices.js';
 import { replayMessages } from '../replay.js';
@@ -513,11 +514,10 @@ function tryParse(text) {
  * @returns {{update: object|null, truncated: boolean, hadJson: boolean}}
  */
 export function readTrackerReply(text) {
-    const body = String(text ?? '')
-        .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '')
-        .replace(/^[\s\S]*<\/think(?:ing)?>/i, '')
-        .replace(/<think(?:ing)?>[\s\S]*$/i, '')
-        .replace(/```(?:json)?/gi, '');
+    // The tracker endpoint accepts fenced JSON answers. Draft blocks and
+    // Markdown quotations still cannot contribute facts.
+    const body = eventText(String(text ?? '').replace(/```(?:json)?/gi, ''))
+        .replace(/^[\s\S]*<\/think(?:ing)?>/i, '');
     let hadJson = false;
     let from = body.indexOf('{');
     for (let tries = 0; from >= 0 && tries < 20; tries++) {
@@ -949,13 +949,13 @@ function visibleText(text) {
 
 /** Remove GM suggestions before truncation, keeping the actual story and all player input. */
 export function storyText(text, max = 2500, { isUser = false, previous = '' } = {}) {
-    let clean = visibleText(text);
+    let clean = visibleText(isUser ? text : eventText(text));
     if (!isUser) {
         clean = splitStoryChoices(clean)?.story ?? clean;
     } else {
         // The HUD sends the full action. A player typing just "2" still needs that choice's text.
         if (previous && clean.length < 32) {
-            const items = splitStoryChoices(visibleText(previous))?.items;
+            const items = splitStoryChoices(visibleText(eventText(previous)))?.items;
             const choice = items && resolveSelectedChoice(clean, items);
             if (choice) clean += ' → ' + choice.text;
         }

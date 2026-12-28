@@ -10,6 +10,7 @@ import { mergeEntries, duplicatePairs, mergeCorrections } from './trackers/merge
 import { requestKey, prefixKeys, staleReports, restorePlan, takeSnapshot, undoPlan, saveTimeline } from './trackers/timeline.js';
 import { codexCorrections, reviewRoster } from './trackers/review.js';
 import { profile, labels } from './trackers/profiles.js';
+import { selectReport } from './trackers/coverage.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
@@ -26,6 +27,9 @@ export const WORLD_DEFAULTS = {
     injectPrompt: true,
     depth: 1,
     readSheets: true,
+    trackProfiles: true,
+    trackNews: true,
+    trackAlife: true,
     waitForUpdate: true,
     showBar: true,
     pixelStyle: false,
@@ -38,6 +42,7 @@ let npcInfo = () => null;
 let onFixRef = null;
 let onIdentityUpdate = null;
 let pending = null;
+let queuedReply = null;
 let status = { kind: 'idle', text: '' };
 let latest = null;
 let lastReply = null;
@@ -328,12 +333,10 @@ async function requestTrackers(messages) {
     }
 }
 
-/** Reads the reply, falling back to the thinking text, and explains what went wrong. */
+/** Only the final answer can establish facts. Keep reasoning for diagnostics. */
 function readReply({ content, reasoning }) {
     const fromContent = readTrackerReply(content);
     if (fromContent.update) return fromContent;
-    const fromReasoning = readTrackerReply(reasoning);
-    if (fromReasoning.update) return fromReasoning;
     const tokens = 'raise "Max tracker reply length" in the World Trackers settings';
     if (!String(content ?? '').trim()) {
         throw new Error(String(reasoning ?? '').trim()
@@ -383,7 +386,8 @@ function runUpdate(index, repair = false) {
             }
             const version = requestKey(context, index);
             const prefix = prefixKeys(chat, index)[index];
-            const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions));
+            const selection = { ...worldSettings() };
+            const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions, selection));
             const now = getContext();
             if (!isOn() || now.getCurrentChatId?.() !== chatId || now.chat !== chat || chat[index] !== message ||
                 message.mes !== textBefore || message.swipe_id !== swipeBefore || requestKey(now, index) !== version) {
@@ -391,12 +395,18 @@ function runUpdate(index, repair = false) {
                 return false;
             }
             lastReply = reply;
-            const { update, truncated } = readReply(reply);
+            const { update: rawUpdate, truncated } = readReply(reply);
+            // A paused section of an existing report survives a manual refresh.
+            const currentSettings = worldSettings();
+            for (const key of ['trackProfiles', 'trackAlife', 'trackNews']) {
+                if (currentSettings[key] === false) selection[key] = false;
+            }
+            const update = selectReport(rawUpdate, selection, storedUpdate(message));
             if (repair && truncated) throw new Error('Incomplete replacement. The previous update was kept.');
             if (truncated) console.info('[Momentum Companion] The tracker reply was cut off; kept what was complete.');
             const previous = storedUpdate(message) ?? message.extra?.momentum_world?.update;
             await saveTimeline(now, new Map([[index, { momentum_world: { ...makeStored(message, update), prefix } }]]));
-            if (getContext().chat?.[index] === message && [previous, update].some(u => u?.identities?.length || u?.npcs?.length)) {
+            if (getContext().chat?.[index] === message && [previous, update].some(u => u?.scene || u?.identities?.length || u?.npcs?.length)) {
                 onIdentityUpdate?.();
             }
             // Only run on a fresh tracker result at the live tip, never on
@@ -404,7 +414,7 @@ function runUpdate(index, repair = false) {
             const live = getContext();
             if (!repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
                 message.swipe_id === swipeBefore && message.mes === textBefore &&
-                live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat() && !staleReports(chat).length) {
+                selection.trackProfiles !== false && live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat() && !staleReports(chat).length) {
                 const current = tierInput();
                 const { world: updated } = compute(undefined, undefined, current);
                 const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
@@ -419,7 +429,10 @@ function runUpdate(index, repair = false) {
         }
     })().finally(() => {
         pending = null;
+        const next = queuedReply;
+        queuedReply = null;
         refreshWorld();
+        if (next) tryAutoUpdate(next);
     });
     return pending;
 }
@@ -440,26 +453,40 @@ export function updateWorldNow() {
     return runUpdate(index);
 }
 
-/** After a new story reply: update when enough replies have passed and no battle or OOC pause is on. */
+// Keep only the newest eligible story reply while a request is in flight.
+// Recheck the live chat, swipe and frequency after the previous save.
+function tryAutoUpdate(candidate) {
+    if (!isOn() || isInCombat()) return;
+    const context = getContext();
+    const { chat, chatId, index, message, text, swipe } = candidate;
+    if (context.chat !== chat || context.getCurrentChatId?.() !== chatId || chat[index] !== message ||
+        message.mes !== text || message.swipe_id !== swipe || storedUpdate(message)) return;
+    // The next player command may already have arrived.
+    for (let i = index + 1; i < chat.length; i++) {
+        if (!chat[i]?.is_user && !isSystemMessage(chat[i])) return;
+    }
+    const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
+    if (!frequency || !trackerText(chat, index)) return;
+    if (pending) {
+        queuedReply = candidate;
+        return;
+    }
+    if (frequency > 1) {
+        const { repliesSince, lastTracked } = compute(index);
+        if (repliesSince < frequency && lastTracked >= 0) return;
+    }
+    runUpdate(index);
+}
+
 export function onWorldMessageReceived(messageId, type) {
     if (!isOn() || type === 'first_message') return;
-    const received = getContext().chat?.[Number(messageId)];
-    setTimeout(() => {
-        if (!isOn() || pending || isInCombat()) return;
-        const chat = getContext().chat ?? [];
-        const index = Number(messageId);
-        const message = chat[index];
-        if (!message || message !== received || message.is_user || isSystemMessage(message) || index !== chat.length - 1) return;
-        const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
-        if (frequency === 0 || storedUpdate(message) || !trackerText(chat, index)) return;
-        // The chat event already refreshed the bar and prompt. Only check the count if
-        // the tracker can actually skip this reply.
-        if (frequency > 1) {
-            const { repliesSince, lastTracked } = compute();
-            if (repliesSince < frequency && lastTracked >= 0) return;
-        }
-        runUpdate(index);
-    }, 50);
+    const context = getContext();
+    const chat = context.chat;
+    const index = Number(messageId);
+    const message = chat?.[index];
+    if (!message || message.is_user || isSystemMessage(message)) return;
+    const candidate = { chat, chatId: context.getCurrentChatId?.(), index, message, text: message.mes, swipe: message.swipe_id };
+    setTimeout(() => tryAutoUpdate(candidate), 50);
 }
 
 /** Before every generation: wait for a running update, then give the story AI the world block. */
@@ -475,11 +502,15 @@ export async function worldInterceptor(_chat, _contextSize, _abort, type) {
     if (pending && !redo && !ooc && type !== 'quiet' && worldSettings().waitForUpdate !== false) {
         let timer;
         try {
-            await Promise.race([pending, new Promise((resolve) => { timer = setTimeout(resolve, MAX_WAIT_MS); })]);
+            const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(true), MAX_WAIT_MS); });
+            while (pending && getContext().chat === chat) {
+                if (await Promise.race([pending.then(() => false), timeout])) break;
+            }
         } finally {
             clearTimeout(timer);
         }
     }
+    if (!isOn() || getContext().chat !== chat || worldSettings().injectPrompt === false) return;
     const upTo = redo ? chat.length - 2 : undefined;
     const { world } = compute(upTo);
     setPrompt(worldBlock(world, upTo));

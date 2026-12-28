@@ -202,9 +202,9 @@
                     <input id="momentum_engine_trim_rules" type="checkbox" />
                     <span>Send only the rules each reply needs (saves tokens)</span>
                 </label>
-                <label class="checkbox_label" title="Track location, time, weather, and Safe/Dangerous zone via lightweight RPG_SCENE delta tags instead of full inline markdown tracker sheets.">
+                <label class="checkbox_label" title="Track location, time, weather, and Safe/Dangerous zone via lightweight RPG_SCENE delta tags while keeping A-Life, profile and news sheets independent.">
                     <input id="momentum_engine_deltascene" type="checkbox" />
-                    <span>Delta scene tracking (replaces inline tracker sheets with RPG_SCENE)</span>
+                    <span>Delta scene tracking (replaces only the Scene Sheet with RPG_SCENE)</span>
                 </label>
                 <label class="checkbox_label" title="When a smaller or cheaper model writes combat prose without appending RPG_FIGHT, RPG_SKILL, RPG_DEFEND, or RPG_ATTACK tags, resolve the turn automatically so battles never stall.">
                     <input id="momentum_engine_forgiving" type="checkbox" />
@@ -378,6 +378,19 @@
                     <input id="momentum_world_enabled" type="checkbox" />
                     <span>Enable world trackers</span>
                 </label>
+                <p class="momentum-sublabel">Choose which details to request in new background updates. These switches also apply to enabled inline sheets when the engine trims rules. Saved history stays intact.</p>
+                <label class="checkbox_label">
+                    <input id="momentum_world_trackAlife" type="checkbox" />
+                    <span>A-Life activity, goals and relationships</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_world_trackProfiles" type="checkbox" />
+                    <span>NPC and location profiles</span>
+                </label>
+                <label class="checkbox_label">
+                    <input id="momentum_world_trackNews" type="checkbox" />
+                    <span>News and faction developments (factions also require A-Life)</span>
+                </label>
                 <div class="momentum-field-row">
                     <label for="momentum_world_frequency">Update every N story replies (0 = only when you press ↻)</label>
                     <input id="momentum_world_frequency" type="number" min="0" max="50" class="text_pole" />
@@ -410,8 +423,9 @@
                 </label>
                 <label class="checkbox_label">
                     <input id="momentum_world_sheets" type="checkbox" />
-                    <span>Also read sheets the story AI writes (older chats)</span>
+                    <span>Read inline sheets in the engine and Codex</span>
                 </label>
+                <p class="momentum-sublabel">Turn this off to ignore sheets in story replies, including older messages. Saved background reports and <code>RPG_SCENE</code> changes still apply. To stop the AI writing sheets, adjust the preset or rule trimming.</p>
                 <label class="checkbox_label">
                     <input id="momentum_world_bar" type="checkbox" />
                     <span>Show the scene bar</span>

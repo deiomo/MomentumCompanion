@@ -613,7 +613,10 @@ function bindSettingsUI() {
         const number = parseInt(value, 10);
         return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
     };
-    bindCheckbox('#momentum_world_enabled', () => settings.world.enabled, (v) => { settings.world.enabled = v; }, refreshWorld);
+    bindCheckbox('#momentum_world_enabled', () => settings.world.enabled, (v) => { settings.world.enabled = v; }, evaluateState);
+    for (const key of ['trackAlife', 'trackProfiles', 'trackNews']) {
+        bindCheckbox('#momentum_world_' + key, () => settings.world[key] !== false, v => { settings.world[key] = v; }, evaluateState);
+    }
     bindInput('#momentum_world_frequency', () => settings.world.frequency, (v) => { settings.world.frequency = clampInt(v, 0, 50, WORLD_DEFAULTS.frequency); }, refreshWorld);
     bindWorldProfileDropdown(settings);
     bindInput('#momentum_world_context', () => settings.world.contextMessages, (v) => { settings.world.contextMessages = clampInt(v, 1, 30, WORLD_DEFAULTS.contextMessages); });
@@ -621,7 +624,7 @@ function bindSettingsUI() {
     bindCheckbox('#momentum_world_inject', () => settings.world.injectPrompt, (v) => { settings.world.injectPrompt = v; }, refreshWorld);
     bindInput('#momentum_world_depth', () => settings.world.depth, (v) => { settings.world.depth = clampInt(v, 0, 10, WORLD_DEFAULTS.depth); }, refreshWorld);
     bindCheckbox('#momentum_world_wait', () => settings.world.waitForUpdate, (v) => { settings.world.waitForUpdate = v; });
-    bindCheckbox('#momentum_world_sheets', () => settings.world.readSheets, (v) => { settings.world.readSheets = v; }, refreshWorld);
+    bindCheckbox('#momentum_world_sheets', () => settings.world.readSheets, (v) => { settings.world.readSheets = v; }, evaluateState);
     bindCheckbox('#momentum_world_bar', () => settings.world.showBar, (v) => { settings.world.showBar = v; }, refreshWorld);
 }
 

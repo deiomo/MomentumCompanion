@@ -2,8 +2,9 @@
 // and Extension Prompt Editor (section overrides + live [MOMENTUM ENGINE] preview).
 // No SillyTavern or DOM imports so it can be unit-tested directly in Node.
 
+import { trackingPlan } from '../trackers/coverage.js';
 import { ENCOUNTER_METHODS, encounterMethod } from '../engine/encounters.js';
-import { chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
+import { activeChatProfile, CHAT_PROFILES, chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
 
 function escapeHtml(text) {
@@ -21,21 +22,23 @@ export const PROMPT_PREVIEW_MODES = [
     { value: 'aftermath', label: 'Sample · Post-Battle Aftermath' },
 ];
 
+const engineFixes = rules => Object.entries(rules).map(([key, value]) => ({ setting: 'engine.' + key, value }));
+
 export const CONTROL_PRESETS = [
     {
         id: 'hybrid_light',
         label: '🤝 Hybrid (AI judgement for combat rules) · Recommended',
-        description: 'Preview before sending is on. Code handles encounter rolls, combat math, enemy traits, adaptation, repeated defense penalties, statuses and combos. The AI judges how well actions work and sets gear stats.',
+        description: 'Restores the Hybrid chatbar profile, Conservative recovery and Preview before sending. Code handles encounter rolls, combat math, enemy traits, adaptation, repeated defense penalties, statuses and combos. The AI judges how well actions work and sets gear stats.',
         fixes: [
             { setting: 'enabled', value: true },
-            ...Object.entries(HYBRID_COMBAT_DEFAULTS).map(([key, value]) => ({ setting: 'engine.' + key, value })),
+            ...engineFixes({ ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('hybrid') }),
             { setting: 'engine.encounters.mode', value: 'normal' },
         ],
     },
     {
         id: 'full_code',
         label: '⚡ Full Code Engine',
-        description: 'Code enforces HP, rolls, gear caps, tactical habits, enemy adaptation, status combos, and random encounter rolls.',
+        description: 'Restores the Code-led chatbar profile and Conservative recovery. Code enforces HP, rolls, gear caps, tactical habits, enemy adaptation, status combos, and random encounter rolls.',
         fixes: [
             { setting: 'enabled', value: true },
             { setting: 'engine.enabled', value: true },
@@ -44,8 +47,7 @@ export const CONTROL_PRESETS = [
             { setting: 'engine.encounters.mode', value: 'normal' },
             { setting: 'engine.ambushes', value: true },
             { setting: 'engine.enemyTraits', value: true },
-            { setting: 'engine.codeDefenseHabits', value: true },
-            { setting: 'engine.codeEnemyAdapt', value: true },
+            ...engineFixes(chatProfile('code')),
             { setting: 'engine.codeAutoStatuses', value: true },
             { setting: 'engine.deltaScene', value: true },
             { setting: 'engine.trimRules', value: true },
@@ -59,7 +61,6 @@ export const CONTROL_PRESETS = [
     },
 ];
 
-const chatChoices = { code: 'Code-led', hybrid: 'Hybrid', ai: 'AI-led' };
 const chatFields = [
     {
         key: 'chatAction', title: 'Freeform actions',
@@ -129,33 +130,31 @@ const profileHelp = {
 };
 
 function chatRows(eng, engineOn) {
-    const current = { ...chatRules(eng), codeDefenseHabits: eng.codeDefenseHabits !== false, codeEnemyAdapt: eng.codeEnemyAdapt !== false };
+    const current = chatRules(eng);
+    const modeNow = engineOn ? activeChatProfile(eng) : undefined;
     const group = 'Chatbar interpretation';
-    const profileChoices = Object.entries(chatChoices).map(([mode, label]) => {
-        const entries = Object.entries(chatProfile(mode));
-        return {
-            label, mode, help: profileHelp[mode], active: engineOn && entries.every(([key, value]) => current[key] === value),
-            fixes: [{ setting: 'enabled', value: true }, { setting: 'engine.enabled', value: true },
-                ...entries.map(([key, value]) => ({ setting: 'engine.' + key, value }))],
-        };
-    });
+    const profileChoices = Object.entries(CHAT_PROFILES).map(([mode, label]) => ({
+        label, mode, help: profileHelp[mode], active: modeNow === mode,
+        fixes: [{ setting: 'enabled', value: true }, ...engineFixes({ enabled: true, ...chatProfile(mode) })],
+    }));
     const profile = profileChoices.find(choice => choice.active);
     return [{
         id: 'chatProfile', group, title: 'Chatbar profile', choices: profileChoices,
-        owner: profile?.mode ?? 'hybrid', badge: profile?.label ?? (engineOn ? 'Custom' : 'Engine off'),
-        detail: 'Selecting a profile enables the engine, sets the six chatbar rules below, and changes defense penalties and enemy adaptation. All profiles start with Conservative recovery.',
+        owner: engineOn ? (profile?.mode ?? 'hybrid') : 'off', badge: profile?.label ?? (engineOn ? 'Custom' : 'Engine off'),
+        detail: (engineOn && !profile ? 'Custom means your chatbar, defense or adaptation settings differ from the three profiles. ' : '') +
+            'A chatbar profile enables the engine, sets the six rules below and assigns defense penalties and enemy adaptation. Each starts with Conservative recovery. Your preview and gear settings stay as saved.',
     }, ...chatFields.map(({ key, title, detail, example, help }) => {
-        const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : chatChoices;
+        const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : CHAT_PROFILES;
         return {
-            id: key, group, title, detail, example, dimmed: !engineOn, badge: choices[current[key]],
-            owner: key === 'chatRecovery' ? 'code' : current[key],
+            id: key, group, title, detail, example, dimmed: !engineOn, badge: engineOn ? choices[current[key]] : 'Engine off',
+            owner: !engineOn ? 'off' : key === 'chatRecovery' ? 'code' : current[key],
             choices: Object.entries(choices).map(([value, label]) => ({
                 label, help: help[value], active: current[key] === value, fixes: [{ setting: 'engine.' + key, value }],
             })),
         };
     }), {
-        id: 'showChatPreview', group, title: 'Preview before sending', owner: 'code',
-        badge: eng.showChatPreview ? 'On' : 'Off', dimmed: !engineOn,
+        id: 'showChatPreview', group, title: 'Preview before sending', owner: engineOn ? 'code' : 'off',
+        badge: !engineOn ? 'Engine off' : eng.showChatPreview ? 'On' : 'Off', dimmed: !engineOn,
         detail: 'Check how Momentum reads your message as you type. The preview runs locally without sending an AI request or spending your turn.',
         choices: [true, false].map(value => ({
             label: value ? 'On' : 'Off',
@@ -179,9 +178,9 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const enc = eng.encounters ?? {};
     const encMode = enc.mode ?? 'normal';
     const worldOn = Boolean(extOn && settings?.world?.enabled);
-    const promptChoiceOff =
-        Array.isArray(prompts) && prompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
-    const choicesOn = eng.storyChoices !== false && !promptChoiceOff;
+    const choicePrompt = prompts?.find(p => p?.identifier === 'momentum-choices');
+    const choicesOn = engineOn ? eng.storyChoices !== false && choicePrompt?.enabled !== false : Boolean(choicePrompt?.enabled);
+    const { inline } = trackingPlan({ ...settings, enabled: extOn, engine: eng }, prompts ?? []);
 
     const codeGear = eng.codeGearScaling !== false;
     const forgiving = eng.forgiving !== false;
@@ -202,6 +201,11 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const codeStatuses = eng.codeAutoStatuses !== false;
     const deltaScene = eng.deltaScene !== false;
     const trimRules = eng.trimRules !== false;
+    const sceneSources = [
+        engineOn && 'RPG_SCENE tags',
+        worldOn && (Number(settings.world.frequency) === 0 ? 'manual tracker updates' : 'background updates'),
+        inline.scene && (settings.world?.readSheets === false ? 'an inline sheet for prose only' : 'an inline scene sheet'),
+    ].filter(Boolean);
 
     return [
         {
@@ -439,22 +443,21 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             id: 'scene_tracking',
             group: 'World, Scene & Prompt Delivery',
             title: 'Scene State (Location, Clock Time, Zone, Activity, Captive)',
-            owner: !engineOn ? 'ai' : deltaScene ? 'code' : 'ai',
-            badge: !engineOn ? 'AI SHEETS' : deltaScene ? 'CODE + TAGS' : 'AI SHEETS',
+            owner: !engineOn ? 'off' : inline.scene ? 'hybrid' : 'code',
+            badge: !engineOn ? 'Engine off' : inline.scene ? 'TAGS + SHEET' : 'CODE + TAGS',
             dimmed: !engineOn,
-            detail: deltaScene
-                ? 'The engine remembers the latest scene details between replies.'
-                : 'The AI uses the preset’s written scene sheets.',
+            detail: sceneSources.length ? 'Current scene sources include ' + sceneSources.join(' and ') + '.'
+                : 'The story AI follows the scene from chat history.',
             choices: [
                 {
                     label: 'Code (RPG_SCENE Deltas)',
-                    help: 'Save only what changes in location, time, danger, activity and captivity. These updates help pace encounters. For example, Normal rolls pause during conversation.',
+                    help: 'Use changes in location, time, danger, activity and captivity to pace encounters. With rule trimming on, skip the full scene sheet. Normal rolls pause during conversation.',
                     active: deltaScene,
                     fixes: [{ setting: 'engine.deltaScene', value: true }],
                 },
                 {
-                    label: 'AI (Inline Prose Sheets)',
-                    help: 'Keep scene information in the story replies when the preset includes tracking sheets. Continuity depends on the model and available chat history.',
+                    label: 'Include Scene Sheet',
+                    help: 'Keep the preset’s enabled scene sheet alongside RPG_SCENE tags. With rule trimming on, background tracking replaces inline sheets. The Read inline sheets switch controls whether Companion uses them.',
                     active: !deltaScene,
                     fixes: [{ setting: 'engine.deltaScene', value: false }],
                 },
@@ -492,16 +495,18 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             id: 'story_choices',
             group: 'World, Scene & Prompt Delivery',
             title: 'CYOA Story Choice Menu (1–5)',
-            owner: choicesOn ? 'hybrid' : 'off',
-            badge: choicesOn ? 'ON (AI + HUD)' : 'OFF (OPEN PROSE)',
+            owner: !choicesOn ? 'off' : engineOn ? 'hybrid' : 'ai',
+            badge: !choicesOn ? 'OFF (OPEN PROSE)' : engineOn ? 'ON (AI + HUD)' : 'ON (PROSE ONLY)',
             dimmed: false,
             detail: choicesOn
                 ? 'The AI offers five suggestions after story replies. You can always type your own action.'
                 : 'Story replies end without a numbered menu.',
             choices: [
                 {
-                    label: 'On (5 Choices + HUD)',
-                    help: 'Choose a HUD button or type its number to use the full suggested action. You can also write your own.',
+                    label: engineOn ? 'On (5 Choices + HUD)' : 'On (5 Choices)',
+                    help: engineOn
+                        ? 'Choose a HUD button or type its number to use the full suggested action. You can also write your own.'
+                        : 'The preset can offer five choices in prose. Type your choice or your own action.',
                     active: choicesOn,
                     fixes: [{ setting: 'engine.storyChoices', value: true, prompts: { 'momentum-choices': true } }],
                 },
@@ -606,7 +611,8 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
             <p class="momentum-guide-intro">
                 <b>Code</b> applies fixed rules. <b>Hybrid</b> combines those rules with AI judgement.
                 <b>AI</b> lets the model decide from the story. You can mix settings.
-                AI-led chat keeps the engine running. Pure AI turns it off.
+                The Hybrid and Full Code buttons also set your chatbar profile to Hybrid and Code-led, respectively.
+                AI-led chat keeps the engine running. Pure AI turns it off. Dimmed rules are saved for when you turn the engine back on.
             </p>
             <div class="momentum-cp-summary">
                 <div class="momentum-cp-counts">

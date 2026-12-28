@@ -48,21 +48,55 @@ export function chatProfile(mode) {
     };
 }
 
+// Compare the effective rules so a loaded chat, the setup report and the
+// control panel agree even when a saved configuration omits newer fields.
+export const CHAT_PROFILES = { code: 'Code-led', hybrid: 'Hybrid', ai: 'AI-led' };
+
+export function activeChatProfile(settings) {
+    const current = {
+        ...chatRules(settings),
+        codeDefenseHabits: settings?.codeDefenseHabits !== false,
+        codeEnemyAdapt: settings?.codeEnemyAdapt !== false,
+    };
+    return Object.keys(CHAT_PROFILES).find(mode =>
+        Object.entries(chatProfile(mode)).every(([key, value]) => current[key] === value));
+}
+
 // Conservative vetoes are shared across profiles. A tag must never execute
 // a withheld decision or reinterpret a condition as consent to surrender.
 const FUTURE = /\b(?:if|unless|provided that|only when|as soon as|on condition|after (?:the )?(?:fight|battle)|for later|to keep|for safekeeping|next turn|in case|until|in exchange for)\b/i;
-const PREPARATION = /\b(?:prepar(?:e|ing) to|about to|want to|plan to|threaten(?:ing)? to|pretend(?:ing)? to|consider(?:ing)?|think(?:ing)? about|decid(?:e|ing) whether|almost|might|would|could|(?:i|we) will|intend to|ready to|hold (?:it|the spell|my fire)|but (?:stop|hesitate|wait|hold)|cancel that|never mind|take that back)\b/i;
+const PREPARATION = /\b(?:prepar(?:e|ing) to|about to|want to|plan to|threaten(?:ing)? to|pretend(?:ing)? to|consider(?:ing)?|think(?:ing)? about|decid(?:e|ing) whether|almost|might|would|could|(?:i|we) (?:will|did not|didn't|was going to|were going to)|intend to|ready to|hold (?:it|the spell|my fire)|but (?:stop|hesitate|wait|hold)|cancel that|never mind|take that back)\b/i;
 const UNCOMMITTED = /\b(?:fleeing|surrendering|surrender|yield|give up|flee|run away|cast|spell|fireball|shoot|attack|strike|hit|slash|stab|punch|fire|fight|use|drink|eat|take|apply|give|hand|pass|heal|throw|skill|activate|medkit|potion|guard|defend)\b/i;
 
+const RETRACTION = /\b(?:cancel (?:that|it|my (?:move|action|order))|never mind|nevermind|take that back|(?:i|we)(?:'ve| have)? changed? (?:my|our) minds?|(?:but|then) (?:i |we )?(?:stop myself|back out|changed? (?:my|our) minds?))\b/i;
+const IMMEDIATE = /^(?:[*_\s]*)(?:(?:i|we)\s+)?(?:attack|strike|shoot|punch|slash|stab|hit|kick|fire|cast|throw|use|drink|swallow|eat|apply|activate|guard|defend)\b/i;
+const FOLLOW_UP = /(?:[.!;]\s+|\n+|,?\s+(?:and\s+)?then\s+)(?=(?:if|unless|in case|next turn|after (?:the )?(?:fight|battle)|(?:(?:i|we)\s+)?(?:plan to|intend to|will|might|would|could|prepare to))\b|[^.?!;\n]*\bnext turn\b)/i;
+
+export function retractedAction(raw) {
+    const action = String(raw ?? '').replace(/"[^"\n]*"|“[^”\n]*”/g, ' ');
+    return RETRACTION.test(action.replace(/’/g, "'"));
+}
+
+// Limit a clear first action to its own targets. Keep conditions on the action
+// itself ("attack if ..."), handoffs and retractions intact for the vetoes.
+export function actionClause(raw) {
+    const text = String(raw ?? '').trim();
+    if (!IMMEDIATE.test(text) || retractedAction(text)) return text;
+    const first = text.split(FOLLOW_UP, 1)[0].trim();
+    // "Until" describes duration here. "Wait until ... to attack" is still gated.
+    return first.replace(/^((?:(?:i|we)\s+)?(?:attack|strike|shoot|punch|slash|stab|hit|kick|fire)\b.+?)\s+until\b.*/i, '$1');
+}
+
 export function withheldAction(raw) {
-    const text = String(raw ?? '').replace(/’/g, "'");
+    const text = actionClause(raw).replace(/’/g, "'");
+    if (retractedAction(text)) return true;
     if (!UNCOMMITTED.test(text)) return false;
     return FUTURE.test(text) || PREPARATION.test(text) ||
         /\b(?:prepare|ready|charge)\b.+\b(?:spell|fireball|potion|ability|skill)\b/i.test(text);
 }
 
 export const itemPostponed = (text) => withheldAction(text) ||
-    /\b(?:for later|to keep|for safekeeping|but (?:stop|wait)|cancel that|never mind|take that back)\b/i.test(text);
+    /\b(?:for later|to keep|for safekeeping|but (?:stop|wait))\b/i.test(actionClause(text));
 
 export const protectiveStance = (text) =>
     /\b(?:stand|step|move|place myself|get|position myself)\s+between\b|\b(?:shield|protect|guard|defend)\s+(?:my ally|my friend|my companion)\b/i.test(text);

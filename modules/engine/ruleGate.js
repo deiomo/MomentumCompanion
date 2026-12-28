@@ -10,6 +10,7 @@ export const RULE_PHASES = [
     'story',
     'choices',
     'sheets',
+    'sheet_scene', 'sheet_alife', 'sheet_profiles', 'sheet_news',
     'director',
     'ecchi',
     'aftermath',
@@ -32,7 +33,7 @@ const LONE_MARKER = /<!--\s*\/?\s*Momentum rules\b[^>]*-->[ \t]*\n?/gi;
  * What the next reply has to do, as rule phases.
  * @param {object} state engine state
  * @param {string} [playerMessage] the message the reply answers
- * @param {{sheets?: boolean, choices?: boolean, trimStatusRef?: boolean, trimDirector?: boolean, messageIndex?: number}} [options]
+ * @param {{sheets?: boolean|object, choices?: boolean, trimStatusRef?: boolean, trimDirector?: boolean, messageIndex?: number}} [options]
  * @returns {Set<string>}
  */
 export function rulePhases(
@@ -46,7 +47,13 @@ export function rulePhases(
     if (!combat) {
         phases.add('story');
         if (state?.turnChoices ?? choices) phases.add('choices');
-        if (sheets) phases.add('sheets');
+        if (sheets === true) phases.add('sheets');
+        else if (sheets) {
+            for (const [name, active] of Object.entries(sheets)) {
+                if (active) phases.add('sheets');
+                else phases.add('omit_' + name);
+            }
+        }
         if (!trimDirector || hasParentheticalDirection(playerMessage)) phases.add('director');
         if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < 1 / 6) phases.add('ecchi');
         if (state?.aftermath) phases.add('aftermath');
@@ -79,6 +86,24 @@ function parsePhases(list) {
         .filter(Boolean);
 }
 
+// New prompts qualify "sheets" with a section. Keep the common marker
+// for older Companion installs, and recognize older unqualified templates.
+function filterSheets(body, wanted, phases) {
+    if (phases.has('omit_scene') && (wanted.includes('sheet_scene') || /##\s*tracker:\s*scene\b/i.test(body))) return '';
+    if (wanted.includes('sheet_alife') || /##\s*tracker:\s*a-life\b/i.test(body)) {
+        if (phases.has('omit_alife')) return '';
+        if (phases.has('omit_news')) return body.replace(/^[ \t]*\* (?:factions|developments):.*\n?/gim, '');
+    }
+    if (wanted.includes('sheet_news')) return phases.has('omit_news') ? '' : body;
+    if (wanted.includes('sheet_profiles')) return phases.has('omit_profiles') ? '' : body;
+    if (/##\s*tracker:\s*npcs\b/i.test(body)) {
+        const news = body.search(/^\*\*news\*\*:/im);
+        if (phases.has('omit_profiles')) return news < 0 || phases.has('omit_news') ? '' : body.slice(news);
+        if (phases.has('omit_news') && news >= 0) return body.slice(0, news);
+    }
+    return body;
+}
+
 /**
  * Keeps or drops each marked block in one piece of text.
  * @param {string} text
@@ -91,6 +116,7 @@ export function gateText(text, phases) {
         // A block that names no known phase is kept, so a typo never hides rules.
         const known = wanted.filter((phase) => RULE_PHASES.includes(phase));
         const keep = !phases || !known.length || known.some((phase) => phases.has(phase));
+        if (keep && phases && wanted.includes('sheets')) body = filterSheets(body, wanted, phases);
         return keep ? body.replace(/^[ \t]*\n/, '').replace(/\n[ \t]*$/, '') + newline : '';
     });
     return out.replace(LONE_MARKER, '');

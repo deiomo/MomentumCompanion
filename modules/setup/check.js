@@ -1,3 +1,5 @@
+import { activeChatProfile, CHAT_PROFILES } from '../engine/interpretation.js';
+import { trackingPlan } from '../trackers/coverage.js';
 import { ENCOUNTER_METHODS, chatChoices, chatEncounterSettings } from '../engine/encounters.js';
 
 const SHEETS = [
@@ -484,10 +486,16 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
             );
         }
     }
-    if (!settings.engine?.enabled)
+    if (settings.engine?.enabled === false) {
+        ok('Pure AI is active. The story AI runs combat in prose. The battle HUD, chatbar preview and engine rolls are off.');
+    } else if (!settings.engine?.enabled) {
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
-    else {
+    } else {
         ok('Combat engine active.');
+        const profile = activeChatProfile(settings.engine);
+        const label = CHAT_PROFILES[profile] ?? 'Custom';
+        const preview = settings.engine.showChatPreview === false ? 'off' : 'on';
+        ok(`Chatbar profile — ${label}. Preview before sending is ${preview}.`);
         const choice = chatChoices(chat);
         const own = chatEncounterSettings(settings.engine?.encounters, settings.engine?.nsfw, chat, {
             battleLength: settings.engine?.battleLength,
@@ -705,9 +713,30 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     const sheetPrompts = sheets.filter(({ prompt }) => prompt.enabled).map(({ prompt }) => prompt);
     const sheetsOn = sheets.filter(({ prompt }) => prompt.enabled).map(({ prompt, sheet }) => prompt.name?.trim() || sheet.label);
     const companion = findPrompt(prompts, COMPANION_TRACKERS);
+    const { inline, trimming } = trackingPlan(settings, prompts);
+    if (sheets.length || worldOn) {
+        const world = settings.world ?? {};
+        const source = (section, setting) => {
+            const outputs = [];
+            if (worldOn && world[setting] !== false) {
+                outputs.push(Number(world.frequency) === 0 ? 'manual background updates' : 'background tracker');
+            }
+            if (inline[section]) outputs.push('inline story sheet');
+            return outputs.join(' + ') || 'off';
+        };
+        const scene = [settings.engine?.enabled && 'RPG_SCENE changes', worldOn && (Number(world.frequency) === 0
+            ? 'manual background updates' : 'background tracker'), inline.scene && 'inline story sheet'].filter(Boolean);
+        ok('Scene — ' + (scene.join(' + ') || 'off') + '.');
+        ok('A-Life — ' + source('alife', 'trackAlife') + '.');
+        ok('NPC and location profiles — ' + source('profiles', 'trackProfiles') + '.');
+        ok('News — ' + source('news', 'trackNews') + '. Faction developments also require A-Life.');
+        if (!trimming && Object.values(inline).some(Boolean)) info('Rule trimming is off. All enabled preset sheets go to the story AI.');
+        if (world.readSheets === false) info('Reading inline sheets is off. The engine and Codex ignore these sheets. RPG_SCENE tags and saved background reports still apply.');
+    }
     if (worldOn) {
         if (sheetsOn.length) {
             warn(
+                trimming ? `World trackers are on. Rule trimming skips these enabled sheets during play. Turn them off to avoid duplicate requests if trimming is disabled. ${sheetsOn.join(', ')}.` :
                 `World trackers are on, but the story AI is still asked to write: ${sheetsOn.join(', ')}. Turn ${sheetsOn.length > 1 ? 'those prompts' : 'that prompt'} off to save tokens.`,
                 [{ label: `Turn ${sheetsOn.length > 1 ? 'them' : 'it'} off`, prompts: turn(sheetPrompts, false) }],
             );
@@ -720,7 +749,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         if (!sheetsOn.length && (companion?.enabled || !companion)) ok('World trackers on, and the preset\'s own sheets are off.');
     } else if (companion?.enabled) {
         warn(
-            'The preset\'s "World Trackers by Momentum Companion" prompt is on, but world trackers are off, so nothing updates the scene or Codex. Turn on world trackers, or turn that prompt off and the sheet prompts back on.',
+            'The preset\'s "World Trackers by Momentum Companion" prompt is on, but world trackers are off. Background Codex updates are unavailable. Turn on world trackers, or turn that prompt off and the sheet prompts back on.',
             [
                 { label: 'Turn world trackers on', setting: 'world.enabled', value: true },
                 { label: 'Use the preset\'s sheets', prompts: { ...turn([companion], false), ...turn(sheets.map(({ prompt }) => prompt), true) } },
@@ -732,10 +761,12 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     const byRef = (ref) => profiles.find((p) => p.id === ref) ?? profiles.find((p) => p.name === String(ref ?? '').trim());
     if (worldOn) {
         const ref = settings.world?.profile;
+        // The tracker request service accepts IDs only. The model switcher also supports names.
+        const profile = profiles.find(p => p.id === ref);
         if (!ref) ok("Tracker updates use the chat's current connection.");
-        else if (!byRef(ref))
+        else if (!profile)
             warn('The tracker connection profile no longer exists. Pick another one under World Trackers.');
-        else ok(`Tracker updates use the "${byRef(ref).name}" profile.`);
+        else ok(`Tracker updates use the "${profile.name}" profile.`);
     }
     const ms = settings.modelSwitcher;
     if (ms?.enabled) {

@@ -312,3 +312,28 @@ test('grass fields & roads trigger ZONE CHECK if mis-tagged Safe, manual badge p
 });
 
 
+
+test('disabled sheet reading applies to direct engine calls and both cached replays, preserving tags and saved updates', () => {
+    const sheet = '<!--\n**scene**:\nLocation: Cell\nZone: Safe\nCaptive: true\n**npc**:\nName: Alix\nLife State: deceased\n-->';
+    const direct = createState({ readSheets: false });
+    applyMessage(direct, ai(sheet), 0);
+    assert.ok(!direct.scene?.captive);
+    applyMessage(direct, ai(tag('JOIN', { name: 'Alix' })), 1);
+    assert.equal(direct.party[1]?.name, 'Alix');
+    const first = ai(tag('SCENE', { location: 'Docks', zone: 'Dangerous', captive: false }));
+    const second = ai(sheet);
+    const chat = [first, second];
+    const cache = {}, worldCache = {}, sheetCache = new WeakMap();
+    for (const readSheets of [true, false, true, false]) {
+        const { state } = replayChat(chat, { readSheets, cache });
+        const { world } = replayWorld(chat, { readSheets, cache: worldCache, sheetCache });
+        assert.equal(state.scene.location, readSheets ? 'Cell' : 'Docks');
+        assert.equal(world.scene.location, state.scene.location);
+        assert.equal(Boolean(state.scene.captive), readSheets);
+        assert.equal(Boolean(world.scene.captive), readSheets);
+        assert.equal(world.npcs.length, Number(readSheets));
+    }
+    second.extra = { momentum_world: { hash: hashString(sheet), update: { scene: { location: 'Garden' } } } };
+    assert.equal(replayChat(chat, { readSheets: false, cache }).state.scene.location, 'Garden');
+    assert.equal(replayWorld(chat, { readSheets: false, cache: worldCache, sheetCache }).world.scene.location, 'Garden');
+});
