@@ -15,11 +15,11 @@ export const PLAYER_GUIDE_SECTIONS = [
         bullets: [
             {
                 lead: 'Momentum RPG (Simple)',
-                body: 'Streamlined RPG preset. Open the Setup Check tab to pick 1–2 Campaign Themes, a Narrator Lens, Narrative Mode, Response Length (auto-pairs paragraph density), PoV, and Tense with 1-click buttons — no Prompt Manager digging required.',
+                body: 'Start here for your first game. Select Chat Completion, import the preset and allow its regexes. Open a character chat and click Check my setup. When you see Ready to play, return to chat and type what you do. The optional starter style pairs Grand Adventure with Classic Chronicler.',
             },
             {
                 lead: 'Momentum RPG Unlimited',
-                body: "Full Writer's Block Unlimited V5 control. Mix Story & World Tones, choose a Premade or Build-Your-Own Narrator, and tune Response Length and Paragraph Density independently.",
+                body: 'Open Story tones & narrator to mix tones and pick a premade narrator. If you already use a custom voice, edit its tags in Prompt Manager. For either preset, choose Update current preset in Chat Completion Presets to keep your changes after switching.',
             },
             {
                 lead: 'Keep phase trimming on',
@@ -34,19 +34,19 @@ export const PLAYER_GUIDE_SECTIONS = [
         bullets: [
             {
                 lead: 'Story choices or free typing',
-                body: 'Click any numbered choice button on the HUD, send a bare number (1–5), or ignore the menu and type whatever action or dialogue you want in the chat box.',
+                body: 'Pick a numbered choice, type its number or write your own action. Send submits immediately when the box is empty. Draft lets you edit first. If you have other text in the box, choose Keep writing or Replace draft. A replacement stays editable. Keyboard shortcuts follow the same rules.',
             },
             {
                 lead: 'Director notes & OOC pause',
                 body: 'Wrap stage directions in parentheses — e.g. (have a bounty hunter kick open the tavern door) — to steer the plot in-turn, or send ((OOC: question)) to pause play without advancing turns or rolling encounters.',
             },
             {
-                lead: 'Status ▾ & Carry-Over',
-                body: 'Click Status ▾ on the HUD anytime to check HP, individual LV & XP, Momentum, Inventory, 4-slot Equipment (weapon, ranged, armor, accessory), party formation, or "Continue in new chat" to carry your party and world state into a fresh chat.',
+                lead: 'Party & Inventory',
+                body: 'Open Party & Inventory (Party & Bag on phones) to check HP, levels, XP, Momentum, equipment and formation. Open Codex shows your people and places. Use Continue in new chat to carry your party into a fresh chat.',
             },
             {
                 lead: 'Scene State (Zone · Activity · Freedom)',
-                body: 'The 🟢 Safe / 🟠 Dangerous, 🧭 Exploring / 💬 Conversation / 💤 Resting and 🔓 Free / 🔒 Captive badges (World Bar, HUD or Status ▾) pace random encounters: Normal mode never interrupts a real Conversation and rarely disturbs Resting, while Captive pauses ordinary encounters until you escape (captor and escape fights still happen). The AI updates them as the story moves; click a badge or use /momentum scene to correct it.',
+                body: 'Check the scene badges for danger, activity and captivity. In Normal mode, conversation pauses random encounters and resting reduces their chance. Tap a badge to correct it. When an enemy appears, check the remaining turns. Draft item ambush is available for offensive items. Edit the target before you send.',
             },
             {
                 lead: 'Choosing how random encounters start',
@@ -61,15 +61,15 @@ export const PLAYER_GUIDE_SECTIONS = [
         bullets: [
             {
                 lead: 'Color-coded Battle HUD (Recommended)',
-                body: 'Recommended for most combat turns so targeting, Momentum costs, and actions stay 100% unambiguous. Click any red Enemy card to lock your target; green/teal Party chips show HP, LV, Momentum (M 0–100), and stance; gold badges mark neutral Bystanders. Desktop keys 1–9 trigger commands and menu options.',
+                body: 'Select a red enemy card, then choose FIGHT to build Momentum. A Quick skill costs 25 Momentum. DEFEND spends your turn guarding. When an incoming attack appears, respond to it even if you guarded. DODGE starts a draft. Describe how you avoid the attack, then send.',
             },
             {
                 lead: 'Chatbar interpretation',
-                body: 'Open /momentum control to choose a chatbar profile. Hybrid handles direct actions and asks the GM to interpret unusual ones in the same reply. Code-led prefers explicit commands. AI-led asks for a GM decision on freeform actions while Companion enforces costs and rolls. Pure AI disables the engine and HUD while keeping your saved rules.',
+                body: 'The recommended Hybrid combat preset uses AI-led typed actions. Companion handles rolls and costs. The AI interprets your move. For more direct control, open /momentum control and choose Direct commands + AI fallback or Code-led. Pure AI turns off the combat engine and HUD.',
             },
             {
                 lead: 'Preview before sending',
-                body: 'The Hybrid quick preset selects AI-led chat and turns on the preview. Full Code selects Code-led chat. Both restore Conservative recovery. The preview shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
+                body: 'The Hybrid quick preset selects AI-led chat and turns on the preview. Full Code selects Code-led chat. Both restore Conservative recovery and Normal random encounters. Review the changes before applying. The preview shows the likely target, stack or cost while you type. You can turn off the preview in Master Control. Give one action, such as “I use the Field Medkit on Mira.” Mixed actions can still be finicky. If a choice stays unclear, clarify or use the HUD. Use ((OOC: ...)) to pause mechanics.',
             },
             {
                 lead: 'Mid-battle Prose Length (⚙)',
@@ -96,7 +96,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Offensive items',
-                body: 'On your turn, choose ITEM, pick a throwing knife or bomb and select an enemy. Area items can also hit All enemies at reduced damage per foe. Each use spends one item and one action at zero Momentum. Damage scales with your level. Try “I throw my Small Bomb at the Scout.” Flashbangs blind without damage. For custom attacks, use Status → + Add Item and choose an Attack type.',
+                body: 'On your turn, choose ITEM, pick a throwing knife or bomb and select an enemy. Area items can also hit All enemies at reduced damage per foe. Each use spends one item and one action at zero Momentum. Damage scales with your level. Try “I throw my Small Bomb at the Scout.” Flashbangs blind without damage. For custom attacks, use Party & Inventory → + Add Item and choose an Attack type.',
             },
             {
                 lead: 'Support items, DEFEND, FLEE/SURRENDER & Defense Phase',
@@ -141,8 +141,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Open /momentum-world codex → Codex Health & Repair. Save a snapshot before large changes. Rebuild Codex replays this chat locally. Repair Safe Issues previews missing party profiles, archived companions and broken separation links. Review skipped corrections and outdated tracker updates after editing, deleting or switching replies. Regenerate sends one AI request for the selected reply.',
             },
             {
-                lead: 'World Trackers & Model Switcher',
-                body: 'Enable World Trackers in settings to offload Scene, A-Life, and NPC/Location/News Codex updates to a fast background profile, and optionally use Model Switcher to swap profiles between story and normal battles.',
+                lead: 'Codex & tracking',
+                body: 'Open Party & Inventory → Open Codex. With tracking off you can keep story sheets in replies. Manual updates cost one extra AI call when you click ↻ on the World Bar or run /momentum-world update. Automatic updates use the schedule shown before you apply. Choose a separate connection in World Trackers if desired.',
             },
             {
                 lead: 'Master Control & Prompt Editor',
@@ -160,7 +160,7 @@ export const PLAYER_GUIDE_SECTIONS = [
 export function renderPlayerGuideHtml() {
     const cards = PLAYER_GUIDE_SECTIONS.map(
         (sec) => `
-        <details class="momentum-guide-card" data-guide-section="${escapeHtml(sec.id)}" open>
+        <details class="momentum-guide-card" data-guide-section="${escapeHtml(sec.id)}"${sec.id === 'quickstart' ? ' open' : ''}>
             <summary class="momentum-guide-head">
                 <span class="momentum-guide-title">${escapeHtml(sec.title)}</span>
                 <span class="momentum-guide-sub">${escapeHtml(sec.summary)}</span>
@@ -177,7 +177,7 @@ export function renderPlayerGuideHtml() {
     ).join('');
 
     return `<div class="momentum-guide">
-        <p class="momentum-guide-intro">Momentum pairs <strong>Writer's Block Unlimited V5</strong> storytelling with a deterministic turn-based RPG engine. The AI writes the story and judges creative tactics; the extension tracks HP, dice, Momentum, levels, gear, and world state automatically.</p>
+        <p class="momentum-guide-intro">Momentum pairs <strong>Writer's Block Unlimited V5</strong> storytelling with a deterministic turn-based RPG engine. In Hybrid, the AI writes the story and judges creative tactics. Companion tracks turns, HP, dice, Momentum, levels and gear.</p>
         ${cards}
     </div>`;
 }

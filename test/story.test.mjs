@@ -431,13 +431,15 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
 
     // Setup check validates unconfigured tone/narrator reminders, World Trackers <-> preset sheets, A-Life exclusivity, and DoL / NSFW Battles
     const rawPresetPrompts = () => order.map((o) => ({ ...byId.get(o.identifier), enabled: o.enabled }));
-    const unconfiguredWarns = checkSetup({
+    const unconfigured = checkSetup({
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: false } },
         prompts: rawPresetPrompts(),
-    }).filter((x) => x.level === 'warn');
-    assert.equal(unconfiguredWarns.length, 2);
-    assert.ok(unconfiguredWarns.some((w) => /No Story & World Tones are turned on/i.test(w.text)));
-    assert.ok(unconfiguredWarns.some((w) => /No Narrator Personality is turned on/i.test(w.text)));
+    });
+    assert.deepEqual(unconfigured.filter(x => x.level === 'warn'), []);
+    const suggestions = unconfigured.filter(x => x.section === 'style' && x.level === 'info');
+    assert.equal(suggestions.length, 2);
+    assert.ok(suggestions.some((w) => /No Story & World Tones are turned on/i.test(w.text)));
+    assert.ok(suggestions.some((w) => /No Narrator Personality is turned on/i.test(w.text)));
 
     const baseTones = {
         '67334ee2-8728-4b7f-9829-07ae313c9a10': true, // Dark (World)
@@ -455,11 +457,13 @@ test('A-Life, Nemesis, and Codex tracker sheets parse directly into MomentumComp
             .filter((x) => x.level === 'warn'),
         [],
     );
-    const worldWarns = checkSetup({
-        settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
+    const worldChecks = trimRules => checkSetup({
+        settings: { enabled: true, engine: { enabled: true, trimRules }, world: { enabled: true } },
         prompts: withOverrides(),
-    }).filter((x) => x.level === 'warn');
-    assert.equal(worldWarns.length, 2); // turn off 3 sheets + turn on World Trackers by Momentum Companion
+    });
+    assert.equal(worldChecks(true).filter(x => x.level === 'warn').length, 0);
+    assert.equal(worldChecks(true).filter(x => x.level === 'info' && x.fixes?.[0]?.prompts).length, 2);
+    assert.equal(worldChecks(false).filter(x => x.level === 'warn').length, 2);
 
     const dolAndAlifeWarns = checkSetup({
         settings: { enabled: true, engine: { enabled: true, noGameOver: false, nsfw: { enabled: false } }, world: { enabled: false } },

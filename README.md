@@ -26,10 +26,12 @@ Both presets keep the narrator’s voice through story and combat. The narrator 
 Allow the preset's bundled regexes (which format WBU trackers/scene plans and hide `RPG_*` engine tags from model history while keeping saved chat intact for deterministic replay).
 
 ### 3. Verify your setup & open the in-app Player Guide
-Open a fresh character chat and click **Check my setup** (or run `/momentum check`) in **Extensions → Momentum Companion**:
-- **On Simple:** Pick your **Campaign Theme** (up to 2), **Narrator**, **Narrative Mode**, **Response Length**, **PoV**, **Tense**, and **Battle Response Length** with 1-click buttons — no Prompt Manager digging needed.
-- **On Unlimited:** Verifies your Story/World Tones, Narrator tags, NSFW sync, and exposes **Battle Response Length** and **Battle Paragraph Density**.
-- **Built-in Player Guide:** Click **How to play (Player guide)** in the extension menu, switch to the **📖 How to Play** tab inside **Check my setup**, or run `/momentum guide` anytime in chat.
+Open a character chat and choose **Extensions → Momentum Companion → Check my setup** or run `/momentum check`. Follow any connection or preset instructions at the top. When you see **Ready to play**, choose **Return to chat** and type your first action. Try “I ask the innkeeper about the missing caravan.”
+
+- **Simple** is the easiest starting point. Try **Grand Adventure + Classic Chronicler**, choose your own style, or keep the current settings. Writing choices are optional.
+- **Unlimited** lets you add or remove individual story tones and choose a premade narrator. If you already use custom narrator tags, edit them in Prompt Manager.
+- **Current preset** changes take effect immediately. Choose **Update current preset** in Chat Completion Presets to keep them after switching. **All chats** changes your extension defaults. **This chat** overrides stay with the conversation. Choose **Use global setting** to remove one.
+- **How to Play** opens the in-app guide. You can also run `/momentum guide` anytime.
 - **Master Control & Prompt Editor** — Open `/momentum control` or use the Wand menu. **Hybrid (AI judgement for combat rules)** is the recommended default for new installations. Companion rolls encounters and dice, validates targets and costs, and tracks turns, HP, inventory, Momentum and progression. The AI judges actions, gear stats, traits, repetitive tactics, status choices and combinations. **Full Code Engine** also limits gear stats. **Pure AI** turns off the engine and HUD. Use `/momentum prompts` to inspect and customize the live engine instructions.
 - **Upgrading** — Existing combat switches stay as saved. Select **Hybrid** in Master Control to apply the new defaults. Chats without an encounter method use **Mixed** by default. Previously saved rolls keep their original results.
 
@@ -38,6 +40,10 @@ Keep **Send only the rules each reply needs** enabled so story rules pause durin
 > The preset works standalone for prose, story choices, and in-reply sheets. The combat HUD, dice/state engine, equipment & level tracking, clickable choices, random encounter & NSFW theme rollers, Visual FX, Battle Audio, Model Switcher, and background World Trackers require **Momentum Companion**.
 
 ## How to Play
+
+**Send** submits an action immediately when your chat box is empty. **Draft** leaves it editable. If you have a different draft, **Keep writing** preserves it and **Replace draft** puts the new action in the box for review. Keyboard shortcuts follow the same rules. You can turn off immediate sending or choose **Show play tips again** under Combat Engine.
+
+Open **Party & Inventory** (**Party & Bag** on phones) for your gear, party and Codex. The HUD gear opens battle settings for this chat, including a link to victory rewards.
 
 1. **Explore in Story Mode:** Click any numbered story choice on the HUD, send a bare choice number (`1`–`5`), or type freely in the chat box. Use `(parentheses)` for in-turn Director notes or `((OOC: ...))` to pause play without advancing turns.
 2. **Fight with the Battle HUD (Recommended) or Chat Box:**
@@ -59,10 +65,10 @@ Keep **Send only the rules each reply needs** enabled so story rules pause durin
 ### Momentum Combat Engine & Battle HUD
 A deterministic, replayable turn-based RPG engine driven by the extension while the LLM narrates and judges outcomes — designed to stay consistent even on smaller or cheaper models:
 - **Commands & Team Combos:** `FIGHT` (melee), `SHOOT` (ranged weapons), `SKILL` (`Quick` 25 / `Strong` 50 / `Ultimate` 100 Momentum; single target, `All enemies`, single ally, or `Party`), `TEAM SKILL` (multi-member combo attacks & party buffs), `ITEM` (offensive consumables, healing, cures, and buffs), `DEFEND` (+20 Momentum, halves next hit), `TALK/ACT` & `TEAM TALK/ACT` (dialogue, creative acts, recruitment, enemy **Resolve** progress, and `HESITANT` turn-skipping when your words get through to a foe — without auto-attacking), `FLEE/SURRENDER` (escape roll or party `YIELD` surrender), and `DEMAND SURRENDER`.
-- **Tactical Positioning & Live Arena Spot Tracker (`Front` / `Back` / `Cover` & Spots):** 0-turn stance bar on the HUD and `Status ▾` drawer paired with a live combat `Positions:` tracker, HUD spot badges (`@ Concrete wall`, `@ Upper catwalk`, `⚔ Breacher`), and a 1-click **Cover prop picker** under `Stance` to pick or switch specific Arena objects. Frontline members screen `Back` allies from melee (`×1.1` `SHOOT` vantage); `Cover` cuts incoming ranged/sweep damage by 35% (while melee swings from cover deal reduced damage); melee rushes, cover flushes, and `MOUNTED` pins auto-sync spots, and destroying a specific Arena cover object flushes only the combatant(s) hiding behind that prop.
+- **Tactical Positioning & Live Arena Spot Tracker (`Front` / `Back` / `Cover` & Spots):** 0-turn stance bar on the HUD and `Party & Inventory` drawer paired with a live combat `Positions:` tracker, HUD spot badges (`@ Concrete wall`, `@ Upper catwalk`, `⚔ Breacher`), and a 1-click **Cover prop picker** under `Stance` to pick or switch specific Arena objects. Frontline members screen `Back` allies from melee (`×1.1` `SHOOT` vantage); `Cover` cuts incoming ranged/sweep damage by 35% (while melee swings from cover deal reduced damage); melee rushes, cover flushes, and `MOUNTED` pins auto-sync spots, and destroying a specific Arena cover object flushes only the combatant(s) hiding behind that prop.
 - **Battle HUD** — Enemy cards are crimson, allies are green or teal, and bystanders are gold. Use grouped target chips or collapsible skill shortcuts to specify a move.
 - **Individual Companion & Enemy Levels:** Veteran companions (clamped safely to `PC LV + 10`) and story foes (uncapped `LV`, so a `LV 1` PC can clash with a `LV 20+` veteran, master, or apex monster) carry their own `LV`, scaling HP, outnumbered party-size sturdiness, `Ultimate` unlocks (`LV 3+`), and per-target level-gap damage. Each party member levels on their own XP threshold (`40 × LV`), defeating higher-level foes grants **Underdog XP** (up to `×2.5`), and recurring named NPCs/companions keep their recorded `LV` and `XP` across departures and multi-chat carry-over.
-- **4-Slot Equipment (`weapon`, `ranged`, `armor`, `accessory`):** `ATK` bonuses, `DEF` damage mitigation, ranged tags, on-hit status procs, and status immunity wards — equippable from the `Status ▾` panel, via `RPG_GIVE`/`RPG_EQUIP`, or via `/momentum equip`.
+- **4-Slot Equipment (`weapon`, `ranged`, `armor`, `accessory`):** `ATK` bonuses, `DEF` damage mitigation, ranged tags, on-hit status procs, and status immunity wards — equippable from the `Party & Inventory` panel, via `RPG_GIVE`/`RPG_EQUIP`, or via `/momentum equip`.
 - **Status reference** — With the combat engine enabled, the AI receives the available party buffs, party debuffs and enemy statuses on every story and combat turn. The roster shows which effects are active. The list respects battle class and optional status settings, even with preset rule trimming enabled.
 - **Enemy adaptation and status combos** — With code-controlled adaptation, enemies can dodge or guard against repeated `FIGHT` or `SHOOT` attacks. Intelligent foes can adapt after two matching solo skill hits. Switch approaches to break a stance like `ADAPTED: FIRE`. With automatic statuses enabled, Companion also handles elemental combos (`CHILLED → Shatter / Freeze`, `Shock + CHILLED → Conductive Shock`, `Fire + POISON/BURNING → Volatile Ignition`), bloodied `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and NSFW escalations (`AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK`).
 - **Small-Model Resilience:** Pre-rolled dice, lethal outcome previews, pseudo-JSON repair, forgiving prose-to-tag recovery, and deterministic replay.
@@ -84,9 +90,9 @@ On your turn, open **ITEM**, pick a consumable, then choose an enemy. A throwing
 
 In the chatbar, try “I throw my Small Bomb at the Scout” or “I lob my Small Bomb at all enemies.” For an exact command, use `[ITEM → Scout] Small Bomb`. A flashbang blinds without dealing direct damage. With automatic combos on, a shock grenade can stun chilled enemies.
 
-**Opening an ambush** works from the chatbar. Try “From hiding I throw my Small Bomb at the Lookout.” When you catch the enemy by surprise, the item resolves once, the party gains 25 Momentum and you keep your first turn. A regular opening throw uses your action. In Hybrid, an unconfirmed item attack leaves the item unspent.
+**Opening an ambush** works from the chatbar. During an on-field sighting, choose **Draft item ambush** if you have a usable offensive item. Check the target in the draft before sending. Try “From hiding I throw my Small Bomb at the Lookout.” When you catch the enemy by surprise, the item resolves once, the party gains 25 Momentum and you keep your first turn. A regular opening throw uses your action. In Hybrid, an unconfirmed item attack leaves the item unspent.
 
-Use **Status → + Add Item** to give an unusual item the **Attack · One enemy** or **Attack · One or all enemies** type. Quick examples for custom items follow.
+Use **Party & Inventory → + Add Item** to give an unusual item the **Attack · One enemy** or **Attack · One or all enemies** type. Quick examples for custom items follow.
 
 - `/momentum give Sun Seal x2 offense single inflict BURNING` adds two single-target attacks.
 - `/momentum give Hush Orb offense area inflict BLINDED status-only` adds a group blinding effect without direct damage.
@@ -100,12 +106,12 @@ Open `/momentum control` and choose a **Chatbar profile**. Each profile enables 
 | Profile | How freeform actions work |
 | --- | --- |
 | Code-led | Companion recognizes direct actions, may pick the first foe for a generic strike and asks you to clarify unrecognized moves. |
-| Hybrid | Direct commands work immediately. The GM interprets unfamiliar abilities, indirect references, social tactics and improvised uses of the scenery. Companion handles enemy adaptation and repeated defense penalties. |
+| Direct commands + AI fallback | Direct commands work immediately. The GM interprets unfamiliar abilities, indirect references, social tactics and improvised uses of the scenery. Companion handles enemy adaptation and repeated defense penalties. |
 | AI-led (default) | The GM supplies a structured decision for freeform actions. Companion checks that the actor, targets, equipment and cost are legal before applying it. The GM also judges defense habits and enemy adaptation. |
 
 Adjust actions, targets, items, skills, environmental interactions and missing events separately. **Conservative** allows recovery for clear actions. **Strict** requires a matching GM event for chatbar actions. If a required decision is missing or conflicts with the command, clarify the move or use a HUD command. **Pure AI** turns off the combat engine and HUD while keeping your rules saved. Background World Trackers can still run.
 
-The **Hybrid** and **Full Code Engine** quick presets select AI-led and Code-led chat respectively. Both restore Conservative recovery and Normal encounter rolls while keeping your encounter method. **Custom** means your chatbar rules, defense penalties or enemy adaptation differ from all three profiles.
+Master Control previews changes before applying a quick preset. The **Hybrid** and **Full Code Engine** quick presets select AI-led and Code-led chat respectively. Both restore Conservative recovery and Normal encounter rolls while keeping your encounter method. **Custom** means your chatbar rules, defense penalties or enemy adaptation differ from all three profiles.
 
 **Preview before sending** is on by default. Selecting **Hybrid** in Master Control turns it on again. Switching just the chatbar profile preserves your preview and gear settings. It shows a local estimate of the action, target, stack or cost while you type. Indirect references and mixed actions can still be finicky. For exact team costs or surrender, I recommend mainly using the Battle HUD. A held spell, conditional offer or planned handoff can count as dialogue without spending the item or spell. For a question that should pause the turn, use `((OOC: ...))` or `[OOC]`.
 
@@ -149,6 +155,8 @@ Companion recognizes common currency labels such as JPY, ¥ and yen. Fictional c
 
 ### Encounters, A-Life Simulation & World Trackers
 
+Choose **Open Codex** from **Party & Inventory**, or **Tracking options** in Setup Check. World Trackers start off. Opening the preview leaves your settings alone. **Manual** uses one extra AI call each time you click ↻ on the World Bar or run `/momentum-world update`. **Automatic** uses one extra call per scheduled update. Review the connection and interval before applying. Check **Also update the current preset** only if you want the listed prompt changes.
+
 Run `/momentum check` to see what updates each part of the world. With Hybrid rule trimming, **Delta scene tracking** replaces only the Scene Sheet. The other enabled sheets stay in the story prompt until you enable background tracking. This can increase story token use.
 
 **Read inline sheets in the engine and Codex** applies to old and new story replies. Turn it off to ignore those sheets during replay. Saved background reports and `RPG_SCENE` tags still count. To stop generating sheets, change the preset prompts or rule trimming.
@@ -159,7 +167,7 @@ Under **World Trackers**, adjust A-Life, NPC and location profiles, and news sep
   - **Mixed** (default) gives about 90% field sightings and 10% sudden enemy ambushes. With automatic ambushes off, all rolls that hit give sightings.
   - **On-Field Only** gives you 2–4 turns to approach, talk, sneak away, wait, or ambush from cover for +25 Momentum and a free opening strike.
   - **Classic Sudden Only** starts battles immediately. **Master Control → Enemy Surprise Ambushes** determines whether enemies can get a surprise round on these rolls.
-- **Scene State Tracker (Zone · Activity · Freedom):** Clickable `🟢 Safe` / `🟠 Dangerous`, `🧭 Exploring` / `💬 Conversation` / `💤 Resting`, and `🔓 Free` / `🔒 Captive` badges on the World Bar, HUD, and `Status ▾`, kept in sync from `RPG_SCENE`, Scene Sheets, World Trackers, or `/momentum scene`. Activity follows the scene's primary focus: Conversation pauses random encounters in Normal (25% in Chaos), Resting drops them to 25% (50% in Chaos), and Fight Anywhere ignores both. After a No-Game-Over defeat, foes may take the party **Captive** — restraints, guards, confiscated gear, negotiation or escape — pausing ordinary encounters while captor and escape fights still play out.
+- **Scene State Tracker (Zone · Activity · Freedom):** Clickable `🟢 Safe` / `🟠 Dangerous`, `🧭 Exploring` / `💬 Conversation` / `💤 Resting`, and `🔓 Free` / `🔒 Captive` badges on the World Bar, HUD, and `Party & Inventory`, kept in sync from `RPG_SCENE`, Scene Sheets, World Trackers, or `/momentum scene`. Activity follows the scene's primary focus: Conversation pauses random encounters in Normal (25% in Chaos), Resting drops them to 25% (50% in Chaos), and Fight Anywhere ignores both. After a No-Game-Over defeat, foes may take the party **Captive** — restraints, guards, confiscated gear, negotiation or escape — pausing ordinary encounters while captor and escape fights still play out.
 - **NSFW Battles (18+):** Optional weighted theme roller (44 built-in themes plus custom list), female/male ratio slider, per-chat override, and automatic setup-check sync with the preset's Horny Enemies / DoL toggle.
 - **A-Life & Nemesis Simulation:** Autonomous off-screen world simulation, recurring rivals/nemeses, persistent clothing tracking, and **Scene Sheet**, **A-Life World Tracker**, and **NPC / Location / News Codex** sheets — either in-reply or offloaded to a background model via **World Trackers**.
 

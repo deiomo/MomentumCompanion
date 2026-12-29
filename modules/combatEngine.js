@@ -1,4 +1,5 @@
 import { revealSource, renameProblem } from './engine/npcIdentity.js';
+import { createCommandSender } from './chatDraft.js';
 import { trackingPlan } from './trackers/coverage.js';
 import { HYBRID_COMBAT_DEFAULTS } from './engine/interpretation.js';
 // Connects the pure engine to SillyTavern: replays the chat, feeds the AI, draws the HUD.
@@ -76,6 +77,7 @@ let renderTimer = null;
 let writing = false;
 let checkSetup = null;
 let showGuide = null;
+let showCodex = null;
 let showControl = null;
 let showPrompts = null;
 let onContinue = null;
@@ -163,6 +165,7 @@ function chatPanelInfo() {
         simplePreset,
         overridden: chatBattleSettings().overridden,
         onChoice: setChatChoice,
+        onFullSettings: openChatBattles,
     };
 }
 
@@ -274,6 +277,8 @@ function rewardSettings() {
 /** The wand menu's "This chat's battles": the same choices as the HUD, for chats without a HUD yet. */
 export async function openChatBattles() {
     const context = getContext();
+    const chatId = context.getCurrentChatId?.();
+    const chat = context.chat;
     if (!hasChat()) {
         toastr.info('Open a chat first.', 'Momentum');
         return;
@@ -294,7 +299,14 @@ export async function openChatBattles() {
             if (value === 'default') option.dataset.default = key;
             select.append(option);
         }
-        select.addEventListener('change', () => setChatChoice(key, select.value));
+        select.addEventListener('change', () => {
+            const live = getContext();
+            if (live.chat !== chat || live.getCurrentChatId?.() !== chatId) {
+                toastr.warning('Chat changed. Reopen this chat’s battle settings.', 'Momentum');
+                return;
+            }
+            setChatChoice(key, select.value);
+        });
         row.append(text, select);
         box.append(row);
     };
@@ -768,20 +780,7 @@ function mergedScene(upTo, state) {
     };
 }
 
-function sendCommand(text, autoSend) {
-    const textarea = document.getElementById('send_textarea');
-    if (!textarea) return;
-    textarea.value = text;
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    const sendButton = document.getElementById('send_but');
-    const canSend = autoSend && engineSettings().sendOnClick && sendButton && getComputedStyle(sendButton).display !== 'none';
-    if (canSend) {
-        sendButton.click();
-    } else {
-        textarea.focus();
-        textarea.setSelectionRange(text.length, text.length);
-    }
-}
+const sendCommand = createCommandSender(getContext, () => writing || !isOn() || !hasChat(), () => engineSettings().sendOnClick);
 
 /** The choices the last message ends with, if it's a story reply: {key, list}. */
 function lastReplyChoices() {
@@ -832,6 +831,14 @@ function draw() {
         enabled: on && hasChat(),
         collapsed: settings.hudCollapsed,
         send: sendCommand,
+        sendOnClick: settings.sendOnClick,
+        onCodex: showCodex,
+        hints: settings.dismissedHints ?? {},
+        onDismissHint: key => {
+            (engineSettings().dismissedHints ??= {})[key] = true;
+            saveSettingsDebounced();
+            draw();
+        },
         writing,
         keyboard: settings.keyboard !== false,
         onUndo: undoLastTurn,
@@ -1188,11 +1195,12 @@ function escapeHtml(text) {
 
 export function initEngine(
     getSettings,
-    { onCheck, onGuide, onControl, onPrompts, zone, scene, onFixSaved: afterFix, continueChat, debug } = {},
+    { onCheck, onGuide, onControl, onPrompts, onCodex, zone, scene, onFixSaved: afterFix, continueChat, debug } = {},
 ) {
     getSettingsRef = getSettings;
     checkSetup = onCheck ?? null;
     showGuide = onGuide ?? null;
+    showCodex = onCodex ?? null;
     showControl = onControl ?? null;
     showPrompts = onPrompts ?? null;
     onContinue = continueChat ?? null;

@@ -231,7 +231,7 @@ test('preview reports item count, recipient, cost, ambiguity and OOC without cha
     assert.match(previewChatAction(s, 'I use the Healing Potion on Mira.'), /Healing Potion ×2 → Mira/);
     assert.match(previewChatAction(s, 'I cast fireball at the Scout.'), /SKILL.*Scout.*25 M/);
     assert.match(previewChatAction(s, 'I punch the Scout, then drink a potion.'), /FIGHT.*Scout.*First action only/);
-    assert.match(previewChatAction(s, 'I invoke a lost power.'), /GM event required/);
+    assert.match(previewChatAction(s, 'I invoke a lost power.'), /AI will interpret this when you send/);
     assert.match(previewChatAction(s, '((OOC: I shoot.))'), /paused/);
     assert.equal(previewChatAction(s, '/momentum state'), '');
     assert.deepEqual(s, before);

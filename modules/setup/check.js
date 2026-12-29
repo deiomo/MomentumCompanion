@@ -180,7 +180,7 @@ function findPrompt(prompts, { id, name }) {
 
 const turn = (list, on) => Object.fromEntries(list.map((p) => [p.identifier, on]));
 
-export function checkSetup({ settings, mainApi, presetName = '', prompts = [], profiles = [], chat = null }) {
+export function checkSetup({ settings, mainApi, presetName = '', prompts = [], profiles = [], chat = null, hasChat }) {
     // Imported presets can hold odd prompts (no name, a number for a name): read them as text.
     prompts = (Array.isArray(prompts) ? prompts : [])
         .filter((p) => p && typeof p === 'object')
@@ -201,22 +201,30 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     if (!settings?.enabled) {
         warn('Momentum Companion is turned off ("Enable Momentum Companion" at the top of its settings).', [
             { label: 'Turn it on', setting: 'enabled', value: true },
-        ]);
+        ], { prerequisite: true });
         return out;
     }
 
-    if (mainApi && mainApi !== 'openai') {
+    if (!mainApi) {
+        info('Connection type unknown. Open API Connections and select Chat Completion, then check again.', [], { prerequisite: true });
+    } else if (mainApi !== 'openai') {
         warn(
             `The Momentum presets are Chat Completion presets, but the API is set to "${mainApi}". Pick Chat Completion in API Connections.`,
+            [], { prerequisite: true },
         );
     } else {
         ok('API: Chat Completion.');
     }
 
     const worldOn = Boolean(settings.world?.enabled);
-    if (!prompts.some((p) => p.identifier === 'momentum-bridge' && p.enabled))
-        warn('Select Momentum RPG in Chat Completion and enable ⚔️ Momentum Companion · Continuity & Engine Bridge.');
+    const bridge = prompts.find(p => p.identifier === 'momentum-bridge');
+    if (!bridge)
+        warn('Import or select Momentum RPG under Chat Completion Presets. Start with Simple for your first game. Allow the bundled regexes.', [], { prerequisite: true });
+    else if (!bridge.enabled)
+        warn('The Momentum preset is selected, but its engine bridge is off. Enable it to connect the story to Companion.',
+            [{ label: 'Enable engine bridge', prompts: turn([bridge], true) }], { prerequisite: true });
     else ok('Momentum RPG preset active.');
+    if (hasChat === false) info('Open a character chat to start playing. You can choose a writing style here first.', [], { prerequisite: true });
     // These families are pick-one alternatives. Campaign Themes allow picking 1 or mixing up to 2.
     const byId = new Map(prompts.map((p) => [p.identifier, p]));
     const active = new Map(prompts.filter((p) => p.enabled).map((p) => [p.identifier, p.name]));
@@ -353,8 +361,8 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                 themeMeta,
             );
         } else if (themeOptions.length > 0 && enabledThemes.length === 0) {
-            warn(
-                'No Campaign Theme is turned on. Pick 1 Campaign Theme (or mix up to 2) under "---Campaign Themes---" in Prompt Manager.',
+            info(
+                'No Campaign Theme is turned on. Choose one or mix two if you like.',
                 themeFixes,
                 themeMeta,
             );
@@ -374,8 +382,8 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         const enabledSimpleNarrators = simpleNarratorOptions.filter((p) => p.enabled);
         const narratorFixes = buildPickOneFixes(simpleNarratorOptions);
         if (simpleNarratorOptions.length > 0 && enabledSimpleNarrators.length === 0) {
-            warn(
-                'No Narrator Lens or Premade Narrator is turned on. Pick one under "---GM / Narrator Lenses---" or "---Premade Narrator Personalities---" in Prompt Manager.',
+            info(
+                'No Narrator Lens or Premade Narrator is turned on. Choose one voice or keep the current style.',
                 narratorFixes,
                 narratorMeta,
             );
@@ -453,12 +461,12 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                 (idxWorldHdr >= 0 && i > idxWorldHdr && (idxNarrPrimer < 0 || i < idxNarrPrimer) && isToneEntry(p)),
         );
         const enabledWorldTones = worldToneOptions.filter((p) => p.enabled);
-        if (worldToneOptions.length > 0 && enabledWorldTones.length === 0) {
-            warn(
-                'No Story & World Tones are turned on. Enable one or more tones under "---Story & World Tones---" in Prompt Manager.',
-            );
-        } else if (enabledWorldTones.length > 0) {
-            ok(`Story & World Tones: ${enabledWorldTones.map((p) => p.name.trim()).join(', ')}.`);
+        if (worldToneOptions.length) {
+            const describe = enabledWorldTones.length ? ok : info;
+            describe(enabledWorldTones.length ? `Story & World Tones: ${enabledWorldTones.map(p => p.name.trim()).join(', ')}.` :
+                'No Story & World Tones are turned on. Add any tones you like.',
+            worldToneOptions.map(p => ({ label: p.name.trim(), active: p.enabled, prompts: turn([p], !p.enabled) })),
+            { section: 'style', key: 'tones', picker: 'Add or remove a tone' });
         }
 
         const premadeSet = new Set(premadeNarrators);
@@ -472,17 +480,21 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         );
         const enabledPremades = premadeOptions.filter((p) => p.enabled);
         const enabledVoices = voiceOptions.filter((p) => p.enabled);
+        const voiceMeta = { section: 'style', key: 'voice', picker: 'Choose a narrator' };
+        const premadeFixes = buildPickOneFixes(premadeOptions, { allowNone: true, noneLabel: 'No premade narrator' });
         if (premadeOptions.length + voiceOptions.length > 0 && !enabledPremades.length && !enabledVoices.length) {
-            warn(
-                'No Narrator Personality is turned on. Pick one Premade Narrator or enable 1–4 voice tags under "---Build Your Own Narrator Personality--" in Prompt Manager.',
-            );
+            info('No Narrator Personality is turned on. Choose a narrator here or build a custom voice in Prompt Manager.',
+                premadeFixes, voiceMeta);
         } else if (enabledPremades.length > 0 && enabledVoices.length > 0) {
             warn(
-                `Both a Premade Narrator (${enabledPremades.map((p) => p.name.trim()).join(', ')}) and custom Narrator Personality tags (${enabledVoices.map((p) => p.name.trim()).join(', ')}) are turned on. Use either one Premade Narrator or custom voice tags, not both.`,
+                `Both a Premade Narrator (${enabledPremades.map((p) => p.name.trim()).join(', ')}) and custom Narrator Personality tags (${enabledVoices.map((p) => p.name.trim()).join(', ')}) are turned on. Choose which voice to keep.`,
+                [{ label: 'Keep custom voice', prompts: turn(enabledPremades, false) }, { label: 'Keep premade', prompts: turn(enabledVoices, false) }],
             );
         } else if (enabledPremades.length === 1 || enabledVoices.length > 0) {
             ok(
-                `Narrator Personality: ${[...enabledPremades, ...enabledVoices].map((p) => p.name.trim()).join(', ')}.`,
+                `Narrator Personality: ${[...enabledPremades, ...enabledVoices].map((p) => p.name.trim()).join(', ')}.` +
+                    (enabledVoices.length ? ' Custom voice active. Edit the voice tags in Prompt Manager.' : ''),
+                enabledVoices.length ? [] : premadeFixes, voiceMeta,
             );
         }
     }
@@ -491,7 +503,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     } else if (!settings.engine?.enabled) {
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
     } else {
-        ok('Combat engine active.');
+        ok('Combat engine active.', [], { key: 'combat' });
         const profile = activeChatProfile(settings.engine);
         const label = CHAT_PROFILES[profile] ?? 'Custom';
         const preview = settings.engine.showChatPreview === false ? 'off' : 'on';
@@ -587,7 +599,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ok(
             `Battle Response Length: ${activeBattleLenLabel}${pairedTag}${battleLenChatNote}.`,
             battleLenFixes,
-            isSimplePreset ? { section: 'style', key: 'battleLength' } : {},
+            { section: 'style', key: 'battleLength' },
         );
 
         if (!isSimplePreset) {
@@ -613,7 +625,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                     ? { chat: 'battleDensity', value: val }
                     : { setting: 'engine.battleDensity', value: val }),
             }));
-            ok(`Battle Paragraph Density: ${activeBattleDenLabel}${battleDenChatNote}.`, battleDenFixes);
+            ok(`Battle Paragraph Density: ${activeBattleDenLabel}${battleDenChatNote}.`, battleDenFixes, { section: 'style', key: 'battleDensity' });
         }
 
         const choicesPrompt = findPrompt(prompts, STORY_CHOICES);
@@ -644,7 +656,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
                 ? 'CYOA Story Choices: On (5 numbered choices & HUD buttons).'
                 : 'CYOA Story Choices: Off (open-ended story replies, no CYOA menu).',
             cyoaFixes,
-            isSimplePreset ? { section: 'style', key: 'storyChoices' } : {},
+            { section: 'style', key: 'storyChoices' },
         );
 
         const encountersOn = own.encounters.mode !== 'off';
@@ -734,15 +746,17 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         if (world.readSheets === false) info('Reading inline sheets is off. The engine and Codex ignore these sheets. RPG_SCENE tags and saved background reports still apply.');
     }
     if (worldOn) {
+        // With trimming on, enabled sheet prompts are already removed from generation.
+        const suggestSync = trimming ? info : warn;
         if (sheetsOn.length) {
-            warn(
-                trimming ? `World trackers are on. Rule trimming skips these enabled sheets during play. Turn them off to avoid duplicate requests if trimming is disabled. ${sheetsOn.join(', ')}.` :
+            suggestSync(
+                trimming ? `Rule trimming skips ${sheetsOn.join(', ')} while World Trackers are on. You can also turn off those prompts in this preset.` :
                 `World trackers are on, but the story AI is still asked to write: ${sheetsOn.join(', ')}. Turn ${sheetsOn.length > 1 ? 'those prompts' : 'that prompt'} off to save tokens.`,
                 [{ label: `Turn ${sheetsOn.length > 1 ? 'them' : 'it'} off`, prompts: turn(sheetPrompts, false) }],
             );
         }
         if (companion && !companion.enabled) {
-            warn('Turn on the preset\'s "World Trackers by Momentum Companion" prompt so the story AI knows the trackers are handled for it.', [
+            suggestSync('Turn on the preset\'s "World Trackers by Momentum Companion" prompt so the story AI knows the trackers are handled for it.', [
                 { label: 'Turn it on', prompts: turn([companion], true) },
             ]);
         }

@@ -336,14 +336,14 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
 
         // Opening TALK/ACT defaults target to the selected enemy (Bandit) automatically
         let opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(opts[0].textContent, 'Talk/Act → Bandit');
+        assert.equal(opts[0].querySelector('.momentum-opt-label').textContent, 'Talk/Act → Bandit');
 
         hud.querySelector('[data-momentum-key="talk:npc:Mira"]').click();
         let textarea = hud.querySelector('.momentum-draft-input');
         assert.ok(textarea, 'TALK/ACT submenu renders draft textarea');
         textarea.value = 'Join our party!';
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(opts[0].textContent, 'Talk/Act → Mira');
+        assert.equal(opts[0].querySelector('.momentum-opt-label').textContent, 'Talk/Act → Mira');
         opts[0].click();
         assert.deepEqual(sent[0], { txt: '[TALK/ACT → Mira] Sol: Join our party!', auto: true });
 
@@ -356,7 +356,7 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
 
         // 1-click Check -> Bandit button
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(opts[2].textContent, 'Check → Bandit');
+        assert.equal(opts[2].querySelector('.momentum-opt-label').textContent, 'Check → Bandit');
         opts[2].click();
         assert.deepEqual(sent[2], { txt: '[TALK/ACT → Bandit] Sol: Check', auto: true });
 
@@ -366,7 +366,7 @@ test('Battle HUD renders TALK button with Anyone, bystanders, enemies, and compa
         textarea = hud.querySelector('.momentum-draft-input');
         textarea.value = 'Lower our weapons together and appeal for peace!';
         opts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(opts[0].textContent, 'Team Talk/Act (Sol + Rin) → Bandit');
+        assert.equal(opts[0].querySelector('.momentum-opt-label').textContent, 'Team Talk/Act (Sol + Rin) → Bandit');
         opts[0].click();
         assert.deepEqual(sent[3], {
             txt: '[TEAM TALK/ACT (Sol + Rin) → Bandit] Lower our weapons together and appeal for peace!',
@@ -441,7 +441,7 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         assert.equal(hud.querySelector('.momentum-draft-input').value, 'Overhead cleave!', 'Draft preserved on target click');
 
         const fightSubmit = hud.findAll((n) => n.classList?.contains('momentum-option'))[0];
-        assert.equal(fightSubmit.textContent, 'FIGHT → Shaman');
+        assert.equal(fightSubmit.querySelector('.momentum-opt-label').textContent, 'FIGHT → Shaman');
         fightSubmit.click();
         assert.deepEqual(sent[0], { txt: '[Sol FIGHT → Shaman] Overhead cleave!', auto: true });
 
@@ -458,12 +458,12 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         assert.ok(hud.findAll((n) => n.classList?.contains('momentum-enemy'))[0].classList.contains('is-targeted'));
         assert.equal(hud.querySelector('.momentum-draft-input').value, 'Arcane Lance');
         skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(skillOpts[3].textContent, 'Use Strong (−50) → Bandit');
+        assert.equal(skillOpts[3].querySelector('.momentum-opt-label').textContent, 'Use Strong (−50) → Bandit');
 
         // Switch to All enemies scope chip, then fire
         hud.querySelector('[data-momentum-key="sktarget:All enemies"]').click();
         skillOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(skillOpts[3].textContent, 'Use Strong (−50) → All enemies');
+        assert.equal(skillOpts[3].querySelector('.momentum-opt-label').textContent, 'Use Strong (−50) → All enemies');
         skillOpts[3].click();
         assert.deepEqual(sent[1], { txt: '[SKILL Strong → All enemies] Sol: Arcane Lance', auto: true });
 
@@ -472,7 +472,7 @@ test('Multi-enemy Battle HUD highlights clickable enemy cards instead of target 
         hud.querySelector('.momentum-draft-input').value = 'Drop your staff!';
         hud.querySelector('[data-momentum-key="target:Shaman"]').click();
         const talkOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(talkOpts[0].textContent, 'Talk/Act → Shaman');
+        assert.equal(talkOpts[0].querySelector('.momentum-opt-label').textContent, 'Talk/Act → Shaman');
         talkOpts[0].click();
         assert.deepEqual(sent[2], { txt: '[TALK/ACT → Shaman] Sol: Drop your staff!', auto: true });
     } finally {
@@ -1042,7 +1042,7 @@ test('Battle HUD color-codes Enemies vs Allies vs Bystanders, groups SKILL targe
         hud = doc.getElementById('momentum-hud');
         const itemSubmit = hud.querySelector('.momentum-submit-btn');
         assert.ok(itemSubmit.classList.contains('is-ally'));
-        assert.equal(itemSubmit.textContent, 'Use Focus Tonic → Lyra');
+        assert.equal(itemSubmit.querySelector('.momentum-opt-label').textContent, 'Use Focus Tonic → Lyra');
         itemSubmit.click();
         assert.deepEqual(sent[0], { txt: '[Sol ITEM → Lyra] Focus Tonic', auto: true });
     } finally {
@@ -1146,8 +1146,8 @@ test('HUD commands include acting PC/Companion name and target enemy, parse end-
         fleeMenuBtn.click();
         hud = doc.getElementById('momentum-hud');
         const fleeOpts = hud.findAll((n) => n.classList?.contains('momentum-option'));
-        assert.equal(fleeOpts[0].textContent, 'Flee');
-        assert.equal(fleeOpts[1].textContent, 'Surrender');
+        assert.equal(fleeOpts[0].querySelector('.momentum-opt-label').textContent, 'Flee');
+        assert.equal(fleeOpts[1].querySelector('.momentum-opt-label').textContent, 'Surrender');
         fleeOpts[0].click();
         assert.equal(lastSent.txt, '[Sir Garrick FLEE]');
         fleeOpts[1].click();
@@ -1337,7 +1337,7 @@ test('Battle prose length & paragraph density inject verbatim WBU V5 prompts, co
         hud = doc.getElementById('momentum-hud');
         let chatPanel = hud.querySelector('.momentum-chat-panel');
         assert.ok(chatPanel, 'clicking ⚙ mid-battle opens battle prose length drawer');
-        assert.equal(chatPanel.querySelector('.momentum-hud-label')?.textContent, 'BATTLE PROSE LENGTH');
+        assert.equal(chatPanel.querySelector('.momentum-hud-label')?.textContent, 'BATTLE PROSE LENGTH · THIS CHAT');
         let rowLabels = chatPanel.findAll((n) => n.classList?.contains('momentum-chat-label')).map((n) => n.textContent);
         assert.deepEqual(
             rowLabels,
@@ -1432,7 +1432,7 @@ test('Tactical non-damaging enemy moves (e.g. Radio Call, alarms, buffs, flashba
         });
         const hud = doc.getElementById('momentum-hud');
         assert.match(hud.querySelector('.momentum-incoming-row')?.textContent ?? '', /Radio Call \[TACTICAL · 0 DMG\] → Aiko/);
-        const defButtons = hud.findAll((n) => n.classList?.contains('momentum-menu-btn')).map((n) => n.textContent);
+        const defButtons = hud.findAll((n) => n.classList?.contains('momentum-menu-btn')).map((n) => n.querySelector('.momentum-menu-label').textContent);
         assert.equal(defButtons[0], 'INTERRUPT', 'Defense HUD leads with INTERRUPT for tactical enemy moves');
         hud.findAll((n) => n.classList?.contains('momentum-menu-btn'))[0].click();
         assert.equal(prefilled, 'INTERRUPT: ');
@@ -2129,7 +2129,7 @@ test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions,
         assert.ok(banner, 'Encounter Spotted banner renders even when worldBarShown is true');
         assert.equal(
             banner.querySelector('.momentum-hud-spotted-title')?.textContent,
-            'Encounter Spotted (Unit Two Patrol): 3 turns until leaving',
+            'Unit Two Patrol',
         );
 
         // Equip weaker melee weapon alongside stronger Glock 19 -> Ambush draft picks Glock 19 (+3 > +2)
@@ -2184,11 +2184,14 @@ test('Story HUD renders Encounter Spotted countdown banner, quick-draft actions,
         assert.ok(finalBanner.classList.contains('is-final'));
         assert.equal(
             finalBanner.querySelector('.momentum-hud-spotted-title')?.textContent,
-            'Encounter Spotted (Unit Two Patrol): 1 turn until leaving',
+            'Unit Two Patrol',
         );
 
-        // The compact pill shows the same countdown as the zone badge.
+        assert.equal(finalBanner.dataset.turnsLeft, '1');
+        // Leave the countdown to the World Bar, or show the collapsed HUD pill on its own.
         renderHud(s, { enabled: true, collapsed: true, worldBarShown: true, send: () => {}, onToggle: () => {} });
+        assert.equal(hud.querySelector('.momentum-hud-spotted-pill'), null);
+        renderHud(s, { enabled: true, collapsed: true, worldBarShown: false, send: () => {}, onToggle: () => {} });
         hud = doc.getElementById('momentum-hud');
         const pill = hud.querySelector('.momentum-hud-spotted-pill');
         assert.ok(pill, 'Collapsed HUD displays compact spotted pill');
@@ -2271,7 +2274,7 @@ test('offensive ITEM chips switch between foes, group aim and friendly recipient
         key('item:Throwing Knife').click();
         assert.ok(!key('itemto:All enemies'));
         key('itemto:Shaman').click();
-        assert.equal(hud().querySelector('.momentum-submit-btn').textContent, 'Use Throwing Knife → Shaman');
+        assert.equal(hud().querySelector('.momentum-submit-btn').querySelector('.momentum-opt-label').textContent, 'Use Throwing Knife → Shaman');
         key('item:Medkit').click();
         assert.ok(key('itemto:Lyra'));
         assert.ok(!key('itemto:Bandit'));
@@ -2437,4 +2440,54 @@ test('Codex groups, linked navigation and edits work across all three tabs', asy
     } finally {
         globalThis.document = oldDocument;
     }
+});
+
+test('First story choices, Codex access and item ambushes reflect what the HUD will actually do', t => {
+    const { doc } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = { innerWidth: 390, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.CSS = { escape: String };
+    t.after(() => {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    });
+    const { state } = replayChat([{ is_user: false,
+        mes: '<!-- RPG_GIVE {"item":"Small Bomb","qty":2} --><!-- RPG_GIVE {"item":"Potion"} --><!-- RPG_SPOT {"foes":"Scout","turns":2} -->',
+    }], { pcName: 'Sol' });
+    const hints = {};
+    const drafts = [];
+    let opened = 0;
+    const opts = { enabled: true, sendOnClick: false, hints, onDismissHint: key => { hints[key] = true; },
+        send: (text, auto) => drafts.push({ text, auto }), onCodex: () => opened++,
+        choices: { key: 'intro', list: ['Hide in the corner'] } };
+    const hud = () => doc.getElementById('momentum-hud');
+    const get = selector => hud().querySelectorAll(selector)[0] ?? null;
+    renderHud(state, opts);
+    assert.equal(get('.momentum-choice .momentum-action-kind').textContent, 'Draft');
+    assert.match(get('.momentum-play-tip').textContent, /write your own/);
+    get('.momentum-play-tip button').click();
+    opts.sendOnClick = true;
+    renderHud(state, opts);
+    assert.equal(get('.momentum-play-tip'), null);
+    assert.equal(get('.momentum-choice .momentum-action-kind').textContent, 'Send');
+    assert.equal(hud().textContent.match(/turns left/g)?.length, 1);
+    const picker = get('.momentum-item-ambush');
+    assert.match(picker.textContent, /Small Bomb ×2/);
+    assert.doesNotMatch(picker.textContent, /Potion/);
+    picker.querySelectorAll('button')[0].click();
+    assert.deepEqual(drafts, [{ text: 'From cover I throw my Small Bomb at Scout.', auto: false }]);
+    assert.equal(state.inventory.find(it => it.name === 'Small Bomb').qty, 2);
+    state.encounter.pending.label = '';
+    renderHud(state, opts);
+    get('.momentum-item-ambush button').click();
+    assert.deepEqual(drafts[1], { text: 'From cover I throw my Small Bomb at all enemies.', auto: false });
+    const toggle = () => hud().findAll(n => n.dataset.momentumKey === 'details')[0].click();
+    if (!get('.momentum-open-codex')) toggle();
+    get('.momentum-open-codex').click();
+    assert.equal(opened, 1);
+    toggle();
+    renderHud(state, { ...opts, worldBarShown: true });
+    assert.doesNotMatch(hud().textContent, /turns left/);
 });

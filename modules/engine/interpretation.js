@@ -51,7 +51,7 @@ export const HYBRID_COMBAT_DEFAULTS = {
 
 // Compare the effective rules so a loaded chat, the setup report and the
 // control panel agree even when a saved configuration omits newer fields.
-export const CHAT_PROFILES = { code: 'Code-led', hybrid: 'Hybrid', ai: 'AI-led' };
+export const CHAT_PROFILES = { code: 'Code-led', hybrid: 'Direct commands + AI fallback', ai: 'AI-led' };
 
 export function activeChatProfile(settings) {
     const current = {

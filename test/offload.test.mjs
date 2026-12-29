@@ -519,13 +519,14 @@ test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator an
     if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
     const settings = { enabled: true, engine: { enabled: true } };
 
-    // Simple: nothing turned on -> warns for missing Campaign Theme and missing Narrator
+    // Simple: nothing turned on -> offers optional Campaign Theme and Narrator choices
     const simpleBase = extractPresetPrompts(simplePreset);
     const simpleEmpty = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts: simpleBase });
-    const simpleEmptyWarns = simpleEmpty.filter((r) => r.level === 'warn').map((r) => r.text);
-    assert.equal(simpleEmptyWarns.length, 2);
-    assert.ok(simpleEmptyWarns.some((w) => /No Campaign Theme is turned on/i.test(w)));
-    assert.ok(simpleEmptyWarns.some((w) => /No Narrator Lens or Premade Narrator is turned on/i.test(w)));
+    assert.deepEqual(simpleEmpty.filter(r => r.level === 'warn'), []);
+    const simpleEmptySuggestions = simpleEmpty.filter(r => r.section === 'style' && r.level === 'info').map((r) => r.text);
+    assert.equal(simpleEmptySuggestions.length, 2);
+    assert.ok(simpleEmptySuggestions.some((w) => /No Campaign Theme is turned on/i.test(w)));
+    assert.ok(simpleEmptySuggestions.some((w) => /No Narrator Lens or Premade Narrator is turned on/i.test(w)));
 
     // Simple: 1 Campaign Theme + 1 Narrator Lens -> zero warnings and OK lines
     const simpleReady = enableByMatchers(simpleBase, [/Classic JRPG/i, /Warm \/ Empathetic Storyteller/i]);
@@ -534,13 +535,14 @@ test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator an
     assert.ok(simpleOk.some((r) => r.level === 'ok' && /Campaign Theme:.*Classic JRPG/i.test(r.text)));
     assert.ok(simpleOk.some((r) => r.level === 'ok' && /Narrator:.*Warm/i.test(r.text)));
 
-    // Unlimited: nothing turned on -> warns for missing Story & World Tones and missing Narrator Personality
+    // Unlimited: nothing turned on -> offers optional Story & World Tones and Narrator Personality
     const unlimBase = extractPresetPrompts(unlimPreset);
     const unlimEmpty = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Unlimited', prompts: unlimBase });
-    const unlimEmptyWarns = unlimEmpty.filter((r) => r.level === 'warn').map((r) => r.text);
-    assert.equal(unlimEmptyWarns.length, 2);
-    assert.ok(unlimEmptyWarns.some((w) => /No Story & World Tones are turned on/i.test(w)));
-    assert.ok(unlimEmptyWarns.some((w) => /No Narrator Personality is turned on/i.test(w)));
+    assert.deepEqual(unlimEmpty.filter(r => r.level === 'warn'), []);
+    const unlimEmptySuggestions = unlimEmpty.filter(r => r.section === 'style' && r.level === 'info').map((r) => r.text);
+    assert.equal(unlimEmptySuggestions.length, 2);
+    assert.ok(unlimEmptySuggestions.some((w) => /No Story & World Tones are turned on/i.test(w)));
+    assert.ok(unlimEmptySuggestions.some((w) => /No Narrator Personality is turned on/i.test(w)));
 
     // Unlimited: Story & World Tone + Build-Your-Own Narrator tags -> zero warnings
     const unlimReady = enableByMatchers(unlimBase, [

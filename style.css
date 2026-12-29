@@ -1434,6 +1434,81 @@ button.momentum-scene-pill:focus-visible {
 
 .momentum-check {
     text-align: left;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+}
+
+.momentum-check .momentum-mode-summary,
+.momentum-check .momentum-scope {
+    display: block;
+    margin: .3em 0;
+    font-size: .88em;
+    opacity: .85;
+}
+
+.momentum-check .momentum-first-step {
+    padding: .6em .8em;
+    margin-block: .6em;
+    border-inline-start: 3px solid var(--SmartThemeQuoteColor, #7ab8ff);
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #7ab8ff) 9%, transparent);
+}
+
+.momentum-check .momentum-style-suggestion p {
+    margin: .35em 0;
+}
+
+.momentum-check .momentum-style-picker {
+    margin-top: .45em;
+    width: 100%;
+}
+
+.momentum-check details[data-setup-section] > summary,
+#momentum-hud :is(.momentum-why, .momentum-item-ambush) summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding-block: .35em;
+}
+
+#momentum-hud .momentum-action-kind {
+    font-size: .8em;
+    font-weight: 600;
+    padding: .12em .4em;
+    margin-inline-start: .45em;
+    border-radius: 4px;
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+#momentum-hud .momentum-play-tip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5em;
+    margin-block: 6px;
+    border-inline-start: 2px solid var(--accent);
+    padding-inline-start: .65em;
+    font-size: .9em;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+#momentum-hud .momentum-play-tip button {
+    flex-shrink: 0;
+}
+
+#momentum-hud :is(.momentum-item-ambush, .momentum-why) {
+    font-size: .9em;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+#momentum-hud .momentum-item-ambush[open] {
+    flex-basis: 100%;
+}
+
+#momentum-hud .momentum-item-ambush button {
+    margin: 3px;
+    white-space: normal;
 }
 
 .momentum-check ul {
@@ -1512,9 +1587,30 @@ button.momentum-scene-pill:focus-visible {
 .momentum-check .menu_button {
     width: auto;
     margin: 0;
-    padding: 3px 10px;
+    padding: 5px 9px;
     border-radius: 6px;
-    white-space: nowrap;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+    .momentum-check :is(.menu_button, summary),
+    #momentum-hud :is(.momentum-play-tip button, .momentum-spotted-btn, .momentum-item-ambush summary) {
+        min-height: 36px;
+    }
+    .momentum-check .momentum-modal-head .momentum-modal-tabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    .momentum-check .momentum-modal-tabs .menu_button {
+        padding: 4px;
+        font-size: .88em;
+    }
+    .momentum-check .momentum-cp-badge {
+        white-space: normal;
+    }
 }
 
 .momentum-check .momentum-check-fix.is-active {

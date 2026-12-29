@@ -483,7 +483,7 @@ test('all 1,944 chatbar and habit combinations show exactly their matching profi
             const profile = rows.find(r => r.id === 'chatProfile');
             const expected = flags === 6 && values.every(v => v === 'code') ? 'Code-led'
                 : flags === 0 && values.every(v => v === 'ai') ? 'AI-led'
-                : flags === 6 && values.slice(0, 4).every(v => v === 'hybrid') && chatEnvironment === 'ai' ? 'Hybrid' : 'Custom';
+                : flags === 6 && values.slice(0, 4).every(v => v === 'hybrid') && chatEnvironment === 'ai' ? 'Direct commands + AI fallback' : 'Custom';
             assert.equal(profile.badge, expected);
             assert.deepEqual(profile.choices.filter(c => c.active).map(c => c.label), expected === 'Custom' ? [] : [expected]);
         }

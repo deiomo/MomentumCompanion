@@ -17,7 +17,7 @@ const PLOT_MOMENTUM_BY_ID = {
     'a76900ce-2322-499b-bef8-cf8b645ed617': 'driving',
 };
 
-function globalOrder(oai) {
+export function globalOrder(oai) {
     const orders = Array.isArray(oai?.prompt_order) ? oai.prompt_order : [];
     return (
         orders.find((entry) => String(entry?.character_id) === GLOBAL_ORDER_ID)?.order ??

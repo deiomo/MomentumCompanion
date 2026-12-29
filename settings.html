@@ -14,8 +14,13 @@
                     <i class="fa-solid fa-stethoscope" aria-hidden="true"></i>
                     <span>Check my setup</span>
                 </button>
-                <span class="momentum-sublabel">Looks for preset prompts and settings that don't match, plus 1-click style setup. Also <code>/momentum check</code>.</span>
+                <span class="momentum-sublabel">Start here. Check your connection and preset, then choose an optional writing style. Also <code>/momentum check</code>.</span>
             </div>
+            <div class="momentum-check-row">
+                <button id="momentum_codex" type="button" class="menu_button">Open Codex</button>
+                <span class="momentum-sublabel">People, places and news in this chat. If tracking is off, review update costs and options first.</span>
+            </div>
+            <div class="momentum-sublabel">Settings below apply to all chats. Use the HUD gear for this chat’s battle settings.</div>
             <div class="momentum-check-row">
                 <button id="momentum_control" type="button" class="menu_button">
                     <i class="fa-solid fa-sliders" aria-hidden="true"></i>
@@ -176,8 +181,9 @@
                 </label>
                 <label class="checkbox_label">
                     <input id="momentum_engine_send" type="checkbox" />
-                    <span>Send battle commands as soon as a button is clicked</span>
+                    <span>Send story choices and confirmed battle commands immediately when the chat box is empty</span>
                 </label>
+                <button id="momentum_restore_hints" type="button" class="menu_button">Show play tips again</button>
                 <label class="checkbox_label">
                     <input id="momentum_engine_nogameover" type="checkbox" />
                     <span>No game over on party wipe or fatal traps (off by default; automatic when NSFW battles are on)</span>
@@ -373,10 +379,10 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content">
-                <p class="momentum-sublabel">A separate AI call updates the scene, A-Life, NPCs, locations and news after story replies, so the story AI doesn't have to write those sheets. They show in a scene bar above the chat box and in a codex. In the <b>Momentum RPG</b> preset, turn off Scene Sheet, A-Life World Tracker, and NPC, Location &amp; News Sheets, and turn on "World Trackers by Momentum Companion" (or click Check setup).</p>
+                <p class="momentum-sublabel">Open the Codex for NPCs, locations and news. Choose manual or automatic updates and review the AI connection, schedule and optional preset edits before applying. With tracking off, the story can still include any enabled sheets.</p>
                 <label class="checkbox_label">
                     <input id="momentum_world_enabled" type="checkbox" />
-                    <span>Enable world trackers</span>
+                    <span>Enable world trackers (one extra AI request per scheduled update)</span>
                 </label>
                 <p class="momentum-sublabel">Choose which details to request in new background updates. These switches also apply to enabled inline sheets when the engine trims rules. Saved history stays intact.</p>
                 <label class="checkbox_label">

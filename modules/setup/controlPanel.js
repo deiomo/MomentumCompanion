@@ -3,6 +3,7 @@
 // No SillyTavern or DOM imports so it can be unit-tested directly in Node.
 
 import { trackingPlan } from '../trackers/coverage.js';
+import { combatSummary, scopeLabel } from './quickStart.js';
 import { ENCOUNTER_METHODS, encounterMethod } from '../engine/encounters.js';
 import { activeChatProfile, CHAT_PROFILES, chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
@@ -146,7 +147,7 @@ function chatRows(eng, engineOn) {
         detail: (engineOn && !profile ? 'Custom means your chatbar, defense or adaptation settings differ from the three profiles. ' : '') +
             'A chatbar profile enables the engine, sets the six rules below and assigns defense penalties and enemy adaptation. Each starts with Conservative recovery. Your preview and gear settings stay as saved.',
     }, ...chatFields.map(({ key, title, detail, example, help }) => {
-        const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : CHAT_PROFILES;
+        const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : { ...CHAT_PROFILES, hybrid: 'Code + AI' };
         return {
             id: key, group, title, detail, example, dimmed: !engineOn, badge: engineOn ? choices[current[key]] : 'Engine off',
             owner: !engineOn ? 'off' : key === 'chatRecovery' ? 'code' : current[key],
@@ -611,6 +612,7 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
                             <span class="momentum-cp-badge is-${escapeHtml(row.owner)}">${escapeHtml(row.badge)}</span>
                         </div>
                         <div class="momentum-cp-detail">${escapeHtml(row.detail)}</div>
+                        ${row.choices.some(ch => ch.fixes?.some(f => f.prompts)) ? '<small class="momentum-scope">' + scopeLabel(row.choices.flatMap(ch => ch.fixes)) + '</small>' : ''}
                         <details class="momentum-cp-help" data-control="${escapeHtml(row.id)}">
                             <summary>Compare options${row.example ? ' with an example' : ''}</summary>
                             ${row.example ? `<p><em>“${escapeHtml(row.example)}”</em></p>` : ''}
@@ -632,10 +634,12 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
 
     return `
         <div class="momentum-cp">
+            <strong class="momentum-mode-summary">${escapeHtml(combatSummary(settings))}</strong>
             <p class="momentum-guide-intro">
+                <b>All chats.</b> Preview a quick preset before applying it. Individual controls apply immediately.
                 <b>Code</b> applies fixed rules. <b>Hybrid</b> combines those rules with AI judgement.
                 <b>AI</b> lets the model decide from the story. You can mix settings.
-                Hybrid selects AI-led chat. Full Code selects Code-led chat.
+                Hybrid combat selects AI-led chat. Full Code selects Code-led chat.
                 AI-led chat keeps the engine running. Pure AI turns it off. Dimmed rules are saved for when you turn the engine back on.
             </p>
             <div class="momentum-cp-summary">

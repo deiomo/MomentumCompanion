@@ -8,11 +8,11 @@ import { BATTLE_DENSITY_MODES, BATTLE_LENGTH_MODES, ENGINE_DEFAULTS, HUD_SKINS, 
 import { clampMaxCompanions, hordeThresholdForCompanions, maxEnemiesForCompanions } from './modules/engine/rules.js';
 import { encounterMethod } from './modules/engine/encounters.js';
 import { NSFW_THEMES, VANILLA_THEME, migrateNsfwOff } from './modules/engine/nsfwThemes.js';
-import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSetupCheck } from './modules/setupCheck.js';
+import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSetupCheck, showTrackerOptions } from './modules/setupCheck.js';
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
-import { WORLD_DEFAULTS, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, worldInterceptor } from './modules/worldTrackers.js';
+import { WORLD_DEFAULTS, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, showCodex, worldInterceptor } from './modules/worldTrackers.js';
 
 const EXTENSION_NAME = 'momentum-companion';
 
@@ -274,6 +274,20 @@ function bindWorldProfileDropdown(settings) {
     eventSource.on(event_types.CONNECTION_PROFILE_DELETED, refresh);
 }
 
+async function openPlayerCodex() {
+    const settings = getSettings();
+    if (!settings.enabled) return showSetupCheck(getSettings);
+    if (!getContext().getCurrentChatId?.()) {
+        toastr.info('Open a character chat to view its Codex.', 'Momentum');
+        return;
+    }
+    if (!settings.world.enabled) {
+        const result = await showTrackerOptions(getSettings, 'manual');
+        if (!result?.enabled) return;
+    }
+    showCodex();
+}
+
 function bindSettingsUI() {
     const settings = getSettings();
 
@@ -323,6 +337,13 @@ function bindSettingsUI() {
     // Master toggle
     bindCheckbox('#momentum_enabled', () => settings.enabled, (v) => { settings.enabled = v; }, evaluateState);
     document.getElementById('momentum_check')?.addEventListener('click', () => showSetupCheck(getSettings));
+    document.getElementById('momentum_codex')?.addEventListener('click', openPlayerCodex);
+    document.getElementById('momentum_restore_hints')?.addEventListener('click', () => {
+        delete getSettings().engine.dismissedHints;
+        saveSettingsDebounced();
+        redrawEngine();
+        toastr.info('Play tips restored.', 'Momentum');
+    });
     document.getElementById('momentum_control')?.addEventListener('click', () => showControlPanel(getSettings));
     document.getElementById('momentum_guide')?.addEventListener('click', () => showPlayerGuide(getSettings));
     document.getElementById('momentum_debug')?.addEventListener('click', () => showDebugInfo(getSettings).catch((error) => console.error('[Momentum Companion]', error)));
@@ -395,7 +416,7 @@ function bindSettingsUI() {
 
     // Combat engine
     bindCheckbox('#momentum_engine_enabled', () => settings.engine.enabled, (v) => { settings.engine.enabled = v; }, handleChatChanged);
-    bindCheckbox('#momentum_engine_send', () => settings.engine.sendOnClick, (v) => { settings.engine.sendOnClick = v; });
+    bindCheckbox('#momentum_engine_send', () => settings.engine.sendOnClick, (v) => { settings.engine.sendOnClick = v; }, redrawEngine);
     bindCheckbox('#momentum_engine_nogameover', () => settings.engine.noGameOver, (v) => { settings.engine.noGameOver = v; }, evaluateState);
     bindCheckbox('#momentum_engine_results', () => settings.engine.showResults, (v) => { settings.engine.showResults = v; }, evaluateState);
     bindCheckbox('#momentum_engine_battlebox', () => settings.engine.battleBox, (v) => { settings.engine.battleBox = v; }, evaluateState);
@@ -618,6 +639,11 @@ function bindSettingsUI() {
         return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
     };
     bindCheckbox('#momentum_world_enabled', () => settings.world.enabled, (v) => { settings.world.enabled = v; }, evaluateState);
+    // A click previews the schedule. Applying it dispatches change directly.
+    document.getElementById('momentum_world_enabled')?.addEventListener('click', event => {
+        event.preventDefault();
+        showTrackerOptions(getSettings, event.currentTarget.checked);
+    });
     for (const key of ['trackAlife', 'trackProfiles', 'trackNews']) {
         bindCheckbox('#momentum_world_' + key, () => settings.world[key] !== false, v => { settings.world[key] = v; }, evaluateState);
     }
@@ -629,7 +655,10 @@ function bindSettingsUI() {
     bindInput('#momentum_world_depth', () => settings.world.depth, (v) => { settings.world.depth = clampInt(v, 0, 10, WORLD_DEFAULTS.depth); }, refreshWorld);
     bindCheckbox('#momentum_world_wait', () => settings.world.waitForUpdate, (v) => { settings.world.waitForUpdate = v; });
     bindCheckbox('#momentum_world_sheets', () => settings.world.readSheets, (v) => { settings.world.readSheets = v; }, evaluateState);
-    bindCheckbox('#momentum_world_bar', () => settings.world.showBar, (v) => { settings.world.showBar = v; }, refreshWorld);
+    bindCheckbox('#momentum_world_bar', () => settings.world.showBar, (v) => { settings.world.showBar = v; }, () => {
+        refreshWorld();
+        redrawEngine();
+    });
 }
 
 /**
@@ -667,6 +696,7 @@ function migrateDefaults(settings) {
 async function init() {
     migrateDefaults(getSettings());
     initEngine(getSettings, {
+        onCodex: openPlayerCodex,
         onCheck: () => showSetupCheck(getSettings),
         onControl: () => showControlPanel(getSettings),
         onPrompts: () => showPromptEditor(getSettings),

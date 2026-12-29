@@ -26,10 +26,11 @@ const hooks = registerHooks({
 });
 const { showControlPanel } = await import('../modules/setupCheck.js').finally(() => hooks.deregister());
 
-for (const mounted of [false, true]) {
-    test('Hybrid preserves history before applying the whole chatbar profile once, drawer mounted = ' + mounted, async t => {
+for (const [mounted, confirm] of [[false, true], [true, true], [true, false]]) {
+    test('Hybrid preset preview with drawer mounted = ' + mounted + ', confirmed = ' + confirm, async t => {
         const settings = { enabled: true, engine: { ...HYBRID_COMBAT_DEFAULTS, ...chatProfile('code'),
-            encounters: { mode: 'normal', method: 'classic' }, forgiving: false } };
+            encounters: { mode: 'off', method: 'classic' }, forgiving: false } };
+        const before = structuredClone(settings);
         const events = [];
         const calls = [];
         const input = { type: 'checkbox', checked: false, dispatchEvent() { calls.push('second history check'); } };
@@ -52,13 +53,24 @@ for (const mounted of [false, true]) {
             async protect() { calls.push('protect'); events.push(structuredClone(settings.engine)); },
             save() { calls.push('save'); },
             refresh() { calls.push('refresh'); events.push(structuredClone(settings.engine)); },
-            async callGenericPopup() {
+            async callGenericPopup(content, type) {
+                if (type === 2) {
+                    assert.match(content.innerHTML, /Random encounters · Off → Normal/);
+                    assert.equal(settings.engine.chatAction, 'code');
+                    return confirm;
+                }
                 button.click();
                 assert.equal(settings.engine.chatAction, 'code');
                 await new Promise(resolve => setImmediate(resolve));
             },
         };
         const result = await showControlPanel(() => settings);
+        if (!confirm) {
+            assert.deepEqual(calls, []);
+            assert.deepEqual(settings, before);
+            assert.equal(input.checked, false);
+            return;
+        }
         assert.deepEqual(calls, ['protect', 'save', 'refresh']);
         assert.equal(events[0].chatAction, 'code');
         assert.deepEqual(events[1], { ...HYBRID_COMBAT_DEFAULTS, encounters: { mode: 'normal', method: 'classic' } });

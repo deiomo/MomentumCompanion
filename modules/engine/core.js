@@ -991,7 +991,7 @@ export function previewChatAction(state, input, { previous = '', choices = true 
         if (opening && !opening.invalid) parts.push('Opening item · ' + (opening.description || 'Clarify item') +
             (opening.target ? ' → ' + opening.target : '') + ' · Requires encounter');
         else if (match?.item) parts.push(describeItem(match.item, match.target.name),
-            state.chatItem === 'ai' || state.chatRecovery === 'strict' ? 'GM event required' : 'Use one');
+            state.chatItem === 'ai' || state.chatRecovery === 'strict' ? 'The AI will interpret this when you send.' : 'Use one');
         else if (match?.invalidTarget) parts.push('Check recipient');
         else if (match?.candidates) parts.push('Clarify item');
         else if (match?.missing) parts.push('Item unavailable');
@@ -1006,7 +1006,7 @@ export function previewChatAction(state, input, { previous = '', choices = true 
     const p = copy.combat.pending;
     if (p.invalid) return p.invalidReason ?? events.at(-1)?.text ?? 'Check command';
     const hint = p.hint ?? p;
-    const parts = [p.actor, hint.action ?? 'Clarify action'];
+    const parts = [p.actor, hint.action ?? (p.needsIntent ? 'Freeform action' : 'Clarify action')];
     if (hint.action === 'ITEM') {
         const it = findItem(state, hint.description);
         parts.push(it ? describeItem(it, hint.target ?? (it.offense ? 'Clarify enemy' : p.actor)) : 'Clarify item');
@@ -1020,7 +1020,7 @@ export function previewChatAction(state, input, { previous = '', choices = true 
     if (hint.team) parts.push(hint.team.join(' + '));
     if (p.cost) parts.push(p.cost + ' M' + (p.team ? ' each' : ''));
     if (p.withheld) parts.push('No attack or spending');
-    if (p.needsIntent || (p.freeform && state.chatRecovery === 'strict')) parts.push('GM event required');
+    if (p.needsIntent || (p.freeform && state.chatRecovery === 'strict')) parts.push('The AI will interpret this when you send.');
     if (events.some(e => e.text.startsWith('One action per turn'))) parts.push('First action only');
     return parts.join(' · ');
 }
@@ -4418,7 +4418,7 @@ function reserve(state, text, index, events, decision = null) {
         const rangedWeapon = ensureEquipment(a).ranged;
         if (!rangedWeapon?.name) {
             p.invalid = true;
-            say(events, 'warn', `${a.name} has no ranged weapon equipped (equip one in Status or /momentum equip).`);
+            say(events, 'warn', `${a.name} has no ranged weapon equipped (use Party & Inventory or /momentum equip).`);
             return;
         }
         if (hasStatus(a, 'DISARMED')) {
@@ -4513,7 +4513,7 @@ function reserve(state, text, index, events, decision = null) {
                 events,
                 'warn',
                 foundItem?.slot
-                    ? `${foundItem.name} is equipment (equip it from the Status panel or /momentum equip).`
+                    ? `${foundItem.name} is equipment (use Party & Inventory or /momentum equip).`
                     : !foundItem && p.description
                       ? `There is no "${cleanQueryName(p.description, 40) || '?'}" in the inventory.`
                       : 'Check the item name and recipient.',
@@ -8928,7 +8928,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const p = state.combat.pending;
         if (p.cost || p.payments?.length) refundPendingSkill(state, p, events);
         delete state.combat.pending;
-        say(events, 'warn', 'Unclear or invalid action. Your turn is still open. Choose a command or clarify your intent.');
+        const hint = p.hint ?? p;
+        const held = hint.action === 'ITEM' && hint.description ? findItem(state, hint.description) : null;
+        say(events, 'warn', held?.qty > 0
+            ? `${held.name} is still in your bag. Your turn is still open. Choose ITEM or name the item and target in chat.`
+            : 'Unclear or invalid action. Your turn is still open. Choose a command or clarify your intent.');
     } else if (isAi) {
         const saved = message.extra?.momentum_world;
         const update = saved && saved.hash === hashString(message.mes ?? '') ? saved.update : null;

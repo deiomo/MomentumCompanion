@@ -6,9 +6,10 @@ import { getContext } from '../../../../extensions.js';
 import { promptManager } from '../../../../openai.js';
 import { getConnectionProfiles } from './profileSwitcher.js';
 import { checkSetup } from './setup/check.js';
+import { chatOverrides, combatSummary, presetChanges, scopeLabel, starterStyle, trackerPlan } from './setup/quickStart.js';
 import { getLiveEnginePromptPreview, previewHistoryRecalculation, protectHistory, refreshEngine, setChatChoice } from './combatEngine.js';
-import { extractPresetPrompts } from './engine/planPrefill.js';
-import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from './engine/prompt.js';
+import { extractPresetPrompts, globalOrder } from './engine/planPrefill.js';
+import { isSimplePresetPrompts, PROMPT_SECTION_DEFS, normalizePromptOverrides } from './engine/prompt.js';
 import { formatPlayerGuideText, renderPlayerGuideHtml } from './setup/guide.js';
 import {
     CONTROL_PRESETS,
@@ -17,9 +18,6 @@ import {
     renderControlPanelHtml,
     renderPromptEditorHtml,
 } from './setup/controlPanel.js';
-
-// Chat Completion presets keep the global prompt order under this dummy character id.
-const GLOBAL_ORDER_ID = '100001';
 
 // Settings a fix may change, and the control in the settings panel that saves each one.
 // Keep mounted controls in sync and let their listeners update dependent UI.
@@ -36,15 +34,11 @@ const SETTING_INPUTS = {
     'engine.encounters.mode': '#momentum_enc_mode',
     'engine.nsfw.enabled': '#momentum_nsfw_enabled',
     'world.enabled': '#momentum_world_enabled',
+    'world.frequency': '#momentum_world_frequency',
     'modelSwitcher.enabled': '#momentum_ms_enabled',
 };
 
 const VALID_TABS = new Set(['setup', 'control', 'prompts', 'guide']);
-
-function globalOrder(oai) {
-    const orders = Array.isArray(oai?.prompt_order) ? oai.prompt_order : [];
-    return orders.find((entry) => String(entry.character_id) === GLOBAL_ORDER_ID)?.order ?? orders[0]?.order ?? [];
-}
 
 function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
@@ -110,7 +104,10 @@ function applyFixes(settings, fixes) {
         else inputs.push(input);
     }
     const changedPrompts = Object.keys(prompts).length > 0 && setPrompts(prompts);
-    for (const input of inputs) input.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const input of inputs) {
+        if (input.type === 'number') input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     for (const fix of fixes) if (fix.chat) setChatChoice(fix.chat, fix.value);
     if (direct) {
         saveSettingsDebounced();
@@ -130,10 +127,84 @@ export function runCheck(getSettings) {
         prompts: extractPresetPrompts(oai),
         profiles: getConnectionProfiles(),
         chat: context.getCurrentChatId?.() ? context.chatMetadata?.momentum ?? null : null,
+        hasChat: Boolean(context.getCurrentChatId?.()),
     });
 }
 
 const ICON = { ok: '✔', warn: '⚠', info: 'ℹ' };
+
+function setupKey() {
+    const ctx = getContext();
+    const oai = ctx.chatCompletionSettings;
+    return JSON.stringify([ctx.getCurrentChatId?.(), ctx.mainApi, oai?.preset_settings_openai,
+        globalOrder(oai).map(e => [e?.identifier, e?.enabled])]);
+}
+
+async function confirmChange(box, okButton) {
+    const ctx = getContext();
+    const result = await ctx.callGenericPopup(box, ctx.POPUP_TYPE?.CONFIRM ?? 2, '', {
+        okButton, cancelButton: 'Cancel', allowVerticalScrolling: true,
+    });
+    return result === true || result === 1;
+}
+
+// Preview only. No model requests, prompt edits or extension writes until Apply.
+export async function showTrackerOptions(getSettings, desired, enableCompanion = false) {
+    const ctx = getContext();
+    const key = setupKey();
+    const { world, enabled } = getSettings();
+    const prompts = extractPresetPrompts(ctx.chatCompletionSettings);
+    const profiles = getConnectionProfiles();
+    const initial = !world.enabled ? 'off' : Number(world.frequency) === 0 ? 'manual' : 'auto';
+    const box = document.createElement('div');
+    box.className = 'momentum-check';
+    box.innerHTML = `<h3>Codex &amp; tracking</h3>
+        <p>Story sheets keep notes in replies. World Trackers open the Codex for people, places and news. Updates use your AI connection and may cost tokens. Automatic updates pause during combat.</p>
+        <label>Update method · All chats
+            <select class="text_pole momentum-track-mode">
+                <option value="off">Off · Use any enabled story sheets</option>
+                <option value="manual">Codex · Update on request</option>
+                <option value="auto">Codex · Automatic updates</option>
+            </select>
+        </label>
+        <div class="momentum-track-preview" aria-live="polite"></div>`;
+    const select = box.querySelector('.momentum-track-mode');
+    const preview = box.querySelector('.momentum-track-preview');
+    select.value = desired === 'manual' ? 'manual' : desired === false ? 'off' : desired === true && !world.enabled
+        ? (Number(world.frequency) === 0 ? 'manual' : 'auto') : initial;
+    let plan;
+    const update = () => {
+        plan = trackerPlan(world, prompts, select.value, profiles);
+        const profile = plan.connection || 'Missing profile. Choose a connection in World Trackers.';
+        preview.innerHTML = `${!enabled && select.value !== 'off' ? '<p>' + (enableCompanion
+            ? 'This also enables Momentum Companion for all chats.' : 'Updates will start once you enable Momentum Companion.') + '</p>' : ''}
+            <p>${escapeHtml(plan.schedule)}</p>
+            <p>Connection · ${escapeHtml(profile)}<br>Change the profile or interval in Extensions → Momentum Companion → World Trackers.</p>
+            ${plan.labels.length ? `<label class="checkbox_label"><input type="checkbox" class="momentum-sync-sheets">Also update the current preset</label>
+                <ul>${plan.labels.map(text => '<li>' + escapeHtml(text) + '</li>').join('')}</ul>
+                <small>Leave unchecked to keep the current prompts. If you apply these edits, choose Update current preset to keep them after switching presets.</small>` : ''}
+            <p>Saved profiles and chat history stay intact.</p>`;
+    };
+    select.addEventListener('change', update);
+    update();
+    if (!await confirmChange(box, 'Apply tracking settings')) return null;
+    const current = getSettings();
+    const live = trackerPlan(current.world, extractPresetPrompts(getContext().chatCompletionSettings), select.value, getConnectionProfiles());
+    if (key !== setupKey() || current.enabled !== enabled || JSON.stringify(live) !== JSON.stringify(plan)) {
+        toastr.warning('Settings or chat changed. Reopen tracking settings to review them.', 'Momentum');
+        return null;
+    }
+    if (select.value !== 'off' && !plan.connection) {
+        toastr.warning('Choose an available connection under World Trackers first.', 'Momentum');
+        return null;
+    }
+    const fixes = [...plan.fixes];
+    if (enableCompanion && select.value !== 'off') fixes.unshift({ setting: 'enabled', value: true });
+    if (preview.querySelector('.momentum-sync-sheets')?.checked) fixes.push({ prompts: plan.changes });
+    const changed = applyFixes(current, fixes);
+    if (changed) toastr.info('Prompt edits are live. Use Update current preset to keep them.', 'Momentum');
+    return { changed, enabled: current.world.enabled };
+}
 
 /**
  * Shows the unified Setup Check / Master Control / Prompt Editor / Player Guide modal.
@@ -150,6 +221,8 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
     let promptsChanged = false;
     let busy = false;
     let results = [];
+    let drawnKey;
+    let hideSuggestion = false;
     let controlRows = [];
     const openPromptCards = new Set();
 
@@ -167,12 +240,38 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         if (toastText) toastr.success(toastText, 'Momentum');
     };
 
-    const fixAndRedraw = async (fixes) => {
+    const fixAndRedraw = async (fixes, preview = null) => {
         if (busy) return;
         busy = true;
         try {
+            if (drawnKey !== setupKey()) {
+                toastr.warning('Chat or preset changed. Review the current options.', 'Momentum');
+                return;
+            }
+            const tracking = fixes.find(f => f.setting === 'world.enabled');
+            if (tracking) {
+                const result = await showTrackerOptions(read, tracking.value, fixes.some(f => f.setting === 'enabled' && f.value));
+                if (result?.changed) promptsChanged = true;
+                return;
+            }
+            if (preview) {
+                const key = drawnKey;
+                const changes = presetChanges(read(), fixes);
+                const dialog = document.createElement('div');
+                dialog.className = 'momentum-check';
+                dialog.innerHTML = `<h3>${escapeHtml(preview.label)}</h3><p>${escapeHtml(preview.description)}</p>
+                    <b>All chats · Future turns</b>
+                    <ul>${changes.map(text => '<li>' + escapeHtml(text) + '</li>').join('') || '<li>These settings already match.</li>'}</ul>
+                    <p>Chat overrides and past rolls stay in place.</p>`;
+                if (!await confirmChange(dialog, 'Apply preset')) return;
+                if (key !== setupKey() || JSON.stringify(changes) !== JSON.stringify(presetChanges(read(), fixes))) {
+                    toastr.warning('The chat or rules changed. Preview the preset again.', 'Momentum');
+                    return;
+                }
+            }
             if (fixes.some((fix) => /^engine\.(contextualCombat|code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
                 fix.prompts?.['momentum-choices'] !== undefined)) await protectHistory();
+            if (drawnKey !== setupKey()) return;
             if (applyFixes(read(), fixes)) promptsChanged = true;
         } catch (error) {
             console.error('[Momentum Companion] A setup fix failed.', error);
@@ -195,7 +294,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
 
     const renderRow = (r, i) => {
         const hasFixes = Boolean(r.fixes?.length);
-        const canCollapse = Boolean(hasFixes && r.collapsible && r.level === 'ok' && r.key);
+        const canCollapse = Boolean(hasFixes && !r.picker && r.section === 'style' && r.level !== 'warn' && r.key);
         const isOpen = !canCollapse || expandedKeys.has(r.key);
         const toggleHtml = canCollapse
             ? `<button type="button" class="menu_button momentum-check-toggle" data-toggle-key="${escapeHtml(r.key)}" aria-expanded="${isOpen ? 'true' : 'false'}">${isOpen ? 'Hide ▴' : 'Change ▾'}</button>`
@@ -204,10 +303,13 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 <span aria-hidden="true">${ICON[r.level]}</span>
                 <span class="momentum-check-text">
                     <span class="momentum-check-row-head">
-                        <span>${escapeHtml(r.text)}</span>
+                        <span>${escapeHtml(r.text)}${hasFixes ? '<small class="momentum-scope">' + scopeLabel(r.fixes) + '</small>' : ''}</span>
                         ${toggleHtml}
                     </span>
-                    ${hasFixes && isOpen ? renderFixButtons(r, i) : ''}
+                    ${hasFixes && r.picker ? `<select class="text_pole momentum-style-picker" data-item="${i}" aria-label="${escapeHtml(r.picker)}">
+                        <option value="">${escapeHtml(r.picker)}…</option>
+                        ${r.fixes.map((f, n) => `<option value="${n}">${f.active ? '✓ ' : ''}${escapeHtml(f.label)}</option>`).join('')}
+                    </select>` : hasFixes && isOpen ? renderFixButtons(r, i) : ''}
                 </span>
             </li>`;
     };
@@ -231,6 +333,10 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
 
     const openComparisons = new Set();
     function captureOpenCards() {
+        box.querySelectorAll('details[data-setup-section]').forEach(el => {
+            if (el.open) expandedKeys.add(el.dataset.setupSection);
+            else expandedKeys.delete(el.dataset.setupSection);
+        });
         box.querySelectorAll('details.momentum-cp-help').forEach((el) => {
             if (el.open) openComparisons.add(el.dataset.control);
             else openComparisons.delete(el.dataset.control);
@@ -245,17 +351,12 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
 
     function draw() {
         captureOpenCards();
+        drawnKey = setupKey();
         results = runCheck(read);
         const problems = results.filter((r) => r.level === 'warn');
-        const oneFix = problems.filter((r) => r.fixes?.length === 1);
+        const oneFix = problems.filter((r) => r.fixes?.length === 1 && !r.prerequisite && !r.fixes[0].setting && r.fixes[0].prompts);
         const indexed = results.map((r, i) => ({ r, i }));
-        const styleRows = indexed.filter(({ r }) => r.section === 'style');
-        const systemRows = indexed.filter(({ r }) => r.section !== 'style');
-        const systemSorted = [
-            ...systemRows.filter(({ r }) => r.level === 'warn'),
-            ...systemRows.filter(({ r }) => r.level !== 'warn'),
-        ];
-        const presetPrompts = extractPresetPrompts(context.chatCompletionSettings);
+        const presetPrompts = extractPresetPrompts(getContext().chatCompletionSettings);
         const customPromptCount = Object.keys(readSavedOverrides()).length;
 
         const tabsHtml = `
@@ -396,28 +497,73 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 draw();
             });
         } else {
-            const sectionsHtml = styleRows.length
-                ? `<div class="momentum-check-section">
-                        <div class="momentum-check-section-head">Quick Style Setup (Simple Preset)</div>
-                        <ul>${styleRows.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
-                   </div>
-                   <div class="momentum-check-section">
-                        <div class="momentum-check-section-head">Engine &amp; Preset Status</div>
-                        <ul>${systemSorted.map(({ r, i }) => renderRow(r, i)).join('')}</ul>
-                   </div>`
-                : `<ul>${indexed.map(({ r, i }) => renderRow(r, i)).join('')}</ul>`;
-
+            const settings = read();
+            const list = rows => rows.length ? '<ul>' + rows.map(({ r, i }) => renderRow(r, i)).join('') + '</ul>' : '';
+            const section = (key, label, content) => content ?
+                `<details class="momentum-check-section" data-setup-section="${key}" ${expandedKeys.has(key) ? 'open' : ''}>
+                    <summary>${label}</summary>${content}</details>` : '';
+            const prerequisites = indexed.filter(({ r }) => r.prerequisite);
+            const warnings = indexed.filter(({ r }) => !r.prerequisite && r.level === 'warn');
+            const normal = indexed.filter(({ r }) => !r.prerequisite && r.level !== 'warn');
+            const hasPreset = presetPrompts.some(p => p.identifier === 'momentum-bridge');
+            const styles = hasPreset ? normal.filter(({ r }) => r.section === 'style') : [];
+            const simple = hasPreset && isSimplePresetPrompts(presetPrompts);
+            const variant = simple ? 'Simple' : styles.some(({ r }) => r.key === 'tones') ? 'Unlimited' : '';
+            const starter = !hideSuggestion && simple ? starterStyle(results) : [];
+            const ready = !prerequisites.length && !warnings.length;
+            const engine = settings.engine ?? {};
+            const choices = engine.enabled && engine.storyChoices !== false &&
+                !presetPrompts.some(p => p.identifier === 'momentum-choices' && !p.enabled);
+            const overrides = chatOverrides(getContext().chatMetadata?.momentum, simple);
+            const voice = styles.filter(({ r }) => ['theme', 'narrator', 'tones', 'voice'].includes(r.key));
+            const other = styles.filter(entry => !voice.includes(entry));
+            const saved = promptsChanged ? '<p class="momentum-check-note" role="status">Prompt changes are live. Choose <b>Update current preset</b> in Chat Completion Presets to keep them when switching presets.</p>' : '';
+            const tracking = !settings.world?.enabled ? 'Off' :
+                Number(settings.world.frequency) === 0 ? 'Manual updates' : 'Automatic updates';
             box.innerHTML = `
-                <div class="momentum-modal-head">
-                    <h3>Momentum setup check</h3>
-                    ${tabsHtml}
+                <div class="momentum-modal-head"><h3>Momentum setup check</h3>${tabsHtml}</div>
+                <div class="momentum-check-sum" role="status">
+                    <strong>${ready ? 'Ready to play' : prerequisites.length ? 'Start here' : 'Review your settings'}${variant ? ' · ' + variant : ''}</strong>
+                    ${oneFix.length > 1 ? `<button type="button" class="menu_button momentum-check-all">Apply ${oneFix.length} preset fixes</button>` : ''}
                 </div>
-                <div class="momentum-check-sum">
-                    <span>${problems.length ? `${problems.length} thing${problems.length > 1 ? 's' : ''} to fix` : 'All good — ready to play.'}</span>
-                    ${oneFix.length > 1 ? `<button type="button" class="menu_button momentum-check-all">Fix all (${oneFix.length})</button>` : ''}
-                </div>
-                ${sectionsHtml}
-                ${promptsChanged ? '<p class="momentum-check-note">Prompt changes are live now. To keep them in the preset file too, press "Update current preset" (the save icon) in Chat Completion presets.</p>' : ''}`;
+                ${list(prerequisites)}${list(warnings)}
+                ${settings.enabled ? `<p class="momentum-mode-summary">${escapeHtml(combatSummary(settings))}</p>` : ''}
+                ${ready ? `<div class="momentum-first-step">Type what you do${choices ? ' or pick a numbered choice when one appears' : ''}.
+                    Try “I ask the innkeeper about the missing caravan.”</div>` : ''}
+                ${overrides.length && engine.enabled && settings.enabled ? `<div class="momentum-check-section"><b>This chat · Overrides</b>
+                    ${overrides.map(({ key, label }) => `<div class="momentum-check-row-head"><span>${escapeHtml(label)}</span>
+                        <button type="button" class="menu_button momentum-inherit" data-override="${key}">Use global setting</button></div>`).join('')}</div>` : ''}
+                ${saved}
+                ${starter.length ? `<div class="momentum-check-section momentum-style-suggestion">
+                    <strong>Optional starter style · Current preset</strong>
+                    <p>Grand Adventure + Classic Chronicler. An adventurous campaign with a classic storyteller.</p>
+                    <div class="momentum-check-fixes"><button type="button" class="menu_button momentum-use-style">Use this style</button>
+                    <button type="button" class="menu_button momentum-own-style">Choose my own</button>
+                    <button type="button" class="menu_button momentum-keep-style">Keep current settings</button></div></div>` : ''}
+                ${section('writing', simple ? 'Campaign theme &amp; narrator' : 'Story tones &amp; narrator', list(voice))}
+                ${section('options', 'Writing, battle length &amp; story choices', list(other))}
+                ${settings.enabled ? `<div class="momentum-check-row-head momentum-check-section"><span>Codex · ${tracking}</span>
+                    <button type="button" class="menu_button momentum-choose-tracking">Tracking options</button></div>` : ''}
+                ${section('report', 'Detailed setup report', list(normal.filter(({ r }) => r.section !== 'style')))}`;
+            box.querySelector('.momentum-use-style')?.addEventListener('click', () => fixAndRedraw(starter));
+            box.querySelector('.momentum-own-style')?.addEventListener('click', () => {
+                hideSuggestion = true;
+                const writing = box.querySelector('[data-setup-section="writing"]');
+                if (writing) writing.open = true;
+                draw();
+            });
+            box.querySelector('.momentum-keep-style')?.addEventListener('click', () => {
+                hideSuggestion = true;
+                draw();
+            });
+            box.querySelector('.momentum-choose-tracking')?.addEventListener('click', () => fixAndRedraw([{ setting: 'world.enabled' }]));
+            box.querySelectorAll('.momentum-inherit').forEach(node => node.addEventListener('click', () =>
+                fixAndRedraw([{ chat: node.dataset.override, value: 'default' }])));
+            box.querySelectorAll('.momentum-style-picker').forEach(node => node.addEventListener('change', () => {
+                if (!node.value) return;
+                const fix = results[Number(node.dataset.item)]?.fixes?.[Number(node.value)];
+                if (fix) fixAndRedraw([fix]);
+            }));
         }
 
         box.querySelectorAll('.momentum-modal-tab').forEach((node) =>
@@ -459,7 +605,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
         box.querySelectorAll('.momentum-cp-preset').forEach((node) =>
             node.addEventListener('click', () => {
                 const preset = CONTROL_PRESETS[Number(node.dataset.preset)];
-                if (preset?.fixes?.length) fixAndRedraw(preset.fixes);
+                if (preset?.fixes?.length) fixAndRedraw(preset.fixes, preset);
             }),
         );
         box.querySelectorAll('.momentum-check-toggle').forEach((node) =>
@@ -475,7 +621,9 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
     }
 
     draw();
-    await context.callGenericPopup(box, context.POPUP_TYPE?.TEXT ?? 1, '', { allowVerticalScrolling: true, okButton: 'Close' });
+    await context.callGenericPopup(box, context.POPUP_TYPE?.TEXT ?? 1, '', {
+        allowVerticalScrolling: true, okButton: initialTab === 'setup' && context.getCurrentChatId?.() ? 'Return to chat' : 'Close',
+    });
     if (initialTab === 'guide') return formatPlayerGuideText();
     if (initialTab === 'control' || initialTab === 'prompts') {
         return formatControlPanelText({

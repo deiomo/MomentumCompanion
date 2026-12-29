@@ -116,7 +116,11 @@ async function mergeNpcs(chat, selections, automatic = false) {
     return null;
 }
 
-function showCodex() {
+export function showCodex() {
+    if (!isOn() || !getContext().getCurrentChatId?.()) {
+        toastr.info('Open a chat and enable World Trackers to use the Codex.', 'Momentum');
+        return;
+    }
     refreshWorld();
     const chat = getContext().chat;
     const chatId = getContext().getCurrentChatId?.();
