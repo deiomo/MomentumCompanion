@@ -9,7 +9,7 @@ import { isOutOfCharacter, isSystemMessage, nameKey, identityKey } from './engin
 import { mergeEntries, duplicatePairs, mergeCorrections } from './trackers/merges.js';
 import { requestKey, prefixKeys, staleReports, restorePlan, takeSnapshot, undoPlan, saveTimeline } from './trackers/timeline.js';
 import { codexCorrections, reviewRoster } from './trackers/review.js';
-import { profile, labels } from './trackers/profiles.js';
+import { profile, labels, placeProfile } from './trackers/profiles.js';
 import { selectReport } from './trackers/coverage.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
@@ -201,7 +201,7 @@ function showCodex() {
         onUndo: onFixRef && ((row, choice, affected) => perform('undo', { row, choice, affected })),
         health: { inspect, perform },
         onCorrect: onFixRef && (async fix => {
-            const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from);
+            const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from && (!fix.id || e.id === fix.id));
             if (fix.action === 'resolve') {
                 if (!current() || saving || !compute().world.unresolved?.some(r => r.id === fix.observation)
                     || (fix.choice === 'assign' && (!entry || entry.id !== fix.id))
@@ -558,7 +558,7 @@ export function getWorldScene(end) {
     const world = compute(end).world;
     const scene = world.scene;
     if (!scene?.location) return scene ?? null;
-    const place = profile(world.locations, scene.location);
+    const place = placeProfile(world.locations, scene.location, scene.region);
     if (!place?.aliases?.length) return scene;
     const location = place.publicName || place.name;
     return { ...scene, location, placeLabels: labels(place).filter(n => n !== location).map(from => ({ from, to: location })) };

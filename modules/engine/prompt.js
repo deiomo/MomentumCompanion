@@ -1,4 +1,4 @@
-import { canonicalName, redactName } from './npcIdentity.js';
+import { canonicalName, redactNames } from './npcIdentity.js';
 import { offensiveLabel } from './offensiveItems.js';
 import { intentPrompt } from './interpretation.js';
 import {
@@ -22,6 +22,7 @@ import {
     getHordeThreshold,
     matchFreeformItem,
     detectStoryOpeningStrike,
+    openingItemAttempt,
     STALE_ACTIVITY_REPLIES,
     createState,
     replayChat,
@@ -1095,7 +1096,7 @@ function defaultStoryRulesLine(s) {
         s?.codeGearScaling === false
             ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
             : 'or omit stats to let the engine scale & lock them by weapon class';
-    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (support items heal/cure/buff party). For offensive consumables include "slot":"item","offense":"single" or "area" on RPG_GIVE or purchases. Optional "inflict":"POISONED" or another enemy debuff, "damage":false for status only. Use this for unusual setting-specific items too. Attacks require a player turn in combat. Never set damage amounts, RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
+    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (support items heal/cure/buff party). For offensive consumables include "slot":"item","offense":"single" or "area" on RPG_GIVE or purchases. Optional "inflict":"POISONED" or another enemy debuff, "damage":false for status only. Use this for unusual setting-specific items too. Use offensive items to open combat or during a player turn. Never set damage amounts, RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
 }
 
 function defaultAftermathLine(s, { choicesActive = true } = {}) {
@@ -1157,7 +1158,7 @@ function defenseForecastRow(r) {
 function hybridTurn(s) {
     const c = s.combat;
     if (!c) return [
-        'Hybrid GM. Resolve only committed actions by intent and world logic. Preserve established abilities and limitations. Register changes once when caused. For a committed opening strike, include its FIGHT or SHOOT verdict immediately after RPG_ENCOUNTER and RPG_ENV. The engine owns rolls, resources and progression.',
+        'Hybrid GM. Resolve only committed actions by intent and world logic. Preserve established abilities and limitations. Register changes once when caused. For a committed opening strike, include one FIGHT, SHOOT or offensive ITEM verdict immediately after RPG_ENCOUNTER and RPG_ENV. The engine owns rolls, resources and progression.',
         'Record ordinary props with slot "item" and consumable true only for single uses. Keep equipment and established effects consistent.',
         ...(!s.enemyTraits ? ['Assign armored or cleave on individual encounter entries only when justified by equipment, size or tactics.'] : []),
     ];
@@ -1258,8 +1259,15 @@ function storyLines(
             'Director override: execute the parenthetical (...) stage direction in player input directly in prose, then stop once the POV character\'s next reaction is required.',
         );
     }
-    const storyItemHit = matchFreeformItem(s, s.party[0], playerMessage);
-    if (s.chatItem === 'ai' || storyItemHit?.candidates) {
+    const openingItem = openingItemAttempt(s, playerMessage);
+    const storyItemHit = !openingItem && matchFreeformItem(s, s.party[0], playerMessage);
+    if (openingItem && !openingItem.invalid) {
+        const use = event('ITEM', { actor: s.party[0].name, item: openingItem.description || 'exact carried item',
+            target: openingItem.target || 'exact enemy', verdict: 'hit' });
+        lines.push('Opening item attack. When the throw opens combat, emit RPG_ENCOUNTER and RPG_ENV then ' + use +
+            ' with the exact spawned enemy or explicitly targeted All enemies for an area item. Judge hit, glancing or miss. ' +
+            'For surprise set "playerAmbush":true on RPG_ENCOUNTER and omit RPG_ATTACK. Never add FIGHT, SHOOT, TAKE or duplicate item statuses. A miss spends one item. If prevented before release, omit ITEM.');
+    } else if (s.chatItem === 'ai' || storyItemHit?.candidates) {
         lines.push('Interpret item use in context. For one immediate use emit RPG_ITEM with the exact carried item and recipient. For an unclear recipient or item, ask before consuming. No RPG_TAKE for consumption.');
     } else if (storyItemHit?.item) {
         lines.push(
@@ -1349,7 +1357,7 @@ function storyLines(
         return lines;
     }
     lines.push(resolveOverride(overrides, 'combatOpen', defaultCombatOpenLine(s)) + ' ' + ideas(s.party[0]));
-    const openingStrike = s.chatAction !== 'ai' && detectStoryOpeningStrike(s, playerMessage);
+    const openingStrike = !openingItem && s.chatAction !== 'ai' && detectStoryOpeningStrike(s, playerMessage);
     if (openingStrike) {
         const strikerName = openingStrike.actor || s.party[0].name;
         const tagKind = openingStrike.ranged ? 'SHOOT' : 'FIGHT';
@@ -1373,9 +1381,7 @@ export function buildStatePrompt(s, options = {}) {
     // the privacy of the roster. Only expose the public label to mechanics.
     const hidden = (s.npcRenames ?? []).filter(link => link.private)
         .map(link => ({ from: link.to, to: canonicalName(s, link.to) }));
-    for (const { from, to } of [...hidden, ...(options.placeLabels ?? options.encounter?.placeLabels ?? [])]) {
-        if (from !== to) text = redactName(text, from, to);
-    }
+    text = redactNames(text, [...hidden, ...(options.placeLabels ?? options.encounter?.placeLabels ?? [])]);
     // Insert after the engine heading so final tag examples stay last.
     // Do this after redaction so a private name like "Fear" can't rename a status.
     if (!s.paused && !s.gameOver) text = text.replace('\n', () => '\n' + statusReference(s) + '\n');

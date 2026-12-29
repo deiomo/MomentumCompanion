@@ -37,12 +37,13 @@ export function verifiedPassage(text, evidence, ...labels) {
 const DOUBT = /\b(?:not|never|isn['’]t|wasn['’]t|aren['’]t|is\s+no|unrelated|different|den(?:y|ies|ied)|impostor|pretend(?:s|ed|ing)?|no\s+es|n['’]est\s+pas|ist\s+nicht|might|could|if|perhaps|maybe|possibly|rumou?r(?:ed|s)?|suspect(?:s|ed)?|claim(?:s|ed)?|lie[sd]?|liars?|lying|jok(?:e[sd]?|ing)|or so|false|impersonat(?:es|ed|ing)|disguised as|posing as|twins?|clones?|lookalike)\b|[?？]|ではない|じゃない|不是|并非/iu;
 const ASSERTION = /^(?:(?:is|was|es|est|ist|era)(?: (?:really|actually|in fact|also known as|the same (?:person|place) as))?|(?:is|was|has been) (?:revealed|unmasked|identified) (?:as|to be)|(?:reveals?|revealed|identifies|identified) (?:himself|herself|themself|themselves|itself) as|(?:turns?|turned) out to be|(?:also )?known as|aka|alias|goes by|(?:is |was )?(?:now )?(?:renamed|called)|['’]s (?:real |true |full )?name (?:is|was)|my (?:real |true |full )?name is|i am|i['’]m|=)$/iu;
 
-export function verifiedIdentity(story, evidence, from, to) {
-    if (!from || !to || !evidence || key(from) === key(to)) return false;
+// Do not let a truncated quotation hide a denial, the rest of someone's
+// name, or a qualification immediately following a line of dialogue.
+export function evidenceContext(story, evidence, ...labels) {
     const quote = plain(evidence);
     const text = plain(story, Infinity);
-    const offset = passageOffset(text, quote, [from, to]);
-    if (offset < 0) return false;
+    const offset = passageOffset(text, quote, labels);
+    if (offset < 0) return null;
     // Look at complete sentences, even if the supplied quote ends before
     // a possessive or a qualifying noun ("A is B's brother").
     const left = text.slice(0, offset).split(/[.!?。！？]/u).at(-1);
@@ -51,7 +52,16 @@ export function verifiedIdentity(story, evidence, from, to) {
     // she lied. A later unrelated sentence should not affect the result.
     const after = text.slice(offset + quote.length + right.length);
     const attribution = after.match(/^[”"»][^.!?。！？]{0,120}/u)?.[0] ?? '';
-    if (DOUBT.test(left + quote + right + attribution)) return false;
+    const sentence = left + quote + right + attribution;
+    if (/\b(?:dream(?:s|ed|t|ing)?|hallucinat(?:ion|ed|ing)|forged (?:document|letter|record|certificate)|decoy|mistakenly|lied|lying)\b/iu.test(sentence)) return null;
+    return { sentence, quote, right };
+}
+
+export function verifiedIdentity(story, evidence, from, to) {
+    if (!from || !to || !evidence || key(from) === key(to)) return false;
+    const context = evidenceContext(story, evidence, from, to);
+    if (!context || DOUBT.test(context.sentence)) return false;
+    const { quote, right } = context;
     for (const [a, b] of [[from, to], [to, from]]) {
         const first = namePattern(a).exec(quote);
         if (!first) continue;

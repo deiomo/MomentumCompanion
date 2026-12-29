@@ -18,10 +18,11 @@ import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
 import { HOLD_REPLIES, encounterLine, rollEncounter } from './encounters.js';
 import { chatDefaults, chatRules, actionClause, retractedAction, withheldAction, itemPostponed, protectiveStance, pendingDecision, playerEvents } from './interpretation.js';
-import { identityKey, exactMatches, rosterMatches, storyIndex, isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
+import { identityKey, exactMatches, rosterMatches, numberedRole, storyIndex, isSystemMessage, isOutOfCharacter, nameKey, NO_SPACES, textOf } from './text.js';
 
 import { parseTags, hashString, identityProse, liveProse, THINK_BLOCK } from './tags.js';
 export { TAG_NAMES, parseTags, hashString, identityProse } from './tags.js';
+import { changedPlace, placeProfile } from '../trackers/profiles.js';
 import { validateReplayFixes } from '../trackers/core.js';
 
 const MAX_ITEM_QTY = 999;
@@ -436,8 +437,6 @@ function trackableNpcName(state, rawName) {
 
 // Actor IDs persist across names and chats. An encounter ID belongs to
 // just one appearance, including when a named rival returns.
-const numberedRole = name => /\s+#?\d+$/u.test(name);
-
 function actorFor(state, name) {
     const key = identityKey(name);
     return state.npcActors?.findLast(row => identityKey(row.name) === key);
@@ -915,7 +914,14 @@ function findByName(list, name) {
 
 export function findMember(state, name) {
     if (PC_ALIASES.has(textOf(name).trim().toLowerCase())) return state.party[0];
-    return findByName(state.party, canonicalName(state, name));
+    // A new recruit can be wearing a retired alias. An exact live name
+    // always wins, including for destructive actions such as LEAVE.
+    const query = cleanQueryName(name, 60);
+    if (state.npcRenames) {
+        const direct = exactMatches(state.party, query);
+        if (direct.length) return direct.length === 1 ? direct[0] : null;
+    }
+    return findByName(state.party, canonicalName(state, query));
 }
 
 function findEnemy(combat, name, { activeOnly = false } = {}) {
@@ -981,7 +987,10 @@ export function previewChatAction(state, input, { previous = '', choices = true 
         const actor = state.party.find(m => !m.downed && targets.has(m.name)) ?? state.party[0];
         const match = matchFreeformItem(state, actor, text);
         const parts = [c ? 'Defense' : 'Story'];
-        if (match?.item) parts.push(describeItem(match.item, match.target.name),
+        const opening = !c && openingItemAttempt(state, text);
+        if (opening && !opening.invalid) parts.push('Opening item · ' + (opening.description || 'Clarify item') +
+            (opening.target ? ' → ' + opening.target : '') + ' · Requires encounter');
+        else if (match?.item) parts.push(describeItem(match.item, match.target.name),
             state.chatItem === 'ai' || state.chatRecovery === 'strict' ? 'GM event required' : 'Use one');
         else if (match?.invalidTarget) parts.push('Check recipient');
         else if (match?.candidates) parts.push('Clarify item');
@@ -1403,13 +1412,14 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         // seed: ties CONFUSED/trait/ambush rolls to this fight without using the tag's dice (enemy HP stays as it was).
         const seed = hashString(`${cls}|${entries.map((entry) => cleanEntityName(entry.name, 40)).join('|')}`);
         const answeredAction = answered?.is_user ? detectStoryOpeningStrike(state, answered.mes) : null;
+        const openingItem = !answeredAction && answered?.is_user && openingItemAttempt(state, answered.mes);
         const onFieldPlayerAmbush = Boolean(
             !isBoolFalse(data.playerAmbush) &&
                 !isBoolTrue(data.ambush) &&
                 hasToldPending &&
                 pendingEnc?.onField &&
                 pendingEnc?.spotted &&
-                answeredAction?.ambush,
+                (answeredAction?.ambush || (openingItem?.offensive && STORY_PLAYER_AMBUSH_RE.test(answered.mes))),
         );
         const playerAmbush = Boolean(
             isBoolTrue(data.playerAmbush) ||
@@ -2759,8 +2769,12 @@ function itemActionClauses(text) {
         });
 }
 
-function itemUsePrevented(prose) {
-    return /\b(?:untouched|unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject|throw|toss|hurl|lob|deploy)\b/i.test(prose);
+function itemUsePrevented(prose, offensive = false) {
+    // A missed throw can leave a target untouched. A prevented release
+    // leaves the consumable with its owner, regardless of the input UI.
+    if (/\buntouched\b/i.test(prose) && (!offensive ||
+        /\b(?:bomb|grenade|item|dart|vial|flask|it)\s+(?:(?:is|was|remains?|stays?)\s+)?untouched\b/i.test(prose))) return true;
+    return /\b(?:unopened|undrunk|unconsumed|unspent|unused)\b|\b(?:before (?:you|they) can|can(?:not|['’]t)|couldn['’]t|don['’]t|didn['’]t|fail(?:s|ed)? to|unable to|never manage(?:s|d)? to)\s+(?:drink|use|consume|eat|swallow|apply|administer|inject|throw|toss|hurl|lob|deploy)\b/i.test(prose);
 }
 const ITEM_STOP_WORDS = new Set([
     'the',
@@ -3087,6 +3101,10 @@ function thrownItemCommand(state, raw) {
     const foes = activeEnemies(state);
     const aim = (destination ?? '').split(/\s+(?:and\s+)?then\b/i, 1)[0].replace(/^the\s+/i, '').trim();
     const all = /^(?:all (?:the )?(?:enemies|foes|opponents)|everyone|all of them|both (?:enemies|foes))$/i.test(aim);
+    // An opener has no enemy roster until RPG_ENCOUNTER is processed.
+    // Resolve the same input again against the actual spawned targets.
+    if (!state.combat) return { action: 'ITEM', offensive: true, raw, target: all ? 'All enemies' : aim,
+        description: items.length === 1 ? items[0].name : undefined, candidates: items.map(it => it.name) };
     const hits = exactMatches(foes, aim);
     const targets = hits.length ? hits : aim ? matchFreeformEnemies(state, aim) : foes;
     const target = all ? 'All enemies' : targets.length === 1 ? targets[0].name : undefined;
@@ -3098,6 +3116,56 @@ function thrownItemCommand(state, raw) {
     }
     return { action: 'ITEM', offensive: true, description: items.length === 1 ? items[0].name : undefined,
         target, candidates: items.length > 1 ? items.map(it => it.name) : undefined, needsIntent: items.length > 1 || !target };
+}
+
+export function openingItemAttempt(state, text) {
+    if (state.combat || !text) return null;
+    const parsed = M.command(text);
+    if (parsed) {
+        if (parsed.action !== 'ITEM') return null;
+        const carried = carriedConsumable(state, parsed.description);
+        if (carried?.offense) return { ...parsed, offensive: true };
+        return !carried && familiarOffense(parsed.description) ? { invalid: true } : null;
+    }
+    // Keep ordinary story projectiles on the strike path when there is
+    // no offensive stack. A story item event alone can never create ammo.
+    if (!state.inventory.some(it => it.offense)) return null;
+    const raw = scrubStoryActionText(actionClause(text));
+    if (!raw) return null;
+    // Accept "ambush the Scout with my Small Bomb" as the same named
+    // item and target as "throw my Small Bomb at the Scout".
+    const use = raw.replace(/\bambush\s+([^,.!?]+?)\s+with\s+([^,.!?]+)/i, 'throw $2 at $1')
+        .replace(/\buse\s+([^,.!?]+?)\s+to\s+ambush\s+/i, 'throw $1 at ');
+    const attempt = thrownItemCommand(state, use);
+    if (!attempt) return null;
+    if (withheldAction(text) || STORY_NEGATED_STRIKE_RE.test(raw) || /[?？]/u.test(raw) ||
+        detectOtherActorSubject(state, state.party[0], raw)) return { invalid: true };
+    return attempt;
+}
+
+// Use the registered stack and actual encounter roster. A malformed opener
+// cannot become a basic strike, an extra inventory debit or a free debuff.
+function resolveOpeningItem(state, attempt, tags, events, visible) {
+    const actor = currentActor(state);
+    if (!actor || !actor.pc || attempt.invalid || state.combat?.phase !== 'player' ||
+        itemUsePrevented(visible(), true)) return false;
+    const cmd = attempt.raw ? thrownItemCommand(state, attempt.raw) : attempt;
+    if (!cmd || cmd.invalid || (cmd.commandActor && !sameName(cmd.commandActor, actor.name))) return false;
+    const choices = tags.filter(t => t.name === 'ITEM');
+    if (choices.length > 1 || (!choices.length && (state.contextualCombat || state.chatRecovery === 'strict' ||
+        state.chatItem === 'ai' || !state.forgiving))) return false;
+    const data = choices.length ? choices[0].data : { item: cmd.description, target: cmd.target };
+    const itemName = data?.item ?? data?.name;
+    const verdict = state.contextualCombat ? normalizeItemVerdict(data?.verdict) : 'hit';
+    if (!verdict || typeof itemName !== 'string' || typeof data.target !== 'string' ||
+        data.targets != null || data.team != null || (data.actor != null && !sameName(data.actor, actor.name)) ||
+        (cmd.description && !sameName(cmd.description, itemName)) ||
+        (cmd.candidates && (!cmd.candidates.includes(itemName) || state.chatItem === 'code')) ||
+        (cmd.target ? !sameName(cmd.target, data.target) : sameName(data.target, 'All enemies'))) return false;
+    const item = carriedConsumable(state, itemName);
+    if (!item?.offense || !offensiveTargets(state, item, data.target).length) return false;
+    useOffensiveItem(state, actor, item, data.target, events, verdict, !state.combat.playerAmbush);
+    return true;
 }
 
 function matchItemClause(state, actor, stripped) {
@@ -3676,7 +3744,7 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         !/[?？]/u.test(fullRaw)) {
         // An object in a later plan or incidental clause is not this turn's item.
         const [attempt] = raw.split(/\b(?:then|while (?:holding|carrying|wearing))\b/i, 1);
-        const props = state.inventory.filter(it => isImprovisedProp(it) && mentionsProp(attempt, it.name));
+        const props = state.inventory.filter(it => isImprovisedProp(it) && intendsPropUse(state, attempt, it.name));
         if (props.length === 1) {
             const targets = matchFreeformEnemies(state, attempt);
             return { action: 'ITEM', description: props[0].name, target: targets.length === 1 ? targets[0].name : undefined };
@@ -5209,6 +5277,27 @@ function normalizeItemVerdict(raw) {
     return ['hit', 'glancing', 'miss'].includes(verdict) ? verdict : '';
 }
 
+// A name inside a combatant or an arena detail is not the object of a
+// player's action. Preserve explicit use even with a namesake in the scene.
+function intendsPropUse(state, attempt, name) {
+    if (!mentionsProp(attempt, name)) return false;
+    let text = identityKey(attempt);
+    const key = identityKey(name);
+    for (const entry of [...activeEnemies(state), ...state.party]) {
+        const label = identityKey(entry.name);
+        if (label !== key && label.includes(key)) text = text.replaceAll(label, ' ');
+    }
+    if (!mentionsProp(text, name)) return false;
+    const literal = escapeRe(key);
+    if (activeEnemies(state).some(e => sameName(e.name, name)) && DIRECT_STRIKE_VERB_RE.test(text) &&
+        !new RegExp('\\b(?:with|using|my|our)\\s+' + literal, 'iu').test(text)) return false;
+    if (new RegExp('(?:^|\\b)(?:use|using|with|throw|toss|swing|hurl|hold up|angle|aim|raise|flash|smash|drop|break|scatter|deploy|reflect|shine|brandish|activate|show|open|pour|light|wave|push|pull|fire|launch|smear|spray)\\s+(?:(?:my|our|the|a|an)\\s+)?' +
+        literal + '(?![\\p{L}\\p{N}])', 'iu').test(text)) return true;
+    if (new RegExp(literal + '(?:で|を使|を投|を振|をかざ|로|으로)', 'u').test(text)) return true;
+    if (activeEnemies(state).some(e => sameName(e.name, name)) || DIRECT_STRIKE_VERB_RE.test(text)) return false;
+    return new RegExp('\\b(?:my|our)\\s+' + literal + '(?![\\p{L}\\p{N}])', 'iu').test(text);
+}
+
 // Validate one bounded effect before accepting any other events. Improvising
 // never permanently changes the item's registered properties.
 function improvisedUse(state, hint, data) {
@@ -5266,7 +5355,7 @@ function offensiveTargets(state, item, target) {
 
 // Resolve only the stored effect. Share cover, resistances, combos, kill
 // credit and escalation with strikes, without weapon procs or skill costs.
-function useOffensiveItem(state, actor, item, target, events, verdict = 'hit') {
+function useOffensiveItem(state, actor, item, target, events, verdict = 'hit', consumeTurn = true) {
     const targets = offensiveTargets(state, item, target);
     if (!targets.length || !actor || actor !== currentActor(state)) return;
     const status = itemStatus(item, state.codeAutoStatuses !== false);
@@ -5295,7 +5384,7 @@ function useOffensiveItem(state, actor, item, target, events, verdict = 'hit') {
     item.qty -= 1;
     if (!item.qty) state.inventory = state.inventory.filter(entry => entry !== item);
     tally(state, 'items');
-    useTurn(state, actor, events);
+    if (consumeTurn) useTurn(state, actor, events);
 }
 
 // Forecast from the same resolver, including stuns and lethal area hits.
@@ -6383,7 +6472,7 @@ function recordNemeses(state, combat) {
     for (const enemy of combat.enemies) {
         const rawName = String(enemy?.name ?? '').trim();
         const key = identityKey(rawName);
-        if (!key || RESERVED_COMBAT_NAMES.has(rawName.toLowerCase()) || /\s+#?\d+$/.test(rawName)) continue;
+        if (!key || RESERVED_COMBAT_NAMES.has(rawName.toLowerCase()) || numberedRole(rawName)) continue;
         const idx = list.findIndex((entry) => identityKey(entry.name) === key);
         const inParty = state.party.some((m) => identityKey(m.name) === key);
         if (enemy.state === 'killed' || enemy.defected || inParty) {
@@ -7663,6 +7752,26 @@ function doClothing(state, data, events) {
     say(events, 'info', outfit ? `${target.name} clothing: ${outfit}.` : `${target.name} clothing cleared.`);
 }
 
+// Keep only the place labels needed to identify a move. A rename should
+// preserve a zone correction even if the next report uses the older label.
+function linkPlace(state, { from, to, public: visible = true, manual = false, region = state.scene?.region }) {
+    if (!nameChange(from, to)) return;
+    const list = state.placeAliases ??= [];
+    const old = placeProfile(list, from, region);
+    const target = placeProfile(list, to, region);
+    if (old === null || target === null || (target && target !== old && !manual)) return;
+    if (old && !manual && !old.publicName && identityKey(old.name) !== identityKey(from)) return;
+    const labels = [...new Set([from, ...(old?.aliases ?? []), ...(target?.aliases ?? [])])];
+    for (const entry of new Set([old, target])) if (entry) list.splice(list.indexOf(entry), 1);
+    const place = { name: to, region, aliases: labels.filter(n => n !== to) };
+    if (!visible) place.publicName = old?.publicName || from;
+    list.push(place);
+    if (list.length > 200) list.shift();
+    if (state.scene && placeProfile(list, state.scene.location, state.scene.region) === place) {
+        state.scene.location = place.publicName || place.name;
+    }
+}
+
 function doScene(state, data, events, { fromFix = false, fromAuxiliary = false } = {}) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return;
     if (isBoolTrue(data.clear)) {
@@ -7676,7 +7785,6 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
         return;
     }
     const prev = state.scene ?? {};
-    const prevLocKey = norm(prev.location ?? '');
     const next = { ...prev };
     let changed = false;
     for (const [key, maxLen] of [
@@ -7695,23 +7803,21 @@ function doScene(state, data, events, { fromFix = false, fromAuxiliary = false }
             }
         }
     }
-    const nextLocKey = norm(next.location ?? '');
-    const locationMoved = Boolean(nextLocKey && prevLocKey && nextLocKey !== prevLocKey);
-    if (locationMoved && !fromFix) delete state.pinnedSceneZone;
+    if (state.placeAliases && next.location) {
+        const place = placeProfile(state.placeAliases, next.location, next.region);
+        if (place) next.location = place.publicName || place.name;
+    }
+    if (state.pinnedSceneZone && changedPlace(prev, next, state.placeAliases ?? [])) delete state.pinnedSceneZone;
     if ('zone' in data) {
         const zone = R.normalizeSceneZone(data.zone);
         if (!zone && data.zone && events) say(events, 'warn', 'Unclear zone. Confirm Safe or Dangerous in RPG_SCENE.');
-        const keepPinned =
-            fromAuxiliary &&
-            !locationMoved &&
-            state.pinnedSceneZone &&
-            state.pinnedSceneZone.locKey === nextLocKey;
+        const keepPinned = fromAuxiliary && state.pinnedSceneZone;
         if (zone && !keepPinned) {
             if (next.zone !== zone) {
                 next.zone = zone;
                 changed = true;
             }
-            if (fromFix) state.pinnedSceneZone = { locKey: nextLocKey, zone };
+            if (fromFix) state.pinnedSceneZone = { zone };
             else if (!fromAuxiliary) delete state.pinnedSceneZone;
         }
     }
@@ -8097,6 +8203,7 @@ function applyFix(state, fix, rng, events, index = -1) {
     const before = events.length;
     switch (fix?.op) {
         case 'codex': {
+            if (fix.kind === 'locations' && fix.action === 'rename') linkPlace(state, { ...fix, manual: true });
             if (fix.kind !== 'npcs') break;
             const name = canonicalName(state, fix.from);
             if (fix.action === 'roster') {
@@ -8639,7 +8746,8 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
     const phase = state.combat?.phase;
     if (phase === 'player') {
         return found.filter(t => {
-            if (pending?.offensive && t.name === 'STATUS' && !isBoolTrue(t.data?.independent) && t.data?.targetSide !== 'party' &&
+            if (pending?.offensive && t.name === 'STATUS' && !isBoolTrue(t.data?.independent) && !t.data?.attacker &&
+                !isBoolTrue(t.data?.remove) && t.data?.targetSide !== 'party' &&
                 offensiveTargets(state, findItem(state, pending.description), pending.target)
                     .some(e => sameName(e.name, t.data?.target))) return false;
             if (t.name !== 'TAKE') return true;
@@ -8705,6 +8813,7 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
 function acceptChatReply(state, found, events, visible) {
     const pending = state.combat?.pending;
     if (pending?.action === 'ITEM' && pending.invalid) return false;
+    if ((pending?.offensive || pending?.hint?.offensive) && itemUsePrevented(visible(), true)) return false;
     if (state.contextualCombat && (pending?.offensive || pending?.hint?.offensive)) {
         const decisions = found.filter(t => playerEvents.has(t.name));
         const tag = decisions[0];
@@ -8741,11 +8850,12 @@ function acceptChatReply(state, found, events, visible) {
     if (pending.needsIntent) {
         if (decisions.length !== 1) return false;
         const cmd = decideChatAction(state, pending, decisions[0]);
-        if (!cmd || (cmd.action === 'ITEM' && itemUsePrevented(visible()))) return false;
+        if (!cmd || (cmd.action === 'ITEM' && !pending.hint?.offensive &&
+            itemUsePrevented(visible(), !!carriedConsumable(state, cmd.description)?.offense))) return false;
         reserve(state, '', pending.seed, events, cmd);
         return !state.combat.pending.invalid;
     }
-    if (pending.action === 'ITEM' && itemUsePrevented(visible())) return false;
+    if (pending.action === 'ITEM' && !pending.offensive && itemUsePrevented(visible())) return false;
     if (pending.offensive && decisions.length && (decisions.length !== 1 || decisions[0].name !== 'ITEM' ||
         !sameName(decisions[0].data?.item ?? decisions[0].data?.name, pending.description) ||
         !sameName(decisions[0].data?.target, pending.target) || decisions[0].data?.targets != null ||
@@ -8814,15 +8924,6 @@ export function applyMessage(state, message, index, tags = null, answered = null
     let prose;
     const visible = () => (prose ??= liveProse(message.mes));
     let found = isAi ? tags ?? parseTags(message.mes) : [];
-    const attempt = state.combat?.pending;
-    // A single item verdict owns both its effect and its inventory debit.
-    // Keep enemy responses and arena changes, discard duplicate side effects.
-    const itemVerdict = state.contextualCombat && (attempt?.hint?.improvise || attempt?.offensive ||
-        attempt?.hint?.offensive || (attempt?.needsIntent && found.some(t =>
-            t.name === 'ITEM' && carriedConsumable(state, t.data?.item ?? t.data?.name)?.offense)));
-    if (isAi && itemVerdict) {
-        found = found.filter(t => playerEvents.has(t.name) || ['ENV', 'ATTACK', 'OPTIONS'].includes(t.name));
-    }
     if (isAi && state.combat?.phase === 'player' && !acceptChatReply(state, found, events, visible)) {
         const p = state.combat.pending;
         if (p.cost || p.payments?.length) refundPendingSkill(state, p, events);
@@ -8833,11 +8934,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
         const update = saved && saved.hash === hashString(message.mes ?? '') ? saved.update : null;
         let evidenceText;
         const evidence = () => (evidenceText ??= identityProse(message.mes));
-        const reports = identityReports(found, update, evidence, {
+        const identities = identityReports(found, update, evidence, {
             strictTags: message.extra?.momentum_identity === 1, strictTracker: saved?.identityVersion === 1,
-        }).filter(r => r.kind === 'npcs');
+        });
+        for (const r of identities) {
+            if (r.kind === 'locations' && r.status === 'confirmed') linkPlace(state, r);
+        }
+        const reports = identities.filter(r => r.kind === 'npcs');
         let changes = reports.filter(r => r.status === 'confirmed');
-        if (!reports.length && state.forgiving && !state.combat && state.party.some(m => !m.pc && / #?\d+$/.test(m.name)) &&
+        if (!reports.length && state.forgiving && !state.combat && state.party.some(m => !m.pc && numberedRole(m.name)) &&
             !found.some(tag => tag.name === 'RENAME') && /name/i.test(message.mes)) {
             changes = attributedReveals(state.party, evidence());
         }
@@ -8881,7 +8986,15 @@ export function applyMessage(state, message, index, tags = null, answered = null
             delete state.combat.lastDefenseInput;
         }
         let acted = false;
-        if (answered?.is_user || pendingDefInput) {
+        const openingItem = !phase && answered?.is_user && found.some(t => t.name === 'ENCOUNTER' && t.data)
+            ? openingItemAttempt(state, answered.mes) : null;
+        const openingTags = found;
+        if (openingItem) {
+            // Exactly one action can open a fight. Never execute a second
+            // FIGHT/SHOOT or let a redundant TAKE spend the same item.
+            found = found.filter(t => !playerEvents.has(t.name) &&
+                !(t.name === 'TAKE' && findItem(state, t.data?.item ?? t.data?.name)?.offense));
+        } else if (answered?.is_user || pendingDefInput) {
             found = itemEvents(state, found, actionClause(answered?.mes ?? pendingDefInput), pending, pendingDefItem, visible);
         }
         const defenseByMember = phase === 'defense' && pendingDefInput && found.some((t) => t.name === 'POS')
@@ -9029,7 +9142,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
             });
             flushDeferredGear();
         };
+        let itemResolved = false;
         const flushDeferredOpeningStrike = () => {
+            if (openingItem && !itemResolved && state.combat && !state.gameOver) {
+                itemResolved = true;
+                acted = resolveOpeningItem(state, openingItem, openingTags, events, visible);
+                if (!acted) say(events, 'warn', 'Opening item use could not be confirmed. No item was spent.');
+            }
             if (!deferredOpeningStrike) return;
             const pendingStrike = deferredOpeningStrike;
             deferredOpeningStrike = null;
@@ -9215,7 +9334,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
             ) {
                 deferredPos.push(data);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS', 'SPOT', 'EVADE'].includes(name)) {
-                if (name === 'STATUS' && bindAttackDebuff(state, incomingAttacks, data)) return;
+                if (name === 'STATUS') {
+                    if (bindAttackDebuff(state, incomingAttacks, data)) return;
+                    // An item already resolved its own effect. A follow-up
+                    // debuff only applies through its actual attack/defense.
+                    if ((openingItem || (state.contextualCombat && (pending?.offensive || pending?.propUse))) &&
+                        !isBoolTrue(data.independent) && !isBoolTrue(data.remove)) return;
+                }
                 let effectiveData = data;
                 if (name === 'POS' && state.combat && !(data?.spot ?? data?.where ?? data?.at ?? data?.prop ?? data?.location)) {
                     const whoQuery = cleanQueryName(data?.target, 40);
@@ -9358,7 +9483,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
         // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
         if (state.forgiving && !state.gameOver && state.combat && visible().trim()) {
-            if (!phase && !acted && !state.combat.ambush && state.combat.phase === 'player' && answered?.is_user) {
+            if (!phase && !openingItem && !acted && !state.combat.ambush && state.combat.phase === 'player' && answered?.is_user) {
                 const opening = state.chatAction !== 'ai' && state.chatRecovery !== 'strict' && detectStoryOpeningStrike(state, answered.mes);
                 if (opening) {
                     const visibleOpenProse = visible();
@@ -9582,9 +9707,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
     const fixes = message.extra?.momentum_fixes;
     if (Array.isArray(fixes) && fixes.length) {
         state.usesEngine = true;
-        const allowed = validate?.(state, fixes, index);
-        fixes.forEach((fix, n) => {
-            if (!allowed || allowed[n]) applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events, index);
+        const allowed = validate?.(state, fixes, index) ?? fixes;
+        allowed.forEach((fix, n) => {
+            if (fix) applyFix(state, fix, makeRng(hashString(`${rollSeed}|fix|${n}`)), events, index);
         });
         settle(state, makeRng(hashString(`${rollSeed}|fixsettle`)), events);
     }
@@ -9632,7 +9757,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
     // A roll saved on the message when the AI was told about it wins, so changing the theme
     // list or the settings later can't change a fight already under way.
     const stored = storedRoll(message.extra?.momentum_encounter);
-    if (!stored && detectStoryOpeningStrike(state, message?.mes)) return;
+    if (!stored && (detectStoryOpeningStrike(state, message?.mes) || openingItemAttempt(state, message?.mes)?.offensive)) return;
     const rollSeed = turnSeed(message) ?? index;
     // Otherwise tied to the message (not the reply), so swipes don't reroll; resending does.
     const withCap =
@@ -9901,12 +10026,18 @@ export function replayChat(chat, options = {}) {
         create() {
             const state = createState(options);
             if (carry) applyCarry(state, carry);
+            if (Array.isArray(options.worldStart?.locations)) {
+                for (const p of options.worldStart.locations.slice(-200)) {
+                    if (!p?.name || !Array.isArray(p.aliases) || !p.aliases.length) continue;
+                    (state.placeAliases ??= []).push({ name: p.name, region: p.region, publicName: p.publicName, aliases: p.aliases });
+                }
+            }
             if (Array.isArray(initialFixes) && initialFixes.length) {
                 const initEv = [];
                 state.usesEngine = true;
-                const allowed = validate(state, initialFixes, -1);
-                initialFixes.forEach((fix, n) => {
-                    if (!allowed || allowed[n]) applyFix(state, fix, makeRng(hashString(`init|fix|${n}`)), initEv);
+                const allowed = validate(state, initialFixes, -1) ?? initialFixes;
+                allowed.forEach((fix, n) => {
+                    if (fix) applyFix(state, fix, makeRng(hashString(`init|fix|${n}`)), initEv);
                 });
                 settle(state, makeRng(hashString('init|fixsettle')), initEv);
             }

@@ -41,6 +41,13 @@ export function rosterMatches(list, name) {
 /** Scripts written without spaces between words, where names can't be found by word edges. */
 export const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
 
+// A numeric suffix is a spawn label only after a separator or in a script
+// commonly written without spaces. Preserve IDs such as K-9 and C3.
+export function numberedRole(name) {
+    if (typeof name !== 'string') return false;
+    return /(?:\s|#|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}])\p{Nd}+$/u.test(name);
+}
+
 /** Only explicit author questions pause play. Unclear actions stay in play. */
 export function isOutOfCharacter(message) {
     return Boolean(message?.is_user && /^\s*(?:\[ooc\]|(?:\[|\({1,2})?\s*ooc\s*:)/i.test(message.mes));

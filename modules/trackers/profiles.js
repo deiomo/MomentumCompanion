@@ -1,8 +1,8 @@
-import { recordFields } from '../identityReview.js';
+import { recordFields, evidenceContext, namePattern } from '../identityReview.js';
 // Profile metadata is derived from the timeline or player corrections. It
 // must never be accepted as ordinary fields from a tracker completion.
 import { identityKey } from '../engine/text.js';
-import { cleanIdentity, supportedReturn, verifiedPassage } from '../engine/npcIdentity.js';
+import { cleanIdentity, supportedReturn } from '../engine/npcIdentity.js';
 
 export const NOTES = ['bonds', 'memories', 'knows', 'wrongBelief', 'secrets'];
 // Named links describe the current location. A new list replaces the old one.
@@ -10,6 +10,37 @@ export const PROFILE_LISTS = [...NOTES, 'people', 'contains'];
 export const PROFILE_KINDS = ['npcs', 'locations'];
 export const labels = entry => [entry.name, ...(entry.aliases ?? []), ...(entry.formerNames ?? []), entry.publicName].filter(Boolean);
 export const matches = (entry, name) => labels(entry).some(n => identityKey(n) === identityKey(name));
+// A venue can share its name with a venue in a different region. Only
+// exact and verified labels carry game rules. null means ambiguous, while
+// undefined means a genuinely new place may be recorded.
+export function placeProfile(list, name, region, parent) {
+    const key = identityKey(name);
+    if (!key) return;
+    const area = identityKey(region);
+    const container = identityKey(parent);
+    let best, score = -1;
+    for (const entry of list) {
+        const primary = identityKey(entry.name) === key;
+        if (!primary && !(entry.aliases || entry.publicName || entry.formerNames)) continue;
+        if (!primary && !matches(entry, name)) continue;
+        if (area && entry.region && identityKey(entry.region) !== area) continue;
+        if (container && entry.partOf && identityKey(entry.partOf) !== container) continue;
+        const rank = (primary ? 4 : 0) + (area && entry.region ? 2 : 0) + (container && entry.partOf ? 1 : 0);
+        if (rank > score) {
+            score = rank;
+            best = entry;
+        } else if (rank === score) best = null;
+    }
+    return best;
+}
+
+export function changedPlace(before, after, places) {
+    if (before?.region && after?.region && identityKey(before.region) !== identityKey(after.region)) return true;
+    if (!before?.location || !after?.location || identityKey(before.location) === identityKey(after.location)) return false;
+    const old = placeProfile(places, before.location, before.region);
+    return !old || old !== placeProfile(places, after.location, after.region);
+}
+
 export function profile(list, name) {
     const key = identityKey(name);
     if (!key) return;
@@ -231,6 +262,26 @@ export function reassignRole(world, actor, at) {
     world.npcs.push({ name: actor.origin, legacyId: actor.id, actorId: actor.id, firstSeen: at, updatedAt: at });
 }
 
+// All three values must appear in the cited passage, with a directed
+// disclosure. Merely mentioning someone nearby does not tell them a secret.
+function disclosedTo(story, row, fact) {
+    const context = evidenceContext(story, row.evidence, row.from, row.to, fact);
+    if (!context) return false;
+    // Negation within the known fact is allowed ("the door is not locked").
+    // Strip the literal fact first, then check the communication itself.
+    const factPattern = namePattern(fact);
+    if (/\b(?:not|never|didn['’]t|doesn['’]t|would|could|might|if|unless|will|plans? to|refused|denied|no)\b|[?？]/iu.test(
+        context.sentence.replace(factPattern, ''))) return false;
+    // Mark exact spans once. Punctuation in names (e.g. Guard #2) must
+    // remain matchable, while literal punctuation cannot stand in for a name.
+    const tokens = [factPattern, namePattern(row.from), namePattern(row.to)].map(p => '(' + p.source + ')');
+    const marked = context.quote.replace(new RegExp(tokens.join('|') + '|[@#~]', 'giu'),
+        (_, message, sender, receiver) => message ? '~' : sender ? '@' : receiver ? '#' : ' ');
+    return /@\s+(?:\w+ly\s+)?(?:told|tells?|informed|informs?|warned|warns?|showed|shows?|whisper(?:ed|s)? to|said to|says to|confided in|dit à|dijo a|sagte zu)\s+#(?!['’]s)\s*[:,“"«-]*\s*(?:that |about |que |dass )?[“"«]?~/iu.test(marked) ||
+        /@\s+(?:shared|shares|revealed|reveals|whispered|whispers|sent|sends|explained|explains)\s+~\s+(?:to|with)\s+#(?!['’]s)/iu.test(marked) ||
+        /#\s+(?:(?:learned|learnt|heard|learns|hears) from|was (?:told|informed) by)\s+@\s+(?:that )?~/iu.test(marked);
+}
+
 export function updateKnowledge(world, update, at, prose) {
     const remove = (npc, field, notes) => {
         if (!npc?.[field]?.length || npc.locks?.includes(field) || !notes?.length) return;
@@ -249,7 +300,7 @@ export function updateKnowledge(world, update, at, prose) {
         const target = profile(world.npcs, row.to);
         if (!source || !target || source === target || !prose || target.locks?.includes('knows')) continue;
         const fact = [...(source.knows ?? []), ...(source.secrets ?? [])].find(note => identityKey(note) === identityKey(row.fact));
-        if (!fact || !verifiedPassage(prose(), row.evidence, row.from, row.to, fact)) continue;
+        if (!fact || !disclosedTo(prose(), row, fact)) continue;
         observe(target, { knows: [fact] }, at, prose);
     }
 }

@@ -258,3 +258,132 @@ test('mentioning an absent witness does not inject their private knowledge', () 
     const present = run([reply('Mara arrives.', { scene: { npcs: ['Mara'] } })], absent);
     assert.match(buildWorldPrompt(present.world), /hidden passage/);
 });
+
+test('reused roles in different scripts address the latest holder after continuing or dismissing', () => {
+    for (const label of ['Guard 2', 'Guard ２', 'Guard ٢', '衛兵2', 'Guard #２']) {
+        const first = run([join(label), reveal(label, 'Tomas')]);
+        const battle = reply(tag('ENCOUNTER', { enemies: [label], ambush: false }));
+        const both = run([battle, join(label), reveal(label, 'Nia')], first);
+        assert.deepEqual(both.state.party.map(m => m.name), ['Alex', 'Tomas', 'Nia']);
+        const [old, next] = both.state.party.slice(1);
+        assert.notEqual(old.actorId, next.actorId);
+        assert.equal(both.world.npcs.find(n => n.aliases?.includes(label))?.actorId, next.actorId);
+        const after = run([reply(tag('LEAVE', { name: label }))], both);
+        assert.deepEqual(after.state.party.map(m => m.name), ['Alex', 'Tomas']);
+        assert.equal(after.state.party[1].actorId, old.actorId);
+    }
+});
+
+test('a private name within a longer public label never expands twice in either prompt', () => {
+    for (const full of ['Riku Asmodeius', 'Dr. Riku']) {
+        const current = run([join(role), reveal(role, 'Riku', secret), reveal(role, full)]);
+        for (const { state, world } of [current, run([], current)]) {
+            assert.deepEqual(world.npcs.map(n => n.name), [full]);
+            for (const text of [buildStatePrompt(state), buildWorldPrompt(world)]) {
+                assert.ok(text.includes(full));
+                assert.doesNotMatch(text, /Asmodeius Asmodeius|Dr\. Dr\./);
+            }
+        }
+    }
+    const { world } = run([join(role), reveal(role, 'Tomás', secret), reply('News.', {
+        scene: { npcs: [role] }, news: [{ name: 'Report', event: '昨日Toma\u0301sが来た。 Tomásina stayed home.' }],
+    })]);
+    assert.match(buildWorldPrompt(world), /昨日Pointman 2が来た。 Tomásina stayed/);
+});
+
+test('false disclosures and another patient’s revival cannot change knowledge or recruitment', () => {
+    const fact = 'the key is brass';
+    for (const evidence of ['Nia never told Mara that the key is brass.', 'Nia told Eva the key is brass while Mara slept.',
+        'If Nia tells Mara the key is brass, we lose.', 'Mara told Nia the key is brass.', 'Nia asked if Mara knew the key is brass.']) {
+        const { world } = run([actor('Nia', { secrets: [fact] }), actor('Mara'), reply(evidence,
+            { transfers: [{ from: 'Nia', to: 'Mara', fact, evidence }] })]);
+        assert.ok(!world.npcs.find(n => n.name === 'Mara').knows?.includes(fact));
+    }
+    for (const line of ['A healer revived Dara’s brother.', 'A healer revived Dara 2.', 'A healer revived Dara Vale.',
+        'If a healer revived Dara, they would rejoice.', '“A healer revived Dara.” he lied.']) {
+        const lifeEvidence = line.match(/a healer revived Dara/i)[0];
+        const { state, world } = run([dead, reply(line, { npcs: [{ name: 'Dara', lifeState: 'alive', lifeEvidence }] }), join('Dara')]);
+        assert.equal(state.party.length, 1, line);
+        assert.equal(world.npcs[0].lifeState, 'deceased');
+    }
+    for (const evidence of ['Pointman 2 is Tomas, according to a forged document.', 'I dreamed that Pointman 2 is Tomas.']) {
+        const { state } = run([join(role), reply(evidence, { identities: [{ from: role, name: 'Tomas', public: true,
+            status: 'confirmed', evidence: 'Pointman 2 is Tomas' }] })]);
+        assert.equal(state.party[1].name, role);
+    }
+});
+
+test('a location reveal holds the current field encounter until an actual move', () => {
+    const start = reply('Arrival.', { scene: { region: 'North', location: 'Station 9', zone: 'Safe' },
+        locations: [{ name: 'Station 9', region: 'North' }] }, [{ op: 'scene', zone: 'Dangerous' }]);
+    const chat = [start, reveal('Station 9', 'Haven', { kind: 'locations' }),
+        reply(tag('SPOT', { foes: 'Patrol', turns: 4 }), { scene: { location: 'Haven', zone: 'Safe' } }),
+        reply('Still here.', { scene: { location: 'Station 9', zone: 'Safe' } })];
+    const { state, world } = run(chat);
+    assert.equal(world.scene.zone, 'Dangerous');
+    assert.equal(state.scene.zone, 'Dangerous');
+    assert.equal(state.encounter.pending.turnsLeft, 3);
+    const next = run([...chat, reply('A different town.', { scene: { location: 'Haven', region: 'South', zone: 'Safe' } })]);
+    assert.equal(next.state.scene.zone, 'Safe');
+    assert.equal(next.world.scene.zone, 'Safe');
+    assert.equal(next.state.encounter.pending, null);
+});
+
+test('location eviction preserves the current hazard, manual locks and private aliases', () => {
+    const base = reply('Arrival.', { scene: { location: 'Station 9', npcs: ['Jim'] },
+        locations: [{ name: 'Station 9' }], news: [{ name: 'Dispatch', event: 'A convoy leaves Haven at seven.' }] });
+    const first = run([base, reveal('Station 9', 'Haven', { kind: 'locations', ...secret }),
+        reply('Lock.', null, [{ op: 'codex', kind: 'locations', from: 'Station 9', action: 'edit',
+            fields: { rules: 'Current hazards' }, locks: ['rules'] }])]);
+    const fill = Array.from({ length: 201 }, (_, i) => ({ name: 'Port ' + i }));
+    const { world } = run([reply('Atlas.', { locations: fill })], first);
+    assert.equal(world.locations.length, 200);
+    assert.equal(world.locations.find(p => p.id === first.world.locations[0].id)?.rules, 'Current hazards');
+    assert.match(buildWorldPrompt(world), /A convoy leaves Station 9 at seven/);
+    assert.doesNotMatch(buildWorldPrompt(world), /Haven/);
+});
+
+test('same-name locations keep their own rules, stable IDs and edits across continuation', () => {
+    const tavern = (region, rules) => reply('Arrival.', { scene: { location: 'Tavern', region },
+        locations: [{ name: 'Tavern', region, rules }] });
+    const visits = [tavern('Madrid', 'No guns'), tavern('Tokyo', 'No magic')];
+    const pair = run(visits);
+    assert.equal(pair.world.locations.length, 2);
+    const [madrid, tokyo] = pair.world.locations;
+    const corrected = run([...visits, reply('Rename the earlier venue.', null, [{ op: 'codex', kind: 'locations',
+        action: 'rename', id: madrid.id, from: 'Tavern', to: 'Casa Azul' }])]);
+    assert.equal(corrected.world.locations.find(p => p.id === madrid.id).name, 'Casa Azul');
+    assert.equal(corrected.world.scene.location, 'Tavern');
+    assert.equal(corrected.state.scene.location, 'Tavern');
+    const next = run([reply('Lock.', null, [{ op: 'codex', kind: 'locations', action: 'edit',
+        id: tokyo.id, from: 'Tavern', fields: { rules: 'No swords' }, locks: ['rules'] }])], pair);
+    assert.equal(next.world.locations.find(p => p.id === madrid.id).rules, 'No guns');
+    const prompt = buildWorldPrompt(next.world, { battle: true });
+    assert.match(prompt, /No swords/);
+    assert.doesNotMatch(prompt, /No guns/);
+    const { world } = run([reply('City.', { scene: { location: 'Starfall' }, locations: [{ name: 'Starfall Depot', rules: 'No fire' }] })]);
+    assert.doesNotMatch(buildWorldPrompt(world, { battle: true }), /No fire/);
+});
+
+test('direct disclosure may communicate a negative fact from a numbered source', () => {
+    const fact = 'the door is not locked';
+    const evidence = 'Guard #2 told Mara that the door is not locked.';
+    const { world } = run([actor('Guard #2', { secrets: [fact] }), actor('Mara'),
+        reply(evidence, { transfers: [{ from: 'Guard #2', to: 'Mara', fact, evidence }] })]);
+    assert.deepEqual(world.npcs.find(n => n.name === 'Mara').knows, [fact]);
+});
+
+test('a simultaneous rename preserves a manual zone, while a new room with similar punctuation releases it', () => {
+    const first = reply('Arrival.', { scene: { location: 'Station 9', zone: 'Safe' }, locations: [{ name: 'Station 9' }] },
+        [{ op: 'scene', zone: 'Dangerous' }]);
+    const evidence = 'Station 9 is A-12.';
+    const renamed = reply(evidence, { scene: { location: 'A-12', zone: 'Safe' },
+        identities: [{ from: 'Station 9', name: 'A-12', kind: 'locations', status: 'confirmed', public: true, evidence }] });
+    const chat = [first, renamed, reply(tag('SCENE', { zone: 'Safe / Dangerous' }))];
+    const { state, world } = run(chat);
+    assert.equal(state.scene.zone, 'Dangerous');
+    assert.equal(world.scene.zone, 'Dangerous');
+    const next = run([...chat, reply('A different room.', { scene: { location: 'A12', zone: 'Safe' } })]);
+    assert.equal(next.state.scene.zone, 'Safe');
+    assert.equal(next.world.scene.zone, 'Safe');
+});

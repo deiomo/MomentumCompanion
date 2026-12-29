@@ -169,6 +169,7 @@ for (const [name, preset] of [['Simple', loadSimplePreset()], ['Unlimited', load
         const text = id => preset.prompts.find(p => p.identifier === id).content;
         assert.match(text('momentum-bridge'), /"offense":"area"/);
         assert.match(text('momentum-bridge'), /one item and one action, zero Momentum/i);
+        assert.match(text('momentum-classes'), /opens combat with a carried offensive item.*RPG_ITEM.*playerAmbush/);
         assert.match(text('momentum-defense'), /save offensive items for a player turn/);
     });
 }

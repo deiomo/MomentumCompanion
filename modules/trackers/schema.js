@@ -155,6 +155,9 @@ export function cleanScene(raw) {
         if (key === 'captive') {
             const cap = normalizeSceneCaptive(value);
             if (cap !== null) scene.captive = cap;
+        } else if (key === 'zone') {
+            const zone = normalizeSceneZone(value);
+            if (zone) scene.zone = zone;
         } else if (key === 'activity') {
             const act = normalizeSceneActivity(value);
             if (act) scene.activity = act;
@@ -165,7 +168,6 @@ export function cleanScene(raw) {
             if (text && !EMPTY.test(text)) scene[key] = text;
         }
     }
-    if (scene.zone) scene.zone = normalizeSceneZone(scene.zone) || scene.zone;
     return Object.keys(scene).length ? scene : null;
 }
 

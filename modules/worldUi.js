@@ -9,7 +9,7 @@ import { undoDependencies } from './trackers/timeline.js';
 import { scanCodex } from './trackers/review.js';
 import { NPC_SECTIONS, LOCATION_SECTIONS, profileFieldLength } from './trackers/schema.js';
 import { placeLinks, relatedActivity } from './trackers/references.js';
-import { NOTES, PROFILE_LISTS, suggestions, apart } from './trackers/profiles.js';
+import { NOTES, PROFILE_LISTS, suggestions, apart, placeProfile } from './trackers/profiles.js';
 import { nameChange, LIFE_STATES } from './engine/npcIdentity.js';
 import { nameKey, identityKey } from './engine/text.js';
 import { hasSceneState, renderSceneBadges, sceneState } from './sceneBadges.js';
@@ -681,14 +681,15 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         const majors = npcs ? matches.filter((entry) => entry.major !== false) : matches;
         const minors = npcs ? matches.filter((entry) => entry.major === false) : [];
         const entries = [...majors, ...minors];
-        // After a pin the world is rebuilt: keep the same NPC selected by name.
+        // Keep the same profile selected across a rebuild, even with namesakes.
         if (state.selected && !entries.includes(state.selected)) {
-            state.selected = entries.find((entry) => entry.name === state.selected.name) ?? null;
+            state.selected = entries.find(entry => state.selected.id ? entry.id === state.selected.id : entry.name === state.selected.name) ?? null;
         }
         if (!entries.includes(state.selected)) state.selected = entries[0] ?? null;
         const item = (entry) => {
             const label = entry.type ? `${entry.name} · ${entry.type}` : entry.name + (entry.archived ? ' · archived' : '');
-            const node = button(label, 'momentum-codex-item', () => {
+            const place = tab.key === 'locations' && (entry.region || entry.partOf);
+            const node = button(place ? label + ' · ' + place : label, 'momentum-codex-item', () => {
                 state.selected = entry;
                 draw();
             });
@@ -726,15 +727,17 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const entry = state.selected;
             const from = entry.name;
             const kind = tab.key;
+            const findTarget = (pool, name) => npcs ? pool.find(n => identityKey(n.name) === identityKey(name))
+                : placeProfile(pool, name, entry.region);
             const submit = async change => {
                 const op = npcs && change.action === 'rename' ? 'rename' : 'codex';
-                const target = change.to && world[kind].find(e => identityKey(e.name) === identityKey(change.to));
+                const target = change.to && findTarget(world[kind], change.to);
                 const next = await onCorrect({ op, kind, from, id: entry.id, ...(target && { targetId: target.id }), ...change });
                 if (!next) return;
                 world = next;
                 close();
                 if (change.action === 'rename') {
-                    state.selected = world[kind].find(n => identityKey(n.name) === identityKey(change.to));
+                    state.selected = world[kind].find(n => n.id === entry.id) ?? world[kind].find(n => identityKey(n.name) === identityKey(change.to));
                     search.value = state.query = '';
                 }
                 draw();
@@ -758,9 +761,10 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 const separate = button('Keep separate', 'momentum-world-btn', () => submit({ action: 'separate', to: input.value.trim() }));
                 const check = () => {
                     const link = nameChange(from, input.value);
-                    const target = link && pool.find(n => identityKey(n.name) === identityKey(link.to));
+                    const target = link && findTarget(pool, link.to);
                     take.clear();
-                    const problem = !target ? '' : npcs ? mergeBlock(entry, target, getCompanions())
+                    const problem = target === null ? 'Several places match. Choose a unique name first.'
+                        : !target ? '' : npcs ? mergeBlock(entry, target, getCompanions())
                         : apart(entry, target) ? 'Undo Keep separate first.' : overflowProblem(entry, target);
                     save.disabled = !link || Boolean(problem);
                     save.textContent = target ? 'Confirm merge' : 'Rename';

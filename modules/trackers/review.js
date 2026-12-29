@@ -1,18 +1,21 @@
 // Diagnostics are read-only. A matching first name is a review lead, never
 // sufficient evidence to link two profiles.
 import { identityKey } from '../engine/text.js';
-import { PROFILE_KINDS, profile, suggestionIndex } from './profiles.js';
+import { PROFILE_KINDS, profile, placeProfile, suggestionIndex } from './profiles.js';
 
 export function scanCodex(world) {
     const issues = [];
     for (const kind of PROFILE_KINDS) {
         const entries = world[kind];
         const suggestions = suggestionIndex(entries);
+        const current = kind === 'locations' && (placeProfile(entries, world.scene?.location, world.scene?.region)
+            ?? placeProfile(entries, world.scene?.location));
         const ids = new Set(entries.map(e => e.id));
         const seen = new Set();
         for (const entry of entries) {
             const flag = reason => issues.push({ kind, entry, reason });
             for (const other of suggestions(entry)) {
+                if (kind === 'locations' && entry.region && other.region && identityKey(entry.region) !== identityKey(other.region)) continue;
                 const pair = [entry.id ?? entry.name, other.id ?? other.name].sort().join('|');
                 if (seen.has(pair)) continue;
                 seen.add(pair);
@@ -28,7 +31,7 @@ export function scanCodex(world) {
             if (entry.apart?.some(id => !ids.has(id))) flag('A separated profile is no longer in the Codex');
             if (entry.lifeReview) flag(entry.lifeReview);
             if (entry.actorReview) flag('Actor ID differs from the current roster');
-            if (kind === 'locations' && entry.region && world.scene?.region && profile(entries, world.scene.location) === entry &&
+            if (current === entry && entry.region && world.scene?.region &&
                 identityKey(entry.region) !== identityKey(world.scene.region)) {
                 flag('Region differs from the current scene · ' + world.scene.region);
             }
@@ -97,7 +100,7 @@ export function reviewRoster(world, tiers, carry, restored) {
         }
         for (const e of Array.isArray(carry?.world?.[kind]) ? carry.world[kind] : []) {
             if (!e?.name) continue;
-            const copy = restored?.[kind]?.find(p => p.name === e.name);
+            const copy = restored?.[kind]?.find(p => p.name === e.name && (!e.id || p.id === e.id));
             if (!copy || (e.id && e.id !== copy.id) || (e.actorId && e.actorId !== copy.actorId) ||
                 e.publicName !== copy.publicName || e.locks?.some?.(key => !copy.locks?.includes(key))) {
                 issues.push('Earlier chat · review carried profile ' + e.name);

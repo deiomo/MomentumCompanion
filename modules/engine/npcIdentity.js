@@ -1,8 +1,8 @@
-import { plain, namePattern, verifiedPassage, verifiedIdentity } from '../identityReview.js';
+import { plain, namePattern, verifiedPassage, verifiedIdentity, evidenceContext } from '../identityReview.js';
 export { namePattern, verifiedPassage };
 // Only explicit identity links are authoritative. A shared role, first name,
 // or appearance in the same scene is insufficient to merge two actors.
-import { identityKey, nameKey, NO_SPACES } from './text.js';
+import { identityKey, nameKey, NO_SPACES, numberedRole } from './text.js';
 
 export const PC_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 export const PLACEHOLDER_NAMES = new Set([
@@ -51,8 +51,8 @@ export function nameChange(source, destination) {
 function previousLabel(npc) {
     if (npc?.previousName) return npc.previousName;
     const labels = [npc?.nickname, ...(Array.isArray(npc?.aliases) ? npc.aliases : [])]
-        .filter(n => typeof n === 'string' && /\s+#?\d+$/.test(n));
-    return labels.length === 1 && !/\s+#?\d+$/.test(npc?.name) ? labels[0] : '';
+        .filter(numberedRole);
+    return labels.length === 1 && !numberedRole(npc?.name) ? labels[0] : '';
 }
 
 export function replyNameChanges(tags, npcs) {
@@ -89,8 +89,8 @@ export function attributedReveals(party, prose) {
     const links = [];
     for (const raw of prose.split(/\r?\n/)) {
         const line = raw.trim().replaceAll('*', '');
-        const match = line.match(/^(.{1,36} #?\d+)(?:['’]s (?:real )?name is |(?:\s*:\s*| (?:says|replies|answers)[,:] +)["“]?(?:my (?:real )?name is |(?:my )?name['’]s ))([\p{L}\p{M}'’-]+(?: [\p{L}\p{M}'’-]+){0,2})[.!]?[”"]?$/iu);
-        if (!match || !party.some(m => !m.pc && identityKey(m.name) === identityKey(match[1]))) continue;
+        const match = line.match(/^(.{1,40}?\p{Nd}+)(?:['’]s (?:real )?name is |(?:\s*:\s*| (?:says|replies|answers)[,:] +)["“]?(?:my (?:real )?name is |(?:my )?name['’]s ))([\p{L}\p{M}'’-]+(?: [\p{L}\p{M}'’-]+){0,2})[.!]?[”"]?$/iu);
+        if (!match || !numberedRole(match[1]) || !party.some(m => !m.pc && identityKey(m.name) === identityKey(match[1]))) continue;
         if (!match[2].split(' ').every(part => /^[\p{Lu}\p{Lo}]/u.test(part))) continue;
         links.push({ name: 'RENAME', data: { from: match[1], to: match[2] } });
     }
@@ -184,24 +184,45 @@ export function renameInCombat(state, from, to) {
 // model interprets the scene, but must cite one passage in this actual reply.
 export const LIFE_STATES = ['alive', 'missing', 'deceased'];
 const statuses = ['confirmed', 'unknown', 'suspected', 'claimed', 'false'];
-// Redaction errs on the side of privacy in languages without word
-// separators. Evidence matching remains strict even for short names.
-export function redactName(text, name, label) {
-    const pattern = NO_SPACES.test(name)
-        ? new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
-        : namePattern(name, 'giu');
-    return text.replace(pattern, () => label);
+
+// Match source text once. Public labels also participate so a short
+// private name inside "Dr. Riku" or "Riku Vale" cannot expand it again.
+export function redactNames(text, replacements) {
+    if (!replacements.length) return text;
+    const labels = new Map();
+    for (const { from, to } of replacements) {
+        if (!from || !to || from === to) continue;
+        labels.set(identityKey(from), to);
+        if (!labels.has(identityKey(to))) labels.set(identityKey(to), null);
+    }
+    const names = [...labels.keys()].filter(Boolean).sort((a, b) => b.length - a.length);
+    if (!names.length) return text;
+    const alternatives = names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    // Latin labels may be embedded in Japanese prose. Still distinguish
+    // Tomas from Tomasina. Keep these boundaries separate from evidence.
+    const pattern = new RegExp(alternatives.join('|'), 'giu');
+    const word = /[\p{L}\p{M}\p{N}_]/u;
+    return text.normalize('NFC').replace(pattern, (name, at, source) => {
+        const label = labels.get(identityKey(name));
+        if (!label) return name;
+        if (!NO_SPACES.test(name)) {
+            const before = source[at - 1], after = source[at + name.length];
+            if ([before, after].some(c => c && word.test(c) && !NO_SPACES.test(c))) return name;
+        }
+        return label;
+    });
 }
 
 const FAILED = /\b(?:not|couldn['’]t|didn['’]t|failed|attempt(?:ed|s)?|try|tried|hopes?|wish(?:es)?|might|may|would|could|if|will|unable|refused|rumou?red|unsuccessful(?:ly)?|wasn['’]t)\b|[?？]/iu;
-const RETURN_PATIENT = /\b(?:revived|resurrected|reanimated|revives|resurrects|reanimates|resucitó|ressuscit[eé])\s+@|\b(?:brought|restored|brings)\s+@\s+(?:back\s+)?(?:to\s+life|from\s+the\s+dead)/iu;
+const RETURN_PATIENT = /\b(?:revived|resurrected|reanimated|revives|resurrects|reanimates|resucitó|ressuscit[eé])\s+@(?=$|[.,;!?。！"”]|\s+(?:and|with|at|in|from|on|after|before|by|using|during|again|today|yesterday|last)\b)|\b(?:brought|restored|brings)\s+@\s+(?:back\s+)?(?:to\s+life|from\s+the\s+dead)/iu;
 const RETURN_SUBJECT = /@\s+(?:(?:(?:is|was|has been|had been|got)\s+(?:successfully\s+)?(?:revived|resurrected|reanimated))|(?:(?:is|was|came|returned|has returned|was brought|was restored)\s+(?:back\s+)?(?:to life|from the dead|alive (?:again|after all)))|survived|faked (?:his|her|their|the) death|never died|revivió|wurde wiederbelebt)\b|@['’]s death was (?:faked|a mistake)\b/iu;
 
 export function supportedReturn(prose, quote, name) {
-    if (!prose || !verifiedPassage(prose(), quote, name)) return false;
+    const context = prose && evidenceContext(prose(), quote, name);
+    if (!context || FAILED.test(context.sentence)) return false;
     // Bind the return to the named person. Visiting a grave or seeing
     // someone else's resurrection does not establish this actor's return.
-    return plain(quote).split(/(?<=[.!?。！？])\s*/u).some(sentence => {
+    return (context.quote + context.right).split(/(?<=[.!?。！？])\s*/u).some(sentence => {
         if (FAILED.test(sentence)) return false;
         const marked = sentence.replaceAll('@', ' ').replace(namePattern(name, 'giu'), '@');
         return RETURN_PATIENT.test(marked) || RETURN_SUBJECT.test(marked);

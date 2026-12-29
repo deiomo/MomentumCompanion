@@ -1,6 +1,6 @@
 // Player corrections only. A prefix or shared nickname can suggest a pair,
 // but neither is evidence for unattended identity changes.
-import { identityKey } from '../engine/text.js';
+import { identityKey, numberedRole } from '../engine/text.js';
 import { nameChange } from '../engine/npcIdentity.js';
 import { apart, labels, profile, suggestionIndex, PROFILE_LISTS } from './profiles.js';
 import { NPC_FIELDS, LOCATION_FIELDS, LIST_LENGTH } from './schema.js';
@@ -83,7 +83,7 @@ export function duplicatePairs(entries, companions = []) {
         pair.auto = [keep, drop].every(e => counts.get(e) === 1 && !e.publicName && !e.hidden &&
             !e.apart?.length && !e.locks?.length && !e.actorReview && !e.lifeReview && e.lifeState !== 'deceased' &&
             !e.identities?.some(r => r.status !== 'confirmed' || r.conflict || r.public !== true) &&
-            !/\s+#?\d+$/u.test(e.name) && !companions.some(n => identityKey(n) === identityKey(e.name)));
+            !numberedRole(e.name) && !companions.some(n => identityKey(n) === identityKey(e.name)));
     }
     return pairs;
 }

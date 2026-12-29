@@ -3,8 +3,8 @@
 import { selectReport } from './coverage.js';
 import { identityKey, NO_SPACES } from '../engine/text.js';
 import { mentionedProfiles } from '../identityReview.js';
-import { redactName } from '../engine/npcIdentity.js';
-import { profile, labels } from './profiles.js';
+import { redactNames } from '../engine/npcIdentity.js';
+import { profile, labels, placeProfile } from './profiles.js';
 import { labelIndex, shortName } from './core.js';
 import { isMentioned, placeLinks } from './references.js';
 export { isMentioned } from './references.js';
@@ -49,7 +49,7 @@ update from the newest message with stated or clearly implied facts, exact names
     if (fields.alife) lines.push(`* \`alife\`: active threads on and off screen (online, offline, goals, relations${settings.trackNews === false ? '' : ', factions, developments'}). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.`);
     if (fields.npcs) lines.push(`* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. keep minor profiles brief. record established facts only. keep A-Life plans and Nemesis possibilities separate from confirmed changes.
 * npc: age, race/species, role, statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
-* location: type, scale, partOf (direct parent), contains (direct sublocations), access (ways in/out and nearby destinations), traffic (usual occupants), people (associated npcs), actions (activities/services), objects (resources), rules (restrictions/dangers), time (hours, shifts or cycles). respect condition and local time. usual visitors are not necessarily present. keep neighboring places separate.
+* location: include region to distinguish same-named places. type, scale, partOf (direct parent), contains (direct sublocations), access (ways in/out and nearby destinations), traffic (usual occupants), people (associated npcs), actions (activities/services), objects (resources), rules (restrictions/dangers), time (hours, shifts or cycles). respect condition and local time. usual visitors are not necessarily present. keep neighboring places separate.
 * use exact names for links. replace people or contains with the full current list only when changed. send "[clear]" for explicitly removed whereabouts, emotion, condition, owner, links, traffic, services, objects, rules, schedule or access. omit guesses and unchanged details.
 * use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels separately and directly stating they refer to the same person or place). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
 * update personal bonds ("other person — trust or grievance"), memories (including being spared, betrayed or defeated), ambition, loyalty, condition, knows, wrongBelief and secrets only when changed. send short additions to npc note lists. keep each person's knowledge separate. lifeState is alive, missing or deceased. defeat, unconsciousness or absence alone do not mean death. a return from death requires lifeEvidence quoting the named character and explanation in the newest story.
@@ -92,7 +92,7 @@ export function buildTrackerRequest(world, recent, companions = [], settings = {
     if (filtered) world = selectReport(world, settings);
     const recentText = recent.map(r => r.text).join(' ');
     const people = labelIndex(world.npcs);
-    const currentPlace = world.scene?.location && profile(world.locations, world.scene.location);
+    const currentPlace = world.scene?.location && placeProfile(world.locations, world.scene.location, world.scene.region);
     const mentioned = mentionedNpcs(world.npcs, recentText, people.lookup);
     const current = [
         ...(companions.length ? ['Current party companions: ' + companions.join(', ')] : []),
@@ -178,16 +178,14 @@ export function buildWorldPrompt(world, options = {}) {
     for (const entry of [...world.npcs, ...world.locations]) {
         for (const [secret, knownBy] of Object.entries(entry.hidden ?? {})) {
             const label = entry.publicName || entry.name;
-            replacements.push([secret, label]);
+            replacements.push({ from: secret, to: label });
             const here = knownBy.map(n => profile(world.npcs, n) ?? { name: n })
                 .filter(n => witnessesHere.has(identityKey(n.name))).map(n => n.publicName || n.name);
             if (here.length) witnesses.push(label + ' is ' + secret + ' (known here only by ' + here.join(', ') + ')');
         }
     }
     // Also redact names repeated in news, relationships and A-Life text.
-    for (const [secret, label] of replacements.sort((a,b) => b[0].length - a[0].length)) {
-        text = redactName(text, secret, label);
-    }
+    text = redactNames(text, replacements);
     if (witnesses.length) text += '\nPrivate identities. Keep public labels for actions. ' + witnesses.join(' | ');
     if (world.npcs.some(n => n.lifeState || n.bonds || n.memories || n.knows || n.wrongBelief)) {
         text += '\nFor TALK/ACT, recruitment and rival encounters, respect individual loyalties, memories, knowledge and mistaken beliefs. Missing people need a return scene. Deceased people cannot act again without an established explanation.';
@@ -257,7 +255,7 @@ function worldBlock(world, { mentions = '', battle = false } = {}) {
         if (minor.length) lines.push(`*  ${major.length ? 'Minor NPCs met recently' : 'Other known NPCs'}: ${cut(minor.map((npc) => npc.name).join(', '), 200)}`);
     }
     const locations = labelIndex(world.locations);
-    const place = scene?.location && locations.lookup(scene.location);
+    const place = scene?.location && placeProfile(world.locations, scene.location, scene.region);
     const notes = loc => placeNotes(loc, battle, !battle && placeLinks(world, loc, people, locations));
     if (place) lines.push(`*  This place: ${cut(notes(place), battle ? 250 : 400)}`);
     if (place && (place.traffic || place.people || place.time || place.objects || place.actions || place.rules)) {

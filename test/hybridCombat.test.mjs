@@ -283,3 +283,140 @@ test('Hybrid RPG_ITEM accepts mixed-case verdicts/effects/statuses and name fall
     assert.equal(freeformBomb.combat.enemies[0].maxHp - freeformBomb.combat.enemies[0].hp, 6);
     assert.equal(qty(freeformBomb, 'Small Bomb'), 1);
 });
+
+test('item verdicts keep identity, movement, clothing and a separate incoming debuff', () => {
+    const evidence = 'Pointman 2 is Tomas.';
+    for (const input of ['[ITEM → Scout] Small Bomb', 'I throw the Small Bomb at Scout.', mirror.mes]) {
+        const isProp = input === mirror.mes;
+        const name = isProp ? 'Mirror' : 'Small Bomb';
+        const start = gm(tag('JOIN', { name: 'Pointman 2' }) + tag('GIVE', { item: name, qty: 2 }) +
+            tag('ENCOUNTER', { enemies: ['Scout'], ambush: false }));
+        const result = gm(evidence + item({ item: name }) + tag('RENAME', { from: 'Pointman 2', to: 'Tomas', public: true, evidence }) +
+            tag('POS', { target: 'Sol', pos: 'cover', spot: 'barricade' }) + tag('ENV', { objects: ['barricade'] }) +
+            tag('CLOTHING', { target: 'Sol', outfit: 'Torn shirt' }) + tag('TAKE', { item: name }) +
+            tag('STATUS', { target: 'Scout', status: 'STUNNED' }));
+        const state = run([start, user(input), result]);
+        assert.equal(state.party[1].name, 'Tomas');
+        assert.equal(state.party[0].pos, 'cover');
+        assert.equal(state.party[0].clothing, 'Torn shirt');
+        assert.equal(qty(state, name), isProp ? 2 : 1);
+        assert.ok(!state.combat.enemies[0].statuses.STUNNED);
+        const attack = tag('ATTACK', { attacker: 'Knight', target: 'Sol', name: 'Dust Toss' }) +
+            tag('STATUS', { attacker: 'Knight', target: 'Sol', status: 'BLINDED' });
+        const solo = gm(tag('GIVE', { item: name }) + tag('ENCOUNTER', { enemies: ['Scout', 'Knight'], ambush: false }));
+        for (const verdict of ['clean', 'full']) {
+            const after = run([solo, user(input), gm(item({ item: name }) + attack), user('I roll.'),
+                gm(tag('DEFEND', { results: [{ attacker: 'Knight', target: 'Sol', verdict, move: 'roll' }] }))]);
+            assert.equal(after.party[0].statuses.BLINDED, verdict === 'full' ? 2 : undefined);
+        }
+    }
+});
+
+test('target and scenery words cannot authorize using a carried prop', () => {
+    for (const [prop, target, action] of [['Mirror', 'Mirror Golem', 'I attack Mirror Golem with my sword.'],
+        ['鏡', '鏡の騎士', '鏡の騎士を斬る'], ['Ash', 'Ash', 'I punch Ash.'], ['Glass', 'Scout', 'I kick Scout through a glass door.']]) {
+        const base = [gm(tag('JOIN', { name: 'Mira' }) + tag('GIVE', { item: prop, slot: 'item' }) +
+            tag('ENCOUNTER', { enemies: [target], ambush: false })), user(action)];
+        const attacked = run([...base, gm(tag('FIGHT', { target, verdict: 'hit' }))]);
+        assert.deepEqual(attacked.combat.acted, ['Sol'], action);
+        const denied = run([...base, gm(item({ item: prop, target, consume: true }))]);
+        assert.equal(qty(denied, prop), 1);
+        assert.deepEqual(denied.combat.acted, []);
+    }
+});
+
+test('chat and HUD both spend a released miss and preserve an intercepted throw', () => {
+    for (const input of ['[ITEM → Scout] Small Bomb', 'I throw my Small Bomb at Scout.']) {
+        for (const [line, spent] of [['You throw it but Scout walks away untouched.', true],
+            ['Scout pins your wrist before you can throw the bomb.', false]]) {
+            const s = run([setup(), user(input), gm(line + item({ item: 'Small Bomb', verdict: 'miss' }))]);
+            assert.equal(qty(s, 'Small Bomb'), spent ? 1 : 2);
+            assert.equal(s.combat.acted.includes('Sol'), spent);
+        }
+    }
+});
+
+test('an on-field item ambush resolves the stack once and keeps the first turn through swipes', () => {
+    const start = gm(tag('SCENE', { zone: 'Dangerous' }) + tag('GIVE', { item: 'Small Bomb', qty: 2 }) +
+        tag('SPOT', { foes: 'Lookout', turns: 4 }));
+    const input = user('From hiding I throw my Small Bomb at Lookout.');
+    const encounter = tag('ENCOUNTER', { enemies: ['Lookout'], ambush: false });
+    const duplicate = tag('TAKE', { item: 'Small Bomb' }) + tag('FIGHT', { actor: 'Sol', target: 'Lookout', verdict: 'hit' }) +
+        tag('STATUS', { target: 'Lookout', status: 'STUNNED' }) + tag('ATTACK', { attacker: 'Lookout', target: 'Sol' });
+    const cache = {};
+    const first = run([start], { cache });
+    assert.match(previewChatAction(first, input.mes), /Opening item/);
+    const prompt = buildStatePrompt(first, { playerMessage: input.mes });
+    assert.match(prompt, /Opening item attack.*RPG_ITEM/);
+    assert.doesNotMatch(prompt, /OPENING STRIKE DETECTED/);
+    const mixed = run([start, input, gm(encounter + tag('ITEM', {
+        name: 'Small Bomb', target: 'Lookout', verdict: 'Glancing',
+    }) + duplicate)]);
+    const lookout = mixed.combat.enemies[0];
+    assert.equal(lookout.maxHp - lookout.hp, 3);
+    assert.equal(qty(mixed, 'Small Bomb'), 1);
+    assert.deepEqual(mixed.combat.acted, []);
+    for (const [verdict, damage] of [['hit', 6], ['glancing', 3], ['miss', 0], ['unknown', 0]]) {
+        const chat = [start, input, gm(encounter + item({ item: 'Small Bomb', target: 'Lookout', verdict }) + duplicate)];
+        const state = run(chat, { cache });
+        const foe = state.combat.enemies[0];
+        assert.equal(foe.maxHp - foe.hp, damage);
+        assert.equal(qty(state, 'Small Bomb'), verdict === 'unknown' ? 2 : 1);
+        assert.equal(state.party[0].momentum, 25);
+        assert.deepEqual(state.combat.acted, []);
+        assert.equal(state.combat.phase, 'player');
+        assert.equal(foe.statuses.STUNNED, undefined);
+        assert.deepEqual(state, run(chat));
+        assert.deepEqual(run([start], { cache }), first);
+    }
+});
+
+test('opening items respect area, status-only, actor, target and enemy surprise', () => {
+    const start = gm(tag('GIVE', { item: 'Flashbang', qty: 2 }) + tag('GIVE', { item: 'Small Bomb', qty: 2 }));
+    const encounter = tag('ENCOUNTER', { enemies: ['Scout', 'Knight'], playerAmbush: true });
+    const group = user('I lob a Flashbang at all enemies.');
+    const reply = item({ item: 'Flashbang', target: 'All enemies' });
+    const hit = run([start, group, gm(encounter + reply)]);
+    assert.equal(qty(hit, 'Flashbang'), 1);
+    for (const foe of hit.combat.enemies) {
+        assert.equal(foe.hp, foe.maxHp);
+        assert.ok(foe.statuses.BLINDED);
+    }
+    for (const response of [reply + reply, item({ item: 'Flashbang' }), item({ item: 'Small Bomb', target: 'All enemies' }),
+        item({ item: 'Flashbang', actor: 'Mira', target: 'All enemies' }), 'You fail to throw it.' + reply, '']) {
+        const state = run([start, group, gm(encounter + response)]);
+        assert.deepEqual(state.inventory.map(it => it.qty), [2, 2]);
+        assert.ok(state.combat.enemies.every(e => e.hp === e.maxHp && !e.statuses.BLINDED));
+    }
+    const enemy = run([start, group, gm(tag('ENCOUNTER', { enemies: ['Scout'], ambush: true }) + reply)]);
+    assert.equal(qty(enemy, 'Flashbang'), 2);
+    assert.equal(enemy.combat.phase, 'defense');
+});
+
+test('normal opening throws use an action, ambushes keep it, and refused throws spend nothing', () => {
+    const start = gm(tag('GIVE', { item: 'Small Bomb', qty: 2 }) +
+        tag('SPOT', { foes: 'Scout', turns: 4 }) + tag('JOIN', { name: 'Mira' }));
+    const opening = tag('ENCOUNTER', { enemies: ['Scout'], ambush: false });
+    const use = tag('ITEM', { item: 'Small Bomb', actor: 'Sol', target: 'Scout', verdict: 'hit' });
+    const play = (text, decision = use, opts) => run([start, user(text), gm(opening + decision)], opts);
+    for (const text of ['I throw my Small Bomb at Scout.', '[ITEM → Scout] Small Bomb']) {
+        const s = play(text);
+        assert.equal(qty(s, 'Small Bomb'), 1);
+        assert.deepEqual(s.combat.acted, ['Sol']);
+    }
+    for (const text of ['I ambush the Scout with a Small Bomb.', 'From cover I use my Small Bomb on Scout.']) {
+        const s = play(text);
+        assert.equal(s.combat.playerAmbush, true);
+        assert.equal(qty(s, 'Small Bomb'), 1);
+        assert.deepEqual(s.combat.acted, []);
+    }
+    for (const text of ['I do not throw my Small Bomb at Scout.', 'Should I throw the Small Bomb at Scout?',
+        'I throw my Small Bomb at Scout if he moves.', 'I throw my Small Bomb at Mira.', '[Mira ITEM → Scout] Small Bomb']) {
+        const s = play(text);
+        assert.equal(qty(s, 'Small Bomb'), 2, text);
+        assert.deepEqual(s.combat.acted, []);
+    }
+    const code = play('I lob my Small Bomb at Scout.', '', { contextualCombat: false, chatItem: 'code', chatTarget: 'code' });
+    assert.equal(qty(code, 'Small Bomb'), 1);
+    assert.deepEqual(code.combat.acted, ['Sol']);
+});
