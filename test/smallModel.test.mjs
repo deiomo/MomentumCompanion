@@ -320,3 +320,16 @@ test('forgiving defense recovers per-member verdicts from [PLAN] and spotless pr
     assert.equal(mixed.party[0].hp, 21, 'Kou resolved as clean');
     assert.equal(mixed.party[1].hp, 16, 'Hana resolved as glancing');
 });
+
+test('parseTags handles large malformed apostrophe and whitespace comments without quadratic slowdown', () => {
+    const ws = ' '.repeat(16000);
+    const apostrophes = `<!-- RPG_STATUS {note: ${"it's ".repeat(3000)}} -->`;
+    const spaced = `<!-- RPG_STATUS {a:${ws}'x${ws}'} -->`;
+    const started = performance.now();
+    const parsedA = parseTags(apostrophes);
+    const parsedB = parseTags(spaced);
+    const elapsed = performance.now() - started;
+    assert.equal(parsedA.length, 1);
+    assert.equal(parsedB.length, 1);
+    assert.ok(elapsed < 500, `expected linear parse under 500ms, took ${elapsed.toFixed(1)}ms`);
+});

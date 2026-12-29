@@ -72,6 +72,20 @@ function extractFirstObject(text) {
     return null;
 }
 
+function prevNonSpace(str, index) {
+    for (let j = index - 1; j >= 0; j--) {
+        if (!/\s/.test(str[j])) return str[j];
+    }
+    return '';
+}
+
+function nextNonSpace(str, index) {
+    for (let j = index + 1; j < str.length; j++) {
+        if (!/\s/.test(str[j])) return str[j];
+    }
+    return '';
+}
+
 /** Converts single-quoted JSON strings into double-quoted strings without breaking apostrophes in unquoted words. */
 function convertSingleQuotedStrings(input) {
     let out = '';
@@ -93,7 +107,7 @@ function convertSingleQuotedStrings(input) {
             } else if (c === '\\') {
                 escaped = true;
             } else if (c === "'") {
-                const next = input.slice(i + 1).match(/^\s*(.)/)?.[1] ?? '';
+                const next = nextNonSpace(input, i);
                 // Closing quote of a JSON key or value sits right before :, ,, }, ], or end-of-input.
                 if (!next || /^[:,}\]]$/.test(next)) {
                     out += '"';
@@ -112,7 +126,7 @@ function convertSingleQuotedStrings(input) {
             quote = '"';
             out += c;
         } else if (c === "'") {
-            const prev = i === 0 ? '' : input.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
+            const prev = prevNonSpace(input, i);
             if (!prev || /^[{[:,]$/.test(prev)) {
                 quote = "'";
                 out += '"';
@@ -208,8 +222,8 @@ function repairLooseJson(raw) {
         .map((p) => {
             if (p.str) return p.text;
             return p.text
-                .replace(/(:\s*)([^"{}\[\],]+?)(\s*(?:[,}\]]|$))/g, (_m, pre, val, post) => pre + quoteBareToken(val) + post)
-                .replace(/(\[\s*)([^"{}\[\]]+?)(\s*\])/g, (_m, open, inner, close) => {
+                .replace(/(:\s*)([^\s"{}\[\],][^"{}\[\],]*)(?=[,}\]]|$)/g, (_m, pre, val) => pre + quoteBareToken(val))
+                .replace(/(\[\s*)([^\s"{}\[\]][^"{}\[\]]*)(\])/g, (_m, open, inner, close) => {
                     const fixed = inner
                         .split(',')
                         .map((tok) => (tok.trim() ? quoteBareToken(tok) : tok))
@@ -227,7 +241,7 @@ function parseJsonLoose(body) {
     const text = String(body ?? '')
         .trim()
         .replace(/^```(?:json|js|html)?\s*/i, '')
-        .replace(/\s*```$/i, '')
+        .replace(/```$/, '')
         .trim();
     if (!text) return {};
     const cleaned = text
@@ -276,7 +290,7 @@ function readComment(body, offset, raw, found) {
             continue;
         }
         if (c === "'") {
-            const prev = i === 0 ? '' : body.slice(0, i).match(/(\S)\s*$/)?.[1] ?? '';
+            const prev = prevNonSpace(body, i);
             if (!prev || /^[{[:,]$/.test(prev)) {
                 quote = "'";
                 continue;

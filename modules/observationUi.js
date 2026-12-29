@@ -1,3 +1,10 @@
+const labelKey = value => String(value ?? '').normalize('NFC').trim().toLowerCase();
+const nameInUse = (world, name) => {
+    const target = labelKey(name);
+    return (world.npcs ?? []).some(n =>
+        [n.name, n.publicName, ...(n.aliases ?? []), ...(n.formerNames ?? [])].some(l => labelKey(l) === target));
+};
+
 // Shared by both Codex views. Treat all tracker values as plain text.
 export function observationRows(world, save, buttonClass = '') {
     return (world.unresolved ?? []).map(item => {
@@ -41,7 +48,7 @@ export function observationRows(world, save, buttonClass = '') {
                 box.append(hint);
             }
         }
-        if (!world.npcs.some(n => n.name === item.row.name)) add('Create ' + item.row.name, 'create');
+        if (!nameInUse(world, item.row.name)) add('Create ' + item.row.name, 'create');
         add('Dismiss', 'dismiss');
         return box;
     });

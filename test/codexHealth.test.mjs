@@ -247,3 +247,23 @@ test('undo aborts when a dependent edit moves to a different active swipe', () =
     later.swipe_id++;
     assert.throws(() => undoPlan(ctx, rows[1], 'remove', affected), /changed/);
 });
+
+test('restorePlan pads earlier trimmed slots with undone markers instead of sparse array holes', () => {
+    const msg = reply('At the inn.', { name: 'Mina' });
+    const { id } = read([msg]).world.npcs[0];
+    msg.extra.momentum_fixes = [
+        { op: 'undone' },
+        { op: 'undone' },
+        { op: 'codex', action: 'archive', kind: 'npcs', id, from: 'Mina', value: true },
+    ];
+    const ctx = { chat: [msg], chatMetadata: {} };
+    const snap = takeSnapshot(ctx);
+    msg.extra.momentum_fixes = [];
+    const changes = restorePlan(ctx, snap);
+    const restored = changes.get(0).momentum_fixes;
+    assert.equal(restored.length, 3);
+    assert.deepEqual(restored[0], { op: 'undone' });
+    assert.deepEqual(restored[1], { op: 'undone' });
+    assert.equal(0 in restored && 1 in restored, true, 'array must have no sparse holes');
+    assert.equal(restored[2].action, 'archive');
+});

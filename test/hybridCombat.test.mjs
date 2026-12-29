@@ -257,3 +257,29 @@ test('expiring STRIPPED ends the combat penalty and preserves the recorded outfi
     assert.equal(run(chat.slice(0, 3), opts).party[0].statuses.STRIPPED, 1);
     assert.deepEqual(run(chat, opts), run(chat, { nsfw: true }));
 });
+
+test('Hybrid RPG_ITEM accepts mixed-case verdicts/effects/statuses and name fallback while still rejecting invalid values', () => {
+    const improvised = run([
+        setup(),
+        mirror,
+        gm(tag('ITEM', { actor: 'Sol', name: 'Mirror', target: 'Scout', effect: 'Status', status: 'off balance', verdict: 'GLANCING' })),
+    ]);
+    assert.deepEqual(improvised.combat.acted, ['Sol']);
+    assert.deepEqual(improvised.combat.enemies[0].statuses, { 'OFF-BALANCE': 1 });
+
+    const bomb = run([
+        setup(),
+        user('[ITEM → Scout] Small Bomb'),
+        gm(tag('ITEM', { actor: 'Sol', name: 'Small Bomb', target: 'Scout', verdict: 'Glancing' })),
+    ]);
+    assert.equal(bomb.combat.enemies[0].maxHp - bomb.combat.enemies[0].hp, 3);
+    assert.equal(qty(bomb, 'Small Bomb'), 1);
+
+    const freeformBomb = run([
+        setup(),
+        user('I throw the Small Bomb at Scout.'),
+        gm(tag('ITEM', { actor: 'Sol', name: 'Small Bomb', target: 'Scout', verdict: 'HIT' })),
+    ]);
+    assert.equal(freeformBomb.combat.enemies[0].maxHp - freeformBomb.combat.enemies[0].hp, 6);
+    assert.equal(qty(freeformBomb, 'Small Bomb'), 1);
+});

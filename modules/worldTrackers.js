@@ -183,7 +183,12 @@ function showCodex() {
     if (latest) openCodex(latest.world, {
         onPin: (npc, tier) => current() && !saving ? pinNpc(npc, tier) : null, getPins: chatPins,
         getCompanions: () => tierInput().companions,
-        onMerge: onFixRef && (pairs => current() && !saving && mergeNpcs(chat, pairs)),
+        onMerge: onFixRef && (async pairs => {
+            if (!current() || saving) return null;
+            saving = true;
+            try { return await mergeNpcs(chat, pairs); }
+            finally { saving = false; }
+        }),
         autoMerge: () => getContext().chatMetadata?.momentum_auto_merge === true,
         setAutoMerge: enabled => current() && !saving && setAutoMerge(enabled),
         corrections: () => {
@@ -212,16 +217,21 @@ function showCodex() {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
             }
-            if (fix.op === 'rename') {
-                const keep = mergeEntries(latest.world.npcs, tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
-                if (keep) return mergeNpcs(chat, [{ drop: entry, keep, take: fix.take }]);
-            }
             if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(latest.world.npcs, name) === entry)) {
                 toastr.warning('Remove this companion from the active party before marking them deceased.', 'Momentum');
                 return null;
             }
-            const saved = await onFixRef(fix);
-            return saved && getContext().chat === chat ? latest?.world : null;
+            saving = true;
+            try {
+                if (fix.op === 'rename') {
+                    const keep = mergeEntries(latest.world.npcs, tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
+                    if (keep) return await mergeNpcs(chat, [{ drop: entry, keep, take: fix.take }]);
+                }
+                const saved = await onFixRef(fix);
+                return saved && getContext().chat === chat ? latest?.world : null;
+            } finally {
+                saving = false;
+            }
         }),
     });
 }

@@ -123,6 +123,7 @@ export function restorePlan(context, snapshot) {
         for (const [position, fix] of saved.fixes) {
             if (!Number.isInteger(position) || position < 0 || position > 100000 || !editable(fix)) throw new Error('Invalid snapshot.');
             if (fixes[position] && fixes[position].op !== 'undone') throw new Error('A combat correction occupies that slot.');
+            while (fixes.length < position) fixes.push({ op: 'undone' });
             fixes[position] = structuredClone(fix);
         }
         while (fixes.at(-1)?.op === 'undone') fixes.pop();

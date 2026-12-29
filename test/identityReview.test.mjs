@@ -282,8 +282,41 @@ test('longer names win only where they overlap in story text', () => {
         const prompt = mentions => buildWorldPrompt(world, { mentions });
         assert.match(prompt(long + ' departs.'), /Radio/);
         assert.doesNotMatch(prompt(long + ' departs.'), /Submarine/);
-        const both = prompt(short + ' follows ' + long + '.');
-        assert.match(both, /Radio/);
-        assert.match(both, /Submarine/);
+        assert.match(prompt(short + ' follows ' + long + '.'), /Radio/);
+        assert.match(prompt(short + ' follows ' + long + '.'), /Submarine/);
+    }
+});
+
+test('observationRows hides Create when the ambiguous label matches an existing alias or differs only in case', async () => {
+    const { observationRows } = await import('../modules/observationUi.js');
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        createElement(tagName) {
+            return {
+                tagName,
+                children: [],
+                textContent: '',
+                addEventListener() {},
+                append(...nodes) { this.children.push(...nodes); },
+            };
+        },
+    };
+    try {
+        const world = {
+            npcs: [
+                { id: 'n1', name: 'Sora Vale', aliases: ['Ghost'] },
+                { id: 'n2', name: 'Ren Sato', formerNames: ['Ghost'] },
+            ],
+            unresolved: [
+                { id: 'o1', at: 0, row: { name: 'ghost', condition: 'Hurt' }, targets: ['n1', 'n2'], newer: [[], []] },
+                { id: 'o2', at: 1, row: { name: 'Sora', condition: 'Tired' }, targets: ['n1'], newer: [[]] },
+            ],
+        };
+        const rows = observationRows(world, async () => {});
+        const buttons = row => row.children.filter(c => c.tagName === 'button').map(b => b.textContent);
+        assert.ok(!buttons(rows[0]).some(t => t.startsWith('Create ')), 'alias collision must not offer Create');
+        assert.ok(buttons(rows[1]).includes('Create Sora'), 'unused short name still offers Create');
+    } finally {
+        globalThis.document = prevDoc;
     }
 });

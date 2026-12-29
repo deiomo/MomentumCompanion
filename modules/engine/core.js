@@ -4178,7 +4178,7 @@ function decideChatAction(state, pending, tag) {
     const target = rawTarget ?? hint.target;
     if (action === 'ITEM') {
         const it = carriedConsumable(state, data.item ?? data.name);
-        if (state.contextualCombat && it?.offense && !['hit', 'glancing', 'miss'].includes(data.verdict)) return null;
+        if (state.contextualCombat && it?.offense && !normalizeItemVerdict(data.verdict)) return null;
         if (!it || (hint.description && !sameName(hint.description, it.name)) ||
             (hint.candidates && !hint.candidates.includes(it.name)) || (hint.target && !sameName(target, hint.target)) ||
             (hint.offensive && !it.offense) || data.targets != null ||
@@ -5204,30 +5204,36 @@ function mentionsProp(text, name) {
     return literal && new RegExp('(?:^|[^\\p{L}\\p{N}])' + literal + '(?=$|[^\\p{L}\\p{N}])', 'u').test(identityKey(text));
 }
 
+function normalizeItemVerdict(raw) {
+    const verdict = norm(raw);
+    return ['hit', 'glancing', 'miss'].includes(verdict) ? verdict : '';
+}
+
 // Validate one bounded effect before accepting any other events. Improvising
 // never permanently changes the item's registered properties.
 function improvisedUse(state, hint, data) {
     const items = exactMatches(state.inventory, hint.description);
-    if (items.length !== 1 || !isImprovisedProp(items[0]) || !sameName(data?.item, hint.description) ||
+    const verdict = normalizeItemVerdict(data?.verdict);
+    if (items.length !== 1 || !isImprovisedProp(items[0]) || !sameName(data?.item ?? data?.name, hint.description) ||
         (data.actor != null && !sameName(data.actor, currentActor(state)?.name)) ||
         typeof data.target !== 'string' || data.targets != null || data.team != null ||
         (hint.target && !sameName(data.target, hint.target)) ||
-        (data.consume != null && typeof data.consume !== 'boolean') ||
-        !['hit', 'glancing', 'miss'].includes(data.verdict)) return null;
-    const effect = data.effect;
+        (data.consume != null && typeof data.consume !== 'boolean') || !verdict) return null;
+    const effect = norm(data.effect);
     if (!['damage', 'status', 'buff', 'utility'].includes(effect)) return null;
     const ally = effect === 'buff';
     const pool = ally ? R.PARTY_BUFFS : R.ENEMY_STATUSES;
     const extra = ally ? R.NSFW_PARTY_BUFFS : R.NSFW_ENEMY_STATUSES;
-    const status = data.status;
+    let status = data.status;
     if (ally || effect === 'status') {
-        if (!pool.includes(status) && !(state.nsfw && extra.includes(status))) return null;
+        status = typeof status === 'string' ? status.trim().toUpperCase().replace(/\s+/g, '-') : '';
+        if (!status || (!pool.includes(status) && !(state.nsfw && extra.includes(status)))) return null;
         if (status === 'FEAR' && state.combat.cls !== 'NORMAL BATTLE') return null;
     } else if (status != null) return null;
     const targets = exactMatches(ally ? state.party.filter(m => !m.downed) :
         effect === 'utility' ? [...activeEnemies(state), ...state.party] : activeEnemies(state), data.target);
     if (targets.length !== 1) return null;
-    return { effect, status, verdict: data.verdict, target: targets[0].name,
+    return { effect, status, verdict, target: targets[0].name,
         consume: Boolean(items[0].consumable || data.consume === true) };
 }
 
@@ -8705,10 +8711,10 @@ function acceptChatReply(state, found, events, visible) {
         const hint = pending.hint ?? pending;
         const d = tag?.data;
         if (decisions.length !== 1 || tag.name !== 'ITEM' || !d ||
-            (hint.description && !sameName(hint.description, d.item)) ||
+            (hint.description && !sameName(hint.description, d.item ?? d.name)) ||
             typeof d.target !== 'string' || (hint.target && !sameName(hint.target, d.target)) || d.targets != null || d.team != null ||
             (d.actor != null && !sameName(d.actor, pending.actor)) ||
-            !['hit', 'glancing', 'miss'].includes(d.verdict)) return false;
+            !normalizeItemVerdict(d.verdict)) return false;
     }
     if (pending?.hint?.improvise) {
         const decisions = found.filter(tag => playerEvents.has(tag.name));
@@ -8741,7 +8747,7 @@ function acceptChatReply(state, found, events, visible) {
     }
     if (pending.action === 'ITEM' && itemUsePrevented(visible())) return false;
     if (pending.offensive && decisions.length && (decisions.length !== 1 || decisions[0].name !== 'ITEM' ||
-        !sameName(decisions[0].data?.item, pending.description) ||
+        !sameName(decisions[0].data?.item ?? decisions[0].data?.name, pending.description) ||
         !sameName(decisions[0].data?.target, pending.target) || decisions[0].data?.targets != null ||
         (decisions[0].data?.actor && !sameName(decisions[0].data.actor, pending.actor)))) return false;
     if (pending.withheld && decisions.some(t => eventAction(t.name) !== 'TALK')) return false;
@@ -8750,7 +8756,7 @@ function acceptChatReply(state, found, events, visible) {
         if (!tag || decisions.length !== 1 || (tag.data.actor && !sameName(tag.data.actor, pending.actor))) return false;
         const chosen = tag.data.target ?? tag.data.enemy ?? tag.data.targets?.[0];
         if (chosen && pending.target && !pending.targetFlexible && !sameName(chosen, pending.target)) return false;
-        if (pending.action === 'ITEM' && (!sameName(tag.data.item, pending.description) ||
+        if (pending.action === 'ITEM' && (!sameName(tag.data.item ?? tag.data.name, pending.description) ||
             (tag.data.target && !sameName(tag.data.target, pending.target)))) return false;
         if (['FIGHT', 'SHOOT'].includes(pending.action) && !Object.hasOwn(R.FIGHT_VERDICTS, norm(tag.data.verdict))) return false;
         if (pending.action === 'SKILL' && !normalizeSkillVerdict(tag.data.verdict)) return false;
@@ -8976,7 +8982,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 HANDLERS[name](
                     state,
                     { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk),
-                        verdict: pending.offensive && state.contextualCombat ? found.find(t => t.name === 'ITEM')?.data?.verdict : undefined },
+                        verdict: pending.offensive && state.contextualCombat
+                            ? normalizeItemVerdict(found.find(t => t.name === 'ITEM')?.data?.verdict)
+                            : undefined },
                     makeRng(rollSeed),
                     events,
                 );
