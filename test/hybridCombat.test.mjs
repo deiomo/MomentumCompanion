@@ -284,6 +284,56 @@ test('Hybrid RPG_ITEM accepts mixed-case verdicts/effects/statuses and name fall
     assert.equal(qty(freeformBomb, 'Small Bomb'), 1);
 });
 
+test('Hybrid mid-battle recruitment ends combat when the sole enemy joins via RPG_JOIN, RPG_SURRENDER+JOIN, or banner', () => {
+    const solo = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: [{ name: 'Vera', level: 3 }] }));
+    const sway = [
+        solo,
+        user('[TALK → Vera] Lower your weapon, we share the same enemy.'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Vera', verdict: 'breakthrough' })),
+        user('[TALK → Vera] We can end this together without more bloodshed.'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Vera', verdict: 'breakthrough' })),
+    ];
+    assert.equal(run(sway).combat.enemies[0].resolve, 100);
+
+    // 1. Freeform chat recruitment where GM emits only RPG_JOIN (no separate RPG_TALK)
+    const joinOnly = run([...sway, user('Join us, Vera! Fight beside me.'), gm('Vera sheaths her blade. ' + tag('JOIN', { name: 'Vera' }))]);
+    assert.equal(joinOnly.combat, null, 'sole enemy defecting ends the battle');
+    assert.equal(joinOnly.aftermath?.outcome, 'victory');
+    const vera = joinOnly.party.find(m => m.name === 'Vera');
+    assert.ok(vera, 'Vera joined the party');
+    assert.equal(vera.level, 3, 'recruited enemy keeps her level');
+
+    // 2. DEMAND SURRENDER + RPG_JOIN in the same reply preserves enemy level and ends combat
+    const surrenderJoin = run([
+        ...sway,
+        user('[SURRENDER → Vera]'),
+        gm(tag('SURRENDER', { enemy: 'Vera', verdict: 'yields' }) + tag('JOIN', { name: 'Vera' })),
+    ]);
+    assert.equal(surrenderJoin.combat, null);
+    assert.equal(surrenderJoin.party.find(m => m.name === 'Vera')?.level, 3);
+
+    // 3. Forgiving party-banner recovery without RPG_JOIN tag
+    const bannerJoin = run([
+        ...sway,
+        user('Come with me, Vera.'),
+        gm('Vera nods and lowers her blade.\n## Vera joined the party.'),
+    ]);
+    assert.equal(bannerJoin.combat, null);
+    assert.ok(bannerJoin.party.some(m => m.name === 'Vera'));
+
+    // 4. Recruiting one enemy while another remains keeps combat going without the defected foe
+    const duo = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: [{ name: 'Vera' }, { name: 'Bandit' }] }));
+    const partial = run([
+        duo,
+        user('Vera, switch sides and help me!'),
+        gm(tag('JOIN', { name: 'Vera' }) + tag('ATTACK', { attacker: 'Bandit', name: 'Slash', target: 'Sol' })),
+    ]);
+    assert.ok(partial.combat, 'combat continues while Bandit is still active');
+    assert.ok(partial.party.some(m => m.name === 'Vera'));
+    assert.equal(partial.combat.enemies.find(e => e.name === 'Vera').defected, true);
+    assert.equal(partial.combat.phase, 'defense');
+});
+
 test('item verdicts keep identity, movement, clothing and a separate incoming debuff', () => {
     const evidence = 'Pointman 2 is Tomas.';
     for (const input of ['[ITEM → Scout] Small Bomb', 'I throw the Small Bomb at Scout.', mirror.mes]) {

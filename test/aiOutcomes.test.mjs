@@ -188,3 +188,30 @@ test('Pure AI respects the narrated target through taunts and rejects an unknown
     assert.deepEqual(s.combat.attacks[0].hits,[{name:'Mira',damage:4}]);
     assert.equal(run([...chat,reply('Missing')]).combat.phase,'enemy');
 });
+
+test('Pure AI + HUD allows mid-battle enemy recruitment via RPG_JOIN (alone or with RPG_TALK) and ends combat when sole foe joins', () => {
+    const solo = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: [{ name: 'Deputy', hp: 14, level: 2 }] }));
+    const sway = [
+        solo,
+        user('[TALK → Deputy] Drop the badge and join me.'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Deputy', verdict: 'breakthrough', changes: [{ target: 'Deputy', resolve: 100 }] })),
+    ];
+    assert.equal(run(sway).combat.enemies[0].resolve, 100);
+
+    const joinOnly = run([
+        ...sway,
+        user('Come with me, Deputy!'),
+        gm('The deputy lowers her rifle and steps to your side. ' + tag('JOIN', { name: 'Deputy' })),
+    ]);
+    assert.equal(joinOnly.combat, null, 'battle ends when sole enemy defects');
+    assert.equal(joinOnly.aftermath?.outcome, 'victory');
+    assert.equal(joinOnly.party.find(m => m.name === 'Deputy')?.level, 2);
+
+    const talkAndJoin = run([
+        ...sway,
+        user('[TALK → Deputy] Ride with us.'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Deputy', verdict: 'breakthrough', changes: [] }) + tag('JOIN', { name: 'Deputy' })),
+    ]);
+    assert.equal(talkAndJoin.combat, null);
+    assert.ok(talkAndJoin.party.some(m => m.name === 'Deputy'));
+});

@@ -1447,7 +1447,7 @@ function aiOutcomeRules(s) {
             changeRule,
             'RPG_FIGHT or RPG_SHOOT: miss, glancing, hit or critical. A solid basic hit usually deals 3–6 HP at LV 1. RPG_SKILL: tier quick/strong/ultimate, targets, name and verdict clean/partial/fizzle. Companion charges 25/50/100 M once (ultimate LV 3+). Never subtract costs. Award 5–20 M for effective basic actions or defense, 0 for items and skills.',
             'RPG_ITEM needs exact item and target. Respect registered effects, offensive verdict hit/glancing/miss. For improvised use include effect damage/status/buff/utility and status if applicable. Never duplicate with RPG_TAKE.',
-            'RPG_TALK or RPG_ACT covers gestures, environment and negotiation. CHECK reveals tactical hints, +0 Resolve. Ineffective +0, minor +5–15, meaningful +20–40, breakthrough +50–100, hostile negative. Reduce repeats. MINI-BOSS cap 25 (team or breakthrough 50), BOSS cap 10 (team 25), CLIMAX locked. Allow a credible path to surrender where eligible.',
+            'RPG_TALK or RPG_ACT covers gestures, environment, negotiation and recruitment. CHECK reveals tactical hints, +0 Resolve. Ineffective +0, minor +5–15, meaningful +20–40, breakthrough +50–100, hostile negative. Reduce repeats. MINI-BOSS cap 25 (team or breakthrough 50), BOSS cap 10 (team 25), CLIMAX locked. Allow a credible path to surrender or recruitment where eligible; if an enemy agrees to defect/join the party mid-battle, emit RPG_JOIN {"name":"Exact Name"} (they leave the enemy side immediately; omit RPG_ATTACK if no foes remain).',
             'RPG_SURRENDER demands yields/refuses only at 100% Resolve or the HP threshold. RPG_YIELD offers accepted/refused. RPG_FLEE success/failed against normal or mini-boss if mobile. RPG_GUARD and RPG_SKIP take one turn. If uncertain ask and omit events.',
             'Format example only: <!-- RPG_FIGHT {"actor":"member","target":"foe","verdict":"hit","changes":[{"target":"foe","hp":-4},{"target":"member","momentum":15}]} -->');
         if (hint.improvise) lines.push('Improvised item: include effect, status if applicable, verdict hit/glancing/miss, and consume true only if spent.');
@@ -1874,7 +1874,7 @@ function statePrompt(
             TALK:
                 `Non-attack / dialogue turn${p.target && !p.targetFlexible ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${talkWhoLabel} ${isTeamTalk ? 'are' : 'is'} speaking or acting non-violently rather than attacking (do NOT narrate ${talkWhoLabel} attacking and do NOT emit RPG_FIGHT).` +
                 talkResolveClause +
-                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves); if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS"${s.contextualCombat ? '' : ',"turns":1'}}.`,
+                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party (including a swayed foe at 100% Resolve) emit RPG_JOIN {"name":"Exact Name"} — a defecting enemy leaves the enemy side immediately, ending the battle if no other enemies remain (omit RPG_ATTACK for them); emit RPG_LEAVE {"name":"..."} if a companion leaves; if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS"${s.contextualCombat ? '' : ',"turns":1'}}.`,
             SKIP: p.talk
                 ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
                 : 'Wait. Emit RPG_SKIP {}.',
@@ -1889,8 +1889,8 @@ function statePrompt(
                     ? ` (${target}'s Resolve reached 100% through non-violent appeal — default to "verdict":"yields" unless an extraordinary story reason forces refusal)`
                     : '') +
                 (others.length === 0
-                    ? `. if ${target} yields, they leave combat immediately and the battle is over — stop after RPG_SURRENDER (no attacks, defense, or next turn).`
-                    : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (still fighting: ${others.map((e) => e.name).join(', ')}).`),
+                    ? `. if ${target} yields, they leave combat immediately and the battle is over — stop after RPG_SURRENDER (plus RPG_JOIN {"name":"${target}"} if they also agree to join the party; no attacks, defense, or next turn).`
+                    : `. if the addressed foe yields, they leave combat immediately and cannot attack in this reply (add RPG_JOIN {"name":"Exact Name"} if they also join the party; still fighting: ${others.map((e) => e.name).join(', ')}).`),
         };
         lines.push(...(p.action === 'SKILL' ? skillRules(s, actor, p) : [rules[p.action]]));
         if (itemPreview) {

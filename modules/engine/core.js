@@ -7547,7 +7547,8 @@ function doGold(state, data, events) {
 function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false, at = -1 } = {}) {
     syncPcLevel(state);
     const raw = cleanEntityName(data.name, 40);
-    const exactFoe = exactMatches(activeEnemies(state), raw)[0];
+    const exactFoe = exactMatches(activeEnemies(state), raw)[0] ??
+        (state.combat ? exactMatches(state.combat.enemies.filter(e => e.state === 'yielded'), raw)[0] : null);
     const name = exactFoe?.name ?? canonicalName(state, raw);
     // Reject duplicate roster names while preserving distinct spellings.
     if (!name || deceased(state, name) || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
@@ -7564,7 +7565,11 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     }
     const pc = state.party[0];
     const pcLv = getLv(state);
-    const formerFoe = state.combat ? findEnemy(state.combat, name, { activeOnly: true }) : null;
+    const formerFoe = state.combat
+        ? findEnemy(state.combat, name, { activeOnly: true }) ??
+          exactMatches(state.combat.enemies.filter(e => e.state === 'yielded'), name)[0] ??
+          null
+        : null;
     const actor = bindActor(state, name, at);
     const remembered = findNpcLevel(state, name);
     const explicitLv = R.parseEntityLevel(data.level ?? data.lv ?? data.tier ?? data.rank, pcLv, { uncapped });
@@ -7611,6 +7616,8 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         if (formerFoe) {
             formerFoe.state = 'yielded';
             formerFoe.defected = true;
+            clearCombatSpot(formerFoe);
+            clearEngagementWith(state, formerFoe.name);
             state.combat.attacks = state.combat.attacks.filter((a) => identityKey(a.attacker) !== identityKey(formerFoe.name));
         }
         if (deferTurnThisRound && !state.combat.acted.includes(member.name)) {
@@ -8978,6 +8985,24 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
     return rest;
 }
 
+function joinEnemyTarget(state, found, visible) {
+    if (!state.combat) return null;
+    const foes = activeEnemies(state);
+    if (!foes.length) return null;
+    for (const tag of found) {
+        if (tag.name !== 'JOIN' || !tag.data?.name) continue;
+        const foe = findEnemy(state.combat, tag.data.name, { activeOnly: true });
+        if (foe) return foe;
+    }
+    if (state.forgiving && typeof visible === 'function') {
+        for (const m of visible().matchAll(/^[ \t]*#{1,3}[ \t]+\*{0,2}([^\r\n*#<>]+?)\*{0,2}[ \t]+joined the party[.!]?[ \t]*$/gim)) {
+            const foe = findEnemy(state.combat, m[1], { activeOnly: true });
+            if (foe) return foe;
+        }
+    }
+    return null;
+}
+
 // Reject the entire mechanical reply before applying any ancillary events.
 // An invalid decision must not allow a second action, a hit or a resource debit.
 function acceptChatReply(state, found, events, visible) {
@@ -9018,6 +9043,20 @@ function acceptChatReply(state, found, events, visible) {
         sameName(t.data.target ?? pending.actor, decisions[0].data.target ?? pending.actor) &&
         sameName(t.data.actor ?? pending.actor, decisions[0].data.actor ?? pending.actor))) decisions.length = 1;
     if (pending.needsIntent) {
+        if (decisions.length === 0) {
+            const recruited = joinEnemyTarget(state, found, visible);
+            const allowTalk = !pending.hint?.action || pending.hint.action === 'TALK';
+            if (recruited && allowTalk && (!pending.hint?.target || sameName(pending.hint.target, recruited.name))) {
+                reserve(state, '', pending.seed, events, {
+                    action: 'TALK',
+                    target: recruited.name,
+                    description: pending.description,
+                    ...(pending.hint?.team ? { team: pending.hint.team } : {}),
+                });
+                return !state.combat.pending.invalid;
+            }
+            return false;
+        }
         if (decisions.length !== 1) return false;
         const cmd = decideChatAction(state, pending, decisions[0]);
         if (!cmd || (cmd.action === 'ITEM' && !pending.hint?.offensive &&
@@ -9221,6 +9260,14 @@ export function applyMessage(state, message, index, tags = null, answered = null
         if (state.aiOutcomes && phase === 'player') {
             const decisions = found.filter(t => playerEvents.has(t.name));
             acted = decisions.length === 1 && aiAction(state, pending, decisions[0], makeRng(rollSeed), events);
+            if (!acted && actorNow && pending && !pending.invalid &&
+                ['TALK', 'SURRENDER'].includes(pending.action) &&
+                decisions.every(t => ['TALK', 'ACT', 'SURRENDER'].includes(t.name)) &&
+                joinEnemyTarget(state, found)) {
+                const team = pending.team?.length ? pending.team.map(n => findMember(state, n)).filter(Boolean) : [actorNow];
+                for (const m of team) useTurn(state, m, events);
+                acted = true;
+            }
             if (!acted) found = [];
         } else if (state.aiOutcomes && phase === 'defense') {
             defended = aiDefense(state, defenses, results, found, pendingDefInput, events);
@@ -9475,6 +9522,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             } else if (name === 'JOIN') {
                 const wasOutOfCombat = !state.combat;
+                const defectedFoe = Boolean(state.combat && findEnemy(state.combat, data.name, { activeOnly: true }));
                 if (
                     doJoin(
                         state,
@@ -9493,6 +9541,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     )
                 ) {
                     joinedThisReply = true;
+                    if (defectedFoe && phase === 'player' && !acted && pending && !pending.invalid &&
+                        ['TALK', 'SURRENDER'].includes(pending.action) && currentActor(state)) {
+                        useTurn(state, currentActor(state), events);
+                        acted = true;
+                    }
                     flushPostJoin();
                     if (
                         wasOutOfCombat &&
