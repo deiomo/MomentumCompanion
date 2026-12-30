@@ -58,6 +58,9 @@ export function ruleChanges(chat, settings, { recalculate = false, start = 0, en
         // Freeze the original RNG input so protecting existing turns preserves their rolls.
         const saved = !recalculate && previous?.momentum_rules;
         const next = { ...previous, momentum_rules: { ...(saved || rules) }, momentum_seed: seed ?? i };
+        // Distinguish old defenses against synthesized attacks from turns
+        // recorded after Hybrid began requiring an explicit enemy move.
+        if (!saved && rules.contextualCombat) next.momentum_rules.taggedEnemyMoves = true;
         if (seed == null && message.is_user && isSystemMessage(chat[i + 1])) {
             let reply = i + 1;
             while (reply < end && isSystemMessage(chat[reply])) reply++;

@@ -291,7 +291,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             choices: [
                 {
                     label: 'Code (Auto-Recover)',
-                    help: 'Look for clear evidence of a fight, opening strike, new recruit or consumable use. Recovery can misread ambiguous prose.',
+                    help: 'Recover a fight, opening strike, new recruit or consumable use from clear evidence. In Hybrid, a missing enemy move leaves ENEMY TURN open. Full Code can generate a fallback attack.',
                     active: forgiving,
                     fixes: [{ setting: 'engine.forgiving', value: true }],
                 },

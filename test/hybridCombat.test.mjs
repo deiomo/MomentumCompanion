@@ -420,3 +420,134 @@ test('normal opening throws use an action, ambushes keep it, and refused throws 
     assert.equal(qty(code, 'Small Bomb'), 1);
     assert.deepEqual(code.combat.acted, ['Sol']);
 });
+
+const deputy = 'Compliance Deputy';
+const miyu = 'Miyu';
+const riku = 'Riku Asmodeus';
+const appeal = tag('TALK', { actor: miyu, target: deputy, act: 'Distract him', verdict: 'meaningful' });
+const hesitation = tag('STATUS', { target: deputy, status: 'HESITANT' });
+const noMove = 'His knees lock. The deputy stands still. Riku holds the cane behind the desk.';
+const jab = tag('ATTACK', { attacker: deputy, name: 'Left jab', target: riku });
+const pass = tag('ATTACK', { attacker: deputy, name: 'Stays still', kind: 'skip' });
+
+function officeFight() {
+    const round = (disarm = false) => [
+        user('[Akane SKIP]'), gm(tag('SKIP', {})), user('[Riku Asmodeus SKIP]'),
+        gm(tag('SKIP', {}) + (disarm ? tag('STATUS', { target: deputy, status: 'DISARMED' }) : '')),
+        user('[Miyu TALK/ACT → Compliance Deputy] Distract him'),
+    ];
+    return [gm(tag('JOIN', { name: riku }) + tag('JOIN', { name: miyu }) +
+        tag('ENCOUNTER', { class: 'MINI-BOSS', ambush: false, enemies: [deputy] })),
+        ...round(), gm(noMove + appeal), ...round(true)];
+}
+
+test('Hybrid never invents an attack on Riku when Miyu gets a second meaningful TALK and the deputy stays still', () => {
+    const chat = officeFight();
+    const opts = { pcName: 'Akane', nsfw: true, cache: {} };
+    const before = run(chat, opts);
+    assert.equal(before.combat.round, 2);
+    assert.equal(before.combat.enemies[0].hesitantSkipRound, 1);
+    const reply = gm(noMove + appeal + hesitation);
+    chat.push(reply);
+    const held = run(chat, opts);
+    assert.equal(held.combat.phase, 'enemy');
+    assert.deepEqual(held.combat.attacks, []);
+    assert.equal(held.combat.enemies[0].hesitantWeakOnly, true);
+    assert.equal(held.lastEvents.filter(e => e.text.includes('is HESITANT')).length, 1);
+    assert.ok(held.combat.enemies[0].resolve > before.combat.enemies[0].resolve);
+    assert.ok(held.lastEvents.some(e => e.text.includes('ENEMY TURN')));
+    assert.deepEqual(held.party.map(m => m.hp), before.party.map(m => m.hp));
+    const prompt = buildStatePrompt(before);
+    assert.match(prompt, /Compliance Deputy.*skipped last round/);
+    assert.match(prompt, /"kind":"skip"/);
+    assert.match(buildStatePrompt(held), /HESITANT.*can still act/);
+
+    for (const followup of [pass, jab, noMove, tag('ATTACK', {}), tag('ATTACK', { attacker: deputy })]) {
+        const s = run([...chat, user('(Wait for the enemies to make their move.)'), gm(followup)], opts);
+        assert.equal(s.combat.enemies[0].resolve, held.combat.enemies[0].resolve);
+        assert.equal(s.combat.phase, followup === pass ? 'player' : followup === jab ? 'defense' : 'enemy');
+        assert.equal(s.combat.round, followup === pass ? 3 : 2);
+        if (followup === jab) {
+            assert.equal(s.combat.attacks[0].hits[0].name, riku);
+            assert.equal(s.combat.attacks[0].hits[0].damage, 3);
+            assert.ok(s.lastEvents.some(e => e.detail?.includes('DISARMED ×0.5 · HESITANT ×0.75')));
+        } else assert.deepEqual(s.combat.attacks, []);
+    }
+    // SillyTavern changes the active swipe in place. All variants start at the same decision.
+    for (const [i, addition] of [jab, '', pass, hesitation, jab].entries()) {
+        reply.swipe_id = i;
+        reply.mes = noMove + appeal + addition;
+        const state = run(chat, opts);
+        assert.deepEqual(state, run(chat, { ...opts, cache: undefined }));
+        assert.equal(state.combat.phase, addition === jab ? 'defense' : addition === pass ? 'player' : 'enemy');
+    }
+});
+
+test('Hybrid chat and HUD keep missing enemy decisions open without HESITANT, including a partial group skip', () => {
+    const start = gm(tag('ENCOUNTER', { enemies: ['Scout', 'Knight'], ambush: false }));
+    const skip = tag('ATTACK', { attacker: 'Scout', kind: 'skip' });
+    const cast = tag('ATTACK', { attacker: 'Knight', name: 'Net', damage: false, status: 'BOUND', target: 'Sol' });
+    for (const input of ['[TALK/ACT → Scout] Check', 'I ask Scout to move aside.']) {
+        const chat = [start, user(input), gm('Both guards exchange looks.' + tag('TALK', { actor: 'Sol', target: 'Scout', verdict: 'check' }))];
+        const state = run(chat);
+        assert.equal(state.combat.phase, 'enemy');
+        assert.deepEqual(state.combat.attacks, []);
+        chat.push(user('Wait.'), gm('Scout stays put.' + skip));
+        const pending = run(chat);
+        assert.equal(pending.combat.phase, 'enemy');
+        assert.deepEqual(pending.combat.skippedAttackers, ['Scout']);
+        const prompt = buildStatePrompt(pending);
+        assert.match(prompt, /Already passed this round.*Scout/);
+        assert.doesNotMatch(prompt, /RPG_ATTACK \{"attacker":"Scout"/);
+        const defense = run([...chat, user('Wait.'), gm('The Knight throws a net.' + cast)]);
+        assert.equal(defense.combat.phase, 'defense');
+        assert.equal(defense.combat.attacks.length, 1);
+        assert.equal(defense.combat.attacks[0].attacker, 'Knight');
+        assert.equal(defense.combat.attacks[0].nonDamaging, true);
+        const next = run([...chat, user('Wait.'), gm(tag('ATTACK', { attacker: 'Knight', kind: 'skip' }))]);
+        assert.equal(next.combat.round, 2);
+        assert.equal(next.combat.phase, 'player');
+    }
+});
+
+test('legacy defenses survive replay while an unanswered old swipe no longer generates an attack', () => {
+    const chat = [gm(tag('ENCOUNTER', { enemies: ['Scout'], ambush: false })), user('[SKIP]'),
+        gm('Scout studies the doorway.' + tag('SKIP', {}))];
+    const saved = previewRuleChanges(chat, ruleChanges(chat, hybrid));
+    const opts = { cache: {} };
+    const defense = user('I sidestep.');
+    const turns = [defense, gm(tag('DEFEND', { results: [{ attacker: 'Scout', target: 'Sol', verdict: 'full' }] }))];
+    const recorded = previewRuleChanges(turns, ruleChanges(turns, hybrid));
+    recorded[0].extra.momentum_defense_code = false;
+    const log = [...saved, ...recorded];
+    assert.equal(run(log, opts).combat.phase, 'enemy', 'New snapshots cannot resurrect an untagged move after an edit.');
+    for (const m of log) if (m.extra?.momentum_rules) delete m.extra.momentum_rules.taggedEnemyMoves;
+    assert.equal(run(log, opts).combat.round, 2);
+    assert.equal(run(log, opts).party[0].hp, 14);
+    assert.deepEqual(run(log, opts), run(log));
+    assert.equal(run(log, { ...opts, upTo: 2 }).combat.phase, 'enemy');
+    log.splice(3);
+    assert.deepEqual(run(log, opts), run(log));
+    assert.equal(run(log, opts).combat.phase, 'enemy');
+    assert.equal(run(log, opts).party[0].hp, 20);
+});
+
+test('Hybrid explains hesitation for a freeform appeal and requires a recorded move even from a boss', () => {
+    const foe = 'Archivist';
+    const start = gm(tag('ENCOUNTER', { class: 'BOSS', enemies: [foe], ambush: false }));
+    const chat = [start, user('I ask the Archivist to put down the sword.')];
+    const cue = buildStatePrompt(run(chat));
+    assert.match(cue, /"kind":"skip"/);
+    assert.match(cue, /HESITANT weakens a boss/);
+    const talk = tag('TALK', { actor: 'Sol', target: foe, act: 'Offer terms', verdict: 'meaningful' });
+    const stand = 'The Archivist mutters and stands motionless.';
+    const echo = tag('STATUS', { target: foe, status: 'HESITANT' });
+    const stalled = run([...chat, gm(stand + talk + echo)]);
+    assert.equal(stalled.combat.phase, 'enemy');
+    assert.equal(stalled.lastEvents.filter(e => e.text.includes('is HESITANT')).length, 1);
+    const strike = tag('ATTACK', { attacker: foe, name: 'Lunge', target: 'Sol' });
+    const resolved = run([...chat, gm('The Archivist lunges!' + talk + strike + echo), user('I duck.'),
+        gm(tag('DEFEND', { results: [{ attacker: foe, target: 'Sol', verdict: 'clean', move: 'duck' }] }))]);
+    assert.equal(resolved.combat.round, 2);
+    assert.equal(resolved.combat.enemies[0].statuses.HESITANT, undefined);
+});

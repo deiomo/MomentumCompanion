@@ -130,6 +130,7 @@ Name each defender and describe their response. For example, “I dive right. Mi
 
 ### Keeping a campaign consistent
 
+- **No incoming move in Hybrid?** When a reply resolves your last action but omits the enemy decision, press **ENEMY TURN**. Your action and Resolve gains stay recorded. A foe that spends its turn holding back can report `RPG_ATTACK` with `"kind":"skip"` to advance without a defense. A second consecutive **HESITANT** can weaken a mini-boss's attack without forcing it to attack. Full Code retains automatic attack recovery, and opening ambushes keep their separate rules.
 - **Story choices** use the full action whether you click the button or type its number. In forgiving mode, Companion checks for a direct instruction before using a consumable. Questions, refusals and plans should leave it in the bag.
 - **Continue in a new chat** checks that all inventory stacks and quantities can be restored before opening the new chat. Your previous chat stays intact.
 - **Game over** requires `<!-- game_over -->` on its own final line. Companion ignores event tags inside draft plans, details, fenced code, and quoted examples. In older chats, events that appeared only in these places may disappear on replay.

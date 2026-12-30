@@ -2613,7 +2613,7 @@ export function renderHud(
             battle.append(playerMenu(state, actor, send, writing ? null : onFix));
         }
     } else if (combat.phase === 'enemy') {
-        battle.append(el('div', 'momentum-turn is-foe', 'THE ENEMIES ARE ABOUT TO MOVE'));
+        battle.append(el('div', 'momentum-turn is-foe', 'AWAITING ENEMY ACTION'));
         const row = el('div', 'momentum-menu');
         row.append(
             commandButton('ENEMY TURN', 'momentum-send', () => send('(Wait for the enemies to make their move.)', true), {}, 'WAIT'),

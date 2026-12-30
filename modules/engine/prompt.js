@@ -1174,6 +1174,27 @@ function hybridTurn(s) {
     if (c.phase === 'player') lines.push(
         'Accept unlisted actions. Use RPG_ACT for tricks, gestures or interactions with verdict ineffective/minor/meaningful/breakthrough/hostile. Use a paid SKILL for special powers. Update RPG_ENV when terrain or props change. Stop for each waiting ally.',
         'Stop on the last foe’s defeat, surrender or escape. Otherwise telegraph attacks only after all ready actors act. Wait for a separate defense reply.');
+    const able = activeEnemies(s).filter(e => canAttack(s, e));
+    if (c.pending?.action === 'TALK' || c.pending?.needsIntent) {
+        const swayable = able.filter(e => canBuildResolve(c, e));
+        if (swayable.length) {
+            lines.push('Companion applies HESITANT for meaningful or breakthrough TALK/ACT. Do not add a duplicate RPG_STATUS.');
+            if (ordinary(c.cls)) {
+                const grace = swayable.filter(e => e.hesitantSkipRound === c.round - 1);
+                if (grace.length) lines.push(grace.map(e => e.name).join(', ') +
+                    ' skipped last round. Another persuasive appeal weakens their attack but they can still act unless Resolve breaks.');
+                const skip = swayable.filter(e => !grace.includes(e));
+                if (skip.length) lines.push('If the appeal makes ' + skip.map(e => e.name).join(' or ') + ' HESITANT, omit RPG_ATTACK for the affected foe this round.');
+            } else lines.push('HESITANT weakens a boss but does not cancel its turn.');
+        }
+    }
+    const wavering = able.filter(e => e.statuses?.HESITANT > 0);
+    if (wavering.length) lines.push('HESITANT but can still act with a weakened attack: ' + wavering.map(e => e.name).join(', ') + '.');
+    if (c.skippedAttackers?.length) lines.push('Already passed this round, omit their moves: ' + c.skippedAttackers.join(', ') + '.');
+    if (able.length && (c.phase === 'enemy' || ready.every(name => name === actor?.name || (c.pending?.team ?? c.pending?.hint?.team)?.includes(name)))) {
+        lines.push('Match each RPG_ATTACK to a move and target actually shown in the scene. If an able foe freezes or holds back for the turn, show that and emit ' +
+            event('ATTACK', { attacker: able.length === 1 ? able[0].name : 'foe name', kind: 'skip' }) + ' with no target. Never invent a hit.');
+    }
     if (s.codeEnemyAdapt === false && actor?.recent?.length) {
         const recent = actor.recent.slice(0, 3).map(r => String(r.description || r.name || '').slice(0, 65)).filter(Boolean);
         if (recent.length) lines.push('Recent moves by ' + actor.name + ': ' + recent.join(' / '));
@@ -1764,7 +1785,7 @@ function statePrompt(
         const talkHesitantNote =
             explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe)
                 ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight`
-                : s.contextualCombat ? ' A persuasive appeal can make a foe HESITANT. Respect the engine’s attack eligibility.'
+                : s.contextualCombat ? ''
                 : ordinary(c.cls)
                   ? explicitTalkFoe && explicitTalkFoe.hesitantSkipRound === c.round - 1
                       ? ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line; ${explicitTalkFoe.name} skipped last round so they steel through with a weakened attack unless Resolve reaches 100%, which skips their attack)`
@@ -1891,7 +1912,7 @@ function statePrompt(
             attackLead = 'ONLY if active foes survive after RPG_SKILL (if your verdict defeats all remaining foes, the battle is over — OMIT RPG_ATTACK completely), telegraph one incoming move per surviving active attacker from ';
         } else if (outcome?.action === 'SKILL') {
             attackLead = 'after RPG_SKILL (excluding any foe defeated by damage), telegraph one incoming move per remaining active attacker from ';
-        } else if (p?.action === 'TALK' && ordinary(c.cls)) {
+        } else if (p?.action === 'TALK' && ordinary(c.cls) && !s.contextualCombat) {
             attackLead =
                 'after RPG_TALK (excluding any swayable foe made HESITANT to skip attacking by a "meaningful" or "breakthrough" verdict — if no active attacker remains able to strike, OMIT RPG_ATTACK and stop on their hesitation), telegraph one incoming move per remaining active attacker from ';
         }

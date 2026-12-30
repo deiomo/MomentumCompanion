@@ -1131,6 +1131,7 @@ export function wildAttack(state, enemy) {
 /** True when this enemy attacks the party this round (active, not disabled, not confused into a wild swing). */
 export function canAttack(state, enemy) {
     if (!enemy || enemy.state !== 'active' || hasStatus(enemy, 'STUNNED') || hasStatus(enemy, 'FEAR')) return false;
+    if (state.combat?.skippedAttackers?.includes(enemy.name)) return false;
     if (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(state?.combat?.cls)) return false;
     if (hesitantSkipsAttack(state, enemy)) return false;
     return (wildAttack(state, enemy)?.kind ?? 'normal') === 'normal';
@@ -5767,19 +5768,9 @@ function doAttack(state, data, rng, events) {
     const rawAttacker = cleanQueryName(data.attacker ?? data.enemy, 40);
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
-        attacker = activeEnemies(state).find(
-            (e) =>
-                canAttack(state, e) &&
-                !combat.attacks.some((a) => a.attacker === e.name) &&
-                !combat.skippedAttackers?.includes(e.name),
-        );
+        attacker = activeEnemies(state).find((e) => canAttack(state, e) && !combat.attacks.some((a) => a.attacker === e.name));
     }
-    if (
-        !canAttack(state, attacker) ||
-        combat.attacks.some((a) => a.attacker === attacker.name) ||
-        combat.skippedAttackers?.includes(attacker.name)
-    )
-        return;
+    if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
     const standing = state.party.filter((m) => !m.downed);
     const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
@@ -5793,6 +5784,8 @@ function doAttack(state, data, rng, events) {
         say(events, 'info', `${attacker.name}: ${name} (turn spent — no incoming attack).`);
         return;
     }
+    // An empty or truncated event must not invent both a move and a target.
+    if (state.contextualCombat && !rawAttackName && !data.target && !data.targets?.length && !moveInfo.nonDamaging) return;
     const rangedAttack = !moveInfo.nonDamaging && R.isRangedEnemyAttack(attacker.name, name);
     const skipRedirect = moveInfo.nonDamaging && (moveInfo.kind === 'alarm' || moveInfo.kind === 'buff');
     const noSweep =
@@ -6586,6 +6579,10 @@ function doStatus(state, data, events, { markFresh } = {}) {
     }
     if (!normalized) return;
     const rawStatus = normalized;
+    // TALK/ACT already applied this condition. A trailing status echo,
+    // even after the attack tag, must not refresh it into the next round.
+    if (state.contextualCombat && isEnemy && rawStatus === 'HESITANT' &&
+        state.combat?.pending?.action === 'TALK' && hasStatus(target, rawStatus)) return;
     if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && isEnemy) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
@@ -8577,9 +8574,7 @@ function settle(state, rng, events) {
     if (
         state.combat?.phase === 'enemy' &&
         !state.combat.attacks.length &&
-        !activeEnemies(state).some(
-            (enemy) => canAttack(state, enemy) && !state.combat.skippedAttackers?.includes(enemy.name),
-        )
+        !activeEnemies(state).some((enemy) => canAttack(state, enemy))
     ) {
         const hadExplicitSkip = Boolean(state.combat.skippedAttackers?.length);
         const active = activeEnemies(state);
@@ -8887,7 +8882,7 @@ function acceptChatReply(state, found, events, visible) {
 }
 
 /** Apply one chat message and return its events. Keep log positions separate from saved dice inputs. */
-export function applyMessage(state, message, index, tags = null, answered = null, validate = null) {
+export function applyMessage(state, message, index, tags = null, answered = null, validate = null, legacyDefense = false) {
     const events = [];
     if (!message) return events;
     syncPcLevel(state);
@@ -9471,9 +9466,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             state.combat.phase === 'enemy' &&
             !state.combat.attacks.length
         ) {
-            const dueFoes = activeEnemies(state).filter(
-                (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
-            );
+            const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
             const standing = state.party.filter((m) => !m.downed);
             if (dueFoes.length && standing.length) {
                 for (const foe of dueFoes) {
@@ -9621,9 +9614,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 activeEnemies(state).length > 0 &&
                 !waitingMembers(state).length
             ) {
-                const dueFoes = activeEnemies(state).filter(
-                    (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
-                );
+                const dueFoes = activeEnemies(state).filter((e) => canAttack(state, e));
                 const standing = state.party.filter((m) => !m.downed);
                 const envCorpse = (state.combat.env?.objects ?? []).some((obj) =>
                     /\b(corpse|cadaver|dead\s+body|remains)\b/i.test(String(obj ?? '')),
@@ -9654,7 +9645,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     clearCombatSpot(slain);
                     clearEngagementWith(state, slain.name);
                     say(events, 'bad', `${slain.name} was killed (execution finish).`);
-                } else if (dueFoes.length && standing.length) {
+                } else if ((!state.contextualCombat || legacyDefense) && dueFoes.length && standing.length) {
+                    // Hybrid needs an enemy decision. Eligibility (including
+                    // weakened HESITANT) does not establish an attack or target.
                     state.usesEngine = true;
                     for (const foe of dueFoes) {
                         const autoRng = makeRng(hashString(`${rollSeed}|auto-attack|${foe.name}`));
@@ -9682,14 +9675,6 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         flushDeferredGear();
         if (phase === 'defense' && !defended) say(events, 'warn', 'Missing defense verdict. Retry your defense.');
-        if (
-            phase === 'enemy' &&
-            state.combat?.phase === 'enemy' &&
-            activeEnemies(state).some(
-                (e) => canAttack(state, e) && !state.combat.skippedAttackers?.includes(e.name),
-            )
-        )
-            say(events, 'warn', 'Missing enemy attack. Retry or press ENEMY TURN.');
         if (state.combat && pending) {
             if (!acted && !pending.invalid && !pending.cost)
                 say(events, 'warn', pending.needsIntent
@@ -9703,6 +9688,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
         settle(state, rng, events);
+        if (state.combat?.phase === 'enemy' && (phase === 'enemy' || (phase === 'player' && acted))) {
+            say(events, 'warn', 'No incoming move recorded. Press ENEMY TURN to let the remaining enemies act or pass.');
+        }
         syncAuxiliaryScene(state, message, found, sheets?.scene);
         for (const row of pendingDepartures) setLife(state, row, evidence);
         for (const link of changes) renameNpc(state, link, index, events);
@@ -9976,6 +9964,17 @@ export function replayChat(chat, options = {}) {
     // this pass. Roster changes still invalidate it through replay settings.
     const validationCache = {};
     const validate = (state, fixes, at) => validateReplayFixes(chat, state, fixes, at, options, validationCache);
+    // Keep already-played defenses in older Hybrid campaigns. An unanswered
+    // reply, including the current swipe, has no following defense marker.
+    const legacyAttacks = new Set();
+    for (let i = 1; i <= last; i++) {
+        const input = chat[i];
+        const extra = input?.extra;
+        if (!input?.is_user || typeof extra?.momentum_defense_code !== 'boolean' ||
+            !extra.momentum_rules?.contextualCombat || extra.momentum_rules.taggedEnemyMoves || isSystemMessage(input)) continue;
+        const reply = storyIndex(chat, i - 1);
+        if (reply >= 0 && !chat[reply].is_user) legacyAttacks.add(reply);
+    }
     return replayMessages(chat, last, {
         cache: options.cache,
         settings: {
@@ -10003,7 +10002,7 @@ export function replayChat(chat, options = {}) {
             readSheets: options.readSheets !== false,
             initialFixes: Array.isArray(initialFixes) && initialFixes.length ? initialFixes : null,
         },
-        metadata(message) {
+        metadata(message, index) {
             const extra = message?.extra;
             const worldScene = extra?.momentum_world?.update?.scene;
             const worldNpcs = extra?.momentum_world?.update?.npcs;
@@ -10014,9 +10013,9 @@ export function replayChat(chat, options = {}) {
             const hasExtra = Boolean(
                 extra && (extra.momentum_identity || extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
             );
-            if (!hasExtra) return JSON.stringify([message?.send_date, message?.swipe_id]);
+            if (!hasExtra) return JSON.stringify([message?.send_date, message?.swipe_id, legacyAttacks.has(index)]);
             return JSON.stringify([
-                message?.send_date, message?.swipe_id,
+                message?.send_date, message?.swipe_id, legacyAttacks.has(index),
                 extra?.momentum_fixes,
                 extra?.momentum_encounter,
                 extra?.momentum_enc_told,
@@ -10097,7 +10096,7 @@ export function replayChat(chat, options = {}) {
                 const input = value.selectedAction ? { ...message, mes: value.selectedAction } : message;
                 encounterOnUser(state, input, index, options.encounters, { ambushes: rules.ambushes });
             }
-            const happened = applyMessage(state, message, index, tags, answered, validate);
+            const happened = applyMessage(state, message, index, tags, answered, validate, legacyAttacks.has(index));
             if (message && !paused)
                 encounterAfter(state, message, fighting, answered, happened, options.encounters, index);
             if (saved && !message?.is_user) setTurnRules(state, liveRules);
