@@ -269,7 +269,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                     return;
                 }
             }
-            if (fixes.some((fix) => /^engine\.(contextualCombat|code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
+            if (fixes.some((fix) => /^engine\.(contextualCombat|aiOutcomes|code|chat|forgiving|storyChoices|enemyTraits|ambushes)/.test(fix.setting ?? '') ||
                 fix.prompts?.['momentum-choices'] !== undefined)) await protectHistory();
             if (drawnKey !== setupKey()) return;
             if (applyFixes(read(), fixes)) promptsChanged = true;

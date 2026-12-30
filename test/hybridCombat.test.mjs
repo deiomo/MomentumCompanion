@@ -24,7 +24,7 @@ const mirror = user('I angle my Mirror to flash sunlight into the Scout’s eyes
 test('Hybrid core is selectable with AI-led decisions while code and pure narrative options remain available', () => {
     const rows = buildOwnershipRows({ settings: { enabled: true, engine: { ...hybrid } } });
     const core = rows.find(row => row.id === 'core_engine');
-    assert.equal(core.choices.length, 3);
+    assert.equal(core.choices.length, 4);
     assert.match(core.choices.find(c => c.active).label, /Hybrid/);
     assert.equal(rows.find(r => r.id === 'chatProfile').badge, 'AI-led');
     assert.equal(rows.find(r => r.id === 'auto_statuses').owner, 'hybrid');

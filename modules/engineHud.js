@@ -2271,7 +2271,8 @@ function defenseMenu(state, send) {
             el(
                 'div',
                 'momentum-incoming-row',
-                `${attack.attacker}: ${attack.name}${tacBadge} → ${attack.hits.map((hit) => hit.name).join(', ')}${synSuffix}`,
+                `${attack.attacker}: ${attack.name}${tacBadge} → ${attack.hits.map(hit => state.aiOutcomes && !attack.nonDamaging
+                    ? hit.name + ' (up to ' + hit.damage + ' HP)' : hit.name).join(', ')}${synSuffix}`,
             ),
         );
     }

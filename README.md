@@ -32,7 +32,7 @@ Open a character chat and choose **Extensions → Momentum Companion → Check m
 - **Unlimited** lets you add or remove individual story tones and choose a premade narrator. If you already use custom narrator tags, edit them in Prompt Manager.
 - **Current preset** changes take effect immediately. Choose **Update current preset** in Chat Completion Presets to keep them after switching. **All chats** changes your extension defaults. **This chat** overrides stay with the conversation. Choose **Use global setting** to remove one.
 - **How to Play** opens the in-app guide. You can also run `/momentum guide` anytime.
-- **Master Control & Prompt Editor** — Open `/momentum control` or use the Wand menu. **Hybrid (AI judgement for combat rules)** is the recommended default for new installations. Companion rolls encounters and dice, validates targets and costs, and tracks turns, HP, inventory, Momentum and progression. The AI judges actions, gear stats, traits, repetitive tactics, status choices and combinations. **Full Code Engine** also limits gear stats. **Pure AI** turns off the engine and HUD. Use `/momentum prompts` to inspect and customize the live engine instructions.
+- **Master Control & Prompt Editor** — Open `/momentum control` or use the Wand menu. **Hybrid (AI judgement for combat rules)** is the recommended default for new installations. Companion rolls encounters and dice, validates targets and costs, and tracks turns, HP, inventory, Momentum and progression. The AI judges actions, gear stats, traits, repetitive tactics, status choices and combinations. **Full Code Engine** also limits gear stats. **Pure AI + HUD** gives the GM the combat math. **Prose only** turns off the battle HUD. Use `/momentum prompts` to inspect and customize the live engine instructions.
 - **Upgrading** — Existing combat switches stay as saved. Select **Hybrid** in Master Control to apply the new defaults. Chats without an encounter method use **Mixed** by default. Previously saved rolls keep their original results.
 
 Keep **Send only the rules each reply needs** enabled so story rules pause during combat and combat rules stay out of story turns.
@@ -76,13 +76,21 @@ A deterministic, replayable turn-based RPG engine driven by the extension while 
 
 ### Hybrid combat
 
-Open `/momentum control` and select **Hybrid** to apply the recommended settings to an existing installation. The **Core Combat Engine** row also lets you switch between **Hybrid · AI GM + HUD**, **Code Engine + HUD** and **AI Freeform Only**. Switching the core keeps your encounter frequency and preview preference. Individual switches still work. Saved turns retain their rules.
+Open `/momentum control` and select **Hybrid** to apply the recommended settings to an existing installation. The **Core Combat Engine** row also lets you switch between **Hybrid · AI GM + HUD**, **Code Engine + HUD**, **Pure AI + HUD** and **Prose only · HUD off**. Switching the core keeps your encounter frequency and preview preference. Individual switches still work. Saved turns retain their rules.
 
 - **Custom actions** work through the regular GM reply. The GM judges what the character actually attempts, how enemies respond to repeated tactics and whether terrain, gear or a status creates an opening. Companion validates the resulting events and updates the HUD. The GM hands control to the next ready ally or telegraphs enemy attacks and waits for defense.
 - **Ordinary props** can be used on your combat turn. In **ITEM**, choose a prop, target and description. In chat try “I angle my Pocket Mirror to dazzle the Scout.” The GM can apply one enemy status, one party buff, a bounded hit or a utility effect. A glancing hit halves damage or shortens a status. Reusable props stay in the bag unless spent or destroyed. A registered consumable always spends one use. Missing or invalid decisions leave the turn open.
 - **Offensive items** use the stored scope and effects. In Hybrid, the GM reports hit, glancing or miss. A miss spends the item. An interrupted throw before release keeps it in your inventory. The structured engine previews a fixed outcome. Support items retain their recorded healing, cures and buffs.
 - **Combat calculations** stay in Companion. It manages turn order, inventory counts, Momentum, rolls, HP, damage, healing and progression. The GM sees the available statuses, each active condition in plain language and which combatants can still fight. For example, when the optional mode is on, `STRIPPED` tells the GM that clothing has been torn away or removed. The HUD keeps the numbers. The GM should respect the recorded outfit and avoid applying a second penalty.
 - **Status Infliction & Tactical Combo Procs** defaults to **Hybrid (AI Effects & Code Combos)**. The GM chooses plausible base effects and names the move. Companion checks defense, wards, duration, ongoing damage, stacking and supported combinations. Shock against a Chilled party member can trigger Conductive Shock and bind them. The same effect on the attack tag applies once. Choose **Code** for automatic base effects from move names as well, or **AI** for explicit effects without automatic combos.
+
+### Pure AI + HUD
+
+Choose **Pure AI + HUD** in `/momentum control` if you want the GM to decide how hard a move hits. The quick preset leaves encounters to the story. Choose **Core Combat Engine → Pure AI + HUD** to keep your current encounter and preview preferences.
+
+- The GM sees exact HP, Momentum, Resolve, equipment and active conditions. It sets damage, healing, Momentum changes, Resolve and status effects in hidden events alongside the story. Normal foes use simple attacks. Mini-bosses use linked threats. Bosses pressure the party with layered attacks and resist quick persuasion.
+- Companion keeps the HUD, typed actions, turn order, gear, consumable counts, skill costs, status timers, XP, levels and victory rewards. It checks the acting member and applies reported changes once. Defending still takes a separate reply.
+- Combat difficulty depends on your model. If a result is missing or invalid, retry the move or regenerate the reply. A missing enemy move leaves **ENEMY TURN** available. Use **Hybrid** for consistent engine calculations.
 
 ### Offensive items
 
@@ -109,7 +117,7 @@ Open `/momentum control` and choose a **Chatbar profile**. Each profile enables 
 | Direct commands + AI fallback | Direct commands work immediately. The GM interprets unfamiliar abilities, indirect references, social tactics and improvised uses of the scenery. Companion handles enemy adaptation and repeated defense penalties. |
 | AI-led (default) | The GM supplies a structured decision for freeform actions. Companion checks that the actor, targets, equipment and cost are legal before applying it. The GM also judges defense habits and enemy adaptation. |
 
-Adjust actions, targets, items, skills, environmental interactions and missing events separately. **Conservative** allows recovery for clear actions. **Strict** requires a matching GM event for chatbar actions. If a required decision is missing or conflicts with the command, clarify the move or use a HUD command. **Pure AI** turns off the combat engine and HUD while keeping your rules saved. Background World Trackers can still run.
+Adjust actions, targets, items, skills, environmental interactions and missing events separately. **Conservative** allows recovery for clear actions. **Strict** requires a matching GM event for chatbar actions. If a required decision is missing or conflicts with the command, clarify the move or use a HUD command. **Prose only** turns off the combat engine and HUD while keeping your rules saved. Background World Trackers can still run.
 
 Master Control previews changes before applying a quick preset. The **Hybrid** and **Full Code Engine** quick presets select AI-led and Code-led chat respectively. Both restore Conservative recovery and Normal encounter rolls while keeping your encounter method. **Custom** means your chatbar rules, defense penalties or enemy adaptation differ from all three profiles.
 

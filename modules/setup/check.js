@@ -499,11 +499,11 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         }
     }
     if (settings.engine?.enabled === false) {
-        ok('Pure AI is active. The story AI runs combat in prose. The battle HUD, chatbar preview and engine rolls are off.');
+        ok('Prose only is active. The story AI runs combat in prose. The battle HUD, chatbar preview and engine rolls are off.');
     } else if (!settings.engine?.enabled) {
         warn('Enable the combat engine.', [{ label: 'Enable engine', setting: 'engine.enabled', value: true }]);
     } else {
-        ok('Combat engine active.', [], { key: 'combat' });
+        ok(settings.engine.aiOutcomes ? 'Pure AI + HUD active. The GM calculates combat results. Companion tracks turns, costs, gear and inventory.' : 'Combat engine active.', [], { key: 'combat' });
         const profile = activeChatProfile(settings.engine);
         const label = CHAT_PROFILES[profile] ?? 'Custom';
         const preview = settings.engine.showChatPreview === false ? 'off' : 'on';

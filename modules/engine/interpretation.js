@@ -37,6 +37,7 @@ export function chatProfile(mode) {
 export const HYBRID_COMBAT_DEFAULTS = {
     enabled: true,
     contextualCombat: true,
+    aiOutcomes: false,
     trimRules: true,
     deltaScene: true,
     forgiving: true,
@@ -47,6 +48,13 @@ export const HYBRID_COMBAT_DEFAULTS = {
     codeStatusCombos: true,
     codeGearScaling: false,
     ...chatProfile('ai'),
+};
+
+export const PURE_AI_DEFAULTS = {
+    ...HYBRID_COMBAT_DEFAULTS,
+    aiOutcomes: true,
+    codeStatusCombos: false,
+    forgiving: false,
 };
 
 // Compare the effective rules so a loaded chat, the setup report and the

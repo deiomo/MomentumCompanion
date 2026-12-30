@@ -5,7 +5,7 @@
 import { trackingPlan } from '../trackers/coverage.js';
 import { combatSummary, scopeLabel } from './quickStart.js';
 import { ENCOUNTER_METHODS, encounterMethod } from '../engine/encounters.js';
-import { activeChatProfile, CHAT_PROFILES, chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS } from '../engine/interpretation.js';
+import { activeChatProfile, CHAT_PROFILES, chatRules, chatProfile, HYBRID_COMBAT_DEFAULTS, PURE_AI_DEFAULTS } from '../engine/interpretation.js';
 import { PROMPT_SECTION_DEFS, normalizePromptOverrides } from '../engine/prompt.js';
 
 function escapeHtml(text) {
@@ -44,6 +44,7 @@ export const CONTROL_PRESETS = [
             { setting: 'enabled', value: true },
             { setting: 'engine.enabled', value: true },
             { setting: 'engine.contextualCombat', value: false },
+            { setting: 'engine.aiOutcomes', value: false },
             { setting: 'engine.codeGearScaling', value: true },
             { setting: 'engine.forgiving', value: true },
             { setting: 'engine.encounters.mode', value: 'normal' },
@@ -58,7 +59,14 @@ export const CONTROL_PRESETS = [
     },
     {
         id: 'pure_ai',
-        label: '✍ Pure AI / Narrative Combat',
+        label: '✍ Pure AI + HUD',
+        description: 'The AI sees exact stats and sets damage, healing, Resolve, Momentum gains and status effects. Companion tracks gear, items, turns, skill costs, durations and rewards. Missing results require a retry.',
+        fixes: [{ setting: 'enabled', value: true }, ...engineFixes(PURE_AI_DEFAULTS),
+            { setting: 'engine.encounters.mode', value: 'off' }],
+    },
+    {
+        id: 'freeform',
+        label: 'Prose only · HUD off',
         description: 'Turns off the deterministic combat engine & HUD so the story AI runs combat, encounters, and stats entirely in prose.',
         fixes: [{ setting: 'engine.enabled', value: false }],
     },
@@ -129,7 +137,7 @@ const chatFields = [
 const profileHelp = {
     code: 'Use recognized patterns for typed actions, targets, items, skills and scenery. The engine penalizes repeated defenses and adapts enemies to repeated attacks.',
     hybrid: 'Handle straightforward moves in code. Ask the AI about uncertain moves and all environmental interactions. The engine still handles repetition and enemy adaptation.',
-    ai: 'Let the AI interpret typed moves, judge repeated defenses and adapt enemies. The engine still tracks HP, dice, inventory, costs and turns. Pure AI switches the engine off.',
+    ai: 'Let the AI interpret typed moves, judge repeated defenses and adapt enemies. Your core combat setting determines who calculates the outcome. Companion tracks inventory, costs and turns.',
 };
 
 function chatRows(eng, engineOn) {
@@ -137,7 +145,10 @@ function chatRows(eng, engineOn) {
     const modeNow = engineOn ? activeChatProfile(eng) : undefined;
     const group = 'Chatbar interpretation';
     const profileChoices = Object.entries(CHAT_PROFILES).map(([mode, label]) => ({
-        label, mode, help: profileHelp[mode], active: modeNow === mode,
+        label, mode, help: eng.aiOutcomes && engineOn
+            ? ({ code: 'Recognize direct commands in code.', hybrid: 'Use code for clear commands and ask the GM about uncertain intent.',
+                ai: 'Ask the GM to interpret ordinary typed actions.' })[mode] + ' Pure AI still calculates outcomes and judges repetition.'
+            : profileHelp[mode], active: modeNow === mode,
         fixes: [{ setting: 'enabled', value: true }, ...engineFixes({ enabled: true, ...chatProfile(mode) })],
     }));
     const profile = profileChoices.find(choice => choice.active);
@@ -145,7 +156,9 @@ function chatRows(eng, engineOn) {
         id: 'chatProfile', group, title: 'Chatbar profile', choices: profileChoices,
         owner: engineOn ? (profile?.mode ?? 'hybrid') : 'off', badge: profile?.label ?? (engineOn ? 'Custom' : 'Engine off'),
         detail: (engineOn && !profile ? 'Custom means your chatbar, defense or adaptation settings differ from the three profiles. ' : '') +
-            'A chatbar profile enables the engine, sets the six rules below and assigns defense penalties and enemy adaptation. Each starts with Conservative recovery. Your preview and gear settings stay as saved.',
+            (eng.aiOutcomes && engineOn
+                ? 'The chatbar profile interprets typed commands. Pure AI always requires explicit outcomes.'
+                : 'A chatbar profile enables the engine, sets the six rules below and assigns defense penalties and enemy adaptation. Each starts with Conservative recovery. Your preview and gear settings stay as saved.'),
     }, ...chatFields.map(({ key, title, detail, example, help }) => {
         const choices = key === 'chatRecovery' ? { conservative: 'Conservative', strict: 'Strict' } : { ...CHAT_PROFILES, hybrid: 'Code + AI' };
         return {
@@ -178,6 +191,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
     const extOn = settings?.enabled !== false;
     const eng = { ...HYBRID_COMBAT_DEFAULTS, ...settings?.engine };
     const engineOn = Boolean(extOn && eng.enabled !== false);
+    const pure = engineOn && eng.aiOutcomes;
     const enc = eng.encounters ?? {};
     const encMode = enc.mode ?? 'normal';
     const worldOn = Boolean(extOn && settings?.world?.enabled);
@@ -212,40 +226,50 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
         inline.scene && (settings.world?.readSheets === false ? 'an inline sheet for prose only' : 'an inline scene sheet'),
     ].filter(Boolean);
 
-    return [
+    const rows = [
         {
             id: 'core_engine',
             group: 'Core Combat & Math',
             title: 'Core Combat Engine (HP, Rolls, Momentum & Levels)',
-            owner: engineOn ? 'hybrid' : 'ai',
-            badge: !engineOn ? 'AI ONLY' : eng.contextualCombat ? 'HYBRID' : 'CODE + AI VERDICTS',
+            owner: engineOn && !pure ? 'hybrid' : 'ai',
+            badge: !engineOn ? 'PROSE ONLY' : pure ? 'PURE AI + HUD' : eng.contextualCombat ? 'HYBRID' : 'CODE + AI VERDICTS',
             dimmed: false,
-            detail: engineOn
+            detail: pure
+                ? 'The AI sees exact HP, Resolve, Momentum, equipment and conditions. It calculates combat outcomes and reports changes in chat. Companion updates the HUD, enforces turns, spends items and skill costs, counts down statuses and awards progression.'
+                : engineOn
                 ? 'Companion keeps turn order, inventory counts, Momentum, dice, HP, status calculations, XP and levels. Choose who interprets tactics and item uses. You can customize the individual controls below.'
                 : 'The AI narrates combat and keeps track of outcomes without the battle HUD.',
             choices: [
                 {
                     label: 'Hybrid · AI GM + HUD',
                     help: 'Use AI-led chat. The GM interprets custom moves, props, enemy traits, adaptations, repeated defenses and status setups. The engine validates the result. Keeps your encounter and preview preferences.',
-                    active: engineOn && eng.contextualCombat,
+                    active: engineOn && !pure && eng.contextualCombat,
                     fixes: [
                         { setting: 'enabled', value: true },
-                        ...engineFixes({ enabled: true, contextualCombat: true, ...chatProfile('ai'),
+                        ...engineFixes({ enabled: true, contextualCombat: true, aiOutcomes: false, ...chatProfile('ai'),
                             enemyTraits: false, codeAutoStatuses: false, codeStatusCombos: true, codeGearScaling: false }),
                     ],
                 },
                 {
                     label: 'Code Engine + HUD',
                     help: 'Use Code-led chat, registered item effects, gear limits, automatic traits, combos, adaptation and defense penalties. The AI supplies action verdicts.',
-                    active: engineOn && !eng.contextualCombat,
+                    active: engineOn && !pure && !eng.contextualCombat,
                     fixes: [
                         { setting: 'enabled', value: true },
-                        ...engineFixes({ enabled: true, contextualCombat: false, ...chatProfile('code'),
+                        ...engineFixes({ enabled: true, contextualCombat: false, aiOutcomes: false, ...chatProfile('code'),
                             enemyTraits: true, codeAutoStatuses: true, codeStatusCombos: false, codeGearScaling: true }),
                     ],
                 },
                 {
-                    label: 'AI Freeform Only',
+                    label: 'Pure AI + HUD',
+                    help: 'The GM sets exact combat results with class-based difficulty. Keep HUD commands, chatbar, party, gear and inventory. Incomplete results may require a retry. Keeps encounter and preview preferences.',
+                    active: pure,
+                    fixes: [{ setting: 'enabled', value: true }, ...engineFixes({
+                        ...PURE_AI_DEFAULTS, showChatPreview: eng.showChatPreview, ambushes: eng.ambushes,
+                    })],
+                },
+                {
+                    label: 'Prose only · HUD off',
                     help: 'The AI manages fights and progression through narration. Consistency depends on what the model remembers. Separate world trackers can stay enabled.',
                     active: !engineOn,
                     fixes: [{ setting: 'engine.enabled', value: false }],
@@ -569,6 +593,16 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             ],
         },
     ];
+    if (pure) {
+        for (const row of rows) {
+            if (!['auto_statuses', 'defense_habits', 'enemy_adapt', 'tag_recovery'].includes(row.id)) continue;
+            row.badge = 'PURE AI';
+            row.owner = 'ai';
+            row.detail = 'Pure AI requires explicit GM results. Switch the core to Hybrid or Code to customize this rule.';
+            row.choices = [];
+        }
+    }
+    return rows;
 }
 
 export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
@@ -613,14 +647,14 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
                         </div>
                         <div class="momentum-cp-detail">${escapeHtml(row.detail)}</div>
                         ${row.choices.some(ch => ch.fixes?.some(f => f.prompts)) ? '<small class="momentum-scope">' + scopeLabel(row.choices.flatMap(ch => ch.fixes)) + '</small>' : ''}
-                        <details class="momentum-cp-help" data-control="${escapeHtml(row.id)}">
+                        ${row.choices.length ? `<details class="momentum-cp-help" data-control="${escapeHtml(row.id)}">
                             <summary>Compare options${row.example ? ' with an example' : ''}</summary>
                             ${row.example ? `<p><em>“${escapeHtml(row.example)}”</em></p>` : ''}
                             <dl>${row.choices.map(ch =>
                                 `<dt>${escapeHtml(ch.label)}</dt><dd>${escapeHtml(ch.help)}</dd>`
                             ).join('')}</dl>
                         </details>
-                        <div class="momentum-check-fixes">${buttonsHtml}</div>
+                        <div class="momentum-check-fixes">${buttonsHtml}</div>` : ''}
                     </li>`;
                 })
                 .join('');
@@ -640,7 +674,7 @@ export function renderControlPanelHtml({ settings = {}, prompts = null } = {}) {
                 <b>Code</b> applies fixed rules. <b>Hybrid</b> combines those rules with AI judgement.
                 <b>AI</b> lets the model decide from the story. You can mix settings.
                 Hybrid combat selects AI-led chat. Full Code selects Code-led chat.
-                AI-led chat keeps the engine running. Pure AI turns it off. Dimmed rules are saved for when you turn the engine back on.
+                Pure AI keeps the HUD and lets the GM calculate results. Prose only turns the HUD off. AI-led chat controls how typed commands are understood.
             </p>
             <div class="momentum-cp-summary">
                 <div class="momentum-cp-counts">

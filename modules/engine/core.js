@@ -7,6 +7,7 @@ import {
 } from './npcIdentity.js';
 import { currencyAliases, setCurrency, tradeEvents, wholeAmount } from './economy.js';
 import { familiarOffense, offensiveFields, offensiveLabel, itemStatus } from './offensiveItems.js';
+import { readChanges, readImpacts } from './aiOutcomes.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
 import {
@@ -370,6 +371,7 @@ export function createState({
     ambushes = false,
     enemyTraits = false,
     contextualCombat = false,
+    aiOutcomes = false,
     codeDefenseHabits = true,
     codeEnemyAdapt = true,
     codeAutoStatuses = true,
@@ -401,6 +403,7 @@ export function createState({
         ...(forgiving ? { forgiving: true } : {}),
         ...(ambushes ? { ambushes: true } : {}),
         ...(enemyTraits ? { enemyTraits: true } : {}),
+        ...(aiOutcomes === true ? { aiOutcomes: true } : {}),
         ...(contextualCombat === true ? { contextualCombat: true } : {}),
         ...(codeDefenseHabits === false ? { codeDefenseHabits: false } : {}),
         ...(codeEnemyAdapt === false ? { codeEnemyAdapt: false } : {}),
@@ -1134,7 +1137,7 @@ export function canAttack(state, enemy) {
     if (state.combat?.skippedAttackers?.includes(enemy.name)) return false;
     if (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(state?.combat?.cls)) return false;
     if (hesitantSkipsAttack(state, enemy)) return false;
-    return (wildAttack(state, enemy)?.kind ?? 'normal') === 'normal';
+    return state.aiOutcomes || (wildAttack(state, enemy)?.kind ?? 'normal') === 'normal';
 }
 
 /** Gives a status that lasts through the next full round. */
@@ -1188,6 +1191,16 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
             useUp(entity, 'WARDED');
             return { status: rawStatus, escalatedFrom: null, blockedBy: 'WARDED barrier' };
         }
+    }
+    if (state.aiOutcomes) {
+        const duration = Math.min(2, turns);
+        // A disabling status applied before this enemy acts spends its first
+        // turn immediately. A counter applied during defense starts next round.
+        const skipsNow = isEnemy && state.combat?.phase === 'player' &&
+            ['STUNNED', 'FEAR', 'ENTHRALLED', 'HESITANT'].includes(rawStatus);
+        if (markFresh && !skipsNow) giveStatus(state, entity, rawStatus, duration);
+        else entity.statuses[rawStatus] = duration;
+        return { status: rawStatus };
     }
     let status = rawStatus;
     let escalatedFrom = null;
@@ -1360,6 +1373,10 @@ function enemyMaxHp(state, cls, entry, rng, enemyLv = getLv(state), { partyCount
     const outnumbered = R.outnumberedEnemyHpMult(cls, partyCount, enemyCount);
     const lo = Math.round(min * scale * size * outnumbered);
     const hi = Math.round(max * scale * size * outnumbered);
+    if (state.aiOutcomes) {
+        const hp = toInt(entry?.hp);
+        return hp > 0 ? clamp(hp, 1, 9999) : Math.round((lo + hi) / 2);
+    }
     return rollInt(rng, lo, hi);
 }
 
@@ -3165,6 +3182,8 @@ function resolveOpeningItem(state, attempt, tags, events, visible) {
         (cmd.target ? !sameName(cmd.target, data.target) : sameName(data.target, 'All enemies'))) return false;
     const item = carriedConsumable(state, itemName);
     if (!item?.offense || !offensiveTargets(state, item, data.target).length) return false;
+    if (state.aiOutcomes) return aiAction(state, { action: 'ITEM', description: itemName, target: data.target },
+        choices[0], null, events, state.combat.playerAmbush);
     useOffensiveItem(state, actor, item, data.target, events, verdict, !state.combat.playerAmbush);
     return true;
 }
@@ -4606,6 +4625,7 @@ function reserve(state, text, index, events, decision = null) {
             M.change(a, -p.cost, events, { raw: true });
         }
     }
+    if (state.aiOutcomes) return;
     if (!p.invalid && (p.action === 'FIGHT' || p.action === 'SHOOT' || p.action === 'SKILL')) {
         p.roll = rollInt(makeRng(hashString(index + '|roll|' + c.seed)), 1, 6);
         if (p.action === 'SKILL' && Array.isArray(p.team) && p.team.length >= 2) {
@@ -5758,6 +5778,130 @@ function bindAttackDebuff(state, attacks, data) {
     return false;
 }
 
+// Inventory, turn ownership and life-cycle transitions remain shared across modes.
+// The GM supplies the net effects. Never run the dice handlers on the same turn.
+function applyAiChanges(state, changes, events) {
+    for (const [unit, delta] of changes) {
+        const enemy = unit.line !== undefined;
+        const before = unit.hp;
+        unit.hp = clamp(before + delta.hp, 0, unit.maxHp);
+        const diff = unit.hp - before;
+        if (diff) {
+            if (diff < 0) tally(state, enemy ? 'dealt' : 'taken', -diff);
+            else if (!enemy) tally(state, 'healed', diff);
+            say(events, (diff < 0) === enemy ? 'good' : 'bad',
+                `${unit.name} · ${diff > 0 ? '+' : ''}${diff} HP (${unit.hp}/${unit.maxHp})`);
+        }
+        if (delta.momentum) M.change(unit, delta.momentum, events, { raw: true });
+        if (delta.resolve) {
+            unit.resolve = clamp(unit.resolve + delta.resolve, 0, 100);
+            say(events, 'info', `${unit.name} · Resolve ${unit.resolve}%`);
+        }
+        if (unit.hp === 0 && before) {
+            if (enemy) unit.state = 'defeated';
+            else {
+                unit.downed = unit.wasDowned = true;
+                tally(state, 'downs');
+            }
+            clearCombatSpot(unit);
+            clearEngagementWith(state, unit.name);
+            say(events, enemy ? 'good' : 'bad', unit.name + (enemy ? ' defeated.' : ' is DOWNED.'));
+        } else if (!enemy && unit.hp > 0) unit.downed = false;
+    }
+}
+
+function spendAiItem(state, item, consume, events) {
+    if (item.consumable || consume) {
+        item.qty--;
+        state.inventory = state.inventory.filter(entry => entry.qty > 0);
+    }
+    tally(state, 'items');
+    say(events, 'info', 'Used ' + item.name + '.');
+}
+
+function aiAction(state, pending, tag, rng, events, free = false) {
+    const actor = currentActor(state);
+    const data = tag?.data;
+    if (!actor || !pending || pending.invalid || !Array.isArray(data?.changes) || eventAction(tag.name) !== pending.action ||
+        (data.actor != null && !sameName(data.actor, actor.name))) return false;
+    const action = pending.action;
+    const team = pending.team?.length ? pending.team.map(n => findMember(state, n)) : [actor];
+    if (!team.includes(actor) || team.some(m => !waitingMembers(state).includes(m))) return false;
+    const chosen = data.target ?? data.targets?.[0];
+    const target = pending.targetFlexible ? chosen : pending.target || chosen;
+    if (chosen && target && !sameName(chosen, target)) return false;
+    if (['FIGHT', 'SHOOT'].includes(action) && exactMatches(activeEnemies(state), target ?? '').length !== 1) return false;
+    if (action === 'SKILL' && !normalizeSkillVerdict(data.verdict)) return false;
+    if (action === 'SKILL' && data.effect === 'escape' && data.verdict === 'clean') {
+        if (!M.skillScope(state, pending).escape || data.changes?.length !== 0) return false;
+        endCombat(state, 'escape', rng, events);
+        return true;
+    }
+    const item = action === 'ITEM' && findItem(state, pending.description);
+    if (action === 'ITEM' && (!item || item.slot || !sameName(item.name, data.item) || !item.qty)) return false;
+    const targets = pending.multiTargets ?? (target ? [target] : []);
+    if (action === 'TALK' && /^check$/i.test(pending.description?.trim()) && data.changes.some(r => r?.resolve)) return false;
+    if (item?.damage === false && data.changes.some(r => r?.hp < 0)) return false;
+    const changes = readChanges(state, data, { action: tag.name, targets, team });
+    if (!changes) return false;
+    if (action === 'SURRENDER') {
+        if (!['yields', 'refuses'].includes(data.verdict)) return false;
+        demand(state, data, rng, events);
+        return state.combat.acted.includes(actor.name);
+    }
+    if (action === 'YIELD') {
+        if (!['accepted', 'refused'].includes(data.verdict)) return false;
+        doYield(state, data, rng, events);
+        return true;
+    }
+    if (action === 'FLEE') {
+        if (!['success', 'failed'].includes(data.verdict)) return false;
+        if (data.verdict === 'success' && M.canFlee(state.combat, actor)) {
+            endCombat(state, 'escape', rng, events);
+            return true;
+        }
+    }
+    if (action === 'DEFEND') actor.guard = true;
+    if (action === 'SKILL' && data.effect === 'persuade' && data.verdict === 'clean') {
+        const scope = M.skillScope(state, pending);
+        if (scope.persuade && M.canDemand(scope.enemy)) {
+            scope.enemy.state = 'yielded';
+            clearCombatSpot(scope.enemy);
+            clearEngagementWith(state, scope.enemy.name);
+            say(events, 'info', scope.enemy.name + ' yielded.');
+        }
+    }
+    if (item) spendAiItem(state, item, pending.propUse?.consume, events);
+    if (!free) for (const m of team) useTurn(state, m, events);
+    applyAiChanges(state, changes, events);
+    return true;
+}
+
+function aiDefense(state, defenses, results, found, input, events) {
+    if (!input || defenses.length !== 1) return false;
+    const impacts = readImpacts(state, results);
+    if (!impacts) return false;
+    const data = defenses[0].data;
+    const use = found.find(t => t.name === 'ITEM')?.data;
+    const changes = readChanges(state, data, { action: 'DEFEND', impacts });
+    if (!changes) return false;
+    for (const row of data.changes) {
+        if (row.hp > 0 && !sameName(use?.target, row.target) && !hasStatus(findMember(state, row.target), 'REGENERATING')) return false;
+    }
+    if (use) {
+        const item = carriedConsumable(state, use.item);
+        if (!item || item.offense) return false;
+        spendAiItem(state, item, false, events);
+    }
+    logDefenses(state.combat, impacts.map(i => ({
+        name: i.member.name, attacker: i.attacker, verdict: i.verdict, baseVerdict: i.verdict,
+        round: state.combat.round, move: cleanText(i.move, 100), playerInput: cleanText(input, 300),
+    })));
+    applyAiChanges(state, changes, events);
+    delete state.combat.defenseMode;
+    return true;
+}
+
 function doAttack(state, data, rng, events) {
     const combat = state.combat;
     if (!combat) {
@@ -5778,10 +5922,34 @@ function doAttack(state, data, rng, events) {
     const moveInfo = R.classifyEnemyMove(name, data, { nsfw: Boolean(state.nsfw) });
     const autoStatuses = state.codeAutoStatuses !== false;
     const explicitHitStatus = partyDebuff(state, data.status ?? data.debuff ?? data.inflict);
+    if (state.aiOutcomes && (!rawAttacker || !sameName(attacker.name, rawAttacker) ||
+        (!moveInfo.skipTurn && (!rawAttackName || !data.target && !data.targets?.length)))) return;
     if (moveInfo.skipTurn) {
         combat.skippedAttackers ??= [];
         combat.skippedAttackers.push(attacker.name);
         say(events, 'info', `${attacker.name}: ${name} (turn spent — no incoming attack).`);
+        return;
+    }
+    if (state.aiOutcomes) {
+        // The GM has already accounted for cover, taunts and concealment.
+        // Never redirect a declared hit or supply a missing target from formation.
+        const raw = data.target ?? data.targets;
+        const names = Array.isArray(raw) ? raw : [raw];
+        const targets = names.length === 1 && sameName(names[0], 'ALL') ? standing
+            : names.map(n => standing.find(m => sameName(m.name, n)));
+        const damage = data.damage;
+        if (!targets.length || targets.includes(undefined) || new Set(targets).size !== targets.length ||
+            !Number.isSafeInteger(damage) || damage < 0 || damage > 9999) {
+            say(events, 'warn', 'Invalid incoming target or damage. Retry ENEMY TURN.');
+            return;
+        }
+        const hits = targets.map(m => ({ name: m.name, damage }));
+        combat.attacks.push({
+            attacker: attacker.name, name, hits, explicitStatus: explicitHitStatus,
+            ...(damage === 0 ? { nonDamaging: true, moveKind: moveInfo.kind } : {}),
+        });
+        combat.phase = 'defense';
+        say(events, damage ? 'bad' : 'warn', `${attacker.name}: ${name} → ${hits.map(h => h.name).join(', ')} (up to ${damage}).`);
         return;
     }
     // An empty or truncated event must not invent both a move and a target.
@@ -6335,6 +6503,7 @@ function applyWildAttacks(state, events) {
 }
 
 function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
+    if (state?.aiOutcomes) return expireStatuses(entity, isEnemy, fresh);
     const alive = isEnemy ? entity.state === 'active' : !entity.downed;
     if (alive && !isEnemy && hasStatus(entity, 'REGENERATING') && entity.hp < entity.maxHp) {
         const heal = Math.min(entity.maxHp - entity.hp, Math.max(1, Math.round(entity.maxHp * R.REGEN_SHARE)));
@@ -6389,6 +6558,11 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
             say(events, 'bad', `${entity.name} is DOWNED.`);
         }
     }
+    expireStatuses(entity, isEnemy, fresh);
+    if (isEnemy && state) checkBloodiedFury(state, entity, events);
+}
+
+function expireStatuses(entity, isEnemy, fresh) {
     for (const status of Object.keys(entity.statuses)) {
         if (!isEnemy && status === 'EXHAUSTED' && entity.wounded) {
             entity.statuses.EXHAUSTED = 1;
@@ -6398,7 +6572,6 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
         entity.statuses[status] -= 1;
         if (entity.statuses[status] <= 0) useUp(entity, status);
     }
-    if (isEnemy && state) checkBloodiedFury(state, entity, events);
 }
 
 function startNextRound(state, rng, events) {
@@ -6411,6 +6584,7 @@ function startNextRound(state, rng, events) {
             }
         }
     }
+    if (state.aiOutcomes) for (const m of state.party) m.guard = false;
     combat.round += 1;
     combat.options = null;
     combat.acted = [];
@@ -6561,12 +6735,13 @@ function doStatus(state, data, events, { markFresh } = {}) {
     const rawInput = cleanText(data.status ?? data.name, 24);
     if (!rawInput) return;
     const rawTurns = toInt(data.turns);
-    const turns = clamp(rawTurns ?? 1, 1, R.MAX_STATUS_TURNS);
+    const turns = clamp(rawTurns ?? 1, 1, state.aiOutcomes ? 2 : R.MAX_STATUS_TURNS);
     const target = findCombatant(state, data.target, { activeEnemiesOnly: true, side: data.targetSide });
     if (!target) {
         say(events, 'warn', `STATUS: unknown or ambiguous target "${cleanQueryName(data.target, 40) || '?'}".`);
         return;
     }
+    if (state.aiOutcomes && !sameName(data.target, target.name)) return;
     const isEnemy = target.line !== undefined;
     const literalStatus = rawInput.toUpperCase().replace(/\s+/g, '-');
     const normalized = R.normalizeStatusName(rawInput, { isEnemy, isBuff: false, nsfw: state.nsfw });
@@ -8474,7 +8649,7 @@ const HANDLERS = {
 
     // Independent effects last one turn in Hybrid. Only engine-owned
     // skills, items, combos and defended hits set their own durations.
-    STATUS: (s, d, rng, ev) => doStatus(s, s.contextualCombat && s.combat && toInt(d.turns) > 0
+    STATUS: (s, d, rng, ev) => doStatus(s, s.contextualCombat && !s.aiOutcomes && s.combat && toInt(d.turns) > 0
         ? { ...d, turns: 1 } : d, ev),
     POS: (s, d, rng, ev) => doPosition(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
@@ -8567,7 +8742,7 @@ function settle(state, rng, events) {
         }
     }
     // The enemies' turn has come (or its attacks are in): CONFUSED enemies swing wildly.
-    if (state.combat && (state.combat.phase === 'enemy' || state.combat.phase === 'defense'))
+    if (!state.aiOutcomes && state.combat && (state.combat.phase === 'enemy' || state.combat.phase === 'defense'))
         applyWildAttacks(state, events);
     // Afraid, wildly confused, or explicitly skipped (`"kind":"skip"`) enemies don't launch an incoming attack.
     // If none remain to attack, advance directly to the next round instead of forcing a fake defense phase.
@@ -8741,7 +8916,7 @@ function itemEvents(state, found, input, pending, defenseItem, visible) {
     const phase = state.combat?.phase;
     if (phase === 'player') {
         return found.filter(t => {
-            if (pending?.offensive && t.name === 'STATUS' && !isBoolTrue(t.data?.independent) && !t.data?.attacker &&
+            if (!state.aiOutcomes && pending?.offensive && t.name === 'STATUS' && !isBoolTrue(t.data?.independent) && !t.data?.attacker &&
                 !isBoolTrue(t.data?.remove) && t.data?.targetSide !== 'party' &&
                 offensiveTargets(state, findItem(state, pending.description), pending.target)
                     .some(e => sameName(e.name, t.data?.target))) return false;
@@ -9043,7 +9218,14 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         // These commands require no judgment (or resolve TALK/ACT upfront using any RPG_TALK/RPG_ACT verdict tag before attacks).
         const actorNow = currentActor(state);
-        if (
+        if (state.aiOutcomes && phase === 'player') {
+            const decisions = found.filter(t => playerEvents.has(t.name));
+            acted = decisions.length === 1 && aiAction(state, pending, decisions[0], makeRng(rollSeed), events);
+            if (!acted) found = [];
+        } else if (state.aiOutcomes && phase === 'defense') {
+            defended = aiDefense(state, defenses, results, found, pendingDefInput, events);
+            if (!defended) found = [];
+        } else if (
             phase === 'player' &&
             actorNow &&
             !pending?.invalid &&
@@ -9135,6 +9317,11 @@ export function applyMessage(state, message, index, tags = null, answered = null
             const shouldConsumeTurn = Boolean(
                 !state.combat.playerAmbush && (hasAttackTag || waitingMembers(state).length > 1),
             );
+            if (state.aiOutcomes) {
+                acted = aiAction(state, { action: strikeName, target: strikeData.target },
+                    { name: strikeName, data: strikeData }, strikeRng, events, state.combat.playerAmbush);
+                return;
+            }
             doFight(state, { ...strikeData, actor: strikeData.actor || a.name }, strikeRng, events, {
                 ranged: strikeName === 'SHOOT',
                 consumeTurn: shouldConsumeTurn,
@@ -9169,6 +9356,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
             if (state.gameOver) return;
             const { name, data } = tag;
             if (name === 'END') return; // Only settle() can confirm a victory, escape or defeat.
+            if (state.aiOutcomes && phase && (playerEvents.has(name) || name === 'DEFEND' || name === 'GAME_OVER')) return;
             if (playerEvents.has(name)) {
                 if (!phase && name === 'ITEM') {
                     const savedCombat = state.combat;
@@ -9334,10 +9522,13 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 deferredPos.push(data);
             } else if (['OPTIONS', 'ENV', 'SCENE', 'STATUS', 'CLOTHING', 'ENCOUNTER', 'POS', 'SPOT', 'EVADE'].includes(name)) {
                 if (name === 'STATUS') {
+                    if (state.aiOutcomes && phase === 'defense' && !isBoolTrue(data.remove) && data.turns !== 0 &&
+                        partyDebuff(state, data.status) && results.some(r => sameName(r.target, data.target)) &&
+                        !results.some(r => sameName(r.target, data.target) && ['full', 'glancing'].includes(r.verdict))) return;
                     if (bindAttackDebuff(state, incomingAttacks, data)) return;
                     // An item already resolved its own effect. A follow-up
                     // debuff only applies through its actual attack/defense.
-                    if ((openingItem || (state.contextualCombat && (pending?.offensive || pending?.propUse))) &&
+                    if (!state.aiOutcomes && (openingItem || (state.contextualCombat && (pending?.offensive || pending?.propUse))) &&
                         !isBoolTrue(data.independent) && !isBoolTrue(data.remove)) return;
                 }
                 let effectiveData = data;
@@ -9460,7 +9651,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         // Opening Ambush Round: if combat just began as an ambush and the reply didn't supply RPG_ATTACK,
         // automatically trigger opening enemy attacks so Round 1 lands directly in defense phase.
         if (
-            !phase &&
+            !phase && !state.aiOutcomes &&
             !state.gameOver &&
             state.combat?.ambush &&
             state.combat.phase === 'enemy' &&
@@ -9479,7 +9670,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         // Forgiving small-model fallback: when enabled and the model wrote visible combat prose without emitting
         // the required combat tag(s), synthesize deterministic resolution so combat never deadlocks.
-        if (state.forgiving && !state.gameOver && state.combat && visible().trim()) {
+        if (!state.aiOutcomes && state.forgiving && !state.gameOver && state.combat && visible().trim()) {
             if (!phase && !openingItem && !acted && !state.combat.ambush && state.combat.phase === 'player' && answered?.is_user) {
                 const opening = state.chatAction !== 'ai' && state.chatRecovery !== 'strict' && detectStoryOpeningStrike(state, answered.mes);
                 if (opening) {
@@ -9687,6 +9878,9 @@ export function applyMessage(state, message, index, tags = null, answered = null
             delete state.combat.pending;
         }
         const rng = makeRng(hashString(`${rollSeed}|settle|${state.combat?.seed ?? ''}`));
+        if (state.aiOutcomes && defended && state.combat && activeEnemies(state).length && state.party.some(m => !m.downed)) {
+            startNextRound(state, rng, events);
+        }
         settle(state, rng, events);
         if (state.combat?.phase === 'enemy' && (phase === 'enemy' || (phase === 'player' && acted))) {
             say(events, 'warn', 'No incoming move recorded. Press ENEMY TURN to let the remaining enemies act or pass.');
@@ -9988,6 +10182,7 @@ export function replayChat(chat, options = {}) {
             ambushes: Boolean(ambushes),
             enemyTraits: Boolean(enemyTraits),
             ...chatRules(liveRules),
+            aiOutcomes: liveRules.aiOutcomes,
             contextualCombat: liveRules.contextualCombat,
             codeStatusCombos: liveRules.codeStatusCombos,
             codeDefenseHabits: codeDefenseHabits !== false,
@@ -10068,7 +10263,7 @@ export function replayChat(chat, options = {}) {
             let answered = chat[storyIndex(chat, index - 1)] ?? null;
             const owner = !message?.is_user && answered?.is_user ? answered : message;
             const saved = owner?.extra?.momentum_rules;
-            const rules = saved ? turnRules(saved, { ...liveRules, ...chatDefaults, contextualCombat: false, codeStatusCombos: false }) : liveRules;
+            const rules = saved ? turnRules(saved, { ...liveRules, ...chatDefaults, contextualCombat: false, aiOutcomes: false, codeStatusCombos: false }) : liveRules;
             if (saved || state.turnChoices != null) setTurnRules(state, rules);
             if (message?.is_user && saved) state.turnChoices = rules.storyChoices;
             else delete state.turnChoices;

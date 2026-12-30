@@ -5,6 +5,7 @@ import { chatRules } from './interpretation.js';
 
 const defaults = {
     contextualCombat: false,
+    aiOutcomes: false,
     codeDefenseHabits: true,
     codeEnemyAdapt: true,
     codeAutoStatuses: true,

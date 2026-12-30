@@ -4,9 +4,9 @@ import { chatChoices, ENCOUNTER_METHODS } from '../engine/encounters.js';
 export function combatSummary(settings) {
     if (!settings.enabled) return 'Companion is off';
     const engine = settings.engine ?? {};
-    if (engine.enabled === false) return 'Pure AI · No battle HUD or chat preview';
+    if (engine.enabled === false) return 'Prose only · No battle HUD or chat preview';
     const profile = CHAT_PROFILES[activeChatProfile(engine)] ?? 'Custom';
-    return 'Combat · ' + (engine.contextualCombat ? 'Hybrid' : 'Code') + '   /   Typed actions · ' + profile;
+    return 'Combat · ' + (engine.aiOutcomes ? 'Pure AI + HUD' : engine.contextualCombat ? 'Hybrid' : 'Code') + '   /   Typed actions · ' + profile;
 }
 
 // Only offer the pair on a blank Simple preset. Never replace a selected voice or mix.
@@ -28,7 +28,7 @@ export function scopeLabel(fixes = []) {
 }
 
 const settingLabels = {
-    enabled: 'Companion', 'engine.enabled': 'Battle HUD and engine', 'engine.contextualCombat': 'Hybrid combat',
+    enabled: 'Companion', 'engine.enabled': 'Battle HUD and engine', 'engine.contextualCombat': 'Contextual combat', 'engine.aiOutcomes': 'AI calculates combat outcomes',
     'engine.encounters.mode': 'Random encounters', 'engine.ambushes': 'Automatic ambushes',
     'engine.showChatPreview': 'Chat preview', 'engine.forgiving': 'Small-model assist',
     'engine.enemyTraits': 'Automatic enemy traits', 'engine.deltaScene': 'Scene changes only',

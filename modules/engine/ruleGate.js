@@ -59,6 +59,8 @@ export function rulePhases(
         if (state?.aftermath) phases.add('aftermath');
         return phases;
     }
+    // Pure AI has its own event format and difficulty cues in the live prompt.
+    if (state.aiOutcomes) return phases;
     phases.add('combat');
     if (combat.cls === 'CLIMAX BATTLE') phases.add('climax');
     if (combat.phase === 'player') {

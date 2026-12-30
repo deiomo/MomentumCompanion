@@ -722,16 +722,19 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
     const pos = s?.combat && !m.downed && m.pos && m.pos !== 'near' ? POS_LABELS[m.pos] : '';
     const cond = enemyConditionTag(m, { nsfwEnemies });
     let health = m.hp + '/' + m.maxHp;
-    if (s?.contextualCombat && s.combat) {
+    if (s?.contextualCombat && !s.aiOutcomes && s.combat) {
         health = m.hp * 3 <= m.maxHp ? 'barely standing' : m.hp < m.maxHp ? 'strained' : 'unhurt';
         if (cond) health = ''; // The foe's condition already describes their health.
     }
-    const res = m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
+    if (s?.aiOutcomes) health = 'HP ' + health;
+    const res = s?.aiOutcomes && m.line !== undefined
+        ? canBuildResolve(s.combat, m) ? `Resolve ${m.resolve ?? 0}% · surrender ≤${m.line}% HP` : 'Resolve locked'
+        : m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
     return [
         m.name,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
         pos ? `[${pos}]` : '',
-        m.downed ? 'down' : health,
+        m.downed ? (s?.aiOutcomes ? 'down ' + health : 'down') : health,
         cond,
         res,
         m.momentum != null ? 'M ' + m.momentum : '',
@@ -740,7 +743,7 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
         m.cleave ? '[Cleave]' : '',
         s?.codeEnemyAdapt !== false && m.adapt?.active ? `[ADAPTED:${m.adapt.label}]` : '',
         ...Object.keys(m.statuses).filter(st => m.statuses[st] > 0)
-            .map(st => st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : st),
+            .map(st => st === 'EXHAUSTED' && m.wounded ? 'EXHAUSTED(wound)' : s?.aiOutcomes ? st + '(' + m.statuses[st] + 't)' : st),
     ].filter(Boolean).join(' ');
 };
 
@@ -956,7 +959,12 @@ function formatInvEntry(item, auto, contextual) {
 // This is only a view. Never trim the bag used by the HUD, item matching or saves.
 const INVENTORY_BUDGET = 2400;
 function inventoryLine(state, playerMessage, lastAiMessage) {
-    const entries = state.inventory.map(it => formatInvEntry(it, state.codeAutoStatuses, state.contextualCombat));
+    const entries = state.inventory.map(it => {
+        const label = formatInvEntry(it, state.codeAutoStatuses, state.contextualCombat && !state.aiOutcomes);
+        if (!state.aiOutcomes || it.slot || it.offense) return label;
+        const effects = [it.heal && 'heal ' + it.heal, it.cure && 'cure', it.status, it.consumable && 'single use'].filter(Boolean);
+        return label + ' [' + (effects.join(', ') || 'prop') + ']';
+    });
     if (!entries.length) return 'empty';
     const length = entries.reduce((sum, entry) => sum + entry.length + 2, -2);
     if (length <= INVENTORY_BUDGET) return entries.join(', ');
@@ -1078,6 +1086,7 @@ function resolveOverride(overrides, key, fallback) {
 }
 
 function defaultHeaderLine(s) {
+    if (s?.aiOutcomes) return '[MOMENTUM ENGINE] PURE AI + HUD. Current roster overrides history. You calculate combat results including status effects. This overrides preset instructions to leave combat math to code. Keep numbers out of prose. Append exact <!-- RPG_TAG {...} --> comments after prose.';
     const gearClause =
         s?.codeGearScaling === false
             ? 'engine owns HP, damage, rolls, healing, Momentum, and levels; AI defines gear and consumable stats via tags'
@@ -1096,7 +1105,7 @@ function defaultStoryRulesLine(s) {
         s?.codeGearScaling === false
             ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
             : 'or omit stats to let the engine scale & lock them by weapon class';
-    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (support items heal/cure/buff party). For offensive consumables include "slot":"item","offense":"single" or "area" on RPG_GIVE or purchases. Optional "inflict":"POISONED" or another enemy debuff, "damage":false for status only. Use this for unusual setting-specific items too. Use offensive items to open combat or during a player turn. Never set damage amounts, RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
+    return `story: report actual changes once each (earned items and established currency only) — RPG_SCENE {"location":"...","time":"...","weather":"...","zone":"Safe"|"Dangerous","activity":"Exploring"|"Conversation"|"Resting"} (include only the fields that changed: location, time [specific clock time like "6:02 PM" or "8:15 AM", advancing minutes/hours naturally], weather, zone ["Safe" ONLY inside a private home, locked room/inn bedroom, or protected sanctuary; "Dangerous" everywhere else — including grass fields, roads, trails, forests, public streets, shops, and travel EVEN when sunny, calm, or chill, because "Dangerous" simply means open to random encounters], or primary activity — pick ONE "activity" by primary narrative focus: incidental banter during travel/searching stays "Exploring"; meaningful dialogue, negotiation, interrogation, emotional bonding, or planning = "Conversation"; camp, meals, sleep, or recovery = "Resting"; add "captive":true only at the moment foes imprison/detain/bind the party, and "captive":false only when the party actually escapes or is released — never otherwise), RPG_REST {} (safe full rest; never while held captive unless captors truly let the party recover), RPG_JOIN {"name":"...","level":N} (${joinNote}), RPG_LEAVE {"name":"..."}, RPG_GIVE/RPG_TAKE {"item":"..."} (+"heal":true for healing; use "slot":"item" for props and ordinary objects. For weapons/ranged/armor/accessories add "slot":"weapon"|"ranged"|"armor"|"accessory" and optional "tier":"common"|"uncommon"|"rare"|"epic", "atk":N [light/knife 1–2, pistol/1H 2–4, shotgun/rifle/magnum/2H 4–7, sniper/ordnance/legendary 7–10], "def":N, "inflict":"STATUS", "resist":["STATUS"], "equip":true — ${gearStatNote}; use RPG_TAKE only when lost/given away), RPG_EQUIP {"item":"...","target":"..."} (equips starter/acquired gear), RPG_UNEQUIP {"slot":"weapon"|"ranged"|"armor"|"accessory","target":"..."}, RPG_ITEM {"item":"...","target":"..."} (support items heal/cure/buff party). For offensive consumables include "slot":"item","offense":"single" or "area" on RPG_GIVE or purchases. Optional "inflict":"POISONED" or another enemy debuff, "damage":false for status only. Use this for unusual setting-specific items too. Use offensive items to open combat or during a player turn. Never set damage amounts on inventory definitions, RPG_TRADE {"side":"buy","item":"...","qty":1,"total":50} (buy or sell, one per completed exchange outside combat, exact item, positive whole total for the stack, optional GIVE fields for purchases; sell from bag only; no matching GIVE/TAKE/GOLD), RPG_GOLD {"amount":5} (independent money changes), RPG_CLOTHING {"target":"...","outfit":"current outfit and condition"} (when first described, changed, torn, or removed).`;
 }
 
 function defaultAftermathLine(s, { choicesActive = true } = {}) {
@@ -1396,6 +1405,57 @@ function storyLines(
     return lines;
 }
 
+function aiOutcomeRules(s) {
+    const c = s.combat;
+    const changeRule = 'Every player action and defense event requires "changes": an array of signed integer deltas, one row per affected target, [] for no change. Use hp, momentum (party only), resolve (enemy only). Omit unchanged fields. Never send totals. Exact names only. Use targetSide for names shared across sides.';
+    const attackRule = 'After the last ready ally, telegraph one RPG_ATTACK per surviving capable enemy with attacker, name, target (exact standing member or ALL), damage (integer maximum per target, 0 for tactics), optional status on impact. Account for taunts, concealment and range before choosing. Match the narrated target exactly. Stop before impact. For a deliberate pass use {"attacker":"exact foe","kind":"skip"}. No attack on victory.';
+    if (!c) return [
+        'When starting a fight, choose each enemy’s starting hp inside RPG_ENCOUNTER. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
+        'Only for an actual opening strike or thrown item, add changes to RPG_FIGHT, RPG_SHOOT or RPG_ITEM after RPG_ENCOUNTER. ' + changeRule,
+        'For surprise respect the free player ambush. For enemy ambushes include the incoming move. ' + attackRule,
+    ];
+    const lines = [
+        'Pure AI combat. Resolve only committed input. Keep the class fixed, preserve initiative, never choose a player action or invent dialogue. Narrate consequences and conditions naturally. Stop for each ally and defense. No story choice menu.',
+        'Normal: light single threat, a specific basic defense works. MINI-BOSS: linked threats, feints and hazards, about 30% max HP. BOSS or CLIMAX: layered patterns, tight windows, about 50%. Telegraph fair openings. Account for gear, level, range, terrain, conditions, guard and repeated tactics once. Reward concise specifics.',
+        'Use RPG_POS, RPG_ENV, RPG_CLOTHING, RPG_JOIN, RPG_LEAVE for actual changes. Offer RPG_OPTIONS {"actor":"next member","options":["specific tactic","another tactic"]} for the next actor. Companion handles zero HP, victory, rewards, leveling, inventory and turn order. Never pay rewards.',
+        'Show effects in chat. Append a separate RPG_STATUS {"target":"exact name","status":"BURNING","turns":2} per actual effect (1–2 rounds, 0 cures). Choose sensible status setups and combos explicitly. Wait until defense to apply hit effects. Companion expires statuses.',
+    ];
+    if (c.locked) lines.push('Locked showdown. No surrender or escape.');
+    if (c.theme) lines.push('Keep encounter theme: ' + c.theme);
+    if (c.phase === 'defense') {
+        const rows = c.attacks.flatMap(a => a.hits.map(h => ({
+            attacker: a.attacker, target: h.name, move: a.name, maxDamage: h.damage,
+            onHit: h.explicitStatus || a.explicitStatus || a.status,
+        })));
+        lines.push('Incoming: ' + JSON.stringify(rows), changeRule,
+            'Format only: <!-- RPG_DEFEND {"results":[{"attacker":"foe","target":"member","verdict":"clean","move":"sidestep","damage":0}],"changes":[{"target":"member","momentum":15}]} -->',
+            'Use one RPG_DEFEND with results for every incoming pair. Each row needs attacker, target, verdict, move (defensive tactic) and damage (integer actually taken, 0 to maxDamage). Full for an unanswered threat or implausible stunt, glancing for partial coverage or one-step defense against linked threats, clean for answering all parts, counter for a creative reversal. Clean and counter take 0 damage. Read repeats but preserve still-effective held defenses.',
+            'Put changes on RPG_DEFEND itself. Exclude row damage. Include counter damage, defensive healing, Momentum and ongoing effects once (e.g. poison or fire −2 to −4 HP, regeneration heals). For a committed defensive item append RPG_ITEM with exact item and recipient before RPG_DEFEND. Never play the next turn.');
+        if (c.defenses.length) lines.push('Recent defenses: ' + c.defenses.slice(-8).map(r => r.name + ' ' + r.move).join(' | '));
+        return lines;
+    }
+    const ready = waitingMembers(s);
+    if (c.phase === 'player') {
+        const p = c.pending;
+        if (!p || p.invalid) return lines.concat('Await a valid action. No events.');
+        const hint = p.hint ?? p;
+        const eventName = hint.action === 'DEFEND' ? 'GUARD' : hint.action;
+        lines.push('Acting: ' + p.actor + '. Ready in order: ' + ready.map(m => m.name).join(', '),
+            'Emit one ' + (eventName ? 'RPG_' + eventName : 'matching player event') + ' with actor, target, verdict and changes. Respect ' +
+            JSON.stringify({ target: hint.target, targets: hint.multiTargets, team: hint.team, alternatives: hint.alternatives,
+                item: hint.action === 'ITEM' ? hint.description : undefined, tier: ['quick','strong','ultimate'][hint.tier] }) + '.',
+            changeRule,
+            'RPG_FIGHT or RPG_SHOOT: miss, glancing, hit or critical. A solid basic hit usually deals 3–6 HP at LV 1. RPG_SKILL: tier quick/strong/ultimate, targets, name and verdict clean/partial/fizzle. Companion charges 25/50/100 M once (ultimate LV 3+). Never subtract costs. Award 5–20 M for effective basic actions or defense, 0 for items and skills.',
+            'RPG_ITEM needs exact item and target. Respect registered effects, offensive verdict hit/glancing/miss. For improvised use include effect damage/status/buff/utility and status if applicable. Never duplicate with RPG_TAKE.',
+            'RPG_TALK or RPG_ACT covers gestures, environment and negotiation. CHECK reveals tactical hints, +0 Resolve. Ineffective +0, minor +5–15, meaningful +20–40, breakthrough +50–100, hostile negative. Reduce repeats. MINI-BOSS cap 25 (team or breakthrough 50), BOSS cap 10 (team 25), CLIMAX locked. Allow a credible path to surrender where eligible.',
+            'RPG_SURRENDER demands yields/refuses only at 100% Resolve or the HP threshold. RPG_YIELD offers accepted/refused. RPG_FLEE success/failed against normal or mini-boss if mobile. RPG_GUARD and RPG_SKIP take one turn. If uncertain ask and omit events.',
+            'Format example only: <!-- RPG_FIGHT {"actor":"member","target":"foe","verdict":"hit","changes":[{"target":"foe","hp":-4},{"target":"member","momentum":15}]} -->');
+        if (hint.improvise) lines.push('Improvised item: include effect, status if applicable, verdict hit/glancing/miss, and consume true only if spent.');
+        if (ready.some(m => m.name !== p.actor && !hint.team?.includes(m.name))) return lines.concat('Stop for the next ally. No attacks yet.');
+    } else lines.push('Enemy actions only.');
+    return lines.concat(attackRule, 'Eligible now: ' + activeEnemies(s).filter(e => canAttack(s, e)).map(e => e.name).join(', '));
+}
+
 export function buildStatePrompt(s, options = {}) {
     let text = statePrompt(s, options);
     // A repeated name in a scene or last-event summary can otherwise undo
@@ -1438,11 +1498,11 @@ function statePrompt(
     const c = s.combat;
     const nsfwEnemies = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
     const scenePlanOn = isScenePlanEnabled(presetPrompts);
-    const equipment = s.party.map(m => formatMemberGear(m, s.contextualCombat)).filter(Boolean);
+    const equipment = s.party.map(m => formatMemberGear(m, s.contextualCombat && !s.aiOutcomes)).filter(Boolean);
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
-    const rawHeader = resolveOverride(overrides, 'header', defaultHeaderLine(s));
+    const rawHeader = s.aiOutcomes ? defaultHeaderLine(s) : resolveOverride(overrides, 'header', defaultHeaderLine(s));
     const headerLine = rawHeader.startsWith('[MOMENTUM ENGINE]') ? rawHeader : `[MOMENTUM ENGINE] ${rawHeader}`;
     const lines = [
         headerLine,
@@ -1458,7 +1518,7 @@ function statePrompt(
             ? ['Keep recorded clothing until it changes in the story. A combat effect expiring does not restore clothing.'] : []),
         ...(condLine ? [condLine] : []),
     ];
-    if (s.contextualCombat) lines.push(...hybridTurn(s));
+    if (s.contextualCombat && !s.aiOutcomes) lines.push(...hybridTurn(s));
     if (s.party.length > 1 || c) {
         lines.push('When an NPC reveals a confirmed name, emit RPG_RENAME {"from":"exact old label","to":"revealed name","public":true,"evidence":"exact story quote containing both labels"} once. For a private reveal use public:false and knownBy with exact witness names. Keep the public roster label for private names. Use the old label for actions and recruitment this reply, then use the new name only if public. A reveal alone never triggers JOIN or LEAVE.');
     }
@@ -1486,7 +1546,14 @@ function statePrompt(
         .filter(e => !e.playerOnly && !(s.contextualCombat && combatNumbers.test(e.text)))
         .map(e => e.text);
     if (last.length) lines.push('Confirmed: ' + last.join(' '));
-    if (!c || c.phase !== 'defense') {
+    if (s.aiOutcomes && c) {
+        lines.push(c.cls + ' · round ' + c.round + ' · ' + c.phase + ' · ' + activeEnemies(s).map(e => brief(e, s, { nsfwEnemies })).join(' | '),
+            formatPositionsLine(s), 'Arena: ' + formatArena(c.env), activeStatusCues(s),
+            battleProseLengthBlock(battleLength, { battleDensity, presetPrompts, simplePreset, battleClass: c.cls }),
+            ...aiOutcomeRules(s), overrides.combatExtra);
+        return lines.filter(Boolean).join('\n');
+    }
+    if (!s.aiOutcomes && (!c || c.phase !== 'defense')) {
         lines.push(
             (s.codeAutoStatuses === false
                 ? statusCombosEnabled(s)
@@ -1508,6 +1575,7 @@ function statePrompt(
                     storyChoices,
                     promptOverrides: overrides,
                 }),
+                ...(s.aiOutcomes ? aiOutcomeRules(s) : []),
             )
             .join('\n');
     }
@@ -2134,7 +2202,7 @@ export function buildSamplePreviewPrompt(
             { is_user: true, mes: `[ACTION: FIGHT | Target: Ashwood Brigand]` },
             {
                 is_user: false,
-                mes: `You clash blades, and he swings back!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"hit"} --><!-- RPG_ATTACK {"attacker":"Ashwood Brigand","name":"Bleeding Slash","target":"${baseOpts.pcName}"} -->`,
+                mes: `You clash blades, and he swings back!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"hit","changes":[{"target":"Ashwood Brigand","hp":-3}]} --><!-- RPG_ATTACK {"attacker":"Ashwood Brigand","name":"Bleeding Slash","target":"${baseOpts.pcName}","damage":4} -->`,
             },
             { is_user: true, mes: 'I duck under the slash and vault behind the fallen log!' },
         ],
@@ -2147,7 +2215,7 @@ export function buildSamplePreviewPrompt(
             { is_user: true, mes: `[ACTION: FIGHT | Target: Ashwood Brigand]` },
             {
                 is_user: false,
-                mes: `Your critical strike drops him!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"critical"} -->`,
+                mes: `Your critical strike drops him!<!-- RPG_FIGHT {"actor":"${baseOpts.pcName}","target":"Ashwood Brigand","verdict":"critical","changes":[{"target":"Ashwood Brigand","hp":-2}]} -->`,
             },
         ],
     };

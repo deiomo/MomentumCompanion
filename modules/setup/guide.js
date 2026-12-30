@@ -65,7 +65,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Chatbar interpretation',
-                body: 'The recommended Hybrid combat preset uses AI-led typed actions. Companion handles rolls and costs. The AI interprets your move. For more direct control, open /momentum control and choose Direct commands + AI fallback or Code-led. Pure AI turns off the combat engine and HUD.',
+                body: 'The recommended Hybrid combat preset uses AI-led typed actions. Companion handles rolls and costs. The AI interprets your move. For more direct control, open /momentum control and choose Direct commands + AI fallback or Code-led. Pure AI + HUD lets the GM calculate outcomes. Prose only turns the battle HUD off.',
             },
             {
                 lead: 'Preview before sending',
