@@ -2041,13 +2041,122 @@ function resolveFightAdaptation(state, foe, adaptRoll) {
     };
 }
 
+function synthesizedIntentPending(state, p, actor) {
+    if (!p?.needsIntent || state.aiOutcomes || p.hint?.improvise || p.hint?.candidates?.length) return null;
+    const c = state.combat;
+    const h = p.hint ?? {};
+    const seed = p.seed ?? 0;
+    const foes = activeEnemies(state);
+    if (h.offensive) {
+        const target = h.target ?? (foes.length === 1 ? foes[0].name : undefined);
+        return h.description && target
+            ? { action: 'ITEM', offensive: true, description: h.description, target, needsIntent: true }
+            : null;
+    }
+    if (
+        h.action === 'FIGHT' ||
+        h.action === 'SHOOT' ||
+        h.alternatives?.includes('FIGHT') ||
+        h.alternatives?.includes('SHOOT')
+    ) {
+        const action = h.action === 'SHOOT' || h.alternatives?.includes('SHOOT') ? 'SHOOT' : 'FIGHT';
+        if (action === 'SHOOT' && (!ensureEquipment(actor).ranged?.name || hasStatus(actor, 'DISARMED'))) return null;
+        if (action === 'FIGHT' && hasStatus(actor, 'BOUND') && (actor.pos ?? 'near') === 'far') return null;
+        const roll = rollInt(makeRng(hashString(seed + '|roll|' + c.seed)), 1, 6);
+        let adaptRoll = null;
+        if (state.codeEnemyAdapt !== false) {
+            const priorFights = c.fightStreaks?.[actor.name] ?? 0;
+            const chance = R.fightStreakAdaptChance(priorFights);
+            if (chance > 0) {
+                const adaptRng = makeRng(hashString(seed + '|adapt|' + c.seed));
+                if (adaptRng() < chance) {
+                    adaptRoll = {
+                        hit: true,
+                        preferGuard: adaptRng() < 0.5,
+                        streak: priorFights + 1,
+                        chance: Math.round(chance * 100),
+                    };
+                }
+            }
+        }
+        return {
+            action,
+            target: h.target,
+            description: p.description,
+            roll,
+            adaptRoll,
+            needsIntent: true,
+            fromAlternatives: Boolean(h.alternatives),
+        };
+    }
+    if (h.action === 'SKILL') {
+        const teamNames = Array.isArray(h.team) && h.team.length >= 2 ? h.team : null;
+        const teamMembers = teamNames ? teamNames.map((n) => findMember(state, n)).filter(Boolean) : [actor];
+        if (teamNames && teamMembers.length !== teamNames.length) return null;
+        if (teamMembers.some((m) => m.downed || hasStatus(m, 'SILENCED'))) return null;
+        const maxTier = Math.min(maxAffordableSkillTier(state, teamMembers), h.tier ?? 2);
+        if (maxTier < 0) return null;
+        const roll = rollInt(makeRng(hashString(seed + '|roll|' + c.seed)), 1, 6);
+        const teamRolls = teamNames
+            ? teamNames.map((_, idx) =>
+                  idx === 0 ? roll : rollInt(makeRng(hashString(`${seed}|troll|${idx}|${c.seed}`)), 1, 6),
+              )
+            : undefined;
+        return {
+            action: 'SKILL',
+            tier: maxTier,
+            exactTier: maxTier === 0,
+            target: h.target ?? (!h.multiTargets?.length && foes.length === 1 ? foes[0].name : undefined),
+            multiTargets: h.multiTargets,
+            team: teamNames,
+            description: p.description,
+            roll,
+            teamRolls,
+            needsIntent: true,
+        };
+    }
+    return null;
+}
+
 export function previewOutcome(state) {
     const c = state?.combat;
-    if (!c || c.phase !== 'player' || state.gameOver) return null;
-    const p = c.pending;
+    if (!c || c.phase !== 'player' || state.gameOver || state.aiOutcomes) return null;
+    const rawPending = c.pending;
     const actor = currentActor(state);
-    if (!actor || !p || p.invalid || p.needsIntent || !p.roll) return null;
+    if (!actor || !rawPending || rawPending.invalid) return null;
+    const p = rawPending.needsIntent ? synthesizedIntentPending(state, rawPending, actor) : rawPending;
+    if (!p || p.invalid) return null;
     const foes = activeEnemies(state);
+    if (p.action === 'ITEM' && p.offensive && state.contextualCombat) {
+        const item = findItem(state, p.description);
+        if (!item?.offense || item.damage === false || !p.target) return null;
+        const targets = offensiveTargets(state, item, p.target);
+        if (!targets.length) return null;
+        const simKills = (verdict) => {
+            const copy = {
+                ...state,
+                ...structuredClone({ party: state.party, combat: state.combat, inventory: [item] }),
+            };
+            useOffensiveItem(copy, currentActor(copy), copy.inventory[0], p.target, [], verdict);
+            const alive = new Set(activeEnemies(copy).map((e) => e.name));
+            return foes.filter((e) => !alive.has(e.name)).map((e) => e.name);
+        };
+        const hitKills = simKills('hit');
+        const glancingKills = simKills('glancing');
+        if (!hitKills.length && !glancingKills.length) return null;
+        const leftAfter = (killed) => foes.filter((e) => !killed.includes(e.name)).map((e) => e.name);
+        return {
+            action: 'ITEM',
+            item: item.name,
+            hitKills,
+            glancingKills,
+            endsOnHit: hitKills.length > 0 && leftAfter(hitKills).length === 0,
+            endsOnGlancing: glancingKills.length > 0 && leftAfter(glancingKills).length === 0,
+            remainingOnHit: leftAfter(hitKills),
+            remainingOnGlancing: leftAfter(glancingKills),
+        };
+    }
+    if (!p.roll) return null;
     if (p.action === 'FIGHT' || p.action === 'SHOOT') {
         const ranged = p.action === 'SHOOT';
         const target =
@@ -2074,9 +2183,12 @@ export function previewOutcome(state) {
             survivesOn: ['miss', ...verdicts.filter((v) => !killsOn.includes(v))],
             endsFight: remaining.length === 0,
             remaining: remaining.map((e) => e.name),
+            ...(p.needsIntent ? { needsIntent: true } : {}),
+            ...(p.fromAlternatives ? { fromAlternatives: true } : {}),
         };
     }
     if (p.action === 'SKILL') {
+        if (p.needsIntent && !p.exactTier) return null;
         if (p.targetFlexible && foes.length > 1) return null;
         const t = M.tiers[p.tier];
         if (!t) return null;
@@ -2124,20 +2236,32 @@ export function previewOutcome(state) {
 }
 
 /**
- * Inverse of `previewOutcome`: returns `{ targets: string[] }` when a pending `FIGHT`, `SHOOT`, or
- * enemy-targeted `SKILL` mathematically CANNOT bring any targeted foe to 0 HP even on the highest
- * possible verdict (`critical` or `clean`), so `[MOMENTUM ENGINE]` can lock out premature prose deaths
- * (e.g. player writes "shoot him in the head" when the roll leaves 7/19 HP).
+ * Inverse of `previewOutcome`: returns `{ targets: string[] }` when a pending `FIGHT`, `SHOOT`,
+ * offensive `ITEM`, or enemy-targeted `SKILL` mathematically CANNOT bring any targeted foe to 0 HP
+ * even on the highest possible verdict (`critical`, `hit`, or `clean`), so `[MOMENTUM ENGINE]` can
+ * lock out premature prose deaths (e.g. player writes "shoot him in the head" when the roll leaves 7/19 HP).
  */
 export function previewSurvival(state) {
     const c = state?.combat;
-    if (!c || c.phase !== 'player' || state.gameOver) return null;
+    if (!c || c.phase !== 'player' || state.gameOver || state.aiOutcomes) return null;
     if (previewOutcome(state)) return null;
-    const p = c.pending;
+    const rawPending = c.pending;
     const actor = currentActor(state);
-    if (!actor || !p || p.invalid || p.needsIntent || !p.roll) return null;
+    if (!actor || !rawPending || rawPending.invalid) return null;
+    const p = rawPending.needsIntent ? synthesizedIntentPending(state, rawPending, actor) : rawPending;
+    if (!p || p.invalid) return null;
     const foes = activeEnemies(state);
     if (!foes.length) return null;
+
+    if (p.action === 'ITEM' && p.offensive && state.contextualCombat) {
+        const item = findItem(state, p.description);
+        if (!item?.offense || item.damage === false || !p.target) return null;
+        const targets = offensiveTargets(state, item, p.target);
+        if (!targets.length) return null;
+        return { targets: targets.map((e) => e.name) };
+    }
+
+    if (!p.roll) return null;
 
     if (p.action === 'FIGHT' || p.action === 'SHOOT') {
         const target =

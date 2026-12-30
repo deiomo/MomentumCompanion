@@ -129,7 +129,7 @@ export function intentPrompt(state, actor, pending) {
         'Freeform chat input for ' + actor.name + '. Read the action in context and in the player’s language. No cost or damage is committed yet.',
         'Use exactly one matching player event before any due enemy attacks. Append it as an HTML comment with JSON after prose. Use exact roster names. Active opponents: ' + names + '.',
         ...(hint?.alternatives ? [] : [
-            'For gestures, threats, offers, negotiation and recruitment use RPG_TALK or RPG_ACT (if an active foe agrees to defect/join the party, also emit RPG_JOIN {"name":"Exact Name"} — they leave the enemy side immediately, ending the fight if no other enemies remain, so omit RPG_ATTACK for them). For guarding use RPG_GUARD. Use RPG_FLEE for escape. RPG_YIELD requires unconditional player surrender (accepted or refused). RPG_SURRENDER is a demand to a foe (yields or refuses).',
+            'For gestures, threats, offers, negotiation and recruitment use RPG_TALK or RPG_ACT with target and verdict (check, ineffective, minor, meaningful, breakthrough, hostile; if an active foe agrees to defect/join the party, also emit RPG_JOIN {"name":"Exact Name"} — they leave the enemy side immediately, ending the fight if no other enemies remain, so omit RPG_ATTACK for them). For guarding use RPG_GUARD. Use RPG_FLEE for escape. RPG_YIELD requires unconditional player surrender (accepted or refused). RPG_SURRENDER is a demand to a foe (yields or refuses).',
             'For a direct attack use RPG_FIGHT or RPG_SHOOT with target and verdict (miss, glancing, hit, critical). For immediate use give RPG_ITEM with actor, item and target using the exact carried consumable. Support items target party members. Offensive items target one active foe, or "All enemies" only for an area item explicitly aimed at the group. One action, one item, zero Momentum. Omit RPG_TAKE and extra hits or statuses for that use.',
         ]),
         'Treat conditions, memories and preparations as uncommitted. Never assume hostility. If unclear, ask for clarification and emit no events.',
@@ -143,7 +143,9 @@ export function intentPrompt(state, actor, pending) {
     if (state.contextualCombat && (hint?.offensive || (!hint?.action && !hint?.alternatives && state.inventory.some(it => it.offense)))) lines.push('For this offensive ITEM include verdict hit, glancing or miss. Only the stored effects can apply.');
     if (hint?.alternatives) {
         const choices = hint.alternatives.map(a => 'RPG_' + (a === 'DEFEND' ? 'GUARD' : a));
-        lines.push('For this input choose only ' + choices.join(' or ') + '. Use RPG_TALK or its alias RPG_ACT for an improvised trick. For a strike include target and verdict (miss, glancing, hit, critical).' +
+        const hasStrike = hint.alternatives.some(a => a === 'FIGHT' || a === 'SHOOT');
+        lines.push('For this input choose only ' + choices.join(' or ') + '. Use RPG_TALK or its alias RPG_ACT (with target and verdict: check, ineffective, minor, meaningful, breakthrough, hostile) for dialogue, negotiation, recruitment, or an improvised trick (if an active foe agrees to defect/join the party, also emit RPG_JOIN {"name":"Exact Name"} and omit RPG_ATTACK for them).' +
+            (hasStrike ? ' For a strike include target and verdict (miss, glancing, hit, critical).' : '') +
             (hint.target ? ' Keep the declared target ' + hint.target + '.' : ''));
     }
     if (hint?.action) {

@@ -603,3 +603,93 @@ test('Hybrid explains hesitation for a freeform appeal and requires a recorded m
     assert.equal(resolved.combat.round, 2);
     assert.equal(resolved.combat.enemies[0].statuses.HESITANT, undefined);
 });
+
+test('Hybrid typed strikes and offensive items emit number-free SURVIVAL LOCK, VITAL-AIM REDIRECT, and OUTCOME PREVIEW', () => {
+    const noNums = /×1\.25|\d+ turns?\b|HP FORECAST|took \d+|up to 6\)|\d+ dmg|\d+\/\d+/;
+    const bossStart = gm(
+        tag('EQUIP', { target: 'Sol', slot: 'ranged', item: 'Hunting Bow', atk: 1 }) +
+        tag('GIVE', { item: 'Small Bomb', qty: 3 }) +
+        tag('ENCOUNTER', { class: 'BOSS', ambush: false, enemies: [{ name: 'Warden', size: 'boss' }] }),
+    );
+    for (const attempt of [
+        'I aim for the Warden’s head and shoot!',
+        'I throw my Small Bomb at the Warden’s throat!',
+        '[ITEM → Warden] Small Bomb',
+    ]) {
+        const s = run([bossStart, user(attempt)]);
+        const prompt = buildStatePrompt(s, { playerMessage: attempt });
+        assert.match(prompt, /SURVIVAL LOCK: Warden SURVIVES this turn/);
+        if (attempt.includes('head') || attempt.includes('throat')) {
+            assert.match(prompt, /VITAL-AIM REDIRECT/);
+        }
+        assert.doesNotMatch(prompt, noNums);
+    }
+
+    // Weakened sole Scout (weak enemy: 8 HP; hit once with Small Bomb for 6 dmg -> 2 HP left)
+    const soloStart = gm(
+        tag('EQUIP', { target: 'Sol', slot: 'ranged', item: 'Hunting Bow', atk: 2 }) +
+        tag('GIVE', { item: 'Small Bomb', qty: 3 }) +
+        tag('ENCOUNTER', { ambush: false, enemies: [{ name: 'Scout', size: 'weak' }] }),
+    );
+    const woundedChat = [
+        soloStart,
+        user('[ITEM → Scout] Small Bomb'),
+        gm('The bomb scorches Scout!' +
+            tag('ITEM', { actor: 'Sol', item: 'Small Bomb', target: 'Scout', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Scout', kind: 'skip' })),
+    ];
+    const beforeFinish = run(woundedChat);
+    assert.ok(beforeFinish.combat.enemies[0].hp > 0 && beforeFinish.combat.enemies[0].hp <= 6);
+
+    const shotState = run([...woundedChat, user('I shoot Scout!')]);
+    assert.equal(shotState.combat.pending.needsIntent, true);
+    const shotPrompt = buildStatePrompt(shotState);
+    assert.match(shotPrompt, /OUTCOME PREVIEW:.*Scout is DEFEATED and the BATTLE ENDS IMMEDIATELY.*emit RPG_SHOOT/);
+    assert.match(shotPrompt, /or resolved as non-attack RPG_TALK\/RPG_ACT\/RPG_GUARD/);
+    assert.match(shotPrompt, /Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below/);
+    assert.doesNotMatch(shotPrompt, noNums);
+
+    for (const bombFinish of ['[ITEM → Scout] Small Bomb', 'I hurl a Small Bomb at Scout!']) {
+        const bombState = run([...woundedChat, user(bombFinish)]);
+        const bombPrompt = buildStatePrompt(bombState);
+        assert.match(bombPrompt, /OUTCOME PREVIEW: if RPG_ITEM verdict is (?:glancing or )?hit, Scout is DEFEATED and the BATTLE ENDS IMMEDIATELY/);
+        assert.match(bombPrompt, /Narrate defeat and victory directly when your verdict matches the OUTCOME PREVIEW below/);
+        assert.doesNotMatch(bombPrompt, noNums);
+    }
+});
+
+test('Hybrid typed needsIntent turns include [PLAN] lock when enabled and preserve reposition moveCues', () => {
+    const start = gm(
+        tag('EQUIP', { target: 'Sol', slot: 'ranged', item: 'Hunting Bow', atk: 2 }) +
+        tag('ENCOUNTER', { ambush: false, enemies: ['Scout'] }) +
+        tag('ENV', { objects: ['Stone pillar'] }),
+    );
+    const state = run([start, user('I duck behind the stone pillar and shoot Scout!')]);
+    assert.equal(state.combat.pending.needsIntent, true);
+    assert.equal(state.combat.moved?.Sol, 'cover');
+    const prompt = buildStatePrompt(state, {
+        presetPrompts: [{ identifier: 'scene-plan', content: '## rule: scene plan', enabled: true }],
+    });
+    assert.match(prompt, /Open with a 2-line \[PLAN\]\.\.\.\[\/PLAN\] locking the verdict and who remains in the fight\./);
+    assert.match(prompt, /Sol just ducked into COVER behind [Ss]tone pillar before acting — weave that reposition into the prose\./);
+});
+
+test('Hybrid alternatives prompt includes RPG_TALK verdicts and RPG_JOIN while omitting strike verdicts on dialogue turns', () => {
+    const start = gm(tag('ENCOUNTER', { ambush: false, enemies: ['Scout'] }));
+    const talkTurn = run([start, user('I ask Scout to lower her blade and join our party instead.')]);
+    assert.equal(talkTurn.combat.pending.needsIntent, true);
+    assert.deepEqual(talkTurn.combat.pending.hint.alternatives, ['TALK', 'DEFEND']);
+    const talkPrompt = buildStatePrompt(talkTurn);
+    assert.match(talkPrompt, /check, ineffective, minor, meaningful, breakthrough, hostile/);
+    assert.match(talkPrompt, /RPG_JOIN \{"name":"Exact Name"\}/);
+    assert.doesNotMatch(talkPrompt, /miss, glancing, hit, critical/);
+    assert.doesNotMatch(talkPrompt, /SURVIVAL LOCK|OUTCOME PREVIEW/);
+
+    const strikeTurn = run([start, user('I slash at Scout!')]);
+    assert.deepEqual(strikeTurn.combat.pending.hint.alternatives, ['FIGHT', 'TALK', 'DEFEND']);
+    const strikePrompt = buildStatePrompt(strikeTurn);
+    assert.match(strikePrompt, /check, ineffective, minor, meaningful, breakthrough, hostile/);
+    assert.match(strikePrompt, /RPG_JOIN \{"name":"Exact Name"\}/);
+    assert.match(strikePrompt, /For a strike include target and verdict \(miss, glancing, hit, critical\)\./);
+});
+

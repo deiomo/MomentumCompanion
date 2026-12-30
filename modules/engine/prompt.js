@@ -672,17 +672,46 @@ function outcomePreviewLine(outcome, actor) {
     if (outcome.action === 'FIGHT' || outcome.action === 'SHOOT') {
         const kills = outcome.killsOn.join(' / ');
         const blowLabel = outcome.ranged ? 'finishing shot' : 'finishing blow';
+        const strikeTag = outcome.needsIntent && outcome.ranged ? 'RPG_SHOOT' : 'RPG_FIGHT';
+        const altBit = outcome.fromAlternatives ? ' (or resolved as non-attack RPG_TALK/RPG_ACT/RPG_GUARD)' : '';
         if (outcome.endsFight) {
             return (
                 `OUTCOME PREVIEW: if verdict is ${kills}, ${outcome.target} is DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
-                `narrate ${actor.name}'s ${blowLabel} and ${outcome.target}'s defeat, emit RPG_FIGHT, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). ` +
-                `Only if verdict is ${outcome.survivesOn.join(' or ')} does ${outcome.target} survive to attack.`
+                `narrate ${actor.name}'s ${blowLabel} and ${outcome.target}'s defeat, emit ${strikeTag}, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). ` +
+                `Only if verdict is ${outcome.survivesOn.join(' or ')}${altBit} does ${outcome.target} survive to attack.`
             );
         }
         return (
             `OUTCOME PREVIEW: if verdict is ${kills}, ${outcome.target} is DEFEATED immediately — ` +
             `narrate ${outcome.target} going down and omit RPG_ATTACK for ${outcome.target} (still fighting: ${outcome.remaining.join(', ')}).`
         );
+    }
+    if (outcome.action === 'ITEM') {
+        if (outcome.endsOnGlancing) {
+            const who = outcome.glancingKills.join(', ');
+            const verb = outcome.glancingKills.length > 1 ? 'are' : 'is';
+            return (
+                `OUTCOME PREVIEW: if RPG_ITEM verdict is glancing or hit, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
+                `narrate ${actor.name} using ${outcome.item} and their defeat, emit RPG_ITEM, and STOP (OMIT RPG_ATTACK and enemy counter-attacks). Only on miss do they survive to attack.`
+            );
+        }
+        if (outcome.endsOnHit) {
+            const who = outcome.hitKills.join(', ');
+            const verb = outcome.hitKills.length > 1 ? 'are' : 'is';
+            const glancingBit = outcome.glancingKills.length
+                ? ` On glancing, ${outcome.glancingKills.join(', ')} ${outcome.glancingKills.length > 1 ? 'drop' : 'drops'} (still fighting: ${outcome.remainingOnGlancing.join(', ')}) and cannot attack.`
+                : '';
+            return (
+                `OUTCOME PREVIEW: if RPG_ITEM verdict is hit, ${who} ${verb} DEFEATED and the BATTLE ENDS IMMEDIATELY — ` +
+                `narrate ${actor.name} using ${outcome.item} and their defeat, emit RPG_ITEM, and STOP (OMIT RPG_ATTACK and enemy counter-attacks).${glancingBit}`
+            );
+        }
+        const parts = [];
+        if (outcome.hitKills.length)
+            parts.push(`hit defeats ${outcome.hitKills.join(', ')} (still fighting: ${outcome.remainingOnHit.join(', ')})`);
+        if (outcome.glancingKills.length)
+            parts.push(`glancing defeats ${outcome.glancingKills.join(', ')} (still fighting: ${outcome.remainingOnGlancing.join(', ')})`);
+        return `OUTCOME PREVIEW: for RPG_ITEM (${outcome.item}), ${parts.join('; ')} — narrate defeated foes going down and omit RPG_ATTACK for them.`;
     }
     if (outcome.action === 'SKILL') {
         const actorName = outcome.team?.length >= 2 ? outcome.team.join(' + ') : actor.name;
@@ -1586,7 +1615,16 @@ function statePrompt(
     const maxEnemies = getMaxEnemies(s);
     const itemPreview = previewOffensiveItem(s);
     const outcome = previewOutcome(s);
-    const endsBattle = itemPreview ? !itemPreview.foes.length : Boolean(outcome && (outcome.endsFight || outcome.endsOnClean || outcome.endsOnPartial));
+    const endsBattle = itemPreview
+        ? !itemPreview.foes.length
+        : Boolean(
+              outcome &&
+                  (outcome.endsFight ||
+                      outcome.endsOnClean ||
+                      outcome.endsOnPartial ||
+                      outcome.endsOnHit ||
+                      outcome.endsOnGlancing),
+          );
     const isPeakTurn = Boolean(
         endsBattle ||
             (p?.action === 'SKILL' && (p.tier === 2 || (Array.isArray(p.team) && p.team.length >= 2))) ||
@@ -1741,7 +1779,74 @@ function statePrompt(
     if (c.phase === 'player') {
         const actor = currentActor(s);
         if (!actor || !p || p.invalid) return finishCombat(lines.concat('Await a valid player command. No events.'));
+        const buildMoveCuesFor = (names) =>
+            names
+                .map((who) => {
+                    const movedTo = c.moved?.[who];
+                    const movedSpot = c.movedSpot?.[who];
+                    if (movedTo === 'cover') {
+                        const coverDetail = movedSpot
+                            ? /^(?:behind|under|inside|beneath|in|at|by)\b/i.test(movedSpot)
+                                ? ` ${movedSpot}`
+                                : ` behind ${movedSpot}`
+                            : c.env?.objects?.[0]
+                              ? ` behind ${c.env.objects[0]}`
+                              : '';
+                        return `${who} just ducked into COVER${coverDetail} before acting`;
+                    }
+                    if (movedTo === 'far') {
+                        return `${who} just stepped back to range (FAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
+                    }
+                    if (movedTo === 'near') {
+                        return `${who} just stepped up to close range (NEAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
+                    }
+                    return '';
+                })
+                .filter(Boolean);
+        const pushOutcomeOrSurvival = (targetArr) => {
+            const previewLine = outcomePreviewLine(outcome, actor);
+            if (previewLine) {
+                targetArr.push(previewLine);
+                return;
+            }
+            const survival = previewSurvival(s);
+            if (!survival?.targets?.length) return;
+            const who = survival.targets.join(', ');
+            const verb = survival.targets.length > 1 ? 'SURVIVE' : 'SURVIVES';
+            if (nsfwEnemies) {
+                targetArr.push(
+                    `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Keep ${who} active in the fight — NEVER narrate ${who} hitting 0 HP climax/defeat, leaving combat early, or dropping post-fight loot!`,
+                );
+            } else {
+                targetArr.push(
+                    `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Even if the player aimed for a vital/lethal spot (head, eye, throat, heart), narrate a grazing, glancing, armor-deflected, or last-second flinch wound — NEVER narrate ${who} dying, becoming a corpse, or dropping post-fight loot!`,
+                );
+                const vitalMatch = `${p.description ?? ''} ${playerMessage ?? ''}`.match(VITAL_AIM_RE);
+                const isVitalAttack =
+                    ['FIGHT', 'SHOOT', 'SKILL'].includes(p.action) ||
+                    p.offensive ||
+                    p.hint?.offensive ||
+                    ['FIGHT', 'SHOOT', 'SKILL'].includes(p.hint?.action) ||
+                    p.hint?.alternatives?.some((a) => a === 'FIGHT' || a === 'SHOOT');
+                if (vitalMatch && isVitalAttack) {
+                    const vitalAim = vitalMatch[0].trim();
+                    targetArr.push(
+                        `VITAL-AIM REDIRECT (player aimed for "${vitalAim}", but ${who} still has HP left and survives): choreograph WHY the move fails to kill — e.g., ${who} jerks or twists at the last split-second so it tears a grazing wound across temple/ear/shoulder/cheek, deflects off raised weapon/armor/cover, or strikes non-vital muscle instead of landing a fatal "${vitalAim}" hit.`,
+                    );
+                }
+            }
+        };
         if (p.needsIntent) {
+            if (!s.aiOutcomes && scenePlanOn) {
+                lines.push(
+                    'Open with a 2-line [PLAN]...[/PLAN] locking the verdict and who remains in the fight. Respect announced outcomes. End with the required events.',
+                );
+            }
+            const intentActors = Array.isArray(p.hint?.team) && p.hint.team.length >= 2 ? p.hint.team : [actor.name];
+            const intentMoves = buildMoveCuesFor(intentActors);
+            if (intentMoves.length) {
+                lines.push(`${intentMoves.join('; ')} — weave that reposition into the prose.`);
+            }
             if (s.contextualCombat && waitingMembers(s).every(m => m === actor || p.hint?.team?.includes(m.name))) {
                 lines.push('If combat continues after this decision, append one <!-- RPG_ATTACK {"attacker":"foe name","name":"move","target":"party member","status":"party debuff"} --> per acting foe. Omit status when unwarranted. Stop before defense.');
             }
@@ -1753,7 +1858,9 @@ function statePrompt(
                     'Damage or status targets one active foe. Buff targets one standing ally. For status or buff include one matching "status". Utility changes the scene only. Miss spends the attempt. Use RPG_ENV for changed surroundings.',
                     h.explicit ? 'If unclear, ask for clarification without events.' : 'For a mere gesture use RPG_ACT instead. If unclear, ask without events.'));
             }
-            return finishCombat(lines.concat(intentPrompt(s, actor, p)));
+            const intentOut = lines.concat(intentPrompt(s, actor, p));
+            if (!s.aiOutcomes) pushOutcomeOrSurvival(intentOut);
+            return finishCombat(intentOut);
         }
         if (p.withheld) lines.push('Preparation, conditions and threats are uncommitted. Use RPG_TALK only. No attack, item use, spell or surrender.');
         if (p.freeform && s.chatRecovery === 'strict') lines.push('A matching player event is required for this turn.');
@@ -1767,29 +1874,7 @@ function statePrompt(
         const isTeamTalk = p.action === 'TALK' && Array.isArray(p.team) && p.team.length >= 2;
         const isTeamAction = isTeamSkill || isTeamTalk;
         const actingNamesList = isTeamAction ? p.team : [actor.name];
-        const moveCues = actingNamesList
-            .map((who) => {
-                const movedTo = c.moved?.[who];
-                const movedSpot = c.movedSpot?.[who];
-                if (movedTo === 'cover') {
-                    const coverDetail = movedSpot
-                        ? /^(?:behind|under|inside|beneath|in|at|by)\b/i.test(movedSpot)
-                            ? ` ${movedSpot}`
-                            : ` behind ${movedSpot}`
-                        : c.env?.objects?.[0]
-                          ? ` behind ${c.env.objects[0]}`
-                          : '';
-                    return `${who} just ducked into COVER${coverDetail} before acting`;
-                }
-                if (movedTo === 'far') {
-                    return `${who} just stepped back to range (FAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
-                }
-                if (movedTo === 'near') {
-                    return `${who} just stepped up to close range (NEAR${movedSpot ? ` @ ${movedSpot}` : ''}) before acting`;
-                }
-                return '';
-            })
-            .filter(Boolean);
+        const moveCues = buildMoveCuesFor(actingNamesList);
         const moveCue = moveCues.length ? ` ${moveCues.join('; ')} — weave that reposition into the prose.` : '';
         lines.push(
             isTeamAction
@@ -1919,32 +2004,7 @@ function statePrompt(
                 : 'DAMAGE & HP FORECAST (keep raw numbers out of prose; you are ALLOWED and EXPECTED to keep any enemy with > 0 HP left alive and fighting — scale wound severity to remaining HP, defeat/kill ONLY at 0 HP, and never emit corpse props or RPG_GIVE loot while foes have > 0 HP): ';
             lines.push(forecastGuidance + targetParts.join(' || '));
         }
-        const previewLine = outcomePreviewLine(outcome, actor);
-        if (previewLine) {
-            lines.push(previewLine);
-        } else {
-            const survival = previewSurvival(s);
-            if (survival?.targets?.length) {
-                const who = survival.targets.join(', ');
-                const verb = survival.targets.length > 1 ? 'SURVIVE' : 'SURVIVES';
-                if (nsfwEnemies) {
-                    lines.push(
-                        `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Keep ${who} active in the fight — NEVER narrate ${who} hitting 0 HP climax/defeat, leaving combat early, or dropping post-fight loot!`,
-                    );
-                } else {
-                    lines.push(
-                        `SURVIVAL LOCK: ${who} ${verb} this turn (remaining HP stays above 0 even on the highest verdict)! Even if the player aimed for a vital/lethal spot (head, eye, throat, heart), narrate a grazing, glancing, armor-deflected, or last-second flinch wound — NEVER narrate ${who} dying, becoming a corpse, or dropping post-fight loot!`,
-                    );
-                    const vitalMatch = `${p.description ?? ''} ${playerMessage ?? ''}`.match(VITAL_AIM_RE);
-                    if (vitalMatch && ['FIGHT', 'SHOOT', 'SKILL'].includes(p.action)) {
-                        const vitalAim = vitalMatch[0].trim();
-                        lines.push(
-                            `VITAL-AIM REDIRECT (player aimed for "${vitalAim}", but ${who} still has HP left and survives): choreograph WHY the move fails to kill — e.g., ${who} jerks or twists at the last split-second so it tears a grazing wound across temple/ear/shoulder/cheek, deflects off raised weapon/armor/cover, or strikes non-vital muscle instead of landing a fatal "${vitalAim}" hit.`,
-                        );
-                    }
-                }
-            }
-        }
+        pushOutcomeOrSurvival(lines);
         if (p.success) return finishCombat(lines);
         const actingNames = new Set(isTeamAction ? p.team : [actor.name]);
         const next = waitingMembers(s).find((m) => !actingNames.has(m.name));
