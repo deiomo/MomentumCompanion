@@ -472,9 +472,15 @@ test('quick presets reset the matching chatbar rules from every profile and pres
             assert.ok(checks.some(r => r.text.includes('Chatbar profile') && r.text.includes(row('chatProfile').badge)));
             assert.equal(settings.engine.showChatPreview, mode === 'ai');
             assert.equal(settings.engine.codeGearScaling, mode === 'code');
-            assert.equal(settings.engine.encounters.mode, pure ? 'off' : 'normal');
+            assert.equal(settings.engine.encounters.mode, 'normal');
+            assert.equal(row('random_encounters').owner, 'code');
         }
     }
+    const freshPure = { enabled: true, engine: { encounters: { mode: 'off' } } };
+    applySettings(freshPure, CONTROL_PRESETS.find(p => p.id === 'pure_ai').fixes);
+    const encRow = buildOwnershipRows({ settings: freshPure }).find(r => r.id === 'random_encounters');
+    assert.equal(encRow.owner, 'code');
+    assert.equal(encRow.choices.find(c => c.active)?.label, 'Code (Mixed)');
 });
 
 test('all 1,944 chatbar and habit combinations show exactly their matching profile or Custom', () => {

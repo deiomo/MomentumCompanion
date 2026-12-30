@@ -86,7 +86,7 @@ Open `/momentum control` and select **Hybrid** to apply the recommended settings
 
 ### Pure AI + HUD
 
-Choose **Pure AI + HUD** in `/momentum control` if you want the GM to decide how hard a move hits. The quick preset leaves encounters to the story. Choose **Core Combat Engine → Pure AI + HUD** to keep your current encounter and preview preferences.
+Choose **Pure AI + HUD** in `/momentum control` if you want the GM to decide how hard a move hits while Companion keeps code-rolled random encounters (Normal frequency, Mixed by default). Choose **Core Combat Engine → Pure AI + HUD** to keep your current encounter and preview preferences.
 
 - The GM sees exact HP, Momentum, Resolve, equipment and active conditions. It sets damage, healing, Momentum changes, Resolve and status effects in hidden events alongside the story. Normal foes use simple attacks. Mini-bosses use linked threats. Bosses pressure the party with layered attacks and resist quick persuasion.
 - Companion keeps the HUD, typed actions, turn order, gear, consumable counts, skill costs, status timers, XP, levels and victory rewards. It checks the acting member and applies reported changes once. Defending still takes a separate reply.

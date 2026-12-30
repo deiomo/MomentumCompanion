@@ -60,9 +60,9 @@ export const CONTROL_PRESETS = [
     {
         id: 'pure_ai',
         label: '✍ Pure AI + HUD',
-        description: 'The AI sees exact stats and sets damage, healing, Resolve, Momentum gains and status effects. Companion tracks gear, items, turns, skill costs, durations and rewards. Missing results require a retry.',
+        description: 'The AI sees exact stats and sets damage, healing, Resolve, Momentum gains and status effects. Companion tracks gear, items, turns, skill costs, durations, random encounter rolls, and rewards. Missing results require a retry.',
         fixes: [{ setting: 'enabled', value: true }, ...engineFixes(PURE_AI_DEFAULTS),
-            { setting: 'engine.encounters.mode', value: 'off' }],
+            { setting: 'engine.encounters.mode', value: 'normal' }],
     },
     {
         id: 'freeform',
