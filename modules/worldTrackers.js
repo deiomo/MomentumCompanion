@@ -7,6 +7,7 @@ import { getContext } from '../../../../extensions.js';
 import { makeStored, readTrackerReply, replayWorld, snapshotWorld, storedUpdate, trackerText } from './trackers/core.js';
 import { isOutOfCharacter, isSystemMessage, nameKey, identityKey } from './engine/text.js';
 import { mergeEntries, duplicatePairs, mergeCorrections } from './trackers/merges.js';
+import { nextReview, reviewPairs, reviewedCorrection } from './trackers/mergeReview.js';
 import { requestKey, prefixKeys, staleReports, restorePlan, takeSnapshot, undoPlan, saveTimeline } from './trackers/timeline.js';
 import { codexCorrections, reviewRoster } from './trackers/review.js';
 import { profile, labels, placeProfile } from './trackers/profiles.js';
@@ -17,6 +18,7 @@ import { getConnectionProfiles } from './profileSwitcher.js';
 
 const PROMPT_KEY = 'momentum_world_state';
 const MAX_WAIT_MS = 120000;
+const REVIEW_TIMEOUT_MS = 45000;
 
 export const WORLD_DEFAULTS = {
     enabled: false,
@@ -50,6 +52,7 @@ let lastReply = null;
 let drawTimer = null;
 let sheetCache = new WeakMap();
 const replayCache = {};
+const reviewedPairs = new WeakMap();
 
 function worldSettings() {
     return getSettingsRef().world ?? WORLD_DEFAULTS;
@@ -91,13 +94,66 @@ function pinNpc(npc, tier) {
     return latest?.world ?? null;
 }
 
-function setAutoMerge(enabled) {
+function setMergeOption(key, value) {
     const context = getContext();
     if (!context.chatMetadata || !context.getCurrentChatId?.()) return false;
-    context.chatMetadata.momentum_auto_merge = enabled;
+    context.chatMetadata[key] = value;
+    if (key === 'momentum_merge_profile') reviewedPairs.delete(context.chat);
     if (context.saveMetadataDebounced) context.saveMetadataDebounced();
     else context.saveMetadata?.();
     return true;
+}
+
+// One optional review per fresh tracker update. Never route a missing profile
+// through generateRaw or change the player's active connection.
+async function reviewDuplicate(chat, chatId, message, profileId) {
+    if (!profileId || !onFixRef) return;
+    const index = chat.length - 1;
+    const current = () => {
+        const ctx = getContext();
+        return ctx.chat === chat && ctx.getCurrentChatId?.() === chatId && chat.length === index + 1 &&
+            chat[index] === message && ctx.chatMetadata?.momentum_merge_profile === profileId &&
+            isOn() && !isInCombat() && worldSettings().trackProfiles !== false;
+    };
+    if (!current()) return;
+    const ctx = getContext();
+    const tiers = tierInput();
+    const { world } = compute(undefined, undefined, tiers);
+    const pairs = reviewPairs(world, tiers, ctx.name1);
+    if (!pairs.length) return;
+    const seen = reviewedPairs.get(chat) ?? new Set();
+    reviewedPairs.set(chat, seen);
+    const request = nextReview(chat, pairs, profileId, seen);
+    if (!request) return;
+    const available = () => getConnectionProfiles().some(p => p.id === profileId);
+    if (!available() || !ctx.ConnectionManagerRequestService?.sendRequest) {
+        toastr.warning('AI auto-merge unavailable. Check the connection profile under Codex → Merge duplicates.', 'Momentum');
+        return;
+    }
+    const version = requestKey(ctx, index);
+    setStatus('busy', 'Checking a possible duplicate NPC…');
+    // Count attempted calls too. A broken connection must not be billed
+    // again on every new turn for the same pair and unchanged evidence.
+    seen.add(request.key);
+    if (seen.size > 300) seen.delete(seen.values().next().value);
+    let result, timer;
+    try {
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('AI review timed out')), REVIEW_TIMEOUT_MS);
+        });
+        result = await Promise.race([ctx.ConnectionManagerRequestService.sendRequest(profileId, request.messages, 1200, {
+            stream: false, extractData: true, includePreset: false,
+        }), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+    if (!current() || !available() || reviewedPairs.get(chat) !== seen || requestKey(getContext(), index) !== version) return;
+    const live = tierInput();
+    const updated = compute(undefined, undefined, live).world;
+    const fix = reviewedCorrection(chat, request, typeof result === 'string' ? result : result?.content, updated, live, ctx.name1);
+    if (fix && await onFixRef({ op: 'mergeProfiles', fixes: [fix] }) && current()) {
+        toastr.info('AI review merged two NPCs. See the source message or undo in Codex → Correction history.', 'Momentum');
+    }
 }
 
 async function mergeNpcs(chat, selections, automatic = false) {
@@ -194,7 +250,11 @@ export function showCodex() {
             finally { saving = false; }
         }),
         autoMerge: () => getContext().chatMetadata?.momentum_auto_merge === true,
-        setAutoMerge: enabled => current() && !saving && setAutoMerge(enabled),
+        setAutoMerge: enabled => current() && !saving && setMergeOption('momentum_auto_merge', enabled),
+        mergeProfiles: getConnectionProfiles,
+        mergeProfile: () => getContext().chatMetadata?.momentum_merge_profile || '',
+        setMergeProfile: id => current() && !saving && (!id || getConnectionProfiles().some(p => p.id === id)) &&
+            setMergeOption('momentum_merge_profile', id),
         corrections: () => {
             if (!current()) return [];
             const { suspended } = compute();
@@ -414,6 +474,7 @@ function runUpdate(index, repair = false) {
             const version = requestKey(context, index);
             const prefix = prefixKeys(chat, index)[index];
             const selection = { ...worldSettings() };
+            const mergeProfile = context.chatMetadata?.momentum_merge_profile;
             const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions, selection));
             const now = getContext();
             if (!isOn() || now.getCurrentChatId?.() !== chatId || now.chat !== chat || chat[index] !== message ||
@@ -439,13 +500,26 @@ function runUpdate(index, repair = false) {
             // Only run on a fresh tracker result at the live tip, never on
             // replay, opening the Codex, switching chats or undoing a fix.
             const live = getContext();
-            if (!repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
+            const local = live.chatMetadata?.momentum_auto_merge === true;
+            if ((local || mergeProfile) && !repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
                 message.swipe_id === swipeBefore && message.mes === textBefore &&
-                selection.trackProfiles !== false && live.chatMetadata?.momentum_auto_merge === true && isOn() && !isInCombat() && !staleReports(chat).length) {
-                const current = tierInput();
-                const { world: updated } = compute(undefined, undefined, current);
-                const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
-                if (verified.length) await mergeNpcs(chat, verified, true);
+                selection.trackProfiles !== false && isOn() && !isInCombat() && !staleReports(chat).length) {
+                if (local) {
+                    const current = tierInput();
+                    const { world: updated } = compute(undefined, undefined, current);
+                    const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
+                    if (verified.length) await mergeNpcs(chat, verified, true);
+                }
+                if (mergeProfile && !truncated) {
+                    try {
+                        await reviewDuplicate(chat, chatId, message, mergeProfile);
+                    } catch {
+                        // The tracker report has already been saved successfully.
+                        if (getContext().chat === chat && getContext().chatMetadata?.momentum_merge_profile === mergeProfile) {
+                            toastr.warning('AI duplicate review failed. Reselect the connection profile in Merge duplicates to retry on the next update.', 'Momentum');
+                        }
+                    }
+                }
             }
             setStatus('idle');
             return true;

@@ -1,4 +1,4 @@
-// Player corrections only. A prefix or shared nickname can suggest a pair,
+// A prefix or shared nickname can suggest a pair,
 // but neither is evidence for unattended identity changes.
 import { identityKey, numberedRole } from '../engine/text.js';
 import { nameChange } from '../engine/npcIdentity.js';
@@ -67,23 +67,32 @@ export function duplicatePairs(entries, companions = []) {
             const claim = [entry, other].some(e => e.identities?.some(r => r.status !== 'false' &&
                 identityKey(r.to) === identityKey(e === entry ? other.name : entry.name)));
             const reason = owner ? 'Recorded alias' : claim ? 'Identity report' : nickname ? 'Matching nickname' : 'Shared name or prefix';
-            pairs.push({ drop, keep, block, reason, auto: false });
+            pairs.push({ drop, keep, block, reason, auto: false, aiEligible: false });
         }
     }
     for (const pair of pairs) {
         const { drop, keep, block } = pair;
-        if (block || !aliasOf(keep, drop) || aliasOf(drop, keep) || conflicts(drop, keep).length) continue;
+        if (block || conflicts(drop, keep).length || (keep.actorId && drop.actorId && keep.actorId !== drop.actorId)) continue;
+        const safe = [keep, drop].every(e => counts.get(e) === 1 && !e.publicName && !e.hidden &&
+            !e.apart?.length && !e.locks?.length && !e.actorReview && !e.lifeReview && e.lifeState !== 'deceased' &&
+            !numberedRole(e.name) && !companions.some(n => identityKey(n) === identityKey(e.name)));
+        // AI review can investigate a public suspicion about this exact pair.
+        // It cannot resolve a disputed identity, revive an NPC or change the party.
+        pair.aiEligible = safe && keep.id !== drop.id && [keep, drop].every(e =>
+            e.id && !e.rosterOnly && !e.archived && !e.archive &&
+            !e.identities?.some(r => r.conflict || r.public !== true || (r.status !== 'confirmed' &&
+                (!['suspected', 'claimed'].includes(r.status) ||
+                 identityKey(r.to) !== identityKey(e === drop ? keep.name : drop.name)))));
+        if (!aliasOf(keep, drop) || aliasOf(drop, keep)) continue;
         // The shorter name alone never qualifies. A known public identity
         // must also be backed by an accepted reveal or the same actor ID.
         const verified = (keep.actorId && drop.actorId === keep.actorId) ||
             keep.identities?.some(r => r.status === 'confirmed' && r.public === true && !r.conflict &&
                 identityKey(r.from) === identityKey(drop.name) && identityKey(r.to) === identityKey(keep.name));
-        if (!verified || (keep.actorId && drop.actorId && keep.actorId !== drop.actorId)) continue;
+        if (!verified) continue;
         pair.reason = keep.actorId && drop.actorId === keep.actorId ? 'Same actor ID and recorded alias' : 'Confirmed public identity and recorded alias';
-        pair.auto = [keep, drop].every(e => counts.get(e) === 1 && !e.publicName && !e.hidden &&
-            !e.apart?.length && !e.locks?.length && !e.actorReview && !e.lifeReview && e.lifeState !== 'deceased' &&
-            !e.identities?.some(r => r.status !== 'confirmed' || r.conflict || r.public !== true) &&
-            !numberedRole(e.name) && !companions.some(n => identityKey(n) === identityKey(e.name)));
+        pair.auto = safe && [keep, drop].every(e =>
+            !e.identities?.some(r => r.status !== 'confirmed' || r.conflict || r.public !== true));
     }
     return pairs;
 }

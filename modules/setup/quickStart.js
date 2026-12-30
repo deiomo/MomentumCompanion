@@ -79,5 +79,6 @@ export function trackerPlan(world, prompts, mode, profiles) {
             labels.push((on ? 'Enable ' : 'Disable ') + p.name);
         }
     }
-    return { connection, schedule, fixes, changes, labels };
+    const review = enabled ? ' Optional AI auto-merge in the Codex can add one more call per update.' : '';
+    return { connection, schedule: schedule + review, fixes, changes, labels };
 }

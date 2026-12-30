@@ -22,7 +22,7 @@ export function requestKey(context, end) {
     for (let i = 0; i <= end; i++) {
         const m = context.chat[i];
         const extra = m?.extra;
-        digest = hashString(JSON.stringify([digest, key(m), extra?.momentum_world, extra?.momentum_fixes,
+        digest = hashString(JSON.stringify([digest, key(m), !!m?.is_system, !!extra?.tool_invocations, extra?.momentum_world, extra?.momentum_fixes,
             extra?.momentum_identity, extra?.momentum_rules, extra?.momentum_encounter]));
     }
     return digest;
@@ -94,7 +94,7 @@ export function undoPlan(context, row, choice, expected = []) {
         while (patch.momentum_fixes.at(-1)?.op === 'undone') patch.momentum_fixes.pop();
     }
     if (row.fix.automatic || affected.some(r => r.fix.automatic)) {
-        changes.set(-1, { ...changes.get(-1), momentum_auto_merge: false });
+        changes.set(-1, { ...changes.get(-1), momentum_auto_merge: false, momentum_merge_profile: '' });
     }
     return changes;
 }

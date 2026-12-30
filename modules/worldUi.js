@@ -338,7 +338,8 @@ function editProfile(entry, keys, submit, cancel) {
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
 export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null, health = null,
-    onMerge = null, getCompanions = () => [], autoMerge = () => false, setAutoMerge = null } = {}) {
+    onMerge = null, getCompanions = () => [], autoMerge = () => false, setAutoMerge = null,
+    mergeProfiles = () => [], mergeProfile = () => '', setMergeProfile = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
     const state = { tab: 'npcs', query: '', selected: null };
@@ -387,7 +388,8 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             const what = fix.to ? fix.from + ' → ' + fix.to : fix.from;
             const fields = Object.keys(fix.fields ?? {}).join(', ');
             const when = index < 0 ? 'Start' : 'Message ' + (index + 1);
-            const action = fix.merge ? (fix.automatic ? 'automatic merge' : 'merge') : fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
+            const action = fix.aiReview ? 'AI auto-merge · source message ' + fix.aiReview.message :
+                fix.merge ? (fix.automatic ? 'automatic merge' : 'merge') : fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
             line.append(el('span', '', [when, what, action, fields].filter(Boolean).join(' · ')));
             if (row.skipped) line.append(el('small', '', 'Skipped · ' + row.skipped));
             const undo = button('Undo', 'momentum-world-btn', () => {
@@ -475,7 +477,26 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         });
         const autoLabel = el('label', 'momentum-profile-lock');
         autoLabel.append(automatic, ' Auto-merge verified aliases in this chat');
-        options.append(autoLabel, el('small', '', 'Runs after tracker updates outside combat. Requires a unique recorded alias and a confirmed public identity or matching actor ID. Party members, private names, conflicts and uncertain matches need review.'));
+        options.append(autoLabel, el('small', '', 'Local check after tracker updates outside combat. Requires a unique alias and a confirmed public identity or matching actor ID. No extra AI request.'));
+        const aiLabel = el('label', 'momentum-codex-tier', 'AI auto-merge in this chat');
+        const connection = el('select', 'text_pole');
+        connection.setAttribute('aria-label', 'AI auto-merge connection profile');
+        const profiles = [...mergeProfiles()].sort((a, b) => a.name.localeCompare(b.name));
+        connection.append(new Option('Off', ''), ...profiles.map(p => new Option(p.name, p.id)));
+        const selected = mergeProfile();
+        if (selected && !profiles.some(p => p.id === selected)) {
+            const missing = new Option('Missing profile (paused)', selected);
+            missing.disabled = true;
+            connection.append(missing);
+        }
+        connection.value = selected;
+        connection.disabled = !setMergeProfile || (!profiles.length && !selected);
+        connection.addEventListener('change', () => {
+            if (!setMergeProfile?.(connection.value)) connection.value = mergeProfile();
+        });
+        aiLabel.append(connection);
+        options.append(aiLabel, el('small', '', 'Choosing a profile sends it two NPC summaries and up to eight relevant chat excerpts. Costs up to one extra request per tracker update outside combat. Requires high confidence and a public reveal verified in the story. Party members, private identities and conflicts need manual review.'));
+        if (!profiles.length) options.append(el('small', '', 'Create a SillyTavern Connection Profile to enable AI review.'));
         const manual = el('div', 'momentum-codex-tier');
         const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
         const left = pick(sorted, 'First NPC', first ?? sorted[0]);
@@ -561,7 +582,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         actions.append(review, button('Select verified aliases', 'momentum-world-btn', () => {
             const verified = cards.filter(c => c.pair.auto);
             for (const c of cards) c.check.checked = Boolean(c.pair.auto);
-            feedback.textContent = verified.length + ' verified pair(s) selected. Shared first names and nicknames need manual review.';
+            feedback.textContent = verified.length + ' locally verified pair(s) selected. A shared first name or nickname alone is insufficient.';
         }));
         function show() {
             display('Merge duplicate NPCs', [help, options, manual, actions, feedback, list]);

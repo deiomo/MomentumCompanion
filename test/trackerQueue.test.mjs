@@ -6,8 +6,8 @@ import { registerHooks } from 'node:module';
 const host = new Map([
     ['../../../../../script.js', 'export const extension_prompt_roles = {}, extension_prompt_types = {};'],
     ['../../../../extensions.js', 'export const getContext = () => globalThis.testTrackerContext;'],
-    ['./worldUi.js', 'export function openCodex(){} export function openReply(){} export function removeWorldBar(){} export function renderWorldBar(){}'],
-    ['./profileSwitcher.js', 'export const getConnectionProfiles = () => [];'],
+    ['./worldUi.js', 'export function openCodex(_, options){globalThis.testTrackerContext.codex = options} export function openReply(){} export function removeWorldBar(){} export function renderWorldBar(){}'],
+    ['./profileSwitcher.js', 'export const getConnectionProfiles = () => globalThis.testTrackerContext.profiles ?? [];'],
 ]);
 const hooks = registerHooks({
     resolve(specifier, context, next) {
@@ -29,7 +29,7 @@ function start(t) {
         getCurrentChatId() { return this.id; },
         async saveChat() {}, setExtensionPrompt() {},
         generateRaw({ prompt }) {
-            return new Promise(resolve => calls.push({ prompt, finish: location => resolve(JSON.stringify({ scene: { location } })) }));
+            return new Promise(resolve => calls.push({ prompt, finish: (location, npcs) => resolve(JSON.stringify({ scene: { location }, npcs })) }));
         },
     };
     t.after(() => {
@@ -122,4 +122,149 @@ test('changing tracking options during a request preserves the old paused sectio
     await refresh;
     assert.equal(message.extra.momentum_world.update.scene.location, 'Library');
     assert.equal(message.extra.momentum_world.update.npcs[0].condition, 'awake');
+});
+
+const reveal = 'Sparrow is Mara Vale.';
+const answer = JSON.stringify({ decision: 'same', confidence: 0.99, public: true, message: 1, quote: reveal });
+const suspects = [{ name: 'Sparrow', role: 'Pilot' }, { name: 'Mara Vale', nickname: 'Sparrow' }];
+
+function reviewSession(t) {
+    const session = start(t);
+    const { ctx, calls, settings } = session;
+    ctx.profiles = [{ name: 'Reviewer', id: 'review' }, { name: 'Other', id: 'other' }];
+    ctx.chat = [{ mes: reveal, is_user: false }, { mes: 'The ship lands.', is_user: false }];
+    const reviews = [], fixes = [], warnings = [];
+    const original = globalThis.toastr;
+    globalThis.toastr = { warning: text => warnings.push(text), info() {} };
+    t.after(() => {
+        if (original === undefined) delete globalThis.toastr;
+        else globalThis.toastr = original;
+    });
+    ctx.ConnectionManagerRequestService = {
+        sendRequest(profile, messages, maxTokens, options) {
+            return new Promise((finish, fail) => reviews.push({ profile, messages, maxTokens, options, finish, fail }));
+        },
+    };
+    session.combat = false;
+    tracker.initWorld(() => settings, {
+        inCombat: () => session.combat,
+        onFix: async batch => {
+            fixes.push(batch);
+            ctx.chat.at(-1).extra.momentum_fixes = batch.fixes;
+            return true;
+        },
+    });
+    tracker.showCodex();
+    session.begin = () => {
+        const update = tracker.updateWorldNow();
+        calls.at(-1).finish('Hangar', suspects);
+        return update;
+    };
+    return Object.assign(session, { reviews, fixes, warnings });
+}
+
+test('AI auto-merge is an independent opt-in, one call on the selected profile and one undoable batch', async t => {
+    const { ctx, begin, reviews, fixes, calls } = reviewSession(t);
+    assert.equal(ctx.codex.mergeProfile(), '');
+    assert.equal(ctx.codex.setMergeProfile('nonexistent'), false);
+    await begin();
+    assert.equal(reviews.length, 0);
+    assert.equal(ctx.codex.setMergeProfile('review'), true);
+    assert.equal(ctx.codex.autoMerge(), false);
+    assert.equal(ctx.codex.mergeProfile(), 'review');
+    tracker.showCodex();
+    assert.equal(reviews.length, 0);
+    const update = begin();
+    await new Promise(setImmediate);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].profile, 'review');
+    assert.equal(reviews[0].options.includePreset, false);
+    assert.equal(JSON.parse(reviews[0].messages[1].content).profiles.length, 2);
+    reviews[0].finish({ content: answer });
+    assert.equal(await update, true);
+    assert.equal(calls.length, 2);
+    assert.equal(fixes.length, 1);
+    assert.equal(fixes[0].op, 'mergeProfiles');
+    const [fix] = fixes[0].fixes;
+    assert.equal(fix.from, 'Sparrow');
+    assert.equal(fix.to, 'Mara Vale');
+    assert.equal(fix.automatic, true);
+    assert.equal(fix.aiReview.message, 1);
+    assert.equal(ctx.codex.corrections()[0].fix, fix);
+});
+
+for (const [reason, change] of Object.entries({
+    'older edit': ({ctx}) => { ctx.chat[0].mes = 'Sparrow flies.'; },
+    hidden: ({ctx}) => { ctx.chat[0].is_system = true; },
+    swipe: ({ctx}) => { ctx.chat[0].swipe_id = 1; },
+    deletion: ({ctx}) => { ctx.chat.pop(); },
+    'new turn': ({ctx}) => { ctx.chat.push({ is_user: true, mes: 'Go on.' }); },
+    'manual edit': ({ctx}) => { ctx.chat[1].extra.momentum_fixes = [{ op: 'codex', action: 'edit' }]; },
+    'chat switch': ({ctx}) => { ctx.chat = [...ctx.chat]; ctx.id = 'another'; },
+    'profile removed': ({ctx}) => { ctx.profiles = []; },
+    'profile changed': ({ctx}) => ctx.codex.setMergeProfile('other'),
+    'opt out': ({ctx}) => ctx.codex.setMergeProfile(''),
+    'tracker paused': ({settings}) => { settings.world.trackProfiles = false; },
+    combat: session => { session.combat = true; },
+})) {
+    test('late duplicate review discarded after ' + reason, async t => {
+        const session = reviewSession(t);
+        session.ctx.codex.setMergeProfile('review');
+        const update = session.begin();
+        await new Promise(setImmediate);
+        change(session);
+        session.reviews[0].finish(answer);
+        assert.equal(await update, true);
+        assert.deepEqual(session.fixes, []);
+    });
+}
+
+test('reasoning alone cannot approve a merge and unchanged evidence does not trigger repeated calls', async t => {
+    const { ctx, begin, reviews, fixes } = reviewSession(t);
+    ctx.codex.setMergeProfile('review');
+    const update = begin();
+    await new Promise(setImmediate);
+    reviews[0].finish({ reasoning: answer, content: '{"decision":"uncertain"}' });
+    await update;
+    ctx.chat.push({ mes: 'A storm arrived.', is_user: false });
+    await begin();
+    assert.equal(reviews.length, 1);
+    assert.equal(fixes.length, 0);
+});
+
+test('review failure or missing profile keeps tracker result and never falls back to the main model', async t => {
+    const { ctx, begin, reviews, fixes, warnings, calls } = reviewSession(t);
+    ctx.codex.setMergeProfile('review');
+    const update = begin();
+    await new Promise(setImmediate);
+    reviews[0].fail(new Error('Offline'));
+    assert.equal(await update, true);
+    assert.equal(tracker.getWorldScene().location, 'Hangar');
+    await begin();
+    assert.equal(reviews.length, 1);
+    ctx.codex.setMergeProfile('');
+    ctx.codex.setMergeProfile('review');
+    ctx.profiles = [];
+    await begin();
+    assert.equal(warnings.length, 2);
+    assert.equal(calls.length, 3);
+    assert.equal(reviews.length, 1);
+    assert.equal(fixes.length, 0);
+});
+
+test('a stalled review releases the tracker queue and a late answer cannot merge', async t => {
+    const { ctx, begin, reviews, fixes, warnings } = reviewSession(t);
+    ctx.codex.setMergeProfile('review');
+    const update = begin();
+    await new Promise(setImmediate);
+    t.mock.timers.tick(45001);
+    assert.equal(await update, true);
+    assert.equal(warnings.length, 1);
+    reviews[0].finish(answer);
+    await new Promise(setImmediate);
+    assert.deepEqual(fixes, []);
+    assert.equal(tracker.getWorldScene().location, 'Hangar');
+    ctx.codex.setMergeProfile('');
+    assert.equal(await begin(), true);
+    assert.equal(reviews.length, 1);
 });

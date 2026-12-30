@@ -1,4 +1,5 @@
 import { selectable } from './merges.js';
+import { prefixKeys } from './timeline.js';
 import { reviewNames, resolveObservation, bindObservations, finishObservations, observation, recordFields } from '../identityReview.js';
 // Momentum world trackers: scene, A-Life, NPCs, locations and news.
 // Pure module (no SillyTavern imports) so it can be tested in Node.
@@ -820,6 +821,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
         linksByIndex.get(link.at).push(link);
     }
     const last = Math.min(upTo, (chat?.length ?? 0) - 1);
+    let prefixes;
     const applyWorldFixes = (result, fixes, at) => {
         if (!Array.isArray(fixes) || !fixes.length) return;
         for (const [position, fix] of fixes.entries()) {
@@ -841,6 +843,11 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                 }
                 const companions = checking ? probe.companions : tiers?.renames ? null : [...result.joined];
                 let reason = correctionProblem(result.world, fix, companions);
+                // A reviewer saw only this branch. Apply the same check to the
+                // combat probe so neither replay can keep a withdrawn reveal.
+                if (!reason && fix.aiReview && (prefixes ??= prefixKeys(chat, last))[at + 1] !== fix.aiReview.prefix) {
+                    reason = 'Story changed since AI review';
+                }
                 if (!checking && !reason && fix.op === 'rename' && tiers?.renames &&
                     !linksByIndex.get(at)?.some(l => l.manual && l.to === fix.to && (!fix.merge || l.from === fix.from))) {
                     reason = 'Roster rejected this rename';
