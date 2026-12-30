@@ -790,24 +790,27 @@ test('HESITANT status: meaningful TALK/ACT skips attack before 100% Resolve, alt
     cap.hp = Math.floor(cap.maxHp * 0.35);
     assert.equal(canDemand(cap), true, '+15% surrender line unlocks DEMAND SURRENDER on wounded foe well before 100% Resolve');
 
-    // Round 2: consecutive meaningful TALK/ACT triggers alternating-round grace (does NOT skip; weakens attack x0.75: 40% of 20 = 8 -> 6)
+    // Round 2: consecutive meaningful TALK/ACT cannot inflict HESITANT twice in a row (attack stays full 8 dmg, surrender line unchanged)
+    const lineAfterR1 = cap.line;
     user('[TALK/ACT → Mercenary Captain] Offer safe passage for his squad');
-    assert.match(buildStatePrompt(s), /skipped last round so they steel through with a weakened attack/);
+    assert.match(buildStatePrompt(s), /already hesitated last round and cannot become HESITANT twice in a row/);
     send(
         tag('TALK', { actor: 'Kai', target: 'Mercenary Captain', act: 'Offer safe passage', verdict: 'meaningful' }) +
             tag('ATTACK', { attacker: 'Mercenary Captain', target: 'Kai', name: 'Conflicted Strike' }),
     );
-    assert.equal(s.combat.phase, 'defense', 'Alternating-round grace prevented back-to-back 0-Momentum skip lock');
-    assert.equal(s.combat.attacks[0].hits[0].damage, 6, 'Grace-round HESITANT weakened MINI-BOSS attack x0.75 (8 -> 6)');
+    assert.equal(s.combat.phase, 'defense', 'Consecutive-round cooldown prevented back-to-back HESITANT');
+    assert.equal(cap.statuses.HESITANT, undefined, 'HESITANT is not applied two rounds in a row');
+    assert.equal(cap.line, lineAfterR1, 'No second +15% surrender line when HESITANT is on cooldown');
+    assert.equal(s.combat.attacks[0].hits[0].damage, 8, 'Attack deals full unweakened damage (8) on cooldown round');
 
     user('Step back behind cover');
     send(tag('DEFEND', { results: [{ attacker: 'Mercenary Captain', target: 'Kai', verdict: 'clean', move: 'step back' }] }));
     assert.equal(s.combat.round, 3);
 
-    // Round 3: grace window passed -> meaningful TALK/ACT skips Mercenary Captain's attack again!
+    // Round 3: cooldown passed -> meaningful TALK/ACT inflicts HESITANT and skips Mercenary Captain's attack again!
     user('[TALK/ACT → Mercenary Captain] Lower your weapon now');
     send(tag('TALK', { actor: 'Kai', target: 'Mercenary Captain', act: 'Lower weapon', verdict: 'meaningful' }));
-    assert.equal(s.combat.round, 4, 'Round 3 meaningful TALK/ACT skipped enemy attack again after grace round');
+    assert.equal(s.combat.round, 4, 'Round 3 meaningful TALK/ACT skipped enemy attack again after cooldown round');
     assert.equal(s.combat.phase, 'player');
 
     // 2. Multi-enemy + multi-ally: HESITANT crowd-controls Guard A while Guard B fights, AND attacking a HESITANT foe snaps them out of it!
@@ -834,7 +837,7 @@ test('HESITANT status: meaningful TALK/ACT skips attack before 100% Resolve, alt
     assert.equal(duo.s.combat.attacks.length, 2, 'Both Guard A and Guard B attacked after Guard A was struck');
     assert.equal(guardA.hesitantSkipRound, undefined, 'Broken HESITANT did not consume next-round skip eligibility');
 
-    // 3. BOSS resists turn-skip (x0.75 damage instead), and mindless/trap foes block HESITANT
+    // 3. BOSS resists turn-skip (x0.75 damage instead), also cannot get HESITANT two rounds in a row, and mindless/trap foes block HESITANT
     const boss = startFight({ cls: 'BOSS', enemies: ['Warlord'] });
     boss.user('[TALK/ACT → Warlord] Recall your brother');
     boss.send(
@@ -843,6 +846,16 @@ test('HESITANT status: meaningful TALK/ACT skips attack before 100% Resolve, alt
     );
     assert.equal(boss.s.combat.phase, 'defense', 'BOSS never loses its turn to HESITANT');
     assert.equal(boss.s.combat.attacks[0].hits[0].damage, 9, 'BOSS attack (60% of 20 = 12) weakened x0.75 -> 9');
+    boss.user('Roll clear');
+    boss.send(tag('DEFEND', { results: [{ attacker: 'Warlord', target: 'Kai', verdict: 'clean', move: 'roll' }] }));
+    assert.equal(boss.s.combat.round, 2);
+    boss.user('[TALK/ACT → Warlord] Think of your oath');
+    boss.send(
+        tag('TALK', { actor: 'Kai', target: 'Warlord', act: 'Think of oath', verdict: 'meaningful' }) +
+            tag('ATTACK', { attacker: 'Warlord', target: 'Kai', name: 'Overhead Cleave' }),
+    );
+    assert.equal(boss.s.combat.enemies[0].statuses.HESITANT, undefined, 'BOSS cannot get HESITANT two rounds in a row');
+    assert.equal(boss.s.combat.attacks[0].hits[0].damage, 12, 'BOSS Round 2 attack deals full 12 dmg without HESITANT');
 
     const trap = startFight({ cls: 'NORMAL BATTLE', enemies: ['Spinning Blade Trap'] });
     trap.send(tag('STATUS', { target: 'Spinning Blade Trap', status: 'WAVERING', turns: 1 }));

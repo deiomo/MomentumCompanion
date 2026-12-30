@@ -1024,7 +1024,11 @@ test('TALK/ACT & Resolve system: Check, solo & Team TALK/ACT, class caps, repeat
     );
     assert.equal(g.state.combat.enemies[0].resolve, 100, 'Breakthrough + Team + FLUSTERED reached 100% Resolve');
     assert.ok(ev.some((e) => /resolve broke \(100%\) — DEMAND SURRENDER unlocked/.test(e.text ?? '')));
-    assert.equal(g.state.combat.round, 3, '100% Resolve HESITANT bypassed grace cooldown and skipped Round 2 attack too');
+    assert.equal(g.state.combat.enemies[0].statuses.HESITANT, undefined, 'Stray Knight cannot become HESITANT two rounds in a row');
+    assert.equal(g.state.combat.phase, 'defense', 'Stray Knight still attacks on Round 2 instead of chain-hesitating');
+    g.user('Step back and deflect the trembling feint cleanly');
+    g.ai(tag('DEFEND', { results: [{ attacker: 'Stray Knight', target: 'Kai', verdict: 'clean', move: 'deflect' }] }));
+    assert.equal(g.state.combat.round, 3);
     assert.equal(g.state.combat.phase, 'player');
     assert.equal(g.state.combat.enemies[0].hp, fullHp, 'Enemy is still at 100% full HP');
 

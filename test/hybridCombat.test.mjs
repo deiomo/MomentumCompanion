@@ -496,21 +496,22 @@ test('Hybrid never invents an attack on Riku when Miyu gets a second meaningful 
     const opts = { pcName: 'Akane', nsfw: true, cache: {} };
     const before = run(chat, opts);
     assert.equal(before.combat.round, 2);
+    assert.equal(before.combat.enemies[0].hesitantRound, 1);
     assert.equal(before.combat.enemies[0].hesitantSkipRound, 1);
     const reply = gm(noMove + appeal + hesitation);
     chat.push(reply);
     const held = run(chat, opts);
     assert.equal(held.combat.phase, 'enemy');
     assert.deepEqual(held.combat.attacks, []);
-    assert.equal(held.combat.enemies[0].hesitantWeakOnly, true);
-    assert.equal(held.lastEvents.filter(e => e.text.includes('is HESITANT')).length, 1);
+    assert.equal(held.combat.enemies[0].statuses.HESITANT, undefined, 'same enemy cannot get HESITANT two rounds in a row');
+    assert.equal(held.lastEvents.filter(e => e.text.includes('is HESITANT')).length, 0);
+    assert.ok(held.lastEvents.some(e => e.text.includes('cannot become HESITANT twice in a row')));
     assert.ok(held.combat.enemies[0].resolve > before.combat.enemies[0].resolve);
     assert.ok(held.lastEvents.some(e => e.text.includes('ENEMY TURN')));
     assert.deepEqual(held.party.map(m => m.hp), before.party.map(m => m.hp));
     const prompt = buildStatePrompt(before);
-    assert.match(prompt, /Compliance Deputy.*skipped last round/);
+    assert.match(prompt, /Compliance Deputy.*hesitated last round and cannot become HESITANT again this round/);
     assert.match(prompt, /"kind":"skip"/);
-    assert.match(buildStatePrompt(held), /HESITANT.*can still act/);
 
     for (const followup of [pass, jab, noMove, tag('ATTACK', {}), tag('ATTACK', { attacker: deputy })]) {
         const s = run([...chat, user('(Wait for the enemies to make their move.)'), gm(followup)], opts);
@@ -519,8 +520,9 @@ test('Hybrid never invents an attack on Riku when Miyu gets a second meaningful 
         assert.equal(s.combat.round, followup === pass ? 3 : 2);
         if (followup === jab) {
             assert.equal(s.combat.attacks[0].hits[0].name, riku);
-            assert.equal(s.combat.attacks[0].hits[0].damage, 3);
-            assert.ok(s.lastEvents.some(e => e.detail?.includes('DISARMED ×0.5 · HESITANT ×0.75')));
+            assert.equal(s.combat.attacks[0].hits[0].damage, 4);
+            assert.ok(s.lastEvents.some(e => e.detail?.includes('DISARMED ×0.5')));
+            assert.ok(!s.lastEvents.some(e => e.detail?.includes('HESITANT ×0.75')));
         } else assert.deepEqual(s.combat.attacks, []);
     }
     // SillyTavern changes the active swipe in place. All variants start at the same decision.

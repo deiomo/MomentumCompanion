@@ -1187,14 +1187,16 @@ function hybridTurn(s) {
     if (c.pending?.action === 'TALK' || c.pending?.needsIntent) {
         const swayable = able.filter(e => canBuildResolve(c, e));
         if (swayable.length) {
-            lines.push('Companion applies HESITANT for meaningful or breakthrough TALK/ACT. Do not add a duplicate RPG_STATUS.');
+            lines.push('Companion applies HESITANT for meaningful or breakthrough TALK/ACT (never two rounds in a row on the same foe). Do not add a duplicate RPG_STATUS.');
+            const cooled = swayable.filter(e => e.hesitantRound === c.round - 1 || e.hesitantSkipRound === c.round - 1);
+            if (cooled.length) lines.push(cooled.map(e => e.name).join(', ') +
+                ' hesitated last round and cannot become HESITANT again this round — they can still act normally.');
             if (ordinary(c.cls)) {
-                const grace = swayable.filter(e => e.hesitantSkipRound === c.round - 1);
-                if (grace.length) lines.push(grace.map(e => e.name).join(', ') +
-                    ' skipped last round. Another persuasive appeal weakens their attack but they can still act unless Resolve breaks.');
-                const skip = swayable.filter(e => !grace.includes(e));
+                const skip = swayable.filter(e => !cooled.includes(e));
                 if (skip.length) lines.push('If the appeal makes ' + skip.map(e => e.name).join(' or ') + ' HESITANT, omit RPG_ATTACK for the affected foe this round.');
-            } else lines.push('HESITANT weakens a boss but does not cancel its turn.');
+            } else if (swayable.some(e => !cooled.includes(e))) {
+                lines.push('HESITANT weakens a boss but does not cancel its turn.');
+            }
         }
     }
     const wavering = able.filter(e => e.statuses?.HESITANT > 0);
@@ -1854,13 +1856,13 @@ function statePrompt(
             explicitTalkFoe && !canBuildResolve(c, explicitTalkFoe)
                 ? ` — note: ${explicitTalkFoe.name}'s Resolve is locked in this fight`
                 : s.contextualCombat ? ''
-                : ordinary(c.cls)
-                  ? explicitTalkFoe && explicitTalkFoe.hesitantSkipRound === c.round - 1
-                      ? ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line; ${explicitTalkFoe.name} skipped last round so they steel through with a weakened attack unless Resolve reaches 100%, which skips their attack)`
-                      : ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line, and a swayable foe${explicitTalkFoe ? ` (${explicitTalkFoe.name})` : ' who did not skip last round'} wavers and SKIPS attacking this round — pause on their hesitation and omit RPG_ATTACK for them; on "ineffective", "minor", or "hostile" they still attack)`
-                  : c.cls === 'BOSS'
-                    ? ' — note: "meaningful" or "breakthrough" inflicts HESITANT (conflicted, weakened attack this round)'
-                    : '';
+                : explicitTalkFoe && (explicitTalkFoe.hesitantRound === c.round - 1 || explicitTalkFoe.hesitantSkipRound === c.round - 1)
+                  ? ` — note: ${explicitTalkFoe.name} already hesitated last round and cannot become HESITANT twice in a row (Resolve still builds, and they can still attack normally)`
+                  : ordinary(c.cls)
+                    ? ` — note: "meaningful" or "breakthrough" inflicts HESITANT (+15% surrender line, and a swayable foe${explicitTalkFoe ? ` (${explicitTalkFoe.name})` : ' who did not hesitate last round'} wavers and SKIPS attacking this round — pause on their hesitation and omit RPG_ATTACK for them; on "ineffective", "minor", or "hostile" they still attack)`
+                    : c.cls === 'BOSS'
+                      ? ' — note: "meaningful" or "breakthrough" inflicts HESITANT (conflicted, weakened attack this round; never two rounds in a row)'
+                      : '';
         const talkResolveClause = !isTalkToNonEnemy && foes.length
             ? ` When inspecting or appealing non-violently to an active foe${explicitTalkFoe ? ` (${explicitTalkFoe.name}, Resolve ${explicitTalkFoe.resolve ?? 0}%/100%)` : ` from [${foeListText}]`}, emit ${event('TALK', { actor: actor.name, ...(isTeamTalk ? { team: p.team } : {}), target: talkFoeExample, act: talkActLabel, verdict: CHECK_ACT_RE.test(talkActLabel) ? 'check' : 'meaningful' })} with "verdict" from "check" (sizing up/studying the foe — reveal motives, habits, or openings in prose), "ineffective" (flat or ignored), "minor" (small rapport or opening), "meaningful" (well-aimed appeal, gesture, or leverage), "breakthrough" (decisive turning point hitting why they fight; reaching 100% Resolve unlocks DEMAND SURRENDER at any HP), or "hostile" (insult/provocation that lowers Resolve)${talkHesitantNote}.`
             : '';

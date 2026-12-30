@@ -1183,6 +1183,14 @@ function applyStatusEffect(state, entity, rawStatus, turns, { actor = null, mark
     if (isEnemy && rawStatus === 'HESITANT' && !R.canBuildResolve(state?.combat, entity)) {
         return { status: rawStatus, escalatedFrom: null, blockedBy: 'unswayable nature' };
     }
+    if (
+        isEnemy &&
+        rawStatus === 'HESITANT' &&
+        state?.combat &&
+        (entity.hesitantRound === state.combat.round - 1 || entity.hesitantSkipRound === state.combat.round - 1)
+    ) {
+        return { status: rawStatus, escalatedFrom: null, blockedBy: 'recent hesitation' };
+    }
     const isPartyDebuff = !isEnemy && (R.PARTY_DEBUFFS.includes(rawStatus) || R.NSFW_PARTY_DEBUFFS.includes(rawStatus));
     if (!isEnemy) {
         const directWard = memberResistingGear(entity, rawStatus);
@@ -5729,16 +5737,16 @@ function doTalk(state, data, rng, events) {
             actor,
             markFresh: false,
         });
-        if (!blockedBy) {
+        if (blockedBy === 'recent hesitation') {
+            say(
+                events,
+                'info',
+                `${targetEnemy.name} already hesitated last round and steels through (cannot become HESITANT twice in a row).`,
+            );
+        } else if (!blockedBy) {
             const lineNote = targetEnemy.line > prevLine ? ` (surrender ≤${targetEnemy.line}% HP)` : '';
             if (hesitantSkipsAttack(state, targetEnemy)) {
                 say(events, 'good', `${targetEnemy.name} is HESITANT — wavers and skips attacking this round${lineNote}!`);
-            } else if (M.ordinary(combat.cls) && targetEnemy.hesitantWeakOnly) {
-                say(
-                    events,
-                    'good',
-                    `${targetEnemy.name} is HESITANT (steeled after hesitating last round — attack weakened ×0.75 instead of skipping)${lineNote}!`,
-                );
             } else {
                 say(events, 'good', `${targetEnemy.name} is HESITANT (attack weakened ×0.75)${lineNote}!`);
             }
@@ -6577,11 +6585,10 @@ function expireStatuses(entity, isEnemy, fresh) {
 function startNextRound(state, rng, events) {
     const combat = state.combat;
     const endedRound = combat.round;
-    if (M.ordinary(combat.cls)) {
-        for (const enemy of combat.enemies) {
-            if (hesitantSkipsAttack(state, enemy)) {
-                enemy.hesitantSkipRound = endedRound;
-            }
+    for (const enemy of combat.enemies) {
+        if (hasStatus(enemy, 'HESITANT')) {
+            enemy.hesitantRound = endedRound;
+            if (hesitantSkipsAttack(state, enemy)) enemy.hesitantSkipRound = endedRound;
         }
     }
     if (state.aiOutcomes) for (const m of state.party) m.guard = false;
@@ -6754,10 +6761,17 @@ function doStatus(state, data, events, { markFresh } = {}) {
     }
     if (!normalized) return;
     const rawStatus = normalized;
-    // TALK/ACT already applied this condition. A trailing status echo,
-    // even after the attack tag, must not refresh it into the next round.
-    if (state.contextualCombat && isEnemy && rawStatus === 'HESITANT' &&
-        state.combat?.pending?.action === 'TALK' && hasStatus(target, rawStatus)) return;
+    // TALK/ACT already handled HESITANT (applied or on consecutive-round cooldown).
+    // A trailing status echo must not refresh it or emit a duplicate notice.
+    if (
+        state.contextualCombat &&
+        isEnemy &&
+        rawStatus === 'HESITANT' &&
+        state.combat?.pending?.action === 'TALK' &&
+        (hasStatus(target, rawStatus) ||
+            target.hesitantRound === state.combat.round - 1 ||
+            target.hesitantSkipRound === state.combat.round - 1)
+    ) return;
     if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && isEnemy) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
