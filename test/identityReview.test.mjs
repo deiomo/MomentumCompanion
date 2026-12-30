@@ -304,18 +304,23 @@ test('observationRows hides Create when the ambiguous label matches an existing 
     try {
         const world = {
             npcs: [
-                { id: 'n1', name: 'Sora Vale', aliases: ['Ghost'] },
-                { id: 'n2', name: 'Ren Sato', formerNames: ['Ghost'] },
+                { id: 'n1', name: 'Sora Vale', role: 'Pilot', statusWhere: 'Hangar', aliases: ['Ghost'] },
+                { id: 'n2', name: 'Ren Sato', role: 'Mechanic', formerNames: ['Ghost'] },
             ],
             unresolved: [
-                { id: 'o1', at: 0, row: { name: 'ghost', condition: 'Hurt' }, targets: ['n1', 'n2'], newer: [[], []] },
+                { id: 'o1', at: 0, row: { name: 'ghost', condition: 'Hurt', statusWhere: 'Dockside' }, targets: ['n1', 'n2'], newer: [['statusWhere'], []] },
                 { id: 'o2', at: 1, row: { name: 'Sora', condition: 'Tired' }, targets: ['n1'], newer: [[]] },
             ],
         };
         const rows = observationRows(world, async () => {});
         const buttons = row => row.children.filter(c => c.tagName === 'button').map(b => b.textContent);
+        const allText = row => row.children.map(c => c.textContent).join(' | ');
         assert.ok(!buttons(rows[0]).some(t => t.startsWith('Create ')), 'alias collision must not offer Create');
         assert.ok(buttons(rows[1]).includes('Create Sora'), 'unused short name still offers Create');
+        assert.match(allText(rows[0]), /LAST KNOWN WHEREABOUTS · Dockside/);
+        assert.doesNotMatch(allText(rows[0]), /\bstatusWhere ·/);
+        assert.match(allText(rows[0]), /\(Pilot · at Hangar\)/);
+        assert.match(allText(rows[0]), /Keeping newer LAST KNOWN WHEREABOUTS/);
     } finally {
         globalThis.document = prevDoc;
     }

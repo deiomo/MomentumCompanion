@@ -152,8 +152,13 @@ const SIMPLE_COMBINED_HINTS = {
 function renderChatPanel(chat, { inCombat = false } = {}) {
     const simplePreset = Boolean(chat.simplePreset);
     const box = el('div', 'momentum-chat-panel');
-    box.append(el('div', 'momentum-hud-label', inCombat ? 'BATTLE PROSE LENGTH · THIS CHAT' : "THIS CHAT'S BATTLES"));
-    if (chat.onFullSettings) box.append(button('All chat battle settings & rewards', 'momentum-hud-toggle', chat.onFullSettings));
+    box.append(el('div', 'momentum-hud-label', inCombat ? 'BATTLE PROSE LENGTH · THIS CHAT' : "THIS CHAT'S BATTLES & QUICK TOOLS"));
+    const nav = el('div', 'momentum-chat-choices');
+    if (chat.onFullSettings) nav.append(button('All chat battle settings & rewards', 'momentum-hud-toggle', chat.onFullSettings));
+    if (!inCombat && chat.onSetupCheck) nav.append(button('Setup Check', 'momentum-hud-toggle', chat.onSetupCheck));
+    if (!inCombat && chat.onMasterControl) nav.append(button('Master Control', 'momentum-hud-toggle', chat.onMasterControl));
+    if (chat.onPlayerGuide) nav.append(button('How to Play', 'momentum-hud-toggle', chat.onPlayerGuide));
+    if (nav.children.length) box.append(nav);
     if (chat.overridden) box.append(el('div', 'momentum-hint', 'This chat has overrides. Choose Settings on a row to use your global default again.'));
     const row = (label, key, options, titles = null) => {
         const line = el('div', 'momentum-chat-row');
@@ -2369,6 +2374,9 @@ export function renderHud(
         onFix = null,
         scene = null,
         worldBarShown = false,
+        codexReviewCount = 0,
+        setupWarning = null,
+        onSetupCheck = null,
     },
 ) {
     lastArgs = {
@@ -2396,6 +2404,9 @@ export function renderHud(
         onFix,
         scene,
         worldBarShown,
+        codexReviewCount,
+        setupWarning,
+        onSetupCheck,
     };
     let hud = document.getElementById(HUD_ID);
     const restoreKey = ui.focusKey ?? focusedKey(hud);
@@ -2437,6 +2448,24 @@ export function renderHud(
     setLabel(details, ui.detailsOpen ? 'Party & Inventory ▾' : 'Party & Inventory ▸', 'Party & Bag');
     details.setAttribute('aria-expanded', String(ui.detailsOpen));
     details.dataset.momentumKey = 'details';
+    let codexTopBtn = null;
+    if (onCodex && !worldBarShown && !state.combat && !state.gameOver) {
+        const codexLabel = codexReviewCount > 0 ? `Codex (${codexReviewCount})` : 'Codex';
+        codexTopBtn = button(
+            '',
+            `momentum-hud-toggle momentum-hud-codex${codexReviewCount > 0 ? ' is-set' : ''}`,
+            onCodex,
+            {
+                disabled: writing,
+                title:
+                    codexReviewCount > 0
+                        ? `Open the NPC, location and news Codex (${codexReviewCount} item${codexReviewCount === 1 ? '' : 's'} awaiting review)`
+                        : 'Open the NPC, location and news Codex',
+            },
+        );
+        setLabel(codexTopBtn, codexLabel, codexLabel);
+        codexTopBtn.dataset.momentumKey = 'codex-top';
+    }
     let chatButton = null;
     const showChat = Boolean(chat) && !state.gameOver;
     if (showChat) {
@@ -2455,8 +2484,8 @@ export function renderHud(
                 title: state.combat
                     ? 'Battle response length (change prose length mid-battle for this chat)'
                     : chat.overridden
-                      ? "This chat's battles (this chat has its own battle choices)"
-                      : "This chat's battles: prose length & encounter choices for this chat only",
+                      ? "This chat's battles & quick tools (this chat has its own battle choices)"
+                      : "This chat's battles, Setup Check, Master Control & How to Play",
             },
         );
         chatButton.textContent = chatOverrideActive ? '⚙*' : '⚙';
@@ -2494,7 +2523,7 @@ export function renderHud(
         undo.dataset.momentumKey = 'undo';
         top.append(undo);
     }
-    top.append(details, ...(chatButton ? [chatButton] : []), ...(layout ? [layout] : []), toggle);
+    top.append(details, ...(codexTopBtn ? [codexTopBtn] : []), ...(chatButton ? [chatButton] : []), ...(layout ? [layout] : []), toggle);
     if (floating) top.title = 'Drag to move · double-click to reset';
     hud.append(top);
     hud.classList.toggle('is-keyboard', Boolean(keyboard));
@@ -2504,7 +2533,10 @@ export function renderHud(
         notifyHudCutout();
     };
     if (collapsed) return finish();
-    if (ui.detailsOpen && onCodex) hud.append(button('Open Codex', 'momentum-hud-toggle momentum-open-codex', onCodex, { disabled: writing }));
+    if (ui.detailsOpen && onCodex) {
+        const openCodexLabel = codexReviewCount > 0 ? `Open Codex (${codexReviewCount})` : 'Open Codex';
+        hud.append(button(openCodexLabel, 'momentum-hud-toggle momentum-open-codex', onCodex, { disabled: writing }));
+    }
     if (ui.detailsOpen)
         hud.append(
             renderDetails(state, {
@@ -2538,6 +2570,22 @@ export function renderHud(
         ui.stagedPos = null;
         ui.stagedSpot = null;
         ui.draftText = '';
+        if (setupWarning && !hints['setup-nudge']) {
+            const nudge = el('div', 'momentum-setup-nudge');
+            nudge.setAttribute('role', 'status');
+            nudge.append(el('span', '', `⚠ ${setupWarning}`));
+            if (onSetupCheck) {
+                nudge.append(button('Check my setup', 'momentum-hud-toggle momentum-setup-nudge-open', onSetupCheck));
+            }
+            if (onDismissHint) {
+                nudge.append(
+                    button('×', 'momentum-hud-toggle momentum-setup-nudge-dismiss', () => onDismissHint('setup-nudge'), {
+                        title: 'Dismiss setup reminder',
+                    }),
+                );
+            }
+            hud.append(nudge);
+        }
         if (!worldBarShown && !ui.detailsOpen && (spotted || hasSceneState(activeScene))) {
             hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix, spotted }));
         }

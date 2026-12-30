@@ -62,8 +62,8 @@ export function trackerPlan(world, prompts, mode, profiles) {
     const connection = !world.profile ? 'Current chat connection' : profiles.find(p => p.id === world.profile)?.name;
     const frequency = mode === 'manual' ? 0 : Math.max(1, Number(world.frequency) || 1);
     const enabled = mode !== 'off';
-    const schedule = !enabled ? 'No extra AI calls. The Codex stays closed. Enabled story sheets can still appear in replies.' :
-        !frequency ? 'Manual. Use ↻ on the World Bar or /momentum-world update. Each update makes one extra AI call.' :
+    const schedule = !enabled ? 'No extra AI calls. The Codex still opens to browse saved records and any enabled inline story sheets.' :
+        !frequency ? 'Manual. Use ↻ on the World Bar, “↻ Update now” inside the Codex, or /momentum-world update. Each update makes one extra AI call.' :
         'Automatic. One extra AI call ' + (frequency === 1 ? 'after each eligible story reply.' :
             'after the first eligible reply and then every ' + frequency + ' story replies.');
     const fixes = [{ setting: 'world.enabled', value: enabled }];

@@ -82,6 +82,7 @@ let showControl = null;
 let showPrompts = null;
 let onContinue = null;
 let onDebug = null;
+let getCodexInfo = null;
 let getZone = () => null;
 let getScene = () => null;
 let onFixSaved = null;
@@ -166,7 +167,27 @@ function chatPanelInfo() {
         overridden: chatBattleSettings().overridden,
         onChoice: setChatChoice,
         onFullSettings: openChatBattles,
+        onSetupCheck: checkSetup,
+        onMasterControl: showControl,
+        onPlayerGuide: showGuide,
     };
+}
+
+function activeSetupNudge() {
+    if (!checkSetup || !hasChat() || latest?.state?.combat || latest?.state?.gameOver) return null;
+    if (engineSettings().dismissedHints?.['setup-nudge']) return null;
+    const context = getContext();
+    if (context.mainApi && context.mainApi !== 'openai') {
+        return 'Switch your SillyTavern API to Chat Completion to use Momentum RPG.';
+    }
+    const prompts = extractPresetPrompts(context.chatCompletionSettings);
+    if (prompts.length && !prompts.some((p) => p.identifier === 'momentum-bridge')) {
+        return 'Momentum RPG preset is not selected in Chat Completion.';
+    }
+    if (prompts.some((p) => p.identifier === 'momentum-bridge' && !p.enabled)) {
+        return 'Momentum Engine Bridge prompt is turned off in your preset.';
+    }
+    return null;
 }
 
 /** Saves one of this chat's choices ("default" = use the extension settings) with the chat. */
@@ -850,6 +871,9 @@ function draw() {
         chat: hasChat() ? chatPanelInfo() : null,
         scene: latest?.state ? mergedScene(undefined, latest.state) : null,
         worldBarShown: worldBarShown(),
+        codexReviewCount: on && hasChat() && getCodexInfo ? (getCodexInfo()?.reviewCount ?? 0) : 0,
+        setupWarning: on ? activeSetupNudge() : null,
+        onSetupCheck: checkSetup,
         onContinue: onContinue ? () => onContinue() : null,
         onFix: hasChat()
             ? (fix) => addFix(fix).catch((err) => toastr.warning(err?.message ?? String(err), 'Momentum'))
@@ -1195,7 +1219,7 @@ function escapeHtml(text) {
 
 export function initEngine(
     getSettings,
-    { onCheck, onGuide, onControl, onPrompts, onCodex, zone, scene, onFixSaved: afterFix, continueChat, debug } = {},
+    { onCheck, onGuide, onControl, onPrompts, onCodex, codexInfo, zone, scene, onFixSaved: afterFix, continueChat, debug } = {},
 ) {
     getSettingsRef = getSettings;
     checkSetup = onCheck ?? null;
@@ -1203,6 +1227,7 @@ export function initEngine(
     showCodex = onCodex ?? null;
     showControl = onControl ?? null;
     showPrompts = onPrompts ?? null;
+    getCodexInfo = codexInfo ?? null;
     onContinue = continueChat ?? null;
     onDebug = debug ?? null;
     if (zone) getZone = zone;

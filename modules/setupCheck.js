@@ -159,12 +159,17 @@ export async function showTrackerOptions(getSettings, desired, enableCompanion =
     const box = document.createElement('div');
     box.className = 'momentum-check';
     box.innerHTML = `<h3>Codex &amp; tracking</h3>
-        <p>Story sheets keep notes in replies. World Trackers open the Codex for people, places and news. Updates use your AI connection and may cost tokens. Automatic updates pause during combat.</p>
+        <p>Choose how Momentum tracks people, places and world events:</p>
+        <ul>
+            <li><b>Off (0 extra AI calls):</b> Lightweight <code>RPG_SCENE</code> tags track location &amp; danger. You can still open the Codex to view saved notes and any enabled inline Story Sheets.</li>
+            <li><b>Manual Codex (1 AI call when you click ↻):</b> Updates NPCs, locations and news only on demand.</li>
+            <li><b>Automatic Codex (1 background AI call every N replies):</b> Updates automatically outside combat (works well with a fast/cheap Connection Profile).</li>
+        </ul>
         <label>Update method · All chats
             <select class="text_pole momentum-track-mode">
-                <option value="off">Off · Use any enabled story sheets</option>
-                <option value="manual">Codex · Update on request</option>
-                <option value="auto">Codex · Automatic updates</option>
+                <option value="off">Off · 0 extra calls (saved &amp; inline story sheets only)</option>
+                <option value="manual">Manual Codex · Update on request (↻)</option>
+                <option value="auto">Automatic Codex · Background updates</option>
             </select>
         </label>
         <div class="momentum-track-preview" aria-live="polite"></div>`;
@@ -209,9 +214,9 @@ export async function showTrackerOptions(getSettings, desired, enableCompanion =
 /**
  * Shows the unified Setup Check / Master Control / Prompt Editor / Player Guide modal.
  * @param {() => object} getSettings the extension settings (read again after every fix)
- * @param {{initialTab?: 'setup'|'control'|'prompts'|'guide'}} [options]
+ * @param {{initialTab?: 'setup'|'control'|'prompts'|'guide', onOpenCodex?: (() => void)|null}} [options]
  */
-export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {}) {
+export async function showSetupCheck(getSettings, { initialTab = 'setup', onOpenCodex = null } = {}) {
     const read = typeof getSettings === 'function' ? getSettings : () => getSettings;
     const context = getContext();
     const box = document.createElement('div');
@@ -518,8 +523,9 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
             const voice = styles.filter(({ r }) => ['theme', 'narrator', 'tones', 'voice'].includes(r.key));
             const other = styles.filter(entry => !voice.includes(entry));
             const saved = promptsChanged ? '<p class="momentum-check-note" role="status">Prompt changes are live. Choose <b>Update current preset</b> in Chat Completion Presets to keep them when switching presets.</p>' : '';
-            const tracking = !settings.world?.enabled ? 'Off' :
-                Number(settings.world.frequency) === 0 ? 'Manual updates' : 'Automatic updates';
+            const tracking = !settings.world?.enabled ? 'Off (0 extra calls · saved & inline sheets)' :
+                Number(settings.world.frequency) === 0 ? 'Manual updates (↻)' : 'Automatic updates';
+            const hasOpenChat = Boolean(getContext().getCurrentChatId?.());
             box.innerHTML = `
                 <div class="momentum-modal-head"><h3>Momentum setup check</h3>${tabsHtml}</div>
                 <div class="momentum-check-sum" role="status">
@@ -527,7 +533,8 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                     ${oneFix.length > 1 ? `<button type="button" class="menu_button momentum-check-all">Apply ${oneFix.length} preset fixes</button>` : ''}
                 </div>
                 ${list(prerequisites)}${list(warnings)}
-                ${settings.enabled ? `<p class="momentum-mode-summary">${escapeHtml(combatSummary(settings))}</p>` : ''}
+                ${settings.enabled ? `<div class="momentum-check-row-head"><span class="momentum-mode-summary">${escapeHtml(combatSummary(settings))}</span>
+                    <button type="button" class="menu_button momentum-modal-tab" data-tab="control">Change mode</button></div>` : ''}
                 ${ready ? `<div class="momentum-first-step">Type what you do${choices ? ' or pick a numbered choice when one appears' : ''}.
                     Try “I ask the innkeeper about the missing caravan.”</div>` : ''}
                 ${overrides.length && engine.enabled && settings.enabled ? `<div class="momentum-check-section"><b>This chat · Overrides</b>
@@ -543,7 +550,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 ${section('writing', simple ? 'Campaign theme &amp; narrator' : 'Story tones &amp; narrator', list(voice))}
                 ${section('options', 'Writing, battle length &amp; story choices', list(other))}
                 ${settings.enabled ? `<div class="momentum-check-row-head momentum-check-section"><span>Codex · ${tracking}</span>
-                    <button type="button" class="menu_button momentum-choose-tracking">Tracking options</button></div>` : ''}
+                    <span class="momentum-check-fixes">${hasOpenChat && onOpenCodex ? '<button type="button" class="menu_button momentum-setup-open-codex">Open Codex</button>' : ''}<button type="button" class="menu_button momentum-choose-tracking">Tracking options</button></span></div>` : ''}
                 ${section('report', 'Detailed setup report', list(normal.filter(({ r }) => r.section !== 'style')))}`;
             box.querySelector('.momentum-use-style')?.addEventListener('click', () => fixAndRedraw(starter));
             box.querySelector('.momentum-own-style')?.addEventListener('click', () => {
@@ -557,6 +564,7 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup' } = {})
                 draw();
             });
             box.querySelector('.momentum-choose-tracking')?.addEventListener('click', () => fixAndRedraw([{ setting: 'world.enabled' }]));
+            box.querySelector('.momentum-setup-open-codex')?.addEventListener('click', () => onOpenCodex?.());
             box.querySelectorAll('.momentum-inherit').forEach(node => node.addEventListener('click', () =>
                 fixAndRedraw([{ chat: node.dataset.override, value: 'default' }])));
             box.querySelectorAll('.momentum-style-picker').forEach(node => node.addEventListener('change', () => {

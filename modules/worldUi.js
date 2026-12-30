@@ -23,6 +23,13 @@ function el(tag, className, text) {
     return node;
 }
 
+function optionEl(text, value = text, selected = false) {
+    const node = el('option', '', text);
+    node.value = value;
+    if (selected) node.selected = true;
+    return node;
+}
+
 function button(label, className, onClick, title = '') {
     const node = el('button', className, label);
     node.type = 'button';
@@ -87,7 +94,7 @@ export function removeWorldBar() {
 }
 
 /** Draws the scene bar (hidden during battles, where the combat HUD takes over). */
-export function renderWorldBar(world, { show, inCombat, spotted = null, status, open, onToggle, onUpdate, onCodex, onShowReply, onFix = null }) {
+export function renderWorldBar(world, { show, inCombat, spotted = null, status, open, reviewCount = 0, onToggle, onUpdate, onCodex, onShowReply, onFix = null }) {
     const host = document.getElementById('form_sheld');
     if (!show || inCombat || !host) {
         removeWorldBar();
@@ -126,7 +133,11 @@ export function renderWorldBar(world, { show, inCombat, spotted = null, status, 
     }
     const toggle = button(open ? 'World ▾' : 'World ▸', 'momentum-world-btn', onToggle, open ? 'Hide scene details and world activity' : 'Show scene details and world activity');
     toggle.setAttribute('aria-expanded', String(open));
-    tools.append(toggle, button('Codex', 'momentum-world-btn', onCodex, 'Open the NPC, location and news codex'));
+    const codexLabel = reviewCount > 0 ? `Codex (${reviewCount})` : 'Codex';
+    const codexTitle = reviewCount > 0
+        ? `Open the Codex (${reviewCount} item${reviewCount === 1 ? '' : 's'} awaiting review)`
+        : 'Open the NPC, location and news codex';
+    tools.append(toggle, button(codexLabel, `momentum-world-btn${reviewCount > 0 ? ' has-review' : ''}`, onCodex, codexTitle));
     const refresh = button('↻', 'momentum-world-btn', onUpdate, 'Update the trackers now');
     refresh.disabled = status?.kind === 'busy';
     tools.append(refresh);
@@ -231,7 +242,22 @@ function profileSections(box, world, entry, tab, navigate) {
     }
 }
 
-function entryDetails(entry, tab, tier, world, navigate) {
+const humanFieldLabel = key => FIELD_LABELS[key] ?? String(key).replace(/([a-z])([A-Z])/g, '$1 $2').toUpperCase();
+
+const npcQuickSummary = (entry, companions = []) => {
+    const bits = [];
+    if (companions.some(n => identityKey(n) === identityKey(entry.name))) bits.push('Party companion');
+    if (entry.rosterOnly) bits.push('no Codex notes yet');
+    if (entry.role) bits.push(entry.role);
+    if (entry.race) bits.push(entry.race);
+    if (entry.faction) bits.push(entry.faction);
+    if (entry.statusWhere) bits.push('at ' + entry.statusWhere);
+    if (entry.publicName) bits.push('publicly ' + entry.publicName);
+    if (entry.firstSeen != null) bits.push(entry.firstSeen < 0 ? 'start' : 'msg ' + (entry.firstSeen + 1));
+    return bits.join(' · ') || 'No details recorded yet';
+};
+
+function entryDetails(entry, tab, tier, world, navigate, onMakePublic = null) {
     const box = el('div', 'momentum-codex-details');
     const title = el('div', 'momentum-codex-title', entry.name);
     if (entry.colour) title.style.borderLeftColor = entry.colour;
@@ -239,8 +265,15 @@ function entryDetails(entry, tab, tier, world, navigate) {
     if (entry.nickname) box.append(el('div', 'momentum-codex-sub', `"${entry.nickname}"`));
     if (tier) box.append(tier);
     if (entry.lifeReview) box.append(field('NEEDS REVIEW', entry.lifeReview));
-    if (entry.publicName) box.append(field('PUBLIC NAME', entry.publicName));
-    if (entry.locks?.length) box.append(field('LOCKED', entry.locks.map(k => FIELD_LABELS[k] ?? k.toUpperCase()).join(', ')));
+    if (entry.publicName) {
+        const pubBox = field('PUBLIC NAME (PRIVATE IDENTITY)', `Known publicly as “${entry.publicName}” — “${entry.name}” was revealed privately.`);
+        if (onMakePublic) {
+            pubBox.append(button(`Make “${entry.name}” public`, 'momentum-world-btn momentum-codex-pin', onMakePublic,
+                `Everyone can now use ${entry.name} openly (also unblocks merging with other profiles)`));
+        }
+        box.append(pubBox);
+    }
+    if (entry.locks?.length) box.append(field('LOCKED', entry.locks.map(humanFieldLabel).join(', ')));
     if (entry.identities?.length) {
         const reports = entry.identities.map(r => {
             const scope = r.public ? 'public' : 'private' + (r.knownBy.length ? ' · witnesses ' + r.knownBy.join(', ') : '');
@@ -250,7 +283,7 @@ function entryDetails(entry, tab, tier, world, navigate) {
     }
     if (tab.key === 'news') {
         for (const key of tab.fields) {
-            if (key !== 'name' && entry[key]) box.append(field(FIELD_LABELS[key] ?? key.toUpperCase(), entry[key]));
+            if (key !== 'name' && entry[key]) box.append(field(humanFieldLabel(key), entry[key]));
         }
     } else profileSections(box, world, entry, tab, navigate);
     const when = at => at < 0 ? 'Earlier chat or start' : 'Message ' + (at + 1);
@@ -265,14 +298,14 @@ function entryDetails(entry, tab, tier, world, navigate) {
                 ({ at: h.at, key: h.key, value: (h.before || '—') + ' → ' + (h.after || '—') })),
         ];
         for (const event of events.sort((a,b) => a.at - b.at)) {
-            timeline.append(field(when(event.at), [FIELD_LABELS[event.key] || event.key, event.value].filter(Boolean).join(' · ')));
+            timeline.append(field(when(event.at), [humanFieldLabel(event.key), event.value].filter(Boolean).join(' · ')));
         }
         box.append(timeline);
     }
     if (entry.history?.length) {
         const history = el('details', 'momentum-codex-history');
         history.append(el('summary', '', 'Development history (' + entry.history.length + ')'));
-        for (const h of [...entry.history].reverse()) history.append(field(when(h.at) + ' · ' + (FIELD_LABELS[h.key] ?? h.key), (h.before || '—') + ' → ' + (h.after || '—')));
+        for (const h of [...entry.history].reverse()) history.append(field(when(h.at) + ' · ' + humanFieldLabel(h.key), (h.before || '—') + ' → ' + (h.after || '—')));
         box.append(history);
     }
     return box;
@@ -282,7 +315,7 @@ function editProfile(entry, keys, submit, cancel) {
     const form = el('div', 'momentum-profile-editor');
     const controls = new Map();
     const addControl = (group, key) => {
-        const label = FIELD_LABELS[key] ?? key.toUpperCase();
+        const label = humanFieldLabel(key);
         const row = el('div', 'momentum-profile-row');
         const input = el(key === 'lifeState' ? 'select' : 'textarea', 'text_pole');
         if (key === 'lifeState') {
@@ -339,15 +372,18 @@ function editProfile(entry, keys, submit, cancel) {
  */
 export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null, health = null,
     onMerge = null, getCompanions = () => [], autoMerge = () => false, setAutoMerge = null,
-    mergeProfiles = () => [], mergeProfile = () => '', setMergeProfile = null } = {}) {
+    mergeProfiles = () => [], mergeProfile = () => '', setMergeProfile = null,
+    trackingEnabled = null, onTrackingOptions = null, onUpdateNow = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
     const state = { tab: 'npcs', query: '', selected: null };
+    const statusBanner = el('div', 'momentum-codex-banner');
+    statusBanner.hidden = true;
     const tabRow = el('div', 'momentum-codex-tabs');
     tabRow.setAttribute('role', 'tablist');
     const search = el('input', 'text_pole momentum-codex-search');
     search.type = 'search';
-    search.placeholder = 'Search';
+    search.placeholder = 'Search people, aliases, places or news…';
     search.setAttribute('aria-label', 'Search the codex');
     const body = el('div', 'momentum-codex-body');
     const list = el('div', 'momentum-codex-list');
@@ -364,7 +400,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
     const close = () => { panel.hidden = true; panel.replaceChildren(); };
     const display = (heading, rows) => {
         panel.hidden = false;
-        panel.replaceChildren(el('strong', '', heading), button('Close review', 'momentum-world-btn', close), ...rows);
+        panel.replaceChildren(el('strong', '', heading), button('Close', 'momentum-world-btn', close), ...rows);
     };
     const navigate = (kind, entry) => {
         state.tab = kind;
@@ -375,21 +411,40 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         draw();
         details.scrollTop = 0;
     };
+    const makePublic = async (npc) => {
+        if (!onCorrect || !npc?.publicName) return false;
+        const next = await onCorrect({ op: 'rename', kind: 'npcs', action: 'rename', from: npc.publicName, id: npc.id, to: npc.name });
+        if (!next) return false;
+        world = next;
+        state.selected = world.npcs.find(n => n.id === npc.id) ?? world.npcs.find(n => identityKey(n.name) === identityKey(npc.name)) ?? state.selected;
+        return true;
+    };
+    const markSeparate = async (a, b) => {
+        if (!onCorrect || !a?.id || !b?.id || a.rosterOnly || b.rosterOnly) return false;
+        const next = await onCorrect({ op: 'codex', kind: 'npcs', action: 'separate', from: a.name, id: a.id, to: b.name, targetId: b.id });
+        if (!next) return false;
+        world = next;
+        globalThis.toastr?.info?.(`Marked ${a.name} and ${b.name} as different people. Undo anytime in Correction history.`, 'Momentum');
+        return true;
+    };
     const scan = () => {
         const issues = scanCodex(world);
-        display(issues.length ? 'Items to review (' + issues.length + ')' : 'No issues found', issues.map(({ entry, kind, reason }) =>
-            button(entry.name + ' · ' + reason, 'momentum-world-btn', () => navigate(kind, entry))));
+        display(issues.length ? 'Items to review (' + issues.length + ')' : 'No consistency issues found', issues.length
+            ? issues.map(({ entry, kind, reason }) => button(entry.name + ' · ' + reason, 'momentum-world-btn', () => navigate(kind, entry)))
+            : [el('div', 'momentum-muted', 'All tracked NPCs, locations and relationships look consistent.')]);
     };
     const log = () => {
         const rows = corrections();
-        display(rows.length ? 'Corrections on this timeline' : 'No corrections yet', rows.map(row => {
+        display(rows.length ? 'Corrections on this timeline (' + rows.length + ')' : 'No corrections yet', rows.length ? rows.map(row => {
             const { index, fix } = row;
             const line = el('div', 'momentum-codex-tier');
             const what = fix.to ? fix.from + ' → ' + fix.to : fix.from;
-            const fields = Object.keys(fix.fields ?? {}).join(', ');
+            const fields = Object.keys(fix.fields ?? {}).map(humanFieldLabel).join(', ');
             const when = index < 0 ? 'Start' : 'Message ' + (index + 1);
             const action = fix.aiReview ? 'AI auto-merge · source message ' + fix.aiReview.message :
-                fix.merge ? (fix.automatic ? 'automatic merge' : 'merge') : fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
+                fix.merge ? (fix.automatic ? 'automatic merge' : 'merge') :
+                fix.action === 'separate' ? 'kept separate' :
+                fix.action === 'archive' && !fix.value ? 'restore' : fix.action || fix.op;
             line.append(el('span', '', [when, what, action, fields].filter(Boolean).join(' · ')));
             if (row.skipped) line.append(el('small', '', 'Skipped · ' + row.skipped));
             const undo = button('Undo', 'momentum-world-btn', () => {
@@ -399,7 +454,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 if (affected.length) {
                     preview.append(field('Later corrections affected', affected.map(r =>
                         [r.index < 0 ? 'Start' : 'Message ' + (r.index + 1), r.fix.from, r.fix.action || r.fix.op,
-                            ...Object.keys(r.fix.fields ?? {}), ...(r.fix.locks ?? []).map(k => 'lock ' + k)].join(' · '))));
+                            ...Object.keys(r.fix.fields ?? {}).map(humanFieldLabel), ...(r.fix.locks ?? []).map(k => 'lock ' + humanFieldLabel(k))].join(' · '))));
                     select.setAttribute('aria-label', 'Later corrections');
                     const add = (key, text) => {
                         const option = el('option', '', text);
@@ -429,16 +484,23 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             });
             line.append(undo);
             return line;
-        }));
+        }) : [el('div', 'momentum-muted', 'Edits, renames, merges and Keep separate decisions appear here and can be undone.')]);
     };
     function conflictChoices(box, drop, keep, take, kind) {
-        for (const key of conflicts(drop, keep, kind)) {
-            const line = el('div');
-            line.append(field(key, [drop.name + ' · ' + drop[key], keep.name + ' · ' + keep[key]]));
+        const list = conflicts(drop, keep, kind);
+        if (!list.length) return 0;
+        box.append(el('div', 'momentum-world-label', 'CONFLICTING DETAILS — CHOOSE WHICH TO KEEP'));
+        for (const key of list) {
+            const human = humanFieldLabel(key);
+            const line = el('div', 'momentum-merge-conflict');
+            const fmt = v => Array.isArray(v) ? v.join('; ') : String(v);
+            line.append(field(human, [keep.name + ': ' + fmt(keep[key]), drop.name + ': ' + fmt(drop[key])]));
             if (selectable(drop, keep, key, kind)) {
                 const pick = el('select', 'text_pole');
-                pick.setAttribute('aria-label', 'Keep ' + key + ' from');
-                pick.append(new Option('Use ' + keep.name, 'keep'), new Option('Use ' + drop.name, 'drop'));
+                pick.setAttribute('aria-label', 'Keep ' + human + ' from');
+                pick.append(optionEl('Keep from ' + keep.name, 'keep'), optionEl('Keep from ' + drop.name, 'drop'));
+                pick.checked = take.has(key);
+                if (take.has(key)) pick.value = 'drop';
                 pick.addEventListener('change', () => {
                     if (pick.value === 'drop') take.add(key);
                     else take.delete(key);
@@ -446,14 +508,172 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 line.append(pick);
             } else {
                 const locked = [drop, keep].find(entry => entry.locks?.includes(key));
-                line.append(el('small', '', locked ? 'Locked · ' + locked.name
-                    : PROFILE_LISTS.includes(key) ? 'Combine lists' : 'Life status · ' + keep.name));
+                line.append(el('small', 'momentum-muted', locked ? 'Locked on ' + locked.name
+                    : PROFILE_LISTS.includes(key) ? 'Both lists will combine automatically' : 'Uses life status from ' + keep.name));
             }
             box.append(line);
         }
+        return list.length;
+    }
+
+    /** 1-screen side-by-side Merge view rendered directly in the detail pane for an NPC. */
+    function openSingleMerge(sourceEntry, initialOther = null, { onBack = null } = {}) {
+        const companions = getCompanions();
+        const entries = mergeEntries(world.npcs, companions);
+        const others = entries.filter(e => e.id !== sourceEntry.id && identityKey(e.name) !== identityKey(sourceEntry.name));
+        const back = onBack ?? (() => draw());
+        if (!others.length) {
+            details.replaceChildren(
+                el('div', 'momentum-codex-title', 'Merge ' + sourceEntry.name),
+                el('div', 'momentum-muted', 'No other NPC profiles exist yet to merge with.'),
+                button('Back to profile', 'momentum-world-btn', back),
+            );
+            return;
+        }
+        const suggestedSet = new Set(suggestions(entries, sourceEntry));
+        const ordered = [
+            ...others.filter(e => suggestedSet.has(e)).sort((a, b) => a.name.localeCompare(b.name)),
+            ...others.filter(e => !suggestedSet.has(e)).sort((a, b) => a.name.localeCompare(b.name)),
+        ];
+        let partner = (initialOther && ordered.find(e => e.id === initialOther.id || identityKey(e.name) === identityKey(initialOther.name))) ?? ordered[0];
+        const isParty = e => companions.some(n => identityKey(n) === identityKey(e.name));
+        const defaultKeepFirst = (a, b) => {
+            if (isParty(b) && !isParty(a)) return false;
+            if (isParty(a) && !isParty(b)) return true;
+            return a.name.length >= b.name.length;
+        };
+        let keepFirst = defaultKeepFirst(sourceEntry, partner);
+        const take = new Set();
+
+        const wrap = el('div', 'momentum-profile-editor momentum-single-merge');
+        const renderForm = () => {
+            wrap.replaceChildren();
+            wrap.append(
+                el('div', 'momentum-codex-title', `Merge “${sourceEntry.name}” with another NPC`),
+                el('div', 'momentum-muted', 'Combines two records for the same person into one profile. The other name stays searchable as an alias, and you can undo anytime in Correction history.'),
+            );
+
+            const step1 = el('div', 'momentum-merge-step');
+            step1.append(el('span', 'momentum-world-label', '1. WHO IS THE SAME PERSON?'));
+            const partnerPick = el('select', 'text_pole');
+            partnerPick.setAttribute('aria-label', 'Merge target NPC');
+            for (const cand of ordered) {
+                const tag = (suggestedSet.has(cand) ? '★ Suggested · ' : '') + cand.name +
+                    (isParty(cand) ? ' (party)' : '') + (cand.archived ? ' (archived)' : '');
+                partnerPick.append(optionEl(tag, cand.id, cand === partner));
+            }
+            partnerPick.selectedIndex = Math.max(0, ordered.indexOf(partner));
+            partnerPick.addEventListener('change', () => {
+                partner = ordered[partnerPick.selectedIndex] ?? ordered[0];
+                keepFirst = defaultKeepFirst(sourceEntry, partner);
+                take.clear();
+                renderForm();
+            });
+            step1.append(partnerPick);
+            wrap.append(step1);
+
+            // Side-by-side summary cards
+            const compare = el('div', 'momentum-merge-compare');
+            for (const person of [sourceEntry, partner]) {
+                const card = el('div', 'momentum-merge-card');
+                card.append(
+                    el('strong', '', person.name + (isParty(person) ? ' (party)' : '')),
+                    el('div', 'momentum-muted', npcQuickSummary(person, companions)),
+                );
+                compare.append(card);
+            }
+            wrap.append(compare);
+
+            const keep = keepFirst ? sourceEntry : partner;
+            const drop = keepFirst ? partner : sourceEntry;
+
+            const step2 = el('div', 'momentum-merge-step');
+            step2.append(el('span', 'momentum-world-label', '2. WHICH PUBLIC NAME SHOULD STAY?'));
+            const keepPick = el('select', 'text_pole');
+            keepPick.setAttribute('aria-label', 'Public name to keep');
+            keepPick.append(
+                optionEl(`Keep “${sourceEntry.name}” (“${partner.name}” becomes an alias)`, 'first', keepFirst),
+                optionEl(`Keep “${partner.name}” (“${sourceEntry.name}” becomes an alias)`, 'second', !keepFirst),
+            );
+            keepPick.value = keepFirst ? 'first' : 'second';
+            keepPick.addEventListener('change', () => {
+                keepFirst = keepPick.value === 'first';
+                take.clear();
+                renderForm();
+            });
+            step2.append(keepPick);
+            wrap.append(step2);
+
+            const problem = mergeBlock(drop, keep, companions);
+            if (problem) {
+                const warn = el('div', 'momentum-merge-block');
+                warn.append(el('strong', '', 'Cannot merge yet: '), el('span', '', problem));
+                for (const p of [sourceEntry, partner]) {
+                    if (p.publicName && onCorrect) {
+                        warn.append(' ', button(`Make “${p.name}” public`, 'momentum-world-btn', async () => {
+                            if (await makePublic(p)) {
+                                const refreshedA = world.npcs.find(n => n.id === sourceEntry.id) ?? sourceEntry;
+                                const refreshedB = world.npcs.find(n => n.id === partner.id) ?? partner;
+                                openSingleMerge(refreshedA, refreshedB, { onBack });
+                            }
+                        }));
+                    }
+                }
+                if (apart(sourceEntry, partner) && onUndo) {
+                    warn.append(' ', button('Open Correction history', 'momentum-world-btn', () => { draw(); log(); }));
+                }
+                wrap.append(warn);
+            } else {
+                const conflictBox = el('div', 'momentum-merge-step');
+                const count = conflictChoices(conflictBox, drop, keep, take, 'npcs');
+                if (count) wrap.append(conflictBox);
+                else wrap.append(el('div', 'momentum-muted', 'No conflicting fields — notes and aliases will combine cleanly.'));
+            }
+
+            const btnRow = el('div', 'momentum-codex-tier');
+            const confirm = button(`Merge into “${keep.name}”`, 'momentum-world-btn is-primary', async () => {
+                confirm.disabled = true;
+                try {
+                    const next = await onMerge([{ drop, keep, take: [...take] }]);
+                    if (!next) return;
+                    world = next;
+                    state.tab = 'npcs';
+                    state.selected = world.npcs.find(n => n.id === keep.id || identityKey(n.name) === identityKey(keep.name)) ?? world.npcs[0] ?? null;
+                    if (state.selected?.archived) archived.checked = true;
+                    search.value = state.query = '';
+                    close();
+                    draw();
+                    globalThis.toastr?.success?.(`Merged ${drop.name} into ${keep.name}. Undo anytime in Correction history.`, 'Momentum');
+                } finally {
+                    confirm.disabled = false;
+                }
+            });
+            confirm.disabled = Boolean(problem);
+            btnRow.append(confirm);
+            if (!sourceEntry.rosterOnly && !partner.rosterOnly && onCorrect && !apart(sourceEntry, partner)) {
+                btnRow.append(button('Not same person (Keep separate)', 'momentum-world-btn', async () => {
+                    if (await markSeparate(sourceEntry, partner)) back();
+                }));
+            }
+            btnRow.append(button('Cancel', 'momentum-world-btn', back));
+            wrap.append(btnRow);
+        };
+        renderForm();
+        details.replaceChildren(wrap);
+        details.scrollTop = 0;
     }
 
     function mergePanel(first = null, second = null) {
+        if (first && !second) {
+            close();
+            openSingleMerge(first, null);
+            return;
+        }
+        if (first && second) {
+            close();
+            openSingleMerge(first, second);
+            return;
+        }
         const companions = getCompanions();
         const entries = mergeEntries(world.npcs, companions);
         const pairs = duplicatePairs(entries, companions);
@@ -466,8 +686,169 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             select.selectedIndex = Math.max(0, names.indexOf(selected));
             return select;
         };
-        const help = el('div', '', mergeExplanation);
-        const options = el('div', 'momentum-codex-tier');
+
+        const feedback = el('div', 'momentum-muted');
+        feedback.setAttribute('role', 'status');
+        const list = el('div', 'momentum-merge-list');
+        const cards = [];
+
+        const finishBatch = async (chosen) => {
+            const next = await onMerge(chosen.map(pair => ({ ...pair, take: [...(pair.take ?? [])] })));
+            if (!next) return false;
+            world = next;
+            const kept = chosen[0].keep.name;
+            state.tab = 'npcs';
+            state.selected = world.npcs.find(n => n.name === kept) ?? state.selected;
+            if (state.selected?.archived) archived.checked = true;
+            search.value = state.query = '';
+            close();
+            draw();
+            globalThis.toastr?.success?.('Merged ' + chosen.length + ' pair(s). Undo in Correction history.', 'Momentum');
+            return true;
+        };
+
+        const review = button('Merge selected', 'momentum-world-btn', async () => {
+            const selected = cards.filter(c => c.check.checked);
+            if (!selected.length) { feedback.textContent = 'Tick one or more pairs below, or click Merge on any card.'; return; }
+            const chosen = selected.map(c => c.read());
+            const unique = new Set(chosen.flatMap(p => [p.drop, p.keep]));
+            if (unique.size !== chosen.length * 2) {
+                feedback.textContent = 'An NPC appears in two selected pairs. Merge one pair first, then review the rest.';
+                return;
+            }
+            const hasConflicts = chosen.some(({ drop, keep }) => conflicts(drop, keep, 'npcs').some(k => selectable(drop, keep, k, 'npcs')));
+            if (!hasConflicts) {
+                review.disabled = true;
+                try { await finishBatch(chosen); }
+                finally { review.disabled = false; }
+                return;
+            }
+            const save = button('Confirm merge (' + chosen.length + ')', 'momentum-world-btn is-primary', async () => {
+                save.disabled = true;
+                try { await finishBatch(chosen); }
+                finally { save.disabled = false; }
+            });
+            const summaries = chosen.map(pair => {
+                const { drop, keep } = pair;
+                pair.take = new Set();
+                const summary = el('div', 'momentum-merge-step', label(drop) + ' → ' + label(keep));
+                conflictChoices(summary, drop, keep, pair.take, 'npcs');
+                return summary;
+            });
+            display('Resolve conflicting fields', [...summaries, save, button('Back', 'momentum-world-btn', show)]);
+            panel.scrollTop = 0;
+        });
+
+        for (const pair of pairs) {
+            const { drop, keep, reason } = pair;
+            const block = mergeBlock(drop, keep, companions);
+            const box = el('div', 'momentum-merge-pair-card');
+            const head = el('div', 'momentum-codex-tier');
+            const check = el('input');
+            check.type = 'checkbox';
+            check.disabled = Boolean(block);
+            const heading = el('label', 'momentum-profile-lock');
+            heading.append(check, ' ', el('strong', '', label(drop) + '  ↔  ' + label(keep)));
+            const weak = ['Shared name or prefix', 'Matching nickname'].includes(reason);
+            const confidence = pair.auto ? '✓ Verified alias' : weak ? 'Possible match' : 'Needs review';
+            head.append(heading, el('span', 'momentum-codex-badge' + (pair.auto ? ' is-major' : ''), confidence + ' · ' + reason));
+            box.append(head);
+
+            const summaries = el('div', 'momentum-merge-compare');
+            for (const person of [drop, keep]) {
+                const sub = el('div', 'momentum-merge-card');
+                sub.append(el('strong', '', person.name), el('div', 'momentum-muted', npcQuickSummary(person, companions)));
+                summaries.append(sub);
+            }
+            box.append(summaries);
+
+            const names = [keep, drop];
+            const choice = pick(names, 'Name to keep for ' + drop.name + ' and ' + keep.name, keep);
+            choice.disabled = Boolean(block);
+            const readPair = () => ({ keep: names[choice.selectedIndex], drop: names[1 - choice.selectedIndex] });
+
+            const controls = el('div', 'momentum-codex-tier');
+            if (block) {
+                controls.append(el('small', 'momentum-muted', 'Blocked: ' + block));
+                for (const p of [drop, keep]) {
+                    if (p.publicName && onCorrect) {
+                        controls.append(button(`Make “${p.name}” public`, 'momentum-world-btn', async () => {
+                            if (await makePublic(p)) { draw(); mergePanel(); }
+                        }));
+                    }
+                }
+            } else {
+                controls.append(el('span', 'momentum-muted', 'Keep name:'), choice);
+                const pairConflicts = conflicts(drop, keep, 'npcs').some(k => selectable(drop, keep, k, 'npcs'));
+                const quickMerge = button(pairConflicts ? 'Compare & merge…' : 'Merge now', 'momentum-world-btn', async () => {
+                    const currentPair = readPair();
+                    if (conflicts(currentPair.drop, currentPair.keep, 'npcs').some(k => selectable(currentPair.drop, currentPair.keep, k, 'npcs'))) {
+                        close();
+                        openSingleMerge(currentPair.keep, currentPair.drop, { onBack: () => { draw(); mergePanel(); } });
+                        return;
+                    }
+                    quickMerge.disabled = true;
+                    try { await finishBatch([currentPair]); }
+                    finally { quickMerge.disabled = false; }
+                });
+                controls.append(quickMerge);
+            }
+            if (!drop.rosterOnly && !keep.rosterOnly && onCorrect && !apart(drop, keep)) {
+                controls.append(button('Not same person', 'momentum-world-btn', async () => {
+                    if (await markSeparate(drop, keep)) {
+                        draw();
+                        mergePanel();
+                    }
+                }));
+            }
+            box.append(controls);
+            cards.push({ check, box, pair, read: readPair });
+            list.append(box);
+        }
+
+        if (!pairs.length) {
+            list.append(el('div', 'momentum-muted', 'No duplicate NPCs detected right now. You can still compare any two NPCs below, or select an NPC and click “Merge into…”.'));
+        }
+
+        const actions = el('div', 'momentum-codex-tier');
+        if (pairs.length > 0) {
+            actions.append(review);
+            const verifiedCount = cards.filter(c => c.pair.auto).length;
+            if (verifiedCount > 0) {
+                actions.append(button(`Select verified aliases (${verifiedCount})`, 'momentum-world-btn', () => {
+                    for (const c of cards) c.check.checked = Boolean(c.pair.auto);
+                    feedback.textContent = verifiedCount + ' verified pair(s) selected.';
+                }));
+            }
+        }
+
+        // Manual two-NPC picker (1 click straight to side-by-side comparison!)
+        const manualBox = el('details', 'momentum-codex-section');
+        manualBox.open = pairs.length === 0 && entries.length >= 2;
+        manualBox.append(el('summary', '', 'Compare & merge any two NPCs manually'));
+        if (entries.length >= 2) {
+            const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+            const left = pick(sorted, 'First NPC', sorted[0]);
+            const right = pick(sorted, 'Second NPC', sorted[1]);
+            const manualRow = el('div', 'momentum-codex-tier');
+            manualRow.append(left, right, button('Compare & merge…', 'momentum-world-btn', () => {
+                const a = sorted[left.selectedIndex];
+                const b = sorted[right.selectedIndex];
+                if (!a || !b || a === b) { feedback.textContent = 'Choose two different NPCs.'; return; }
+                close();
+                openSingleMerge(a, b, { onBack: () => { draw(); mergePanel(); } });
+            }));
+            manualBox.append(manualRow);
+        } else {
+            manualBox.append(el('div', 'momentum-muted', 'At least two NPCs are needed to merge.'));
+        }
+
+        // Collapsible Auto-Merge Settings & Rules (keeps controls clean & out of the way!)
+        const settingsBox = el('details', 'momentum-codex-section');
+        settingsBox.open = Boolean(autoMerge() || mergeProfile());
+        const activeAutoSummary = [autoMerge() && 'verified aliases on', mergeProfile() && 'AI review on'].filter(Boolean).join(', ');
+        settingsBox.append(el('summary', '', 'Auto-merge settings & rules' + (activeAutoSummary ? ` (${activeAutoSummary})` : '')));
+        const options = el('div', 'momentum-profile-editor');
         const automatic = el('input');
         automatic.type = 'checkbox';
         automatic.checked = autoMerge();
@@ -476,16 +857,17 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             if (!setAutoMerge?.(automatic.checked)) automatic.checked = autoMerge();
         });
         const autoLabel = el('label', 'momentum-profile-lock');
-        autoLabel.append(automatic, ' Auto-merge verified aliases in this chat');
-        options.append(autoLabel, el('small', '', 'Local check after tracker updates outside combat. Requires a unique alias and a confirmed public identity or matching actor ID. No extra AI request.'));
-        const aiLabel = el('label', 'momentum-codex-tier', 'AI auto-merge in this chat');
+        autoLabel.append(automatic, ' Auto-merge verified aliases in this chat (0 extra AI calls)');
+        options.append(autoLabel, el('small', 'momentum-muted', 'Merges locally after tracker updates when an alias is unique and backed by a confirmed public reveal or matching actor ID.'));
+        const aiRow = el('div', 'momentum-codex-tier');
+        const aiLabel = el('label', 'momentum-codex-tier', 'AI auto-merge in this chat:');
         const connection = el('select', 'text_pole');
         connection.setAttribute('aria-label', 'AI auto-merge connection profile');
         const profiles = [...mergeProfiles()].sort((a, b) => a.name.localeCompare(b.name));
-        connection.append(new Option('Off', ''), ...profiles.map(p => new Option(p.name, p.id)));
+        connection.append(optionEl('Off', ''), ...profiles.map(p => optionEl(p.name, p.id)));
         const selected = mergeProfile();
         if (selected && !profiles.some(p => p.id === selected)) {
-            const missing = new Option('Missing profile (paused)', selected);
+            const missing = optionEl('Missing profile (paused)', selected);
             missing.disabled = true;
             connection.append(missing);
         }
@@ -495,97 +877,15 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             if (!setMergeProfile?.(connection.value)) connection.value = mergeProfile();
         });
         aiLabel.append(connection);
-        options.append(aiLabel, el('small', '', 'Choosing a profile sends it two NPC summaries and up to eight relevant chat excerpts. Costs up to one extra request per tracker update outside combat. Requires high confidence and a public reveal verified in the story. Party members, private identities and conflicts need manual review.'));
-        if (!profiles.length) options.append(el('small', '', 'Create a SillyTavern Connection Profile to enable AI review.'));
-        const manual = el('div', 'momentum-codex-tier');
-        const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
-        const left = pick(sorted, 'First NPC', first ?? sorted[0]);
-        const right = pick(sorted, 'Second NPC', second ?? sorted.find(e => e !== (first ?? sorted[0])));
-        const list = el('div', 'momentum-merge-list');
-        const feedback = el('div');
-        feedback.setAttribute('role', 'status');
-        const cards = [];
-        const review = button('Review selected', 'momentum-world-btn', () => {
-            const selected = cards.filter(c => c.check.checked);
-            if (!selected.length) { feedback.textContent = 'Select a pair to merge.'; return; }
-            const chosen = selected.map(c => c.read());
-            const unique = new Set(chosen.flatMap(p => [p.drop, p.keep]));
-            if (unique.size !== chosen.length * 2) {
-                feedback.textContent = 'An NPC appears twice. Merge one pair first, then review the remaining suggestions.';
-                return;
-            }
-            const save = button('Confirm merge (' + chosen.length + ')', 'momentum-world-btn', async () => {
-                save.disabled = true;
-                try {
-                    const next = await onMerge(chosen.map(pair => ({ ...pair, take: [...pair.take] })));
-                    if (!next) return;
-                    world = next;
-                    const kept = chosen[0].keep.name;
-                    state.tab = 'npcs';
-                    state.selected = world.npcs.find(n => n.name === kept);
-                    if (state.selected?.archived) archived.checked = true;
-                    search.value = state.query = '';
-                    close();
-                    draw();
-                    toastr.success('Merged ' + chosen.length + ' pair(s). Undo in Correction history.', 'Momentum');
-                } finally { save.disabled = false; }
-            });
-            const summaries = chosen.map(pair => {
-                const { drop, keep } = pair;
-                pair.take = new Set();
-                const summary = el('div', '', label(drop) + ' → ' + label(keep));
-                conflictChoices(summary, drop, keep, pair.take, 'npcs');
-                return summary;
-            });
-            display('Confirm public names', [help, ...summaries, save,
-                button('Back', 'momentum-world-btn', show)]);
-            panel.scrollTop = 0;
-        });
-        function add(pair, select = false) {
-            const { drop, keep, reason } = pair;
-            const block = mergeBlock(drop, keep, companions);
-            const box = el('div', 'momentum-codex-tier');
-            const check = el('input');
-            check.type = 'checkbox';
-            check.disabled = Boolean(block);
-            check.checked = select && !block;
-            const heading = el('label', 'momentum-profile-lock');
-            heading.append(check, label(drop) + ' + ' + label(keep));
-            const names = [keep, drop];
-            const choice = pick(names, 'Name to keep for ' + drop.name + ' and ' + keep.name, keep);
-            choice.disabled = Boolean(block);
-            const weak = ['Shared name or prefix', 'Matching nickname'].includes(reason);
-            const confidence = pair.auto ? 'Verified' : weak ? 'Low confidence' : 'Review';
-            box.append(heading, el('small', '', block || confidence + ' · ' + reason));
-            if (!block) box.append(el('span', '', 'Keep name'), choice);
-            const card = { check, box, pair, read: () => ({
-                keep: names[choice.selectedIndex], drop: names[1 - choice.selectedIndex],
-            }) };
-            cards.push(card);
-            if (select) list.prepend(box);
-            else list.append(box);
-        }
-        function addManual(a, b) {
-            if (!a || !b || a === b) { feedback.textContent = 'Choose two different NPCs.'; return; }
-            const found = cards.find(c => [c.pair.keep, c.pair.drop].includes(a) && [c.pair.keep, c.pair.drop].includes(b));
-            if (found) {
-                found.check.checked = !found.check.disabled;
-                list.prepend(found.box);
-            } else add({ drop: a, keep: b, reason: 'Manual selection' }, true);
-            feedback.textContent = '';
-        }
-        manual.append(el('span', '', 'Missing a match? Choose any two NPCs.'), left, right,
-            button('Add pair', 'momentum-world-btn', () => addManual(sorted[left.selectedIndex], sorted[right.selectedIndex])));
-        for (const pair of pairs) add(pair);
-        if (first && second) addManual(first, second);
-        const actions = el('div', 'momentum-codex-tier');
-        actions.append(review, button('Select verified aliases', 'momentum-world-btn', () => {
-            const verified = cards.filter(c => c.pair.auto);
-            for (const c of cards) c.check.checked = Boolean(c.pair.auto);
-            feedback.textContent = verified.length + ' locally verified pair(s) selected. A shared first name or nickname alone is insufficient.';
-        }));
+        aiRow.append(aiLabel);
+        options.append(aiRow, el('small', 'momentum-muted', 'Optional: sends two suspect NPC summaries + up to 8 chat excerpts (up to 1 extra request per tracker update outside combat). Party members, private identities and conflicting profiles always stay manual.'));
+        if (!profiles.length) options.append(el('small', 'momentum-muted', 'Create a SillyTavern Connection Profile to enable AI auto-merge.'));
+        options.append(el('small', 'momentum-muted', mergeExplanation));
+        settingsBox.append(options);
+
         function show() {
-            display('Merge duplicate NPCs', [help, options, manual, actions, feedback, list]);
+            const heading = pairs.length ? `Merge duplicate NPCs (${pairs.length} suggested)` : 'Merge duplicate NPCs';
+            display(heading, [...(actions.children.length ? [actions] : []), feedback, list, manualBox, settingsBox]);
             panel.scrollTop = 0;
         }
         show();
@@ -612,7 +912,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                     if (next) {
                         world = next;
                         healthPanel();
-                        toastr.success(label + ' complete.', 'Momentum');
+                        globalThis.toastr?.success?.(label + ' complete.', 'Momentum');
                     }
                 } finally {
                     for (const control of buttons) control.disabled = false;
@@ -659,8 +959,23 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         display('Codex Health & Repair · ' + count + ' to review', rows);
         panel.scrollTop = 0;
     }
+
+    const runUpdateNow = async (triggerBtn) => {
+        if (!onUpdateNow) return;
+        if (triggerBtn) triggerBtn.disabled = true;
+        try {
+            const next = await onUpdateNow();
+            if (next) {
+                world = next;
+                draw();
+            }
+        } finally {
+            if (triggerBtn) triggerBtn.disabled = false;
+        }
+    };
+
     const unresolved = button('Unresolved names', 'momentum-world-btn', () => {
-        display('Unresolved names', observationRows(world, async decision => {
+        display('Unresolved names (' + (world.unresolved?.length ?? 0) + ')', observationRows(world, async decision => {
             const next = await onCorrect({ op: 'codex', kind: 'npcs', action: 'resolve',
                 from: decision.name, id: decision.target, observation: decision.observation, choice: decision.choice });
             if (!next) return;
@@ -670,17 +985,62 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             if (world.unresolved?.length) unresolved.click();
         }, 'momentum-world-btn'));
     });
+    const mergeBtn = onMerge ? button('Merge duplicates', 'momentum-world-btn', () => mergePanel()) : null;
+    const consistencyBtn = button('Check consistency', 'momentum-world-btn', scan);
     if (onCorrect) tools.append(unresolved);
+    if (mergeBtn) tools.append(mergeBtn);
+    tools.append(consistencyBtn);
     if (health) tools.append(button('Codex Health & Repair', 'momentum-world-btn', healthPanel));
-    if (onMerge) tools.append(button('Merge duplicates', 'momentum-world-btn', () => mergePanel()));
-    tools.append(button('Check consistency', 'momentum-world-btn', scan));
     if (onUndo) tools.append(button('Correction history', 'momentum-world-btn', log));
-    root.append(tabRow, tools, panel, search, showArchived, body);
+    if (onUpdateNow) {
+        const updateBtn = button('↻ Update now', 'momentum-world-btn', () => runUpdateNow(updateBtn), 'Scan the latest story messages into the Codex');
+        tools.append(updateBtn);
+    }
+    if (onTrackingOptions) {
+        tools.append(button('Tracking settings', 'momentum-world-btn', async () => {
+            const next = await onTrackingOptions();
+            if (next) world = next;
+            draw();
+        }, 'Choose automatic, manual, or inline-sheet tracking'));
+    }
+    root.append(statusBanner, tabRow, tools, panel, search, showArchived, body);
     archived.addEventListener('change', () => draw());
 
     const draw = () => {
-        unresolved.hidden = !world.unresolved?.length;
-        unresolved.textContent = 'Unresolved names (' + (world.unresolved?.length ?? 0) + ')';
+        const isTrackingOn = trackingEnabled ? Boolean(trackingEnabled()) : true;
+        if (!isTrackingOn) {
+            statusBanner.hidden = false;
+            statusBanner.replaceChildren(
+                el('span', '', 'Background AI updates are off — showing saved Codex records and any inline story sheets (0 extra calls).'),
+            );
+            if (onTrackingOptions) {
+                statusBanner.append(button('Enable automatic or manual updates…', 'momentum-world-btn', async () => {
+                    const next = await onTrackingOptions();
+                    if (next) world = next;
+                    draw();
+                }));
+            }
+        } else {
+            statusBanner.hidden = true;
+            statusBanner.replaceChildren();
+        }
+
+        const unresolvedCount = world.unresolved?.length ?? 0;
+        unresolved.hidden = !unresolvedCount;
+        unresolved.textContent = `Unresolved names (${unresolvedCount})`;
+        unresolved.className = `momentum-world-btn${unresolvedCount ? ' has-review' : ''}`;
+
+        if (mergeBtn) {
+            const companions = getCompanions();
+            const pairs = duplicatePairs(mergeEntries(world.npcs ?? [], companions), companions);
+            const verifiedCount = pairs.filter(p => p.auto).length;
+            mergeBtn.textContent = pairs.length ? `Merge duplicates (${pairs.length})` : 'Merge duplicates';
+            mergeBtn.className = `momentum-world-btn${verifiedCount > 0 ? ' has-review' : ''}`;
+            mergeBtn.title = verifiedCount > 0
+                ? `${verifiedCount} verified alias pair(s) ready to merge (${pairs.length} total suggestion${pairs.length === 1 ? '' : 's'})`
+                : 'Review and combine duplicate NPC profiles';
+        }
+
         tabRow.replaceChildren(...TABS.map((tab) => {
             const node = button(`${tab.label} (${world[tab.key].length})`, 'momentum-codex-tab', () => {
                 state.tab = tab.key;
@@ -730,7 +1090,15 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         list.replaceChildren(...nodes);
         // A pin can move the NPC to the other group: keep it in view.
         list.querySelector('.momentum-codex-item.is-selected')?.scrollIntoView?.({ block: 'nearest' });
-        if (!entries.length) list.append(el('div', 'momentum-muted', query ? 'No matches.' : 'Nothing tracked yet.'));
+        if (!entries.length) {
+            const emptyBox = el('div', 'momentum-codex-empty');
+            emptyBox.append(el('div', 'momentum-muted', query ? 'No matches.' : 'Nothing tracked yet in this chat.'));
+            if (!query && onUpdateNow) {
+                const scanBtn = button('↻ Scan latest scene now', 'momentum-world-btn', () => runUpdateNow(scanBtn));
+                emptyBox.append(scanBtn);
+            }
+            list.append(emptyBox);
+        }
         let tier = null;
         if (npcs && state.selected && state.selected.major !== undefined) {
             const pins = getPins() ?? {};
@@ -743,11 +1111,17 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 draw();
             }));
         }
+        let onMakeEntryPublic = null;
         if (state.selected && tab.key !== 'news' && onCorrect) {
             tier ??= el('div', 'momentum-codex-tier');
             const entry = state.selected;
             const from = entry.name;
             const kind = tab.key;
+            if (npcs && entry.publicName) {
+                onMakeEntryPublic = async () => {
+                    if (await makePublic(entry)) draw();
+                };
+            }
             const findTarget = (pool, name) => npcs ? pool.find(n => identityKey(n.name) === identityKey(name))
                 : placeProfile(pool, name, entry.region);
             const submit = async change => {
@@ -763,18 +1137,23 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 }
                 draw();
             };
-            const review = (proposed = '') => {
+            const openRenameInput = (proposed = '') => {
                 const pool = npcs && onMerge ? mergeEntries(world.npcs, getCompanions()) : world[kind];
                 const input = el('input', 'text_pole');
-                input.placeholder = 'Revealed name or existing profile';
+                input.placeholder = npcs ? 'New public name (e.g. Tomas Vale)' : 'New name or existing location to merge';
                 input.maxLength = 40;
                 input.value = proposed;
                 input.setAttribute('aria-label', 'New name for ' + from);
                 const note = el('div', 'momentum-muted momentum-profile-review');
                 const take = new Set();
-                const save = button('Rename', 'momentum-world-btn', async () => {
+                const save = button('Save name', 'momentum-world-btn', async () => {
                     const link = nameChange(from, input.value);
                     if (!link || save.disabled) return;
+                    const target = findTarget(pool, link.to);
+                    if (npcs && onMerge && target && target.id !== entry.id) {
+                        openSingleMerge(entry, target);
+                        return;
+                    }
                     save.disabled = true;
                     try { await submit({ action: 'rename', to: link.to, take: [...take] }); }
                     finally { save.disabled = false; }
@@ -784,15 +1163,22 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                     const link = nameChange(from, input.value);
                     const target = link && findTarget(pool, link.to);
                     take.clear();
+                    if (npcs && onMerge && target && target.id !== entry.id) {
+                        save.disabled = false;
+                        save.textContent = `Compare & merge with ${target.name} →`;
+                        separate.hidden = true;
+                        note.textContent = `“${target.name}” already exists in the Codex. Click “Compare & merge” to combine them safely.`;
+                        return;
+                    }
                     const problem = target === null ? 'Several places match. Choose a unique name first.'
                         : !target ? '' : npcs ? mergeBlock(entry, target, getCompanions())
                         : apart(entry, target) ? 'Undo Keep separate first.' : overflowProblem(entry, target);
                     save.disabled = !link || Boolean(problem);
-                    save.textContent = target ? 'Confirm merge' : 'Rename';
+                    save.textContent = target ? 'Confirm merge' : 'Save name';
                     separate.hidden = !target || apart(entry, target);
                     note.textContent = target
                         ? `Merge ${from} into ${target.name}? Choose which conflicting values to keep. Source locks take priority. Lists combine. The old name stays searchable.`
-                        : 'The new name becomes public. The old name stays searchable.';
+                        : `Updates ${from}’s public name. "${from}" stays searchable as an alias.`;
                     if (problem) note.textContent = problem;
                     else if (target && npcs) note.append(el('p', '', mergeExplanation));
                     if (target) conflictChoices(note, entry, target, take, kind);
@@ -802,21 +1188,28 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
                 tier.replaceChildren(input, note, save, separate, button('Cancel', 'momentum-world-btn', draw));
                 input.focus();
             };
+            tier.append(button(npcs && onMerge ? 'Rename' : 'Rename / merge', 'momentum-world-btn', () => openRenameInput(),
+                npcs && onMerge ? 'Change this NPC’s public name (keeping the old name as an alias)' : 'Rename or merge into another location'));
             if (npcs && onMerge) {
-                tier.append(button('Merge with another NPC', 'momentum-world-btn', () => mergePanel(entry)));
+                const mergeCandidates = mergeEntries(world.npcs, getCompanions()).filter(e => e.id !== entry.id);
+                const mergeSingleBtn = button('Merge into…', 'momentum-world-btn', () => openSingleMerge(entry),
+                    'Combine this NPC with another profile for the same person');
+                mergeSingleBtn.disabled = mergeCandidates.length === 0;
+                tier.append(mergeSingleBtn);
             }
-            tier.append(button('Rename / merge', 'momentum-world-btn', () => review()));
             tier.append(button('Edit profile', 'momentum-world-btn', () => {
                 details.replaceChildren(editProfile(entry, tab.fields, submit, draw));
                 details.scrollTop = 0;
             }));
             if (npcs) tier.append(button(entry.archived ? 'Restore' : 'Archive', 'momentum-world-btn',
                 () => submit({ action: 'archive', value: !entry.archived })));
-            for (const other of suggestions(world[kind], entry).slice(0, 4)) {
-                tier.append(button('Review ' + other.name, 'momentum-world-btn', () => npcs && onMerge ? mergePanel(entry, other) : review(other.name)));
+            for (const other of suggestions(world[kind], entry).slice(0, 3)) {
+                tier.append(button('Possible match: ' + other.name, 'momentum-world-btn has-review',
+                    () => npcs && onMerge ? openSingleMerge(entry, other) : openRenameInput(other.name),
+                    `Compare ${entry.name} and ${other.name} side-by-side to merge or keep separate`));
             }
         }
-        details.replaceChildren(state.selected ? entryDetails(state.selected, tab, tier, world, navigate) : el('div', 'momentum-muted', ''));
+        details.replaceChildren(state.selected ? entryDetails(state.selected, tab, tier, world, navigate, onMakeEntryPublic) : el('div', 'momentum-muted', ''));
     };
     search.addEventListener('input', () => {
         state.query = search.value.trim();

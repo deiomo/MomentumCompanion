@@ -2491,3 +2491,190 @@ test('First story choices, Codex access and item ambushes reflect what the HUD w
     renderHud(state, { ...opts, worldBarShown: true });
     assert.doesNotMatch(hud().textContent, /turns left/);
 });
+
+test('Codex 1-screen Merge into…, Merge duplicates summaries, Not same person, Make public, and background-off banner work seamlessly', async () => {
+    const { openCodex } = await loadWorldUi();
+    const { doc, body } = makeDom();
+    const oldDocument = globalThis.document;
+    globalThis.document = doc;
+    try {
+        const merges = [];
+        const corrections = [];
+        let updatesRun = 0;
+        let trackingModalOpened = 0;
+        const world = {
+            npcs: [
+                { id: 'n1', name: 'Tomas', role: 'Gate Guard', statusWhere: 'North Gate', firstSeen: 1 },
+                { id: 'n2', name: 'Tomas Vale', role: 'Guard Captain', statusWhere: 'Citadel', firstSeen: 4 },
+                { id: 'n3', name: 'Mara Vale', publicName: 'Sparrow', role: 'Courier', firstSeen: 2 },
+            ],
+            locations: [],
+            news: [],
+        };
+        openCodex(world, {
+            trackingEnabled: () => false,
+            onTrackingOptions: async () => { trackingModalOpened++; return world; },
+            onUpdateNow: async () => { updatesRun++; return world; },
+            onMerge: async (pairs) => {
+                merges.push(pairs);
+                return {
+                    ...world,
+                    npcs: [
+                        { id: 'n2', name: pairs[0].keep.name, role: 'Guard Captain', aliases: [pairs[0].drop.name] },
+                        world.npcs[2],
+                    ],
+                };
+            },
+            onCorrect: async (fix) => {
+                corrections.push(fix);
+                if (fix.op === 'rename' && fix.from === 'Sparrow') {
+                    return {
+                        ...world,
+                        npcs: [world.npcs[0], world.npcs[1], { id: 'n3', name: 'Mara Vale', role: 'Courier', aliases: ['Sparrow'] }],
+                    };
+                }
+                if (fix.action === 'separate') {
+                    return {
+                        ...world,
+                        npcs: [
+                            { ...world.npcs[0], apart: ['n2'] },
+                            { ...world.npcs[1], apart: ['n1'] },
+                            world.npcs[2],
+                        ],
+                    };
+                }
+                return world;
+            },
+        });
+
+        const pane = () => body.querySelector('.momentum-codex-pane');
+        const reviewBox = () => body.querySelector('.momentum-codex-review');
+        const findBtn = (root, text) => root.querySelectorAll('button').find((b) => b.textContent === text);
+
+        // Background-off status banner & toolbar badge count
+        const banner = body.querySelector('.momentum-codex-banner');
+        assert.equal(banner.hidden, false);
+        assert.match(banner.textContent, /Background AI updates are off/);
+        findBtn(banner, 'Enable automatic or manual updates…').click();
+        assert.equal(trackingModalOpened, 1);
+
+        assert.ok(findBtn(body, '↻ Update now'));
+        findBtn(body, '↻ Update now').click();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(updatesRun, 1);
+
+        // Selected NPC ("Mara Vale" is newest -> selected first) shows 1-click Make public button
+        assert.equal(pane().querySelector('.momentum-codex-title').textContent, 'Mara Vale');
+        assert.match(pane().textContent, /Known publicly as “Sparrow”/);
+        findBtn(pane(), 'Make “Mara Vale” public').click();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(corrections[0].op, 'rename');
+        assert.equal(corrections[0].from, 'Sparrow');
+        assert.equal(corrections[0].to, 'Mara Vale');
+
+        // Merge duplicates (1) badge shows inline NPC summaries and humanized conflict labels
+        const mergeToolbarBtn = findBtn(body, 'Merge duplicates (1)');
+        assert.ok(mergeToolbarBtn, 'Merge duplicates toolbar button shows live pair count');
+        mergeToolbarBtn.click();
+        assert.match(reviewBox().textContent, /Gate Guard · at North Gate/);
+        assert.match(reviewBox().textContent, /Guard Captain · at Citadel/);
+        assert.ok(findBtn(reviewBox(), 'Not same person'));
+
+        // Clicking Compare & merge… on conflicting pair opens 1-screen side-by-side Merge view with human labels
+        findBtn(reviewBox(), 'Compare & merge…').click();
+        assert.match(pane().textContent, /1\. WHO IS THE SAME PERSON\?/);
+        assert.match(pane().textContent, /2\. WHICH PUBLIC NAME SHOULD STAY\?/);
+        assert.match(pane().textContent, /LAST KNOWN WHEREABOUTS/);
+        assert.doesNotMatch(pane().textContent, /statusWhere/);
+
+        // Typing an existing NPC name in Rename offers a 1-click jump to Compare & merge
+        findBtn(pane(), 'Cancel').click();
+        findBtn(body, 'Tomas').click();
+        findBtn(pane(), 'Rename').click();
+        const renameInput = pane().findAll((n) => n.getAttribute('aria-label') === 'New name for Tomas')[0];
+        renameInput.value = 'Tomas Vale';
+        (renameInput.listeners.get('input') ?? []).forEach((fn) => fn());
+        assert.ok(findBtn(pane(), 'Compare & merge with Tomas Vale →'));
+        findBtn(pane(), 'Compare & merge with Tomas Vale →').click();
+        findBtn(pane(), 'Merge into “Tomas Vale”').click();
+        await new Promise((r) => setImmediate(r));
+        assert.equal(merges.length, 1);
+        assert.equal(merges[0][0].keep.name, 'Tomas Vale');
+        assert.equal(merges[0][0].drop.name, 'Tomas');
+    } finally {
+        globalThis.document = oldDocument;
+    }
+});
+
+test('HUD top bar shows Codex review badge when World Bar is hidden, quick tools in gear menu, and dismissible setup nudge', (t) => {
+    const { doc } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = { innerWidth: 1024, innerHeight: 800, addEventListener() {}, removeEventListener() {} };
+    globalThis.CSS = { escape: String };
+    t.after(() => {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    });
+    const { state } = replayChat([], { pcName: 'Sol' });
+    const hints = {};
+    let codexClicks = 0;
+    let setupClicks = 0;
+    let controlClicks = 0;
+    let guideClicks = 0;
+    const baseOpts = {
+        enabled: true,
+        send: () => {},
+        onCodex: () => codexClicks++,
+        codexReviewCount: 2,
+        setupWarning: 'Momentum RPG preset is not selected in Chat Completion.',
+        onSetupCheck: () => setupClicks++,
+        hints,
+        onDismissHint: (k) => { hints[k] = true; },
+        chat: {
+            choices: {},
+            defaults: {},
+            onChoice: () => {},
+            onSetupCheck: () => setupClicks++,
+            onMasterControl: () => controlClicks++,
+            onPlayerGuide: () => guideClicks++,
+        },
+    };
+    const hud = () => doc.getElementById('momentum-hud');
+    renderHud(state, baseOpts);
+
+    // Top-bar Codex button with review badge
+    const codexTop = hud().querySelector('.momentum-hud-codex');
+    assert.ok(codexTop);
+    assert.match(codexTop.textContent, /Codex \(2\)/);
+    codexTop.click();
+    assert.equal(codexClicks, 1);
+
+    // Dismissible setup nudge on idle HUD
+    const nudge = hud().querySelector('.momentum-setup-nudge');
+    assert.ok(nudge);
+    assert.match(nudge.textContent, /Momentum RPG preset is not selected/);
+    hud().querySelector('.momentum-setup-nudge-open').click();
+    assert.equal(setupClicks, 1);
+    hud().querySelector('.momentum-setup-nudge-dismiss').click();
+    assert.equal(hints['setup-nudge'], true);
+    renderHud(state, baseOpts);
+    assert.equal(hud().querySelector('.momentum-setup-nudge'), null);
+
+    // Gear panel quick tools
+    if (!hud().querySelector('.momentum-chat-panel')) hud().querySelector('.momentum-hud-chat').click();
+    const panelButtons = hud().querySelector('.momentum-chat-panel').querySelectorAll('button');
+    panelButtons.find((b) => b.textContent === 'Setup Check').click();
+    panelButtons.find((b) => b.textContent === 'Master Control').click();
+    panelButtons.find((b) => b.textContent === 'How to Play').click();
+    assert.equal(setupClicks, 2);
+    assert.equal(controlClicks, 1);
+    assert.equal(guideClicks, 1);
+    hud().querySelector('.momentum-hud-chat').click();
+
+    // When World Bar is already shown, top-bar Codex button yields space to World Bar's Codex button
+    renderHud(state, { ...baseOpts, worldBarShown: true });
+    assert.equal(hud().querySelector('.momentum-hud-codex'), null);
+});
+

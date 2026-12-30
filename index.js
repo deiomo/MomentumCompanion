@@ -12,7 +12,7 @@ import { setPrompts, showControlPanel, showPlayerGuide, showPromptEditor, showSe
 import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
-import { WORLD_DEFAULTS, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, showCodex, worldInterceptor } from './modules/worldTrackers.js';
+import { WORLD_DEFAULTS, getCodexSummary, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, setTrackingOptionsHandler, showCodex, worldInterceptor } from './modules/worldTrackers.js';
 
 const EXTENSION_NAME = 'momentum-companion';
 
@@ -189,6 +189,28 @@ function addStopBattleButton() {
     chat.addEventListener('click', () => openChatBattles().catch((error) => console.error('[Momentum Companion]', error)));
     menu.appendChild(chat);
 
+    const setupBtn = document.createElement('button');
+    setupBtn.id = 'momentum-setup-menu';
+    setupBtn.type = 'button';
+    setupBtn.className = 'flex-container flexGap5';
+    setupBtn.innerHTML = `
+        <i class="fa-solid fa-stethoscope fa-fw" aria-hidden="true"></i>
+        <span>Momentum: Setup Check &amp; Guide</span>
+    `;
+    setupBtn.addEventListener('click', () => showSetupCheck(getSettings, { onOpenCodex: openPlayerCodex }).catch((error) => console.error('[Momentum Companion]', error)));
+    menu.appendChild(setupBtn);
+
+    const codexBtn = document.createElement('button');
+    codexBtn.id = 'momentum-codex-menu';
+    codexBtn.type = 'button';
+    codexBtn.className = 'flex-container flexGap5';
+    codexBtn.innerHTML = `
+        <i class="fa-solid fa-book-atlas fa-fw" aria-hidden="true"></i>
+        <span>Momentum: Open Codex</span>
+    `;
+    codexBtn.addEventListener('click', () => openPlayerCodex().catch((error) => console.error('[Momentum Companion]', error)));
+    menu.appendChild(codexBtn);
+
     const control = document.createElement('button');
     control.id = 'momentum-master-control';
     control.type = 'button';
@@ -276,16 +298,18 @@ function bindWorldProfileDropdown(settings) {
 
 async function openPlayerCodex() {
     const settings = getSettings();
-    if (!settings.enabled) return showSetupCheck(getSettings);
+    if (!settings.enabled) return showSetupCheck(getSettings, { onOpenCodex: openPlayerCodex });
     if (!getContext().getCurrentChatId?.()) {
         toastr.info('Open a character chat to view its Codex.', 'Momentum');
         return;
     }
-    if (!settings.world.enabled) {
-        const result = await showTrackerOptions(getSettings, 'manual');
-        if (!result?.enabled) return;
+    const summary = getCodexSummary();
+    if (!settings.world.enabled && !summary.hasEntries && !settings.world.seenCodexIntro) {
+        settings.world.seenCodexIntro = true;
+        saveSettingsDebounced();
+        await showTrackerOptions(getSettings, 'manual');
     }
-    showCodex();
+    showCodex({ onTrackingOptions: () => showTrackerOptions(getSettings, 'manual') });
 }
 
 function bindSettingsUI() {
@@ -336,7 +360,7 @@ function bindSettingsUI() {
 
     // Master toggle
     bindCheckbox('#momentum_enabled', () => settings.enabled, (v) => { settings.enabled = v; }, evaluateState);
-    document.getElementById('momentum_check')?.addEventListener('click', () => showSetupCheck(getSettings));
+    document.getElementById('momentum_check')?.addEventListener('click', () => showSetupCheck(getSettings, { onOpenCodex: openPlayerCodex }));
     document.getElementById('momentum_codex')?.addEventListener('click', openPlayerCodex);
     document.getElementById('momentum_restore_hints')?.addEventListener('click', () => {
         delete getSettings().engine.dismissedHints;
@@ -696,9 +720,11 @@ function migrateDefaults(settings) {
 
 async function init() {
     migrateDefaults(getSettings());
+    setTrackingOptionsHandler(() => showTrackerOptions(getSettings, 'manual'));
     initEngine(getSettings, {
         onCodex: openPlayerCodex,
-        onCheck: () => showSetupCheck(getSettings),
+        codexInfo: getCodexSummary,
+        onCheck: () => showSetupCheck(getSettings, { onOpenCodex: openPlayerCodex }),
         onControl: () => showControlPanel(getSettings),
         onPrompts: () => showPromptEditor(getSettings),
         onGuide: () => showPlayerGuide(getSettings),

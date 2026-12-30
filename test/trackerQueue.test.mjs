@@ -268,3 +268,17 @@ test('a stalled review releases the tracker queue and a late answer cannot merge
     assert.equal(await begin(), true);
     assert.equal(reviews.length, 1);
 });
+
+test('showCodex and getCodexSummary remain accessible even when background World Trackers are turned off', async t => {
+    const { ctx, settings, begin } = reviewSession(t);
+    await begin();
+    settings.world.enabled = false;
+    ctx.codex = null;
+    tracker.showCodex();
+    assert.ok(ctx.codex, 'Codex opens with saved/inline records even while background AI calls are off');
+    assert.equal(ctx.codex.trackingEnabled(), false);
+    const summary = tracker.getCodexSummary();
+    assert.equal(summary.hasEntries, true);
+    assert.equal(summary.trackingEnabled, false);
+});
+

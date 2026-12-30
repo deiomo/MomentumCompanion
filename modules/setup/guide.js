@@ -129,12 +129,12 @@ export const PLAYER_GUIDE_SECTIONS = [
         summary: 'Background Codex tracking, Model Switcher, and quick GM fixes.',
         bullets: [
             {
-                lead: 'When a recruit reveals their name',
-                body: 'Use /momentum rename Pointman 2 -> Tomas if a name reveal was missed. Or open Codex → NPCs, select Pointman 2 and choose Rename / merge. Enter Tomas and confirm. The old label remains searchable. A fresh enemy using that number gets a separate identity and progression. Review conflicting fields before merging, or choose Keep separate if these are different people. For private reveals the party keeps the public name.',
+                lead: 'Renaming & merging NPCs',
+                body: 'Open Codex directly from the HUD top bar (or Wand menu) and select an NPC. Click Rename to change their public name (the old name stays searchable as an alias), or click Merge into… to compare two profiles side-by-side, pick which name and details to keep, and merge in one click — or click Not same person (Keep separate) so false matches never nag you again. You can also run /momentum rename Pointman 2 -> Tomas. If a private reveal blocks merging, click Make public right on the profile or merge card.',
             },
             {
-                lead: 'Automatic duplicate review',
-                body: 'Open Codex → Merge duplicates. Verified aliases can merge locally. For AI auto-merge, choose a Connection Profile for this chat. It receives two NPC summaries and relevant chat excerpts in up to one additional request per tracker update. Companion verifies a public reveal before merging. Review the source message number or undo in Correction history.',
+                lead: 'Duplicate review & auto-merge',
+                body: 'Click Merge duplicates (N) in the Codex toolbar to see detected pairs at a glance with side-by-side summaries, 1-click Merge now, and Not same person buttons. Expand Auto-merge settings & rules to turn on free local verified-alias merging or optional AI auto-merge on a chosen Connection Profile. Every merge can be undone in Correction history.',
             },
             {
                 lead: 'Codex continuity',
@@ -145,8 +145,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Open /momentum-world codex → Codex Health & Repair. Save a snapshot before large changes. Rebuild Codex replays this chat locally. Repair Safe Issues previews missing party profiles, archived companions and broken separation links. Review skipped corrections and outdated tracker updates after editing, deleting or switching replies. Regenerate sends one AI request for the selected reply.',
             },
             {
-                lead: 'Codex & tracking',
-                body: 'Open Party & Inventory → Open Codex. With tracking off you can keep story sheets in replies. Manual updates cost one extra AI call when you click ↻ on the World Bar or run /momentum-world update. Automatic updates use the schedule shown before you apply. Choose a separate connection in World Trackers if desired.',
+                lead: 'Codex & 3 tracking modes',
+                body: 'Click Codex on the HUD, World Bar, or Wand menu anytime. With background tracking Off (0 extra AI calls), you can still browse saved entries and any enabled inline Story Sheets. Manual updates cost 1 extra AI call only when you click ↻ on the World Bar or “↻ Update now” inside the Codex. Automatic updates run in the background every N story replies (great with a fast/cheap Connection Profile).',
             },
             {
                 lead: 'Master Control & Prompt Editor',

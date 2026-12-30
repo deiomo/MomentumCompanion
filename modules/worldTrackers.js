@@ -157,14 +157,14 @@ async function reviewDuplicate(chat, chatId, message, profileId) {
 }
 
 async function mergeNpcs(chat, selections, automatic = false) {
-    if (!onFixRef || getContext().chat !== chat || !isOn() || !selections.length) return null;
+    if (!onFixRef || getContext().chat !== chat || getSettingsRef().enabled === false || !selections.length) return null;
     try {
         const tiers = tierInput();
         const { world } = compute(undefined, undefined, tiers);
         const fixes = mergeCorrections(world.npcs, selections, tiers.companions, automatic);
         if (await onFixRef({ op: 'mergeProfiles', fixes }) && getContext().chat === chat) {
             if (automatic) toastr.info('Merged ' + fixes.length + ' verified NPC pair(s). Undo in Codex → Correction history.', 'Momentum');
-            return latest?.world ?? null;
+            return (isOn() ? latest : compute())?.world ?? null;
         }
     } catch (err) {
         toastr.warning(err.message, 'Momentum');
@@ -172,16 +172,47 @@ async function mergeNpcs(chat, selections, automatic = false) {
     return null;
 }
 
-export function showCodex() {
-    if (!isOn() || !getContext().getCurrentChatId?.()) {
-        toastr.info('Open a chat and enable World Trackers to use the Codex.', 'Momentum');
+/** Lightweight summary of Codex entries & items awaiting review (unresolved names + verified alias merges). */
+export function getCodexSummary() {
+    if (getSettingsRef().enabled === false || !getContext().getCurrentChatId?.()) {
+        return { hasEntries: false, reviewCount: 0, unresolvedCount: 0, verifiedMergeCount: 0, trackingEnabled: false };
+    }
+    const data = isOn() ? (latest ?? compute()) : compute();
+    const world = data?.world;
+    if (!world) {
+        return { hasEntries: false, reviewCount: 0, unresolvedCount: 0, verifiedMergeCount: 0, trackingEnabled: isOn() };
+    }
+    const companions = tierInput().companions;
+    const unresolvedCount = world.unresolved?.length ?? 0;
+    const pairs = duplicatePairs(mergeEntries(world.npcs ?? [], companions), companions);
+    const verifiedMergeCount = pairs.filter(p => p.auto).length;
+    const hasEntries = Boolean(world.npcs?.length || world.locations?.length || world.news?.length || unresolvedCount);
+    return {
+        hasEntries,
+        reviewCount: unresolvedCount + verifiedMergeCount,
+        unresolvedCount,
+        verifiedMergeCount,
+        duplicateCount: pairs.length,
+        trackingEnabled: isOn(),
+    };
+}
+
+let trackingOptionsHandler = null;
+export function setTrackingOptionsHandler(fn) {
+    trackingOptionsHandler = typeof fn === 'function' ? fn : null;
+}
+
+export function showCodex({ onTrackingOptions = trackingOptionsHandler } = {}) {
+    if (getSettingsRef().enabled === false || !getContext().getCurrentChatId?.()) {
+        toastr.info('Open a character chat and enable Momentum Companion to view its Codex.', 'Momentum');
         return;
     }
-    refreshWorld();
+    if (isOn()) refreshWorld();
     const chat = getContext().chat;
     const chatId = getContext().getCurrentChatId?.();
     let saving = false;
-    const current = () => getContext().chat === chat && getContext().getCurrentChatId?.() === chatId && isOn();
+    const current = () => getContext().chat === chat && getContext().getCurrentChatId?.() === chatId && getSettingsRef().enabled !== false;
+    const readActiveWorld = () => (isOn() ? (latest ?? compute()) : compute())?.world ?? null;
     const snapshots = () => {
         const saved = getContext().chatMetadata?.momentum_codex_snapshots;
         return Array.isArray(saved) ? saved.filter(s => Array.isArray(s?.messages) && s.initial) : [];
@@ -220,11 +251,12 @@ export function showCodex() {
                 const original = index < 0 ? context.chatMetadata : chat[index].extra;
                 changes = new Map([[index, { momentum_fixes: [...(original?.momentum_fixes ?? []), ...repairs] }]]);
             } else if (action === 'regenerate') {
+                if (!isOn()) throw new Error('Enable World Trackers first to send an AI tracker update.');
                 const match = staleReports(chat).find(r => r.index === input.index && r.message === input.message &&
                     r.key === input.key && r.report === input.report);
                 if (!match || !trackerText(chat, match.index)) throw new Error('This reply changed or has no story text. Scan again.');
                 if (!await runUpdate(match.index, true)) throw new Error('Could not replace the update. Check the tracker status.');
-                return current() && latest?.world;
+                return current() && readActiveWorld();
             } else if (action !== 'rebuild') throw new Error('Unknown Codex action.');
             if (changes?.size) await saveTimeline(context, changes);
             if (!current()) return null;
@@ -232,7 +264,7 @@ export function showCodex() {
             sheetCache = new WeakMap();
             onIdentityUpdate?.(true);
             refreshWorld();
-            return latest?.world;
+            return readActiveWorld();
         } catch (error) {
             toastr.warning(error.message, 'Momentum');
             return null;
@@ -240,9 +272,34 @@ export function showCodex() {
             saving = false;
         }
     };
-    if (latest) openCodex(latest.world, {
-        onPin: (npc, tier) => current() && !saving ? pinNpc(npc, tier) : null, getPins: chatPins,
+    const initialWorld = readActiveWorld();
+    if (initialWorld) openCodex(initialWorld, {
+        onPin: (npc, tier) => {
+            if (!current() || saving) return null;
+            pinNpc(npc, tier);
+            return readActiveWorld();
+        },
+        getPins: chatPins,
         getCompanions: () => tierInput().companions,
+        trackingEnabled: () => isOn(),
+        onTrackingOptions: onTrackingOptions ? async () => {
+            await onTrackingOptions();
+            return current() ? readActiveWorld() : null;
+        } : null,
+        onUpdateNow: async () => {
+            if (!current() || saving) return null;
+            if (!isOn()) {
+                if (onTrackingOptions) {
+                    const res = await onTrackingOptions();
+                    if (!res?.enabled || !current()) return current() ? readActiveWorld() : null;
+                } else {
+                    toastr.info('Enable World Trackers first to scan scenes with the tracker AI.', 'Momentum');
+                    return null;
+                }
+            }
+            const ok = await updateWorldNow();
+            return ok && current() ? readActiveWorld() : null;
+        },
         onMerge: onFixRef && (async pairs => {
             if (!current() || saving) return null;
             saving = true;
@@ -265,34 +322,35 @@ export function showCodex() {
         onUndo: onFixRef && ((row, choice, affected) => perform('undo', { row, choice, affected })),
         health: { inspect, perform },
         onCorrect: onFixRef && (async fix => {
-            const entry = latest?.world[fix.kind]?.find(e => e.name === fix.from && (!fix.id || e.id === fix.id));
+            const activeWorld = readActiveWorld();
+            const entry = activeWorld?.[fix.kind]?.find(e => (e.name === fix.from || e.publicName === fix.from) && (!fix.id || e.id === fix.id));
             if (fix.action === 'resolve') {
                 if (!current() || saving || !compute().world.unresolved?.some(r => r.id === fix.observation)
                     || (fix.choice === 'assign' && (!entry || entry.id !== fix.id))
-                    || (fix.choice === 'create' && profile(latest.world.npcs, fix.from))) {
+                    || (fix.choice === 'create' && profile(activeWorld?.npcs ?? [], fix.from))) {
                     throw new Error('Observation or profile changed. Reopen the Codex.');
                 }
                 saving = true;
                 try {
-                    return await onFixRef(fix) && current() ? latest?.world : null;
+                    return await onFixRef(fix) && current() ? readActiveWorld() : null;
                 } finally { saving = false; }
             }
             if (!current() || saving || !entry || entry.id !== fix.id) {
                 toastr.warning('The chat changed. Reopen the Codex before editing.', 'Momentum');
                 return null;
             }
-            if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(latest.world.npcs, name) === entry)) {
+            if (fix.fields?.lifeState === 'deceased' && tierInput().companions.some(name => profile(activeWorld?.npcs ?? [], name) === entry)) {
                 toastr.warning('Remove this companion from the active party before marking them deceased.', 'Momentum');
                 return null;
             }
             saving = true;
             try {
                 if (fix.op === 'rename') {
-                    const keep = mergeEntries(latest.world.npcs, tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
-                    if (keep) return await mergeNpcs(chat, [{ drop: entry, keep, take: fix.take }]);
+                    const keep = mergeEntries(activeWorld?.npcs ?? [], tierInput().companions).find(n => identityKey(n.name) === identityKey(fix.to));
+                    if (keep && keep.id !== entry.id) return await mergeNpcs(chat, [{ drop: entry, keep, take: fix.take }]);
                 }
                 const saved = await onFixRef(fix);
-                return saved && getContext().chat === chat ? latest?.world : null;
+                return saved && getContext().chat === chat ? readActiveWorld() : null;
             } finally {
                 saving = false;
             }
@@ -355,12 +413,14 @@ function draw() {
         return;
     }
     const idleText = latest ? nextUpdateText(latest.repliesSince) : '';
+    const summary = getCodexSummary();
     renderWorldBar(latest?.world, {
         show: settings.showBar !== false,
         inCombat: isInCombat(),
         spotted: getSpottedEncounter?.(latest?.world?.scene),
         status: status.kind === 'idle' ? { kind: 'idle', text: idleText } : status,
         open: Boolean(settings.barOpen),
+        reviewCount: summary.reviewCount,
         onToggle: () => {
             // Read the settings again: SillyTavern may have replaced the object since this draw.
             const current = worldSettings();
@@ -658,15 +718,15 @@ function registerCommand() {
         helpString: '<div>Momentum Companion world trackers: <code>update</code> runs a tracker update now, <code>codex</code> opens the NPC, location and news codex, <code>state</code> returns what the story AI is told.</div>',
         callback: async (_args, value) => {
             const what = String(value ?? '').trim().toLowerCase() || 'update';
+            if (what === 'codex') {
+                showCodex();
+                return '';
+            }
             if (!isOn()) {
                 toastr.warning('Turn on World Trackers in Extensions → Momentum Companion first.');
                 return '';
             }
             if (what === 'state') return getWorldStatePrompt();
-            if (what === 'codex') {
-                showCodex();
-                return '';
-            }
             await updateWorldNow();
             return '';
         },

@@ -3546,16 +3546,87 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
-    padding: 8px;
-    max-height: 32vh;
+    padding: 10px;
+    max-height: 45vh;
     overflow: auto;
     overflow-wrap: anywhere;
     border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
 }
 
-.momentum-merge-list > .momentum-codex-tier {
-    padding: 8px 0;
-    border-top: 1px solid var(--SmartThemeBorderColor);
+.momentum-merge-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.momentum-merge-list > .momentum-codex-tier,
+.momentum-merge-pair-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+}
+
+.momentum-merge-compare {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 8px;
+}
+
+.momentum-merge-card {
+    padding: 6px 8px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--SmartThemeBorderColor, #666) 14%, transparent);
+}
+
+.momentum-merge-step {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.momentum-merge-conflict {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 8px;
+    border-left: 3px solid #ffe14d;
+}
+
+.momentum-merge-block,
+.momentum-codex-banner:not([hidden]),
+.momentum-setup-nudge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, #ffe14d 55%, var(--SmartThemeBorderColor, #666));
+    border-radius: 6px;
+    background: color-mix(in srgb, #ffe14d 10%, transparent);
+}
+
+.momentum-codex-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 2px;
+}
+
+.momentum-world-btn.has-review {
+    border-color: #ffe14d;
+    color: #ffe14d;
+}
+
+.momentum-world-btn.is-primary {
+    border-color: #8df3c7;
+    color: #8df3c7;
+    font-weight: 600;
 }
 
 .momentum-codex-review select.text_pole {
@@ -3569,3 +3640,4 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     text-align: left;
     white-space: normal;
 }
+
