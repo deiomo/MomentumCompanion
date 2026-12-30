@@ -9931,6 +9931,7 @@ function storedRoll(saved) {
         ...(saved.onField === true ? { onField: true, lurkTurns: clamp(lurk ?? 3, 1, 8) } : {}),
         ...(typeof saved.anywhere === 'boolean' ? { anywhere: saved.anywhere } : {}),
         ...(typeof saved.interrupt === 'boolean' ? { interrupt: saved.interrupt } : {}),
+        ...(typeof saved.conversation === 'boolean' ? { conversation: saved.conversation } : {}),
         // Saved by 1.13.1+, which also records on each answered message whether the AI was told.
         ...(saved.tracked === true ? { tracked: true } : {}),
     };
@@ -9974,11 +9975,19 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
             }
         }
     }
+    const allowConversation =
+        stored?.conversation ??
+        Boolean(rules.anywhere || rules.interrupt || (rules.conversationChance ?? 10) > 0);
     // What was rolled for this message, hit or miss, so it can be saved on it (see combatEngine.js).
     enc.lastRoll = {
         at: index,
         stored: Boolean(stored),
-        result: { ...result, anywhere: stored?.anywhere ?? rules.anywhere, interrupt: stored?.interrupt ?? rules.interrupt },
+        result: {
+            ...result,
+            anywhere: stored?.anywhere ?? rules.anywhere,
+            interrupt: stored?.interrupt ?? rules.interrupt,
+            conversation: allowConversation,
+        },
     };
     if (!result.hit) return;
     const { roll, foes, gender, theme, flavor, nemesis, ambush, tier, cls, onField, lurkTurns } = result;
@@ -10007,6 +10016,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
         tracked: stored?.tracked === true,
         anywhere: stored?.anywhere ?? rules.anywhere,
         interrupt: stored?.interrupt ?? rules.interrupt,
+        conversation: allowConversation,
         waited: 0,
     };
 }

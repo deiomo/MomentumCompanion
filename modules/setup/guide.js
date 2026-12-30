@@ -46,7 +46,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Scene State (Zone · Activity · Freedom)',
-                body: 'Check the scene badges for danger, activity and captivity. In Normal mode, conversation pauses random encounters and resting reduces their chance. Tap a badge to correct it. When an enemy appears, check the remaining turns. Draft item ambush is available for offensive items. Edit the target before you send.',
+                body: 'Check the scene badges for danger, activity and captivity. Conversations drop random encounters to 10% by default (configurable in Random Encounters, or 0% to pause them) and resting reduces their chance. Tap a badge to correct it. When an enemy appears, check the remaining turns. Draft item ambush is available for offensive items. Edit the target before you send.',
             },
             {
                 lead: 'Choosing how random encounters start',

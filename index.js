@@ -547,6 +547,7 @@ function bindSettingsUI() {
         const number = parseInt(value, 10);
         return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : fallback;
     };
+    bindInput('#momentum_enc_conv_chance', () => enc().conversationChance ?? ENGINE_DEFAULTS.encounters.conversationChance, (v) => { enc().conversationChance = intIn(v, 0, 100, ENGINE_DEFAULTS.encounters.conversationChance); }, evaluateState);
     bindInput('#momentum_enc_chance', () => enc().chance, (v) => { enc().chance = intIn(v, 0, 100, ENGINE_DEFAULTS.encounters.chance); }, evaluateState);
     bindCheckbox('#momentum_enc_anywhere', () => enc().anywhere, (v) => { enc().anywhere = v; }, evaluateState);
     bindInput('#momentum_enc_cooldown', () => enc().cooldown, (v) => { enc().cooldown = intIn(v, 0, 50, ENGINE_DEFAULTS.encounters.cooldown); }, evaluateState);

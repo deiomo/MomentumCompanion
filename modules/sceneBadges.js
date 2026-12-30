@@ -9,7 +9,7 @@ const ACTIVITY_ICON = { Exploring: '🧭', Conversation: '💬', Resting: '💤'
 const ACTIVITY_HELP = {
     Exploring: 'Exploring: travel, searching, investigating (random encounters at the full rate)',
     Conversation:
-        'Conversation: meaningful dialogue, negotiation, bonding or planning (random encounters paused in Normal, 25% in Chaos, full in Fight Anywhere)',
+        'Conversation: meaningful dialogue, negotiation, bonding or planning (random encounters 10% by default, configurable in Random Encounters; full in Fight Anywhere)',
     Resting: 'Resting: camp, meals, sleep or recovery (random encounters 25% in Normal, 50% in Chaos, full in Fight Anywhere)',
 };
 

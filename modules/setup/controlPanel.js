@@ -500,7 +500,7 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             choices: [
                 {
                     label: 'Code (RPG_SCENE Deltas)',
-                    help: 'Use changes in location, time, danger, activity and captivity to pace encounters. With rule trimming on, skip the full scene sheet. Normal rolls pause during conversation.',
+                    help: 'Use changes in location, time, danger, activity and captivity to pace encounters. With rule trimming on, skip the full scene sheet. Conversations drop rolls to 10% by default (configurable in Random Encounters).',
                     active: deltaScene,
                     fixes: [{ setting: 'engine.deltaScene', value: true }],
                 },

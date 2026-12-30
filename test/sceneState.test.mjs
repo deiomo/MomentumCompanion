@@ -37,7 +37,7 @@ test('scene normalizers: zone, primary-focus activity, captive, and copied optio
 test('sceneEncounterMultiplier matches the Activity × Mode matrix and Captive rules', () => {
     const cases = [
         [{ activity: 'Exploring' }, 1, 1, 1],
-        [{ activity: 'Conversation' }, 0, 0.25, 1],
+        [{ activity: 'Conversation' }, 10 / 30, 10 / 50, 1],
         [{ activity: 'Resting' }, 0.25, 0.5, 1],
         [{ captive: true }, 0, 0, 1],
         [{ captive: true, activity: 'Resting' }, 0, 0, 1],
@@ -49,6 +49,14 @@ test('sceneEncounterMultiplier matches the Activity × Mode matrix and Captive r
         assert.equal(sceneEncounterMultiplier(CHAOS, scene), chaos, `Chaos ${label}`);
         assert.equal(sceneEncounterMultiplier(ANYWHERE, scene), anywhere, `Anywhere ${label}`);
     }
+    assert.equal(
+        sceneEncounterMultiplier(resolveEncounterRules({ mode: 'normal', conversationChance: 0 }), { activity: 'Conversation' }),
+        0,
+    );
+    assert.equal(
+        sceneEncounterMultiplier(resolveEncounterRules({ mode: 'normal', conversationChance: 25 }), { activity: 'Conversation' }),
+        25 / 30,
+    );
     assert.equal(sceneEncounterMultiplier({ ...ANYWHERE, captiveAnywhere: false }, { captive: true }), 0);
     assert.equal(sceneEncounterMultiplier(NORMAL, null), 1);
     assert.equal(sceneEncounterMultiplier({ ...NORMAL, chance: 0 }, { activity: 'Exploring' }), 0);
@@ -69,40 +77,62 @@ test('rollEncounter stays RNG-identical with no scene or a plain Exploring/Free 
     }
 });
 
-test('rollEncounter rates scale by activity (Resting in Chaos ≈ 25%, Conversation in Normal = 0)', () => {
+test('rollEncounter rates scale by activity (Resting in Chaos ≈ 25%, Conversation default ≈ 10%, configurable 0–100%)', () => {
     const rng = makeRng(9);
+    const zeroConv = resolveEncounterRules({ mode: 'normal', conversationChance: 0 });
+    const highConv = resolveEncounterRules({ mode: 'normal', conversationChance: 40 });
     let resting = 0;
-    let talking = 0;
+    let talkingDefault = 0;
+    let talkingZero = 0;
+    let talkingHigh = 0;
     for (let i = 0; i < 4000; i++) {
         if (rollEncounter(CHAOS, rng, { activity: 'Resting' }).hit) resting++;
-        if (rollEncounter(NORMAL, rng, { activity: 'Conversation' }).hit) talking++;
+        if (rollEncounter(NORMAL, rng, { activity: 'Conversation' }).hit) talkingDefault++;
+        if (rollEncounter(zeroConv, rng, { activity: 'Conversation' }).hit) talkingZero++;
+        if (rollEncounter(highConv, rng, { activity: 'Conversation' }).hit) talkingHigh++;
     }
     assert.ok(resting > 850 && resting < 1150, `resting hits ${resting}`);
-    assert.equal(talking, 0);
+    assert.ok(talkingDefault > 300 && talkingDefault < 500, `default 10% conversation hits ${talkingDefault}`);
+    assert.equal(talkingZero, 0);
+    assert.ok(talkingHigh > 1450 && talkingHigh < 1750, `40% conversation hits ${talkingHigh}`);
 });
 
-test('encounterLines hides held encounters on Safe, Captive, and Normal-mode Conversation', () => {
+test('encounterLines hides held encounters on Safe, Captive, and Conversation when conversationChance is disabled', () => {
     const pending = { foes: '2 enemies', anywhere: false, interrupt: false };
     assert.ok(encounterLines(pending, { zone: 'Dangerous', activity: 'Exploring' }).length);
     assert.equal(encounterLines(pending, 'Safe').length, 0);
     assert.equal(encounterLines(pending, { zone: 'Dangerous', captive: true }).length, 0);
-    assert.equal(encounterLines(pending, { zone: 'Dangerous', activity: 'Conversation' }).length, 0);
-    assert.ok(encounterLines({ ...pending, interrupt: true }, { zone: 'Dangerous', activity: 'Conversation' }).length);
+    assert.ok(encounterLines(pending, { zone: 'Dangerous', activity: 'Conversation' }).length, 'default 10% allows conversation encounters');
+    assert.equal(
+        encounterLines({ ...pending, conversation: false }, { zone: 'Dangerous', activity: 'Conversation' }).length,
+        0,
+        'conversationChance=0 suppresses held encounters during Conversation',
+    );
+    assert.ok(encounterLines({ ...pending, conversation: false, interrupt: true }, { zone: 'Dangerous', activity: 'Conversation' }).length);
     assert.ok(encounterLines({ ...pending, anywhere: true, interrupt: true }, { zone: 'Safe', captive: true }).length);
 });
 
-test('a long Normal-mode conversation in a Dangerous zone never rolls; Exploring resumes rolling', () => {
+test('Conversation encounters roll at default 10%, pause when conversationChance is 0, and custom percentage works in replay', () => {
+    const pausedRules = resolveEncounterRules({ mode: 'custom', chance: 100, conversationChance: 0, anywhere: false, cooldown: 0 });
     const chat = [ai(`The bandit camp is near. ${tag('SCENE', { location: 'Ridge', zone: 'Dangerous', activity: 'Conversation' })}`)];
     for (let i = 0; i < 60; i++) {
         chat.push(user(`Tell me more about your past (${i})`), ai(`She keeps talking quietly. (${i})`));
     }
-    const talking = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
-    assert.equal(talking.scene.activity, 'Conversation');
-    assert.equal(talking.encounter.pending, null, 'no encounter rolled during 60 turns of conversation');
-    assert.equal(talking.combat, null);
+    const paused = replayChat(chat, { pcName: 'Rowan', encounters: pausedRules }).state;
+    assert.equal(paused.scene.activity, 'Conversation');
+    assert.equal(paused.encounter.pending, null, 'no encounter rolled during 60 turns when conversationChance=0');
+    assert.equal(paused.combat, null);
+
+    // With default conversationChance (10%) on SURE, conversations can roll encounters in a Dangerous zone.
+    const defaultConv = replayChat(chat.slice(0, 2).concat([user('We keep chatting by the ridge.')]), {
+        pcName: 'Rowan',
+        encounters: resolveEncounterRules({ mode: 'custom', chance: 30, conversationChance: 100, anywhere: false, cooldown: 0 }),
+    }).state;
+    assert.ok(defaultConv.encounter.pending, '100% conversationChance rolls immediately during Conversation');
+    assert.match(buildStatePrompt(defaultConv, { encounter: { zone: 'Dangerous', activity: 'Conversation' } }), /RANDOM ENCOUNTER:/);
 
     chat.push(ai(`We set off again. ${tag('SCENE', { activity: 'Exploring' })}`), user('We scout the ridge.'));
-    const exploring = replayChat(chat, { pcName: 'Rowan', encounters: SURE }).state;
+    const exploring = replayChat(chat, { pcName: 'Rowan', encounters: pausedRules }).state;
     assert.equal(exploring.scene.activity, 'Exploring');
     assert.ok(exploring.encounter.pending, 'rolling resumes once the party explores');
     assert.match(buildStatePrompt(exploring, { encounter: { zone: 'Dangerous' } }), /RANDOM ENCOUNTER:/);

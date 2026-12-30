@@ -34,6 +34,7 @@ export const ENCOUNTER_DEFAULTS = {
     method: 'mixed',
     mode: 'normal', // off | normal | anywhere | chaos | custom
     chance: 30,
+    conversationChance: 10,
     anywhere: false,
     cooldown: 5,
     themes: '',
@@ -175,6 +176,7 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
                   interrupt: Boolean(s.anywhere),
               }
             : { mode: resolvedMode, ...ENCOUNTER_MODES[resolvedMode] };
+    base.conversationChance = clampInt(s.conversationChance, 0, 100, ENCOUNTER_DEFAULTS.conversationChance);
     base.method = encounterMethod(s.method);
     if (nsfw?.enabled) {
         const female = clampInt(nsfw.female, 0, 100, NSFW_DEFAULTS.female);
@@ -183,13 +185,35 @@ export function resolveEncounterRules(settings, nsfw = null, { maxCompanions = n
     return { ...base, themes: parseWeightedList(s.themes), pickGender: Boolean(s.pickGender), female: 50, ...capPart, ...ambPart };
 }
 
+function resolveConversationChance(rules) {
+    return clampInt(rules?.conversationChance, 0, 100, ENCOUNTER_DEFAULTS.conversationChance);
+}
+
+function effectiveEncounterChance(rules, scene = null) {
+    if (!rules) return 0;
+    const baseChance = clampInt(rules.chance, 0, 100, 0);
+    if (!scene || typeof scene !== 'object') return baseChance;
+    const isAnywhere = Boolean(rules.anywhere);
+    const captive = normalizeSceneCaptive(scene.captive ?? scene.freedom) === true;
+    if (captive) return isAnywhere && rules.captiveAnywhere !== false ? baseChance : 0;
+    if (isAnywhere) return baseChance;
+    const activity = normalizeSceneActivity(scene.activity) || 'Exploring';
+    if (activity === 'Conversation') return resolveConversationChance(rules);
+    const isFrequent =
+        rules.mode === 'chaos' ||
+        Boolean(rules.interrupt) ||
+        (!rules.mode && ((rules.cooldown ?? 5) === 0 || (rules.chance ?? 30) >= 45));
+    if (activity === 'Resting') return Math.round(baseChance * (isFrequent ? 0.5 : 0.25));
+    return baseChance;
+}
+
 /**
  * Random-encounter probability multiplier for the current Scene State (`activity`, `captive`):
  * - Safe zone is NOT handled here: rolls still happen there and the encounter is held
  *   (encounterLines hides it) until the party steps somewhere dangerous, as before.
  * - Captive: 0 in Normal & Chaos/Frequent; 1 in Fight Anywhere (unless `rules.captiveAnywhere === false`)
  * - Exploring: 1.0 in all modes
- * - Conversation: 0 in Normal, 0.25 in Chaos/Frequent, 1.0 in Fight Anywhere
+ * - Conversation: `conversationChance / chance` (default 10% absolute chance; 1.0 in Fight Anywhere)
  * - Resting: 0.25 in Normal, 0.50 in Chaos/Frequent, 1.0 in Fight Anywhere
  */
 export function sceneEncounterMultiplier(rules, scene = null) {
@@ -203,11 +227,11 @@ export function sceneEncounterMultiplier(rules, scene = null) {
     }
     if (isAnywhere) return 1;
     const activity = normalizeSceneActivity(scene.activity) || 'Exploring';
+    if (activity === 'Conversation') return resolveConversationChance(rules) / rules.chance;
     const isFrequent =
         rules.mode === 'chaos' ||
         Boolean(rules.interrupt) ||
         (!rules.mode && ((rules.cooldown ?? 5) === 0 || (rules.chance ?? 30) >= 45));
-    if (activity === 'Conversation') return isFrequent ? 0.25 : 0;
     if (activity === 'Resting') return isFrequent ? 0.5 : 0.25;
     return 1;
 }
@@ -215,9 +239,8 @@ export function sceneEncounterMultiplier(rules, scene = null) {
 /** One d100 roll and, on a hit, what the encounter is. */
 export function rollEncounter(rules, rng, scene = null) {
     const roll = 1 + Math.floor(rng() * 100);
-    const mult = scene ? sceneEncounterMultiplier(rules, scene) : 1;
-    const effectiveChance = Math.round((rules?.chance ?? 0) * mult);
-    const result = { roll, hit: mult > 0 && roll <= effectiveChance };
+    const effectiveChance = effectiveEncounterChance(rules, scene);
+    const result = { roll, hit: effectiveChance > 0 && roll <= effectiveChance };
     if (!result.hit) return result;
     const foeTable =
         rules?.maxCompanions !== undefined && rules?.maxCompanions !== null
@@ -262,7 +285,7 @@ function unpackSceneContext(zoneOrScene, extraScene = null) {
 
 /**
  * The engine block's line for a rolled encounter, or '' when there is none or the scene
- * suppresses random encounters (Safe zone, Captive state, or Conversation in Normal mode).
+ * suppresses random encounters (Safe zone, Captive state, or Conversation when conversationChance is 0).
  * @param {object|null} pending state.encounter.pending
  * @param {'Safe'|'Dangerous'|string|object|null} zoneOrScene zone string or `{zone, activity, captive}`
  * @param {object|null} [extraScene] optional fallback scene object
@@ -274,7 +297,12 @@ export function encounterLines(pending, zoneOrScene = null, extraScene = null) {
     const dangerous = /danger/i.test(ctx.zone ?? '');
     if (!pending.anywhere && safe) return [];
     if (!pending.anywhere && ctx.captive) return [];
-    if (!pending.anywhere && !pending.interrupt && !pending.spotted && ctx.activity === 'Conversation') return [];
+    const allowConversation =
+        pending.anywhere ||
+        pending.interrupt ||
+        pending.spotted ||
+        (pending.conversation !== undefined ? Boolean(pending.conversation) : ENCOUNTER_DEFAULTS.conversationChance > 0);
+    if (!allowConversation && ctx.activity === 'Conversation') return [];
     const allowEscalation = ctx.pcLv === null || ctx.pcLv >= 2;
     const encClass = allowEscalation && pending.cls === 'MINI-BOSS' ? 'MINI-BOSS' : 'NORMAL BATTLE';
     const tierNote =
