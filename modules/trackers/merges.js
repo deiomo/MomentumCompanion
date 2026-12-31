@@ -5,7 +5,7 @@ import { nameChange } from '../engine/npcIdentity.js';
 import { apart, labels, profile, suggestionIndex, PROFILE_LISTS } from './profiles.js';
 import { NPC_FIELDS, LOCATION_FIELDS, LIST_LENGTH } from './schema.js';
 
-export const mergeExplanation = 'Merge combines two NPC records. Pick the public name to keep. The other name stays searchable. Choose individual values on review. Locked fields take priority. If both lock it, the other profile’s lock wins. Shorten oversized lists before merging. A companion keeps their party slot, stats and gear. Undo in Correction history.';
+export const mergeExplanation = 'Merge fixes duplicate Codex entries for the same character (not for fusing demons — yet!). Pick the public name to keep. The other name stays searchable. Choose individual values on review. Locked fields take priority. If both lock it, the other profile’s lock wins. Shorten oversized lists before merging. A companion keeps their party slot, stats and gear. Undo in Correction history.';
 
 // A recruit can join before the tracker writes a profile. Make the party
 // name available in the picker without creating a permanent empty record.

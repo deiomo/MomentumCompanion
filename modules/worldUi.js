@@ -550,7 +550,7 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             wrap.replaceChildren();
             wrap.append(
                 el('div', 'momentum-codex-title', `Merge “${sourceEntry.name}” with another NPC`),
-                el('div', 'momentum-muted', 'Combines two records for the same person into one profile. The other name stays searchable as an alias, and you can undo anytime in Correction history.'),
+                el('div', 'momentum-muted', 'Fixes duplicate Codex records for the same character — not for fusing demons (yet!). The other name stays searchable as an alias, and you can undo anytime in Correction history.'),
             );
 
             const step1 = el('div', 'momentum-merge-step');
@@ -883,9 +883,11 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
         options.append(el('small', 'momentum-muted', mergeExplanation));
         settingsBox.append(options);
 
+        const mergeDisclaimer = el('div', 'momentum-muted', 'For fixing duplicate Codex entries of the same character — not for fusing demons (yet!).');
+
         function show() {
             const heading = pairs.length ? `Merge duplicate NPCs (${pairs.length} suggested)` : 'Merge duplicate NPCs';
-            display(heading, [...(actions.children.length ? [actions] : []), feedback, list, manualBox, settingsBox]);
+            display(heading, [mergeDisclaimer, ...(actions.children.length ? [actions] : []), feedback, list, manualBox, settingsBox]);
             panel.scrollTop = 0;
         }
         show();
