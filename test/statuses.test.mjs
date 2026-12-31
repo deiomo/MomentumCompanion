@@ -21,7 +21,7 @@ import {
     NSFW_ENEMY_STATUSES,
     statusInfo,
 } from '../modules/engine/rules.js';
-import { loadPreset } from './loadPreset.mjs';
+import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
 const preset = loadPreset();
 const tag = (name, data = {}) => `<!-- RPG_${name} ${JSON.stringify(data)} -->`;
@@ -544,8 +544,8 @@ test('previewOutcome matches new offensive/defensive status multipliers exactly'
 });
 
 test('Momentum RPG presets document all Normal statuses and NSFW DoL statuses cleanly without cross-leakage', (t) => {
-    const unlimited = loadPreset('Momentum RPG Unlimited.json');
-    const simple = loadPreset('Momentum RPG (Simple).json');
+    const unlimited = loadPreset();
+    const simple = loadSimplePreset();
     if (!unlimited && !simple) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
     for (const [label, pObj] of [
         ['Unlimited', unlimited],

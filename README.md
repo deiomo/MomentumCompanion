@@ -18,8 +18,8 @@ Refresh the browser, select **Chat Completion**, and enable **Momentum Companion
 
 ### 2. Import a preset
 Choose one of the two presets and import it under **Chat Completion Presets**:
-- **[Momentum RPG Unlimited.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Unlimited.json)** — Full granular WBU V5 Story & World Tones, Premade & Build-Your-Own narrator traits, independent Response Length & Paragraph Density controls, and Combat Choreography / Violence Intensity toggles.
-- **[Momentum RPG (Simple).json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20(Simple).json)** — Streamlined RPG Campaign Themes (with built-in combat choreography & violence intensity), GM/Narrator Lenses + Classic Premade Narrators, unified Prose Pacing presets, and 1-click setup pickers right inside **Check my setup**.
+- **[Momentum RPG Simple (Nocturne).json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Simple%20(Nocturne).json)** — Recommended starting point. Built around a cohesive *Shin Megami Tensei III: Nocturne*-inspired RPG theme (direct minimalist prose, unyielding character integrity, and eccentric side characters) with 1-click Response Length, Narrative Mode, and POV pickers right inside **Check my setup**.
+- **[Momentum RPG Unlimited.json](https://github.com/deiomo/MomentumRPG/raw/refs/heads/main/Momentum%20RPG%20Unlimited.json)** — Full granular WBU V5 Story & World Tones, Premade & Build-Your-Own narrator traits, Scene Plan, independent Response Length & Paragraph Density controls, and Combat Choreography / Violence Intensity toggles.
 
 Both presets keep the narrator’s voice through story and combat. The narrator follows your selected point of view and narrative mode. In Roleplay, you decide what your character thinks, says and does. NPCs learn secrets through the story, even when the Codex already records them.
 
@@ -28,7 +28,7 @@ Allow the preset's bundled regexes (which format WBU trackers/scene plans and hi
 ### 3. Verify your setup & open the in-app Player Guide
 Open a character chat and choose **Extensions → Momentum Companion → Check my setup** or run `/momentum check`. Follow any connection or preset instructions at the top. When you see **Ready to play**, choose **Return to chat** and type your first action. Try “I ask the innkeeper about the missing caravan.”
 
-- **Simple** is the easiest starting point. Try **Grand Adventure + Classic Chronicler**, choose your own style, or keep the current settings. Writing choices are optional.
+- **Simple (Nocturne)** is the easiest starting point — the theme and minimalist narrator are baked in, so at most pick your Response Length, Narrative Mode, and POV.
 - **Unlimited** lets you add or remove individual story tones and choose a premade narrator. If you already use custom narrator tags, edit them in Prompt Manager.
 - **Current preset** changes take effect immediately. Choose **Update current preset** in Chat Completion Presets to keep them after switching. **All chats** changes your extension defaults. **This chat** overrides stay with the conversation. Choose **Use global setting** to remove one.
 - **How to Play** opens the in-app guide. You can also run `/momentum guide` anytime.

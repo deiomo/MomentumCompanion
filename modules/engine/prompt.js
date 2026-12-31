@@ -375,6 +375,7 @@ export function isSimplePresetPrompts(presetPrompts) {
         if (
             id === 'momentum-narrator-header' ||
             id === 'momentum-pacing-header' ||
+            id.startsWith('momentum-simple-') ||
             Object.hasOwn(SIMPLE_PACING_DENSITY_BY_ID, id) ||
             id.startsWith('momentum-theme-') ||
             /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(String(p?.content ?? ''))

@@ -513,7 +513,8 @@ export async function showSetupCheck(getSettings, { initialTab = 'setup', onOpen
             const hasPreset = presetPrompts.some(p => p.identifier === 'momentum-bridge');
             const styles = hasPreset ? normal.filter(({ r }) => r.section === 'style') : [];
             const simple = hasPreset && isSimplePresetPrompts(presetPrompts);
-            const variant = simple ? 'Simple' : styles.some(({ r }) => r.key === 'tones') ? 'Unlimited' : '';
+            const isNocturneSimple = simple && presetPrompts.some(p => p.identifier === 'momentum-simple-core');
+            const variant = isNocturneSimple ? 'Simple (Nocturne)' : simple ? 'Simple' : styles.some(({ r }) => r.key === 'tones') ? 'Unlimited' : '';
             const starter = !hideSuggestion && simple ? starterStyle(results) : [];
             const ready = !prerequisites.length && !warnings.length;
             const engine = settings.engine ?? {};

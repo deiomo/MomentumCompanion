@@ -106,19 +106,21 @@ test('The first setup step distinguishes API, missing preset, disabled bridge an
     assert.equal(first(bridge), undefined);
 });
 
-test('Simple starter is opt-in and only enables the two advertised prompts on a fresh preset', t => {
+test('Simple (Nocturne) ships ready with its baked-in theme, while starterStyle remains opt-in on theme-picker presets', t => {
     const preset = loadSimplePreset();
-    if (!preset) return t.skip('Simple preset unavailable');
+    if (!preset) return t.skip('Simple (Nocturne) preset unavailable');
     const prompts = extractPresetPrompts(preset);
-    const before = structuredClone(prompts);
-    const changes = Object.assign({}, ...starterStyle(check(prompts)).map(f => f.prompts));
-    assert.deepEqual(prompts, before);
-    assert.deepEqual(prompts.filter(p => p.identifier in changes && p.enabled !== changes[p.identifier])
-        .map(p => p.identifier).sort(), ['momentum-narrator-chronicler', 'momentum-theme-jrpg']);
-    for (const id of ['momentum-narrator-chronicler', 'momentum-theme-jrpg']) {
-        const edited = prompts.map(p => p.identifier === id ? { ...p, enabled: true } : p);
-        assert.deepEqual(starterStyle(check(edited)), []);
-    }
+    const rows = check(prompts);
+    assert.deepEqual(starterStyle(rows), [], 'Nocturne has a built-in theme and does not nag with a starter style card');
+    assert.ok(rows.some(r => r.level === 'ok' && /SMT III: Nocturne/i.test(r.text)));
+
+    // Legacy theme-picker Simple presets still get opt-in starterStyle only when blank
+    const legacyRows = [
+        { key: 'theme', level: 'info', fixes: [{ prompts: { 'momentum-theme-jrpg': true } }] },
+        { key: 'narrator', level: 'info', fixes: [{ prompts: { 'momentum-narrator-chronicler': true } }] },
+    ];
+    assert.equal(starterStyle(legacyRows).length, 2);
+    assert.deepEqual(starterStyle([{ ...legacyRows[0], level: 'ok' }, legacyRows[1]]), []);
 });
 
 test('Unlimited offers individual tone edits and respects custom narrator tags', t => {

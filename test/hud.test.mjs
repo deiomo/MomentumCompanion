@@ -1765,7 +1765,7 @@ test('vital-aim redirect, combat [PLAN] lock, premature corpse/loot sanitization
 
 test('gunfight with NSFW Battles off never triggers AROUSED / ON-THE-EDGE or false Horny Enemies detection from default preset prompts', () => {
     // 1. Verify against both real Momentum RPG presets (whose enabled Game Over / Battle / Status prompts mention "horny enemies" in prose)
-    for (const rel of ['../../MomentumRPG/Momentum RPG (Simple).json', '../../MomentumRPG/Momentum RPG Unlimited.json']) {
+    for (const rel of ['../../MomentumRPG/Momentum RPG Simple (Nocturne).json', '../../MomentumRPG/Momentum RPG Unlimited.json']) {
         let preset = null;
         try {
             preset = JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8'));

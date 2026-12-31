@@ -175,7 +175,7 @@ test('Scene Plan and Custom CoTs pause during combat, inline sheets gate out whe
 
         // 1. README prompts were preserved intact
         const readmes = preset.prompts.filter((p) => /READ\s*ME/i.test(p.name));
-        assert.ok(readmes.length >= 5, `${label}: README prompts preserved`);
+        assert.ok(readmes.length >= (label === 'Simple' ? 1 : 5), `${label}: README prompts preserved`);
         for (const r of readmes) {
             assert.ok(r.content.trim().length > 100, `${label}: ${r.name} content intact`);
         }

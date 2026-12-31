@@ -14,8 +14,8 @@ export const PLAYER_GUIDE_SECTIONS = [
         summary: 'Pick a preset, click Check my setup, and start chatting.',
         bullets: [
             {
-                lead: 'Momentum RPG (Simple)',
-                body: 'Start here for your first game. Select Chat Completion, import the preset and allow its regexes. Open a character chat and click Check my setup. When you see Ready to play, return to chat and type what you do. The optional starter style pairs Grand Adventure with Classic Chronicler.',
+                lead: 'Momentum RPG Simple (Nocturne)',
+                body: 'Start here for your first game. Built around a cohesive Shin Megami Tensei III: Nocturne theme (direct minimalist prose, unyielding character integrity, and eccentric side characters). Select Chat Completion, import the preset, and allow its regexes. Open a character chat and click Check my setup — at most pick your Response Length, Narrative Mode, and POV, then start playing.',
             },
             {
                 lead: 'Momentum RPG Unlimited',

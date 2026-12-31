@@ -31,11 +31,10 @@ import { ENCOUNTER_FLAVORS, resolveEncounterRules } from '../modules/engine/enco
 import { fightPower } from '../modules/engine/rules.js';
 import { checkSetup } from '../modules/setup/check.js';
 import { PLAYER_GUIDE_SECTIONS, formatPlayerGuideText, renderPlayerGuideHtml } from '../modules/setup/guide.js';
+import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
-const SIMPLE_PATH = new URL('../../MomentumRPG/Momentum RPG (Simple).json', import.meta.url);
-const UNLIM_PATH = new URL('../../MomentumRPG/Momentum RPG Unlimited.json', import.meta.url);
-const simplePreset = fs.existsSync(SIMPLE_PATH) ? JSON.parse(fs.readFileSync(SIMPLE_PATH, 'utf8')) : null;
-const unlimPreset = fs.existsSync(UNLIM_PATH) ? JSON.parse(fs.readFileSync(UNLIM_PATH, 'utf8')) : null;
+const simplePreset = loadSimplePreset();
+const unlimPreset = loadPreset();
 
 const tag = (name, obj) => `<!-- RPG_${name} ${JSON.stringify(obj)} -->`;
 
@@ -59,55 +58,70 @@ function enableByMatchers(prompts, matchers) {
     });
 }
 
-test('1. [PLAN] LOCK pre-computes theme, narrator, pacing/rhythm, adherence, vocab, volatility, plot momentum, and beat palettes for Simple and Unlimited presets', (t) => {
+test('1. [PLAN] LOCK pre-computes Scene Plan settings for Unlimited (and legacy Simple Scene Plan) while staying off on Simple (Nocturne)', (t) => {
     if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
 
+    // Simple (Nocturne) has a baked-in minimalist theme with no Scene Plan CoT -> buildPlanPrefill cleanly returns null
     const simpleBase = extractPresetPrompts(simplePreset);
-    assert.equal(buildPlanPrefill(simpleBase), null, 'returns null when user has not toggled any tone/pacing options yet');
+    assert.equal(parsePlanSettings(simpleBase), null, 'Simple (Nocturne) has no Scene Plan prompt');
+    assert.equal(buildPlanPrefill(simpleBase), null, 'Simple (Nocturne) emits no [PLAN] LOCK');
 
-    // Simple preset: mix two themes (Grimdark [stable] + Gritty Scoundrel [shifting] -> shifting), Wry GM lens, Snappy Light Novel length, Active Persona mode (active plot momentum)
-    const simpleConfigured = enableByMatchers(
-        simpleBase.map((p) => (p.identifier === '0e04db61-8e92-4153-b817-e7746e572639' ? { ...p, enabled: false } : p)),
-        [
-            /Grimdark \/ Soulslike/i,
-            /Gritty Sword & Scoundrel/i,
-            /Wry \/ Sardonic GM/i,
-            /Snappy \/ Light Novel/i,
-            /Active Persona/i,
-        ],
-    );
-    const parsedSimple = parsePlanSettings(simpleConfigured, { seed: 42 });
+    // Backward-compatible legacy Simple Scene Plan parser unit coverage
+    const legacySimplePrompts = [
+        {
+            identifier: '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5',
+            name: 'Scene Plan',
+            enabled: true,
+            content: '## rule: scene plan\n- theme: [active campaign theme tag]\n- narrator: [active narrator]\n- pacing: [active prose pacing]',
+        },
+        {
+            identifier: 'momentum-theme-grimdark',
+            name: 'Grimdark / Soulslike',
+            enabled: true,
+            content: '* **theme — grimdark** (beats: `bleak`, `dark`, `merciless`, `melancholic`)\n*prose & cast (stable beats)*: bleak.',
+        },
+        {
+            identifier: 'momentum-theme-scoundrel',
+            name: 'Gritty Sword & Scoundrel',
+            enabled: true,
+            content: '* **theme — gritty scoundrel** (beats: `cynical`, `serious`, `hostile`, `cruel`)\n*prose & cast (shifting beats)*: gritty.',
+        },
+        {
+            identifier: 'momentum-narrator-sardonic',
+            name: 'Wry / Sardonic GM',
+            enabled: true,
+            content: '* **narrator — wry gm**: dry.',
+        },
+        {
+            identifier: 'momentum-pacing-snappy',
+            name: 'Snappy / Light Novel',
+            enabled: true,
+            content: '## rule: prose pacing — snappy light novel',
+        },
+        {
+            identifier: '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5',
+            name: 'Active Persona',
+            enabled: true,
+            content: '## rule: narrative mode — active persona\n**plot momentum — active**',
+        },
+    ];
+    const parsedSimple = parsePlanSettings(legacySimplePrompts, { seed: 42 });
     assert.equal(parsedSimple.mode, 'simple');
     assert.equal(parsedSimple.theme, 'grimdark + gritty scoundrel');
     assert.equal(parsedSimple.narrator, 'wry gm');
     assert.equal(parsedSimple.pacing, 'snappy light novel');
-    assert.equal(parsedSimple.adherence, '');
-    assert.equal(parsedSimple.vocab, '');
     assert.equal(parsedSimple.volatility, 'shifting');
     assert.equal(parsedSimple.plotMomentum, 'active');
     assert.deepEqual(parsedSimple.beats, ['bleak', 'dark', 'merciless', 'melancholic', 'cynical', 'serious', 'hostile', 'cruel']);
-    assert.equal(parsedSimple.suggestedBeats.length, 3);
-    for (const b of parsedSimple.suggestedBeats) assert.ok(parsedSimple.beats.includes(b));
-
-    const simpleLine = buildPlanPrefill(simpleConfigured, { seed: 42 });
+    const simpleLine = buildPlanPrefill(legacySimplePrompts, { seed: 42 });
     assert.match(simpleLine, /^\[PLAN\] LOCK/);
     assert.match(simpleLine, /theme: grimdark \+ gritty scoundrel/);
     assert.match(simpleLine, /narrator: wry gm/);
     assert.match(simpleLine, /pacing: snappy light novel/);
-    assert.doesNotMatch(simpleLine, /character trait adherence:|narration vocabulary level:/);
-    assert.match(simpleLine, /final="[^"]+, active"/);
-
-    // Stable theme (Cozy Tavern & Trail + Grimdark, default Roleplay mode -> responsive) switches to steady blend guidance
-    const simpleStable = enableByMatchers(simpleBase, [/Grimdark \/ Soulslike/i, /Cozy Tavern & Trail/i, /Paige/i]);
-    const stableParsed = parsePlanSettings(simpleStable, { seed: 5 });
-    assert.equal(stableParsed.volatility, 'stable');
-    assert.equal(stableParsed.plotMomentum, 'responsive');
-    const stableLine = buildPlanPrefill(simpleStable, { seed: 5 });
-    assert.match(stableLine, /narrator: Paige/);
-    assert.match(stableLine, /Allowed beat palette \(blend steadily\): \[bleak, dark, merciless, melancholic, cozy, warm, chill, tender\]/);
 
     // Unlimited preset: Story & World Tones + Build-Your-Own Narrator Voice Tones + Sentence Rhythm
     const unlimBase = extractPresetPrompts(unlimPreset);
+    assert.equal(buildPlanPrefill(unlimBase), null, 'Unlimited returns null before user selects tones/pacing');
     const unlimConfigured = enableByMatchers(unlimBase, [
         (_p, name) => /^Bleak \(World\)$/i.test(name),
         (_p, name) => /^Warm \(World\)$/i.test(name),
@@ -126,18 +140,19 @@ test('1. [PLAN] LOCK pre-computes theme, narrator, pacing/rhythm, adherence, voc
     assert.match(unlimLine, /narration vocabulary level: cefr a2/);
     assert.match(unlimLine, /Allowed beat tags: \[bleak, warm\]/);
 
-    // Injected during story turns, omitted during combat or when Scene Plan is disabled
+    // Injected during story turns on Unlimited, omitted on Simple (Nocturne), during combat, or when Scene Plan is disabled
     const { state, send } = play();
-    const storyPrompt = buildStatePrompt(state, { presetPrompts: simpleConfigured, messageIndex: 42 });
-    assert.match(storyPrompt, /\[PLAN\] LOCK.*theme: grimdark \+ gritty scoundrel/);
+    assert.doesNotMatch(buildStatePrompt(state, { presetPrompts: simpleBase, messageIndex: 42 }), /\[PLAN\] LOCK/);
+    const storyPrompt = buildStatePrompt(state, { presetPrompts: unlimConfigured, messageIndex: 42 });
+    assert.match(storyPrompt, /\[PLAN\] LOCK.*narrator voice: sardonic, warm/);
 
-    const planOff = simpleConfigured.map((p) =>
+    const planOff = unlimConfigured.map((p) =>
         p.identifier === '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5' ? { ...p, enabled: false } : p,
     );
     assert.equal(buildPlanPrefill(planOff, { seed: 42 }), null);
 
     send(tag('ENCOUNTER', { enemies: ['Bandit'] }));
-    const combatPrompt = buildStatePrompt(state, { presetPrompts: simpleConfigured, messageIndex: 43 });
+    const combatPrompt = buildStatePrompt(state, { presetPrompts: unlimConfigured, messageIndex: 43 });
     assert.doesNotMatch(combatPrompt, /\[PLAN\] LOCK/);
 });
 
@@ -372,10 +387,12 @@ test('4. Bare choice number expansion and parenthetical Director override detect
     assert.equal(noDirPhases.has('director'), false);
     assert.equal(withDirPhases.has('director'), true);
 
-    if (!simplePreset) return t.skip('MomentumRPG preset not present');
-    const dirRule = simplePreset.prompts.find((p) => p.identifier === '80f88f02-c8b7-484a-b5de-bd053e5fd389').content;
-    assert.equal(gateText(dirRule, noDirPhases).trim(), '');
-    assert.match(gateText(dirRule, withDirPhases), /## rule: parenthetical director override/);
+    if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present');
+    for (const pr of [simplePreset, unlimPreset]) {
+        const dirRule = pr.prompts.find((p) => p.identifier === '80f88f02-c8b7-484a-b5de-bd053e5fd389').content;
+        assert.equal(gateText(dirRule, noDirPhases).trim(), '');
+        assert.match(gateText(dirRule, withDirPhases), /## rule: (?:parenthetical )?director override/i);
+    }
 });
 
 test('5. Nemesis ledger persists surviving named foes across battles & chat carry-over, rolls deterministic encounter flavors, and gates 1-in-6 ecchi phase', (t) => {
@@ -442,8 +459,8 @@ test('5. Nemesis ledger persists surviving named foes across battles & chat carr
         assert.equal(rulePhases(s, '[FIGHT]', { trimDirector: true, messageIndex: idx }).has('ecchi'), false);
     }
 
-    if (!simplePreset) return t.skip('MomentumRPG preset not present');
-    const ecchiPrompt = simplePreset.prompts.find((p) => p.identifier === 'fdceef22-a740-4a74-baac-22fd0c81ac2a').content;
+    if (!unlimPreset) return t.skip('MomentumRPG Unlimited preset not present');
+    const ecchiPrompt = unlimPreset.prompts.find((p) => p.identifier === 'fdceef22-a740-4a74-baac-22fd0c81ac2a').content;
     assert.doesNotMatch(ecchiPrompt, /\{\{random::/);
     assert.match(ecchiPrompt, /<!-- Momentum rules: ecchi -->/);
 });
@@ -515,25 +532,22 @@ test('6. Automatic physical Condition cues and lightweight RPG_SCENE (MOM_SCENE)
     assert.equal(noSheetPhases.has('sheets'), false);
 });
 
-test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator and Unlimited users to pick Story/World Tones & Narrator Personality', (t) => {
+test('7. Setup check validates Simple (Nocturne) baked-in SMT III theme and reminds Unlimited users to pick Story/World Tones & Narrator Personality', (t) => {
     if (!simplePreset || !unlimPreset) return t.skip('MomentumRPG presets not present alongside MomentumCompanion');
     const settings = { enabled: true, engine: { enabled: true } };
 
-    // Simple: nothing turned on -> offers optional Campaign Theme and Narrator choices
+    // Simple (Nocturne): ships ready out of the box with built-in SMT III: Nocturne theme and zero warnings/suggestions
     const simpleBase = extractPresetPrompts(simplePreset);
-    const simpleEmpty = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts: simpleBase });
-    assert.deepEqual(simpleEmpty.filter(r => r.level === 'warn'), []);
-    const simpleEmptySuggestions = simpleEmpty.filter(r => r.section === 'style' && r.level === 'info').map((r) => r.text);
-    assert.equal(simpleEmptySuggestions.length, 2);
-    assert.ok(simpleEmptySuggestions.some((w) => /No Campaign Theme is turned on/i.test(w)));
-    assert.ok(simpleEmptySuggestions.some((w) => /No Narrator Lens or Premade Narrator is turned on/i.test(w)));
+    const simpleReady = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Simple (Nocturne)', prompts: simpleBase });
+    assert.deepEqual(simpleReady.filter(r => r.level === 'warn'), []);
+    assert.deepEqual(simpleReady.filter(r => r.section === 'style' && r.level === 'info'), []);
+    assert.ok(simpleReady.some((r) => r.level === 'ok' && /Theme: SMT III: Nocturne/i.test(r.text)));
 
-    // Simple: 1 Campaign Theme + 1 Narrator Lens -> zero warnings and OK lines
-    const simpleReady = enableByMatchers(simpleBase, [/Classic JRPG/i, /Warm \/ Empathetic Storyteller/i]);
-    const simpleOk = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts: simpleReady });
-    assert.deepEqual(simpleOk.filter((r) => r.level === 'warn'), []);
-    assert.ok(simpleOk.some((r) => r.level === 'ok' && /Campaign Theme:.*Classic JRPG/i.test(r.text)));
-    assert.ok(simpleOk.some((r) => r.level === 'ok' && /Narrator:.*Warm/i.test(r.text)));
+    // Simple (Nocturne): if a baked-in Nocturne core prompt is accidentally disabled, Setup Check warns with a 1-click fix
+    const simpleBroken = simpleBase.map((p) => (p.identifier === 'momentum-simple-core' ? { ...p, enabled: false } : p));
+    const simpleWarn = checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Simple (Nocturne)', prompts: simpleBroken });
+    const nocturneWarn = simpleWarn.find((r) => r.level === 'warn' && /Core Simple \(Nocturne\) theme prompts/i.test(r.text));
+    assert.ok(nocturneWarn?.fixes?.[0]?.prompts?.['momentum-simple-core'] === true);
 
     // Unlimited: nothing turned on -> offers optional Story & World Tones and Narrator Personality
     const unlimBase = extractPresetPrompts(unlimPreset);
@@ -561,12 +575,12 @@ test('7. Setup check reminds Simple users to pick a Campaign Theme & Narrator an
     assert.match(unlimMixWarns[0].text, /Both a Premade Narrator.*and custom Narrator Personality tags/i);
 });
 
-test('7b. Simple preset setup check provides interactive buttons to select PoV, Narrative Mode, Response Length, Tense, Campaign Theme, and Narrator', (t) => {
-    if (!simplePreset) return t.skip('MomentumRPG (Simple) preset not present alongside MomentumCompanion');
+test('7b. Simple (Nocturne) setup check provides interactive buttons to select PoV, Narrative Mode, Response Length, Battle Length, and CYOA Choices', (t) => {
+    if (!simplePreset) return t.skip('Momentum RPG Simple (Nocturne) preset not present alongside MomentumCompanion');
     const settings = { enabled: true, engine: { enabled: true } };
     let prompts = extractPresetPrompts(simplePreset).map((p) => ({ ...p }));
 
-    const run = () => checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG (Simple)', prompts });
+    const run = () => checkSetup({ settings, mainApi: 'openai', presetName: 'Momentum RPG Simple (Nocturne)', prompts });
     const clickButton = (rowMatcher, buttonMatcher) => {
         const res = run();
         const row = res.find((r) => rowMatcher.test(r.text));
@@ -585,26 +599,19 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
         return run();
     };
 
-    // Initial state exposes buttons for Campaign Theme, Narrator, Narrative Mode (Roleplay active), Response Length, PoV, and Tense
+    // Initial state exposes built-in Nocturne theme + interactive buttons for Narrative Mode (Roleplay active), Response Length (Medium active), and PoV (2nd Person active)
     const initial = run();
+    const initTheme = initial.find((r) => /^Theme: SMT III: Nocturne/i.test(r.text));
     const initMode = initial.find((r) => /^Narrative Mode:/i.test(r.text));
     const initLen = initial.find((r) => /^Response Length:/i.test(r.text));
     const initPov = initial.find((r) => /^PoV:/i.test(r.text));
-    const initTense = initial.find((r) => /^Tense:/i.test(r.text));
+    assert.equal(initTheme?.level, 'ok');
     assert.ok(initMode?.fixes?.some((f) => /Roleplay/i.test(f.label) && f.active));
-    assert.ok(initLen?.fixes?.some((f) => /Default/i.test(f.label) && f.active));
-    assert.ok(initPov?.fixes?.some((f) => /Card default/i.test(f.label) && f.active));
-    assert.ok(initTense?.fixes?.some((f) => /Card default/i.test(f.label) && f.active));
-
-    // Pick Campaign Theme (mix 2) and Narrator via setup buttons -> 0 warnings
-    clickButton(/No Campaign Theme/i, /Classic JRPG/i);
-    clickButton(/^Campaign Theme:/i, /Cozy/i);
-    let after = clickButton(/No Narrator Lens/i, /Warm/i);
-    assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
-    assert.ok(after.some((r) => /^Campaign Theme:.*Classic JRPG.*\+.*Cozy/i.test(r.text)));
+    assert.ok(initLen?.fixes?.some((f) => /Medium/i.test(f.label) && f.active));
+    assert.ok(initPov?.fixes?.some((f) => /2nd Person/i.test(f.label) && f.active));
 
     // Switch Narrative Mode: Roleplay -> Active Persona -> Vessel & Soul (mutually exclusive)
-    after = clickButton(/^Narrative Mode:/i, /Active Persona/i);
+    let after = clickButton(/^Narrative Mode:/i, /Active Persona/i);
     assert.ok(after.some((r) => /^Narrative Mode:.*Active Persona/i.test(r.text)));
     after = clickButton(/^Narrative Mode:/i, /Vessel & Soul/i);
     const modeRow = after.find((r) => /^Narrative Mode:.*Vessel & Soul/i.test(r.text));
@@ -612,37 +619,31 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
     assert.equal(modeRow.fixes.filter((f) => f.active).length, 1);
     assert.match(modeRow.fixes.find((f) => f.active).label, /Vessel & Soul/i);
 
-    // Select Response Length -> Balanced RPG, then Snappy, then back to Default (off)
-    after = clickButton(/^Response Length:/i, /Balanced RPG/i);
-    assert.ok(after.some((r) => /^Response Length:.*Balanced RPG/i.test(r.text)));
-    after = clickButton(/^Response Length:/i, /Snappy/i);
-    assert.ok(after.some((r) => /^Response Length:.*Snappy/i.test(r.text)));
+    // Select Response Length -> Long -> Short -> Adaptive -> Default (off)
+    after = clickButton(/^Response Length:/i, /Long/i);
+    assert.ok(after.some((r) => /^Response Length:.*Long/i.test(r.text)));
+    after = clickButton(/^Response Length:/i, /Short/i);
+    assert.ok(after.some((r) => /^Response Length:.*Short/i.test(r.text)));
+    after = clickButton(/^Response Length:/i, /Adaptive/i);
+    assert.ok(after.some((r) => /^Response Length:.*Adaptive/i.test(r.text)));
     after = clickButton(/^Response Length:/i, /Default/i);
     assert.ok(after.some((r) => /^Response Length: Default/i.test(r.text)));
 
-    // Select PoV -> 3rd Person -> 1st Person -> Shifting 3rd POV
+    // Select PoV -> 3rd Person -> 1st Person -> Card default
     after = clickButton(/^PoV:/i, /3rd Person$/i);
     assert.ok(after.some((r) => /^PoV: 3rd Person\./i.test(r.text)));
     after = clickButton(/^PoV:/i, /1st Person/i);
     assert.ok(after.some((r) => /^PoV: 1st Person\./i.test(r.text)));
-    after = clickButton(/^PoV:/i, /Shifting 3rd POV/i);
-    assert.ok(after.some((r) => /^PoV: Shifting 3rd POV/i.test(r.text)));
-
-    // Select Tense -> Past-Tense -> Present-Tense
-    after = clickButton(/^Tense:/i, /Past-Tense/i);
-    assert.ok(after.some((r) => /^Tense: Past-Tense\./i.test(r.text)));
-    after = clickButton(/^Tense:/i, /Present-Tense/i);
-    assert.ok(after.some((r) => /^Tense: Present-Tense\./i.test(r.text)));
+    after = clickButton(/^PoV:/i, /Card default/i);
+    assert.ok(after.some((r) => /^PoV: Card default/i.test(r.text)));
     assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
 
-    // Style rows carry section='style' grouping metadata, and large pickers (Theme & Narrator) mark collapsible=true
+    // Style rows carry section='style' grouping metadata tailored to Simple (Nocturne)
     const styleRows = after.filter((r) => r.section === 'style');
     assert.deepEqual(
         styleRows.map((r) => r.key),
-        ['theme', 'narrator', 'mode', 'length', 'pov', 'tense', 'battleLength', 'storyChoices'],
+        ['theme', 'mode', 'length', 'pov', 'battleLength', 'storyChoices'],
     );
-    assert.equal(styleRows.find((r) => r.key === 'theme')?.collapsible, true);
-    assert.equal(styleRows.find((r) => r.key === 'narrator')?.collapsible, true);
     assert.equal(Boolean(styleRows.find((r) => r.key === 'pov')?.collapsible), false);
 
     // Toggle CYOA Story Choices Off -> disables both engine.storyChoices and momentum-choices prompt, gates out 5-choice rules, and suppresses CYOA in engine prompt
@@ -686,14 +687,16 @@ test('7b. Simple preset setup check provides interactive buttons to select PoV, 
     assert.ok(unlimDenRow, 'Unlimited setup check shows dedicated Battle Paragraph Density row');
     assert.ok(unlimDenRow.fixes.some((f) => f.label === 'Dense (8+)' && f.active));
 
-    // Conflict recovery: if two Tenses are enabled at once, the warning row offers 1-click fix buttons
+    // Conflict recovery: if two POVs are enabled at once, the warning row offers 1-click fix buttons
     prompts = prompts.map((p) =>
-        p.identifier === '75496cc1-24a3-417d-a5dd-876d3468762a' ? { ...p, enabled: true } : p,
+        p.identifier === 'dcc61800-5e09-4671-a74e-09d617ca1a19' || p.identifier === '4bf7e55b-a9e7-4634-b6a1-1e45b03ac1b5'
+            ? { ...p, enabled: true }
+            : p,
     );
     assert.equal(run().filter((r) => r.level === 'warn').length, 1);
-    after = clickButton(/Choose one writing option/i, /Past-Tense/i);
+    after = clickButton(/Choose one writing option/i, /2nd Person/i);
     assert.deepEqual(after.filter((r) => r.level === 'warn'), []);
-    assert.ok(after.some((r) => /^Tense: Past-Tense\./i.test(r.text)));
+    assert.ok(after.some((r) => /^PoV: 2nd Person\./i.test(r.text)));
 });
 
 test('8. [TALK] button command & freeform recruitment/dialogue turns do not trigger automatic PC attacks, and RPG_JOIN / join headings immediately add companions to the battle HUD', () => {
@@ -1308,7 +1311,7 @@ test('15. Built-in Player Guide renders structured sections for extension menu &
     const html = renderPlayerGuideHtml();
     const txt = formatPlayerGuideText();
     for (const needle of [
-        'Momentum RPG (Simple)',
+        'Momentum RPG Simple (Nocturne)',
         'Momentum RPG Unlimited',
         'Color-coded Battle HUD (Recommended)',
         'can still be finicky',

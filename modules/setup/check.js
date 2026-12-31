@@ -111,6 +111,12 @@ function shortPromptLabel(name) {
 }
 
 function optionDisplay(prompt) {
+    if (SIMPLE_PACING_IDS.includes(prompt.identifier) && !String(prompt.name ?? '').includes('/')) {
+        return {
+            label: shortPromptLabel(prompt.name),
+            title: prompt.name.trim(),
+        };
+    }
     const meta = SIMPLE_OPTION_META[prompt.identifier];
     return {
         label: meta?.label ?? shortPromptLabel(prompt.name),
@@ -219,7 +225,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     const worldOn = Boolean(settings.world?.enabled);
     const bridge = prompts.find(p => p.identifier === 'momentum-bridge');
     if (!bridge)
-        warn('Import or select Momentum RPG under Chat Completion Presets. Start with Simple for your first game. Allow the bundled regexes.', [], { prerequisite: true });
+        warn('Import or select Momentum RPG under Chat Completion Presets. Start with Simple (Nocturne) for your first game. Allow the bundled regexes.', [], { prerequisite: true });
     else if (!bridge.enabled)
         warn('The Momentum preset is selected, but its engine bridge is off. Enable it to connect the story to Companion.',
             [{ label: 'Enable engine bridge', prompts: turn([bridge], true) }], { prerequisite: true });
@@ -235,6 +241,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ['b970bb09-5eed-4055-8d96-5c83f62c2351', '44971f64-16a4-45d5-a787-8a35be1313cc', 'd454aeef-3639-40e8-80f1-4ab0a4cdb40f'], // Custom CoT
         ['c06767b4-9985-4351-9451-c257a82262a7', '4cd65b85-ce94-4e26-95b9-a2840423ca7e'], // Sexual Flavor
         ['8ac12724-a7c0-4b84-a711-8e0e04377d0a', '71de43c0-836c-4959-970a-d8ff1101be84', 'a76900ce-2322-499b-bef8-cf8b645ed617'], // Plot Momentum
+        ['2f1e8d78-830c-4792-b58a-cd835283cd9d', '66fe58ed-c602-4e43-965d-ac09db43615b'], // Consequences Persistence
         ['momentum-narrator-chronicler', 'momentum-narrator-sardonic', 'momentum-narrator-warm', 'momentum-narrator-hype', 'momentum-narrator-noir', 'momentum-narrator-bard', 'momentum-narrator-trickster', 'momentum-narrator-neutral', 'momentum-narrator-seductive', '7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e', 'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f', '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05'], // GM / Narrator Lenses & Premade Narrators
         ['8cd02e0f-229b-4e0f-8534-36a03bc88260', 'fba87d68-7d62-4ba6-8cc4-26358a97771d', 'e1369b49-124d-44dd-9f8c-66534e54c492', '6764878c-9bfd-40ec-aa2a-5bd4c5f68284'], // Profanity
         ['a32e89d0-000b-4654-816c-9f362cc8851c', '227a0c3f-cfa4-4088-9ee4-23c9919c23d1', '1e8f9714-b51c-444d-90b7-40d9cec4391d'], // Tone Volatility
@@ -257,7 +264,7 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         ['c7fadf92-9e5d-443c-93b4-5753c9515fc9', '9401edb0-47db-4d12-8e13-825f0e57f0e1', '0ddf4b72-49f8-40f3-ae2e-4ea437f2a677'], // Dialogue Naturalism
         ['9032aed2-69d7-4999-ad48-4bdd7f4e5884', 'a5a83f98-97cb-43d5-97ea-8878370e03dd', '64f022e8-f581-40e1-b16c-ba841f48e3ab', 'def2fa93-a4a7-4c40-8853-163ec40141aa', 'e75432dd-d888-4af7-97b1-b4a99610d5d2'], // Dialogue Depth
         ['2a350c53-eaa5-4b7c-aa5f-ee8f6d4dbb8d', '601fa018-be2f-49ab-acf2-4f71cf58c4bc', 'f2006129-f196-4427-9f45-7347d1b25ec9', 'c1fe71e2-7d22-46bb-99ec-210d334d3b16', 'd117098f-0443-4075-8f0b-2e47ec9d3a67', '6abbc561-8574-4538-b964-d1daaa0f9d32'], // Character Change Resistance
-        ['4c1efcef-0c7f-49aa-80ca-a3b8d8109a62', '6c95ea74-3504-438b-a595-cb5c1c59926d', '07d1e940-6502-4e1d-8fe0-f34e5f536704'], // Trait Adherence
+        ['af96c808-9f06-4c9f-be6c-80d39fae1acb', '4c1efcef-0c7f-49aa-80ca-a3b8d8109a62', '6c95ea74-3504-438b-a595-cb5c1c59926d', '07d1e940-6502-4e1d-8fe0-f34e5f536704'], // Trait Adherence
         // Legacy Momentum 0.2.0 pick-one groups (kept for backwards compatibility)
         ['momentum-lens-first', 'momentum-lens-second', 'momentum-lens-third'],
         ['momentum-lens-past', 'momentum-lens-present'],
@@ -336,15 +343,18 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
     ]);
 
     const scenePlanPrompt = prompts.find((p) => p.identifier === '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5');
+    const isNocturneSimple = prompts.some((p) => p.identifier.startsWith('momentum-simple-'));
     const isSimplePreset =
+        isNocturneSimple ||
         prompts.some(
             (p) =>
                 p.identifier === 'momentum-narrator-header' ||
+                p.identifier === 'momentum-pacing-header' ||
                 campaignThemes.includes(p.identifier) ||
                 /\*\*theme\s*[—-]\s*[^*]+\*\*/i.test(p.content),
         ) ||
         /-\s*theme\s*:/i.test(scenePlanPrompt?.content ?? '') ||
-        /\bsimple\b/i.test(presetName);
+        /\bsimple\b|\bnocturne\b/i.test(presetName);
 
     if (isSimplePreset) {
         const themeMeta = { section: 'style', key: 'theme', collapsible: true };
@@ -353,7 +363,19 @@ export function checkSetup({ settings, mainApi, presetName = '', prompts = [], p
         );
         const enabledThemes = themeOptions.filter((p) => p.enabled);
         const themeFixes = buildThemeFixes(themeOptions);
-        if (enabledThemes.length > 2) {
+        if (isNocturneSimple && themeOptions.length === 0) {
+            const coreIds = ['momentum-simple-core', 'momentum-simple-tone', 'momentum-simple-npc', 'momentum-simple-dialogue'];
+            const missingCore = coreIds.map((id) => byId.get(id)).filter((p) => p && !p.enabled);
+            if (missingCore.length) {
+                warn(
+                    'Core Simple (Nocturne) theme prompts are turned off: ' + missingCore.map((p) => p.name.trim()).join(', ') + '.',
+                    [{ label: 'Enable Nocturne core prompts', prompts: turn(missingCore, true) }],
+                    { section: 'style', key: 'theme' },
+                );
+            } else {
+                ok('Theme: SMT III: Nocturne (built-in minimalist & strange RPG theme).', [], { section: 'style', key: 'theme' });
+            }
+        } else if (enabledThemes.length > 2) {
             warn(
                 'Pick one Campaign Theme or mix at most two in Prompt Manager. Currently enabled — ' +
                     enabledThemes.map((p) => p.name.trim()).join(', '),

@@ -615,9 +615,10 @@ test('prompt and ruleGate optimizations: omit empty fields, send Recent defenses
     assert.equal(rulePhases(state).has('attack'), false);
 });
 
-test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic premades, Scene Plan tags, combat gating, and setup check limits', (t) => {
-    if (!simplePreset) return t.skip('Momentum RPG (Simple).json not present alongside MomentumCompanion');
+test('Momentum RPG Simple (Nocturne) preset validates baked-in SMT III theme, Response Lengths, Narrative Modes, combat gating, and setup check limits', (t) => {
+    if (!simplePreset) return t.skip('Momentum RPG Simple (Nocturne).json not present alongside MomentumCompanion');
     const simpleById = new Map(simplePreset.prompts.map((p) => [p.identifier, p]));
+    const activeGroup = simplePreset.prompt_order.at(-1);
     const simpleEnabled = (group, extras = []) => {
         const ids = new Set(group.order.filter((p) => p.enabled).map((p) => p.identifier).concat(extras));
         return simplePreset.prompts.filter((p) => ids.has(p.identifier)).map((p) => ({ ...p, enabled: true }));
@@ -629,13 +630,18 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     for (const group of simplePreset.prompt_order) {
         assert.deepEqual(group.order.map((x) => x.identifier), ids);
     }
-    const defaultActive = simpleEnabled(simplePreset.prompt_order[1]);
+    const defaultActive = simpleEnabled(activeGroup);
     assert.doesNotMatch(defaultActive.map((p) => p.content).join('\n'), /VOHD_|RPG_SKILL|MERCY|UNDERTALE/i);
-    assert.ok(
-        checkSetup({ settings: { enabled: true, engine: { enabled: true } }, mainApi: 'openai', prompts: defaultActive })
-            .every((x) => x.level === 'ok'),
-    );
-    const order = simplePreset.prompt_order[1].order;
+    const defaultSetup = checkSetup({
+        settings: { enabled: true, engine: { enabled: true } },
+        mainApi: 'openai',
+        presetName: 'Momentum RPG Simple (Nocturne)',
+        prompts: defaultActive,
+    });
+    assert.ok(defaultSetup.every((x) => x.level === 'ok'), 'Simple (Nocturne) ships 100% ok out of the box');
+    assert.ok(defaultSetup.some((x) => /SMT III: Nocturne/i.test(x.text)));
+
+    const order = activeGroup.order;
     const chatIdx = order.findIndex((o) => o.identifier === 'chatHistory');
     assert.ok(chatIdx > 0);
     const preChatGated = order.slice(0, chatIdx).filter((o) => {
@@ -643,23 +649,13 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
         const p = simpleById.get(o.identifier);
         return p && (p.injection_position ?? 0) === 0 && /<!--\s*Momentum rules:/i.test(p.content || '');
     });
-    assert.deepEqual(preChatGated, []);
+    assert.deepEqual(preChatGated.map((o) => o.identifier), ['b3085632-a193-4a4a-95c6-ac5ba8bef228']);
 
-    // Scene Plan tags and clean stripping
-    const scenePlan = simpleById.get('4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5');
-    assert.match(scenePlan.content, /- theme: \[active campaign theme tag/i);
-    assert.match(scenePlan.content, /- narrator: \[active narrator lens or premade tag\]/i);
-    assert.match(scenePlan.content, /- pacing: \[active prose pacing tag/i);
-    assert.doesNotMatch(scenePlan.content, /- sentence rhythm:/i);
-    assert.match(scenePlan.content, /- beat plan:\n\s+- \[beat tag from theme\]/i);
+    // [PLAN] blocks and choices still strip cleanly in engine storyText / findChoices
     const sampleReply = [
         '[PLAN]',
-        '- theme: grimdark + cozy trail',
-        '- narrator: warm storyteller',
-        '- pacing: balanced rpg',
-        '- beat plan:',
-        '  - bleak | footsteps echo in the wet corridor',
-        '  - warm | a hearth lantern glows beyond the archway',
+        '- theme: nocturne minimalist',
+        '- pacing: medium',
         '[/PLAN]',
         'The lantern gutters out near the gate.',
         'What will you do?',
@@ -669,159 +665,106 @@ test('Momentum RPG (Simple) preset validates themes, narrator lenses, classic pr
     assert.deepEqual(findChoices(sampleReply), ['Light another match.', 'Step into the shadows.']);
     assert.equal(storyText(sampleReply), 'The lantern gutters out near the gate.');
 
-    // All 11 Campaign Themes, 9 GM/Narrator Lenses, 5 Classic Premades, and 6 Prose Pacing presets exist and default off
-    const themeIds = [
-        'momentum-theme-jrpg', 'momentum-theme-grimdark', 'momentum-theme-scoundrel', 'momentum-theme-cozy',
-        'momentum-theme-indie', 'momentum-theme-shonen', 'momentum-theme-eldritch', 'momentum-theme-comedy',
-        'momentum-theme-sensual', 'momentum-theme-ecchi', 'momentum-theme-lewd',
+    // Baked-in SMT III: Nocturne core prompts, Adult Mode, and Elastic Time Cadence default ON; README, Thought addons, and DoL mode default OFF
+    const nocturneCoreIds = [
+        'momentum-simple-core',
+        'momentum-simple-tone',
+        'momentum-simple-npc',
+        'momentum-simple-dialogue',
+        '623970b9-fc24-4b60-96f9-01c09c06ec50',
     ];
-    const lensIds = [
-        'momentum-narrator-chronicler', 'momentum-narrator-sardonic', 'momentum-narrator-warm',
-        'momentum-narrator-hype', 'momentum-narrator-noir', 'momentum-narrator-bard',
-        'momentum-narrator-trickster', 'momentum-narrator-neutral', 'momentum-narrator-seductive',
-    ];
-    const premadeIds = [
-        '7168143b-595b-4ef1-a74b-61e757207535', 'e00b47ed-7ca4-4979-a3bf-b1925cc31a9e',
-        'aacfb58f-97b1-41f2-9572-7607a7600546', '5f806070-1b2b-4a41-b98c-53837c8b521f',
-        '0ca1f5eb-851f-446a-9bd9-1bd76a73dc05',
-    ];
+    for (const id of [...nocturneCoreIds, '26787120-0e33-4d0c-b0e8-271cb8debb2a', 'b3085632-a193-4a4a-95c6-ac5ba8bef228']) {
+        assert.ok(simpleById.has(id), `missing default-ON prompt ${id}`);
+        for (const group of simplePreset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, true, `${id} should default ON`);
+        }
+    }
+    assert.match(simpleById.get('momentum-simple-readme').content, /Momentum RPG Simple \(Nocturne\)/);
+    for (const offId of ['momentum-simple-readme', '2a4cea32-c39e-4b6e-92d5-c046d66d9378', '855e5712-3d77-4eef-acf9-53a5de03d200', 'momentum-dol']) {
+        assert.ok(simpleById.has(offId), `missing prompt ${offId}`);
+        for (const group of simplePreset.prompt_order) {
+            assert.equal(group.order.find((p) => p.identifier === offId)?.enabled, false, `${offId} should default OFF`);
+        }
+    }
+
+    // All 4 Response Lengths exist; Medium defaults ON and carries story-gated paragraph pacing
     const pacingIds = [
-        'momentum-pacing-micro', 'momentum-pacing-snappy', 'momentum-pacing-balanced',
-        'momentum-pacing-novel', 'momentum-pacing-epic', 'momentum-pacing-adaptive',
+        'momentum-pacing-micro',
+        'momentum-pacing-balanced',
+        'momentum-pacing-novel',
+        'momentum-pacing-adaptive',
     ];
-    for (const id of themeIds) {
-        assert.ok(simpleById.has(id), `missing campaign theme ${id}`);
-        assert.match(simpleById.get(id).content, /\(beats: `[^`]+`/);
-        assert.match(simpleById.get(id).content, /\*rpg feel\*:/i);
-        assert.match(simpleById.get(id).content, /\*combat & violence\*:/i);
-        assert.match(simpleById.get(id).content, /\*prose & cast \((?:stable|shifting|whiplash) beats\)\*:/i);
-        for (const group of simplePreset.prompt_order) {
-            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
-        }
-    }
-    for (const id of [...lensIds, ...premadeIds]) {
-        assert.ok(simpleById.has(id), `missing narrator ${id}`);
-        for (const group of simplePreset.prompt_order) {
-            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
-        }
-    }
     for (const id of pacingIds) {
-        assert.ok(simpleById.has(id), `missing prose pacing preset ${id}`);
-        assert.match(simpleById.get(id).content, /\*\*sentence rhythm\*\*:/i);
-        assert.match(simpleById.get(id).content, /\*\*dialogue & exposition\*\*:/i);
-        assert.match(simpleById.get(id).content, /<!-- Momentum rules: story -->/);
+        assert.ok(simpleById.has(id), `missing response length preset ${id}`);
+        assert.match(simpleById.get(id).content, /Leave \*\*dialogue\*\* free/i);
+        assert.match(simpleById.get(id).content, /<!-- Momentum rules: story -->[\s\S]*\*\*story pacing\*\*:/i);
+        const expectedOn = id === 'momentum-pacing-balanced';
         for (const group of simplePreset.prompt_order) {
-            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, false, `${id} should default off`);
+            assert.equal(group.order.find((p) => p.identifier === id)?.enabled, expectedOn, `${id} default enabled=${expectedOn}`);
         }
     }
-    // Narrative Modes consolidate Narrative Distance, Internal Thoughts Frequency, and Plot Momentum; PoV & Tense remain standalone; extras sit in Narrative Addons
-    assert.match(simpleById.get('0e04db61-8e92-4153-b817-e7746e572639').content, /external distance[\s\S]*plot momentum — responsive/i);
-    assert.match(simpleById.get('50757c3a-90ad-47bf-ad78-8d6c4f68d7b5').content, /frequent internal thoughts[\s\S]*plot momentum — active/i);
-    assert.match(simpleById.get('9c5ddc84-fc02-4ff7-ac6a-02533def5f36').content, /constant internal monologue[\s\S]*plot momentum — active/i);
+
+    // Narrative Modes & PoV exist with Roleplay and 2nd Person enabled by default
+    assert.match(simpleById.get('0e04db61-8e92-4153-b817-e7746e572639').content, /player controls all of \{\{user\}\}'s actions/i);
+    assert.match(simpleById.get('50757c3a-90ad-47bf-ad78-8d6c4f68d7b5').content, /narrative mode \(active persona\)/i);
+    assert.match(simpleById.get('9c5ddc84-fc02-4ff7-ac6a-02533def5f36').content, /narrative mode \(vessel & soul\)/i);
     assert.ok(simpleById.has('37ed65f8-ecdc-4e3f-ad94-c77f60cbe6bd'), 'PoV section preserved');
-    assert.ok(simpleById.has('97413c9e-209a-4063-a6cc-57bb803bd761'), 'Tense section preserved');
-    const addonsIdx = order.findIndex((o) => o.identifier === 'f96be0ef-fa66-43a1-85c9-c282e4f9f133');
-    const cotIdx = order.findIndex((o) => o.identifier === 'f519072a-79b0-419d-919d-afb7e31abbc7');
-    for (const addonId of [
-        '5aeb747e-9047-48e8-b72e-80992b4d5bf7', // Grand Voyage
-        '3c5fefb8-c956-47b7-9f60-a88cfed691b5', // Show Side Character Thoughts
-        '45c19f4d-eea0-4b2b-8324-f5c4d265a3a5', // Narrator Asides
-        'f2006129-f196-4427-9f45-7347d1b25ec9', // Stubborn / Hard-to-Sway NPCs
-    ]) {
-        const idx = order.findIndex((o) => o.identifier === addonId);
-        assert.ok(idx > addonsIdx && idx < cotIdx, `${addonId} relocated into Narrative Addons`);
-        assert.equal(order[idx].enabled, false, `${addonId} defaults off`);
-    }
-    for (const [pLabel, pById, pOrder] of [
-        ['Simple', simpleById, order],
-        ['Unlimited', byId, preset.prompt_order[0].order],
+    assert.equal(order.find((o) => o.identifier === '0e04db61-8e92-4153-b817-e7746e572639')?.enabled, true);
+    assert.equal(order.find((o) => o.identifier === '4bf7e55b-a9e7-4634-b6a1-1e45b03ac1b5')?.enabled, true);
+
+    // Grand Voyage exists in Optional Modes / Narrative Addons on both editions, active in story and paused in combat
+    for (const [pLabel, pById, pOrder, hdrId, endId] of [
+        ['Simple (Nocturne)', simpleById, order, 'momentum-hdr-modes', 'momentum-hdr-trait'],
+        ['Unlimited', byId, preset.prompt_order[0].order, 'f96be0ef-fa66-43a1-85c9-c282e4f9f133', 'f519072a-79b0-419d-919d-afb7e31abbc7'],
     ]) {
         const gv = pById.get('5aeb747e-9047-48e8-b72e-80992b4d5bf7');
         assert.ok(gv, `${pLabel} includes Grand Voyage Addon`);
-        assert.equal(gv.name, '🏞️Grand Voyage🏞️');
+        assert.match(gv.name, /Grand Voyage/);
         assert.match(gv.content, /grand voyage pacing[\s\S]*established distances and travel times/i);
-        const gvAddonsIdx = pOrder.findIndex((o) => o.identifier === 'f96be0ef-fa66-43a1-85c9-c282e4f9f133');
-        const gvCotIdx = pOrder.findIndex((o) => o.identifier === 'f519072a-79b0-419d-919d-afb7e31abbc7');
+        const startIdx = pOrder.findIndex((o) => o.identifier === hdrId);
+        const stopIdx = pOrder.findIndex((o) => o.identifier === endId);
         const gvIdx = pOrder.findIndex((o) => o.identifier === '5aeb747e-9047-48e8-b72e-80992b4d5bf7');
-        assert.ok(gvIdx > gvAddonsIdx && gvIdx < gvCotIdx, `${pLabel} places Grand Voyage inside Narrative Addons`);
+        assert.ok(gvIdx > startIdx && gvIdx < stopIdx, `${pLabel} places Grand Voyage inside optional addons`);
+        assert.equal(pOrder[gvIdx].enabled, false, `${pLabel} Grand Voyage defaults off`);
         const storyState = play().state;
         assert.ok(gateText(gv.content, rulePhases(storyState)).trim().length > 0, `${pLabel} Grand Voyage active in story`);
         storyState.combat = { cls: 'NORMAL BATTLE', round: 1, phase: 'player', enemies: [{ name: 'Foe', state: 'active', hp: 10, maxHp: 10 }], acted: [], attacks: [] };
         assert.equal(gateText(gv.content, rulePhases(storyState)).trim(), '', `${pLabel} Grand Voyage pauses during combat`);
     }
 
-    // Granular Pacing, Combat Choreography, Violence, Vocabulary, Figurative, Distance, Thoughts, Show/Tell, Dialogue, Resistance, Adherence, Profanity, Volatility & Plot Momentum menus are consolidated out of Simple
-    for (const removedId of [
-        'c8ed6bc6-3c44-4371-bba2-9b2d3264315a', // Adaptive Short
-        '218f5630-0109-47d8-8734-3b3f848d1fa3', // Dense
-        '9337bbb2-f7a1-44b0-a601-9e36e61ec8a0', // Dynamic rhythm
-        'e1167c02-4839-42be-ad1c-c3c7eee282d4', // Montage
-        '016f53bd-466e-492f-bfe1-9c4d037c2b75', // ---Combat Choreography---
-        '79df709f-5a7e-4e34-b8aa-b5a7db01db0e', // Stylized
-        '425ce9a6-31b6-4a35-8249-7be50f2bc06e', // Cinematic
-        '59a1043e-84aa-46cd-9cf9-bc41d18f791f', // Brutal
-        '6f725dab-ba70-45b3-946d-b6c5cbde9a7a', // Realistic
-        'bc8400c3-e2f0-4f45-8b60-a4191c0b505f', // ---Violence Intensity---
-        '4e63bb2d-36ae-4d34-8d78-56ba54d067ca', // Restrained
-        '28da8495-760e-40d3-999e-ac3e107b9261', // Grounded
-        '2e2ccdd9-eeec-4fa2-8f74-9d86e84d2d32', // Visceral
-        '5233f185-6a29-429f-870f-3d9421ab44dc', // Adaptive Violence
-        '65518bd0-4ef3-4326-8999-11f7b61cb3fd', // ---Plot Momentum---
-        '9c21d703-fb8c-44fc-a9ab-47043b21afa8', // ---Profanity---
-        '05c87fa1-7439-4f74-a436-6e77820de6aa', // ---Tone Volatility---
-        '776e12e7-bb91-4ee9-b364-866702cd4b66', // ---Vocabulary Level---
-        'eada037b-d702-4a90-ae27-8b1c18228e08', // ---Figurative Language Frequency---
-        '0f2597a5-150c-439d-a6c7-bcdcdf1a52cf', // ---Narrative Distance---
-        'c79717b8-47b6-4950-83b1-ad933b0d21cc', // ---Internal Thoughts Frequency---
-        '488648d2-6b9f-445a-92ba-a399bae9e938', // ---Show And Tell Levels---
-        '52aeacb2-1904-4371-b51d-0637fc7d4840', // ---Exposition Style---
-        '2aec6c0b-55bf-45f1-b1ef-32906fc333c1', // ---Dialogue Frequency---
-        '5a28488a-49d4-4258-ab01-4e862ba2ddee', // ---Dialogue Naturalism---
-        'a64f8f4a-5509-4889-b328-2f948253edcb', // ---Dialogue Depth---
-        '044f8a56-8f4c-43c0-bad2-ed522c59dfd9', // ---Character Change Resistance---
-        '049b4047-e0b5-4d5e-b2fc-2eaf87a823b9', // ---Character Personality Trait Adherence---
-    ]) {
-        assert.ok(!simpleById.has(removedId), `consolidated prompt ${removedId} should be removed in Simple`);
-    }
-    assert.match(simpleById.get('momentum-theme-lewd').content, /non-consensual acts when fitting/i);
-    assert.match(simpleById.get('momentum-theme-ecchi').content, /ecchi-anime compromises/i);
-
-    // Themes, lenses, premades, and Response Length's sentence rhythm persist into combat while Scene Plan & story length/density/time/dialogue-expo pause
+    // Nocturne core prompts & Response Length narration rules persist into combat while story pacing paragraph caps pause
     const { state, send } = play();
-    const chosen = ['momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535'];
-    const merged = [...chosen, 'momentum-pacing-balanced', '4fc1f4bb-71ba-4b5c-bddd-d7f25c75f6e5', 'momentum-battle']
+    const merged = [...nocturneCoreIds, 'momentum-pacing-balanced', 'momentum-battle']
         .map((id) => simpleById.get(id).content)
         .join('\n');
     const storyTextGated = gateText(merged, rulePhases(state));
-    assert.match(storyTextGated, /\*\*sentence rhythm\*\*:/);
-    assert.match(storyTextGated, /\*\*length & density\*\*:/);
-    assert.match(storyTextGated, /\*\*time \(elastic\)\*\*:/);
-    assert.match(storyTextGated, /\*\*dialogue & exposition\*\*:/);
+    assert.match(storyTextGated, /## Rule: response length \(medium\)/i);
+    assert.match(storyTextGated, /\*\*story pacing\*\*:/i);
 
     send(tag('ENCOUNTER', { enemies: ['Drone'] }));
     const combatText = gateText(merged, rulePhases(state));
-    for (const id of chosen) assert.ok(combatText.includes(simpleById.get(id).content.trim()), `${id} should stay active in combat`);
-    assert.match(combatText, /## rule: prose pacing — balanced rpg/);
-    assert.match(combatText, /\*\*sentence rhythm\*\*:/, 'sentence rhythm should carry into combat');
-    assert.doesNotMatch(combatText, /\*\*length & density\*\*:/, 'story paragraph caps should pause in combat');
-    assert.doesNotMatch(combatText, /\*\*time \(elastic\)\*\*:/, 'story temporal cadence should pause in combat');
-    assert.doesNotMatch(combatText, /\*\*dialogue & exposition\*\*:/, 'story dialogue/expo pacing should pause in combat');
-    assert.ok(!combatText.includes('## rule: scene plan'));
+    for (const id of nocturneCoreIds) {
+        assert.ok(combatText.includes(simpleById.get(id).content.trim()), `${id} stays active in combat`);
+    }
+    assert.match(combatText, /## Rule: response length \(medium\)/i, 'narration & dialogue tone persists into combat');
+    assert.doesNotMatch(combatText, /\*\*story pacing\*\*:/i, 'story paragraph caps pause in combat');
 
-    // Setup check: 1-2 themes + 1 lens/premade + 1 prose pacing = clean; 3 themes + lens+premade + 2 prose pacings = 3 warnings
+    // Setup check warns on mutually exclusive conflicts (2 Response Lengths, 2 Narrative Modes, 2 Trait Adherence, 2 Consequences)
     const warns = (...extras) => checkSetup({
         settings: { enabled: true, engine: { enabled: true } },
-        prompts: simpleEnabled(simplePreset.prompt_order[1], extras),
+        presetName: 'Momentum RPG Simple (Nocturne)',
+        prompts: simpleEnabled(activeGroup, extras),
     }).filter((x) => x.level === 'warn');
-    assert.deepEqual(warns('momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-narrator-warm', 'momentum-pacing-balanced'), []);
-    assert.deepEqual(warns('momentum-theme-scoundrel', '7168143b-595b-4ef1-a74b-61e757207535', 'momentum-pacing-snappy'), []);
+    assert.deepEqual(warns(), []);
+    assert.deepEqual(warns('af96c808-9f06-4c9f-be6c-80d39fae1acb', '2f1e8d78-830c-4792-b58a-cd835283cd9d'), []);
     assert.equal(
         warns(
-            'momentum-theme-grimdark', 'momentum-theme-cozy', 'momentum-theme-shonen',
-            'momentum-narrator-warm', '7168143b-595b-4ef1-a74b-61e757207535',
-            'momentum-pacing-snappy', 'momentum-pacing-epic',
+            'momentum-pacing-micro', // conflicts with default-on momentum-pacing-balanced
+            '50757c3a-90ad-47bf-ad78-8d6c4f68d7b5', // conflicts with default-on Roleplay
+            'af96c808-9f06-4c9f-be6c-80d39fae1acb', '6c95ea74-3504-438b-a595-cb5c1c59926d', // 2 Trait Adherence
+            '2f1e8d78-830c-4792-b58a-cd835283cd9d', '66fe58ed-c602-4e43-965d-ac09db43615b', // 2 Consequences
         ).length,
-        3,
+        4,
     );
 });
 
@@ -918,9 +861,13 @@ test('Roleplay narrative mode stays enforced during combat in both presets and [
         const rp = pr.prompts.find((p) => p.identifier === '0e04db61-8e92-4153-b817-e7746e572639');
         assert.ok(rp, `${label}: Roleplay mode prompt exists`);
         const combatGated = gateText(rp.content, rulePhases(state));
-        assert.match(combatGated, /narrative mode — roleplay \(combat\)/i, `${label}: combat Roleplay block survives combat phase gating`);
-        assert.match(combatGated, /never invent dialogue, quips, internal thoughts/i);
-        assert.doesNotMatch(combatGated, /plot momentum — responsive/i, `${label}: story-only Roleplay block still gated out in combat`);
+        assert.match(
+            combatGated,
+            /narrative mode (?:— roleplay \(combat\)|\(roleplay combat\))/i,
+            `${label}: combat Roleplay block survives combat phase gating`,
+        );
+        assert.match(combatGated, /(?:never invent dialogue, quips, internal thoughts|leave all of \{\{user\}\}'s speech, quips, thoughts)/i);
+        assert.doesNotMatch(combatGated, /(?:plot momentum — responsive|as \*\*gm\*\*, narrate npcs, locations, and world consequences only)/i, `${label}: story-only Roleplay block still gated out in combat`);
     }
 });
 
