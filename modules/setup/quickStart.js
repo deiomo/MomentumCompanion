@@ -79,6 +79,8 @@ export function trackerPlan(world, prompts, mode, profiles) {
             labels.push((on ? 'Enable ' : 'Disable ') + p.name);
         }
     }
-    const review = enabled ? ' Optional AI auto-merge in the Codex can add one more call per update.' : '';
+    const review = enabled && world.autoMerge !== false
+        ? ' Duplicate NPCs merge automatically (verified aliases in 0 calls; AI review adds 1 call only when a reveal appears).'
+        : '';
     return { connection, schedule: schedule + review, fixes, changes, labels };
 }

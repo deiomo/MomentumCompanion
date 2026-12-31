@@ -14,7 +14,7 @@ import { profile, labels, placeProfile } from './trackers/profiles.js';
 import { selectReport } from './trackers/coverage.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
-import { getConnectionProfiles } from './profileSwitcher.js';
+import { getActiveConnectionProfileId, getConnectionProfiles } from './profileSwitcher.js';
 
 const PROMPT_KEY = 'momentum_world_state';
 const MAX_WAIT_MS = 120000;
@@ -22,6 +22,7 @@ const REVIEW_TIMEOUT_MS = 45000;
 
 export const WORLD_DEFAULTS = {
     enabled: false,
+    autoMerge: true,
     frequency: 1,
     profile: '',
     contextMessages: 6,
@@ -63,6 +64,21 @@ function isOn() {
     return Boolean(settings.enabled && settings.world?.enabled);
 }
 
+function isAutoMergeEnabled(ctx = getContext()) {
+    const chatChoice = ctx.chatMetadata?.momentum_auto_merge;
+    if (typeof chatChoice === 'boolean') return chatChoice;
+    return worldSettings().autoMerge !== false;
+}
+
+function resolveAutoMergeProfile(ctx = getContext()) {
+    const meta = ctx.chatMetadata;
+    if (meta && Object.hasOwn(meta, 'momentum_merge_profile')) {
+        return meta.momentum_merge_profile || '';
+    }
+    if (!isAutoMergeEnabled(ctx)) return '';
+    return worldSettings().profile || getActiveConnectionProfileId() || '';
+}
+
 /** The player's NPC tier pins for this chat: {name key: 'major'|'minor'}. */
 function chatPins() {
     const pins = getContext().chatMetadata?.momentum_npc_pins;
@@ -97,14 +113,15 @@ function pinNpc(npc, tier) {
 function setMergeOption(key, value) {
     const context = getContext();
     if (!context.chatMetadata || !context.getCurrentChatId?.()) return false;
-    context.chatMetadata[key] = value;
+    if (value === undefined) delete context.chatMetadata[key];
+    else context.chatMetadata[key] = value;
     if (key === 'momentum_merge_profile') reviewedPairs.delete(context.chat);
     if (context.saveMetadataDebounced) context.saveMetadataDebounced();
     else context.saveMetadata?.();
     return true;
 }
 
-// One optional review per fresh tracker update. Never route a missing profile
+// One review per fresh tracker update. Never route a missing profile
 // through generateRaw or change the player's active connection.
 async function reviewDuplicate(chat, chatId, message, profileId) {
     if (!profileId || !onFixRef) return;
@@ -112,7 +129,7 @@ async function reviewDuplicate(chat, chatId, message, profileId) {
     const current = () => {
         const ctx = getContext();
         return ctx.chat === chat && ctx.getCurrentChatId?.() === chatId && chat.length === index + 1 &&
-            chat[index] === message && ctx.chatMetadata?.momentum_merge_profile === profileId &&
+            chat[index] === message && resolveAutoMergeProfile(ctx) === profileId &&
             isOn() && !isInCombat() && worldSettings().trackProfiles !== false;
     };
     if (!current()) return;
@@ -306,12 +323,18 @@ export function showCodex({ onTrackingOptions = trackingOptionsHandler } = {}) {
             try { return await mergeNpcs(chat, pairs); }
             finally { saving = false; }
         }),
-        autoMerge: () => getContext().chatMetadata?.momentum_auto_merge === true,
-        setAutoMerge: enabled => current() && !saving && setMergeOption('momentum_auto_merge', enabled),
+        autoMerge: () => isAutoMergeEnabled(),
+        setAutoMerge: enabled => current() && !saving && setMergeOption('momentum_auto_merge', Boolean(enabled)),
         mergeProfiles: getConnectionProfiles,
-        mergeProfile: () => getContext().chatMetadata?.momentum_merge_profile || '',
-        setMergeProfile: id => current() && !saving && (!id || getConnectionProfiles().some(p => p.id === id)) &&
-            setMergeOption('momentum_merge_profile', id),
+        mergeProfile: () => resolveAutoMergeProfile(),
+        mergeProfileOverride: () => {
+            const meta = getContext().chatMetadata;
+            return meta && Object.hasOwn(meta, 'momentum_merge_profile') ? (meta.momentum_merge_profile || '') : 'auto';
+        },
+        setMergeProfile: id => current() && !saving &&
+            (id === 'auto'
+                ? setMergeOption('momentum_merge_profile', undefined)
+                : (!id || getConnectionProfiles().some(p => p.id === id)) && setMergeOption('momentum_merge_profile', id)),
         corrections: () => {
             if (!current()) return [];
             const { suspended } = compute();
@@ -534,7 +557,7 @@ function runUpdate(index, repair = false) {
             const version = requestKey(context, index);
             const prefix = prefixKeys(chat, index)[index];
             const selection = { ...worldSettings() };
-            const mergeProfile = context.chatMetadata?.momentum_merge_profile;
+            const mergeProfile = resolveAutoMergeProfile(context);
             const reply = await requestTrackers(buildTrackerRequest(world, recent, tiers.companions, selection));
             const now = getContext();
             if (!isOn() || now.getCurrentChatId?.() !== chatId || now.chat !== chat || chat[index] !== message ||
@@ -560,8 +583,9 @@ function runUpdate(index, repair = false) {
             // Only run on a fresh tracker result at the live tip, never on
             // replay, opening the Codex, switching chats or undoing a fix.
             const live = getContext();
-            const local = live.chatMetadata?.momentum_auto_merge === true;
-            if ((local || mergeProfile) && !repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
+            const local = isAutoMergeEnabled(live);
+            const activeMergeProfile = resolveAutoMergeProfile(live) === mergeProfile ? mergeProfile : '';
+            if ((local || activeMergeProfile) && !repair && live.chat === chat && live.getCurrentChatId?.() === chatId && live.chat.at(-1) === message &&
                 message.swipe_id === swipeBefore && message.mes === textBefore &&
                 selection.trackProfiles !== false && isOn() && !isInCombat() && !staleReports(chat).length) {
                 if (local) {
@@ -570,12 +594,12 @@ function runUpdate(index, repair = false) {
                     const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
                     if (verified.length) await mergeNpcs(chat, verified, true);
                 }
-                if (mergeProfile && !truncated) {
+                if (activeMergeProfile && !truncated) {
                     try {
-                        await reviewDuplicate(chat, chatId, message, mergeProfile);
+                        await reviewDuplicate(chat, chatId, message, activeMergeProfile);
                     } catch {
                         // The tracker report has already been saved successfully.
-                        if (getContext().chat === chat && getContext().chatMetadata?.momentum_merge_profile === mergeProfile) {
+                        if (getContext().chat === chat && resolveAutoMergeProfile(getContext()) === activeMergeProfile) {
                             toastr.warning('AI duplicate review failed. Reselect the connection profile in Merge duplicates to retry on the next update.', 'Momentum');
                         }
                     }
@@ -617,37 +641,55 @@ export function updateWorldNow() {
 // Keep only the newest eligible story reply while a request is in flight.
 // Recheck the live chat, swipe and frequency after the previous save.
 function tryAutoUpdate(candidate) {
-    if (!isOn() || isInCombat()) return;
+    if (!isOn() || isInCombat()) return false;
     const context = getContext();
     const { chat, chatId, index, message, text, swipe } = candidate;
     if (context.chat !== chat || context.getCurrentChatId?.() !== chatId || chat[index] !== message ||
-        message.mes !== text || message.swipe_id !== swipe || storedUpdate(message)) return;
+        message.mes !== text || message.swipe_id !== swipe || storedUpdate(message)) return false;
     // The next player command may already have arrived.
     for (let i = index + 1; i < chat.length; i++) {
-        if (!chat[i]?.is_user && !isSystemMessage(chat[i])) return;
+        if (!chat[i]?.is_user && !isSystemMessage(chat[i])) return false;
     }
     const frequency = Math.max(0, Number(worldSettings().frequency) || 0);
-    if (!frequency || !trackerText(chat, index)) return;
+    if (!frequency || !trackerText(chat, index)) return false;
     if (pending) {
         queuedReply = candidate;
-        return;
+        return true;
     }
     if (frequency > 1) {
         const { repliesSince, lastTracked } = compute(index);
-        if (repliesSince < frequency && lastTracked >= 0) return;
+        if (repliesSince < frequency && lastTracked >= 0) return false;
     }
     runUpdate(index);
+    return true;
+}
+
+async function tryInlineAutoMerge(candidate) {
+    if (pending || !onFixRef || getSettingsRef().enabled === false || isInCombat() || worldSettings().readSheets === false) return;
+    const ctx = getContext();
+    const { chat, chatId, index, message, text, swipe } = candidate;
+    if (!isAutoMergeEnabled(ctx) || ctx.chat !== chat || ctx.getCurrentChatId?.() !== chatId ||
+        chat.at(-1) !== message || chat[index] !== message || message.mes !== text || message.swipe_id !== swipe ||
+        storedUpdate(message) || staleReports(chat).length) return;
+    const current = tierInput();
+    const { world: updated } = compute(undefined, undefined, current);
+    const verified = duplicatePairs(updated.npcs, current.companions).filter(pair => pair.auto);
+    if (verified.length) await mergeNpcs(chat, verified, true);
 }
 
 export function onWorldMessageReceived(messageId, type) {
-    if (!isOn() || type === 'first_message') return;
+    if (getSettingsRef().enabled === false || type === 'first_message') return;
     const context = getContext();
     const chat = context.chat;
     const index = Number(messageId);
     const message = chat?.[index];
     if (!message || message.is_user || isSystemMessage(message)) return;
     const candidate = { chat, chatId: context.getCurrentChatId?.(), index, message, text: message.mes, swipe: message.swipe_id };
-    setTimeout(() => tryAutoUpdate(candidate), 50);
+    setTimeout(() => {
+        if (!tryAutoUpdate(candidate)) {
+            tryInlineAutoMerge(candidate).catch(err => console.warn('[Momentum Companion] Inline auto-merge failed.', err));
+        }
+    }, 50);
 }
 
 /** Before every generation: wait for a running update, then give the story AI the world block. */

@@ -175,8 +175,8 @@ export async function showTrackerOptions(getSettings, desired, enableCompanion =
         <div class="momentum-track-preview" aria-live="polite"></div>`;
     const select = box.querySelector('.momentum-track-mode');
     const preview = box.querySelector('.momentum-track-preview');
-    select.value = desired === 'manual' ? 'manual' : desired === false ? 'off' : desired === true && !world.enabled
-        ? (Number(world.frequency) === 0 ? 'manual' : 'auto') : initial;
+    select.value = desired === 'auto' ? 'auto' : !world.enabled && desired === 'manual' ? 'manual' : desired === false ? 'off'
+        : desired === true && !world.enabled ? (Number(world.frequency) === 0 ? 'manual' : 'auto') : initial;
     let plan;
     const update = () => {
         plan = trackerPlan(world, prompts, select.value, profiles);

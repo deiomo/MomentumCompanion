@@ -7,7 +7,7 @@ const host = new Map([
     ['../../../../../script.js', 'export const extension_prompt_roles = {}, extension_prompt_types = {};'],
     ['../../../../extensions.js', 'export const getContext = () => globalThis.testTrackerContext;'],
     ['./worldUi.js', 'export function openCodex(_, options){globalThis.testTrackerContext.codex = options} export function openReply(){} export function removeWorldBar(){} export function renderWorldBar(){}'],
-    ['./profileSwitcher.js', 'export const getConnectionProfiles = () => globalThis.testTrackerContext.profiles ?? [];'],
+    ['./profileSwitcher.js', 'export const getConnectionProfiles = () => globalThis.testTrackerContext.profiles ?? []; export const getActiveConnectionProfileId = () => globalThis.testTrackerContext.selectedProfile ?? "";'],
 ]);
 const hooks = registerHooks({
     resolve(specifier, context, next) {
@@ -29,7 +29,7 @@ function start(t) {
         getCurrentChatId() { return this.id; },
         async saveChat() {}, setExtensionPrompt() {},
         generateRaw({ prompt }) {
-            return new Promise(resolve => calls.push({ prompt, finish: (location, npcs) => resolve(JSON.stringify({ scene: { location }, npcs })) }));
+            return new Promise(resolve => calls.push({ prompt, finish: (location, npcs, extra = {}) => resolve(JSON.stringify({ scene: { location }, npcs, ...extra })) }));
         },
     };
     t.after(() => {
@@ -163,14 +163,15 @@ function reviewSession(t) {
     return Object.assign(session, { reviews, fixes, warnings });
 }
 
-test('AI auto-merge is an independent opt-in, one call on the selected profile and one undoable batch', async t => {
+test('AI auto-merge supports explicit profile overrides, one call on the selected profile and one undoable batch', async t => {
     const { ctx, begin, reviews, fixes, calls } = reviewSession(t);
+    assert.equal(ctx.codex.autoMerge(), true);
     assert.equal(ctx.codex.mergeProfile(), '');
     assert.equal(ctx.codex.setMergeProfile('nonexistent'), false);
     await begin();
     assert.equal(reviews.length, 0);
     assert.equal(ctx.codex.setMergeProfile('review'), true);
-    assert.equal(ctx.codex.autoMerge(), false);
+    assert.equal(ctx.codex.autoMerge(), true);
     assert.equal(ctx.codex.mergeProfile(), 'review');
     tracker.showCodex();
     assert.equal(reviews.length, 0);
@@ -280,5 +281,65 @@ test('showCodex and getCodexSummary remain accessible even when background World
     const summary = tracker.getCodexSummary();
     assert.equal(summary.hasEntries, true);
     assert.equal(summary.trackingEnabled, false);
+});
+
+test('automatic merging runs out of the box using tracker or active Connection Profile without per-chat setup, and respects opt-out', async t => {
+    const { ctx, settings, reviews, fixes, calls } = reviewSession(t);
+    // Out of the box: user has active Connection Profile 'review' (and never touched Codex merge settings)
+    ctx.selectedProfile = 'review';
+    assert.equal(ctx.codex.autoMerge(), true);
+    assert.equal(ctx.codex.mergeProfile(), 'review');
+    assert.equal(ctx.codex.mergeProfileOverride(), 'auto');
+
+    // Pausing autoMerge in this chat disables both local and AI auto-merge; re-enabling restores automatic profile
+    assert.equal(ctx.codex.setAutoMerge(false), true);
+    assert.equal(ctx.codex.autoMerge(), false);
+    assert.equal(ctx.codex.mergeProfile(), '');
+    assert.equal(ctx.codex.setAutoMerge(true), true);
+    assert.equal(ctx.codex.mergeProfile(), 'review');
+
+    // Triggering a normal tracker update automatically runs AI duplicate review and merges Sparrow -> Mara Vale!
+    const update = tracker.updateWorldNow();
+    calls.at(-1).finish('Hangar', suspects);
+    await new Promise(setImmediate);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].profile, 'review');
+    reviews[0].finish({ content: answer });
+    assert.equal(await update, true);
+    assert.equal(fixes.length, 1);
+    assert.equal(fixes[0].fixes[0].from, 'Sparrow');
+    assert.equal(fixes[0].fixes[0].to, 'Mara Vale');
+    assert.equal(fixes[0].fixes[0].automatic, true);
+});
+
+test('verified public aliases merge automatically out of the box with 0 extra AI calls', async t => {
+    const { ctx, calls, reviews, fixes } = reviewSession(t);
+    ctx.chatMetadata = {
+        momentum_carry: {
+            world: {
+                npcs: [
+                    { id: 'old', name: 'Sparrow', role: 'Pilot' },
+                    {
+                        id: 'new',
+                        name: 'Mara Vale',
+                        role: 'Pilot',
+                        aliases: ['Sparrow'],
+                        identities: [{ from: 'Sparrow', to: 'Mara Vale', status: 'confirmed', public: true }],
+                    },
+                ],
+                locations: [],
+                news: [],
+            },
+        },
+    };
+    ctx.chat = [{ mes: 'The ship lands at the dock.', is_user: false }];
+    const run = tracker.updateWorldNow();
+    calls.at(-1).finish('Dock', []);
+    assert.equal(await run, true);
+    assert.equal(reviews.length, 0, 'zero extra AI review calls needed for verified public alias');
+    assert.equal(fixes.length, 1, 'verified public alias merged automatically out of the box');
+    assert.equal(fixes[0].fixes[0].from, 'Sparrow');
+    assert.equal(fixes[0].fixes[0].to, 'Mara Vale');
+    assert.equal(fixes[0].fixes[0].automatic, true);
 });
 

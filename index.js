@@ -309,7 +309,7 @@ async function openPlayerCodex() {
         saveSettingsDebounced();
         await showTrackerOptions(getSettings, 'manual');
     }
-    showCodex({ onTrackingOptions: () => showTrackerOptions(getSettings, 'manual') });
+    showCodex({ onTrackingOptions: () => showTrackerOptions(getSettings) });
 }
 
 function bindSettingsUI() {
@@ -669,6 +669,7 @@ function bindSettingsUI() {
         event.preventDefault();
         showTrackerOptions(getSettings, event.currentTarget.checked);
     });
+    bindCheckbox('#momentum_world_autoMerge', () => settings.world.autoMerge !== false, v => { settings.world.autoMerge = v; }, refreshWorld);
     for (const key of ['trackAlife', 'trackProfiles', 'trackNews']) {
         bindCheckbox('#momentum_world_' + key, () => settings.world[key] !== false, v => { settings.world[key] = v; }, evaluateState);
     }
@@ -720,7 +721,7 @@ function migrateDefaults(settings) {
 
 async function init() {
     migrateDefaults(getSettings());
-    setTrackingOptionsHandler(() => showTrackerOptions(getSettings, 'manual'));
+    setTrackingOptionsHandler(() => showTrackerOptions(getSettings));
     initEngine(getSettings, {
         onCodex: openPlayerCodex,
         codexInfo: getCodexSummary,

@@ -24,7 +24,7 @@ const hooks = registerHooks({
         return { url: 'data:text/javascript,' + encodeURIComponent(host.get(specifier)), shortCircuit: true };
     },
 });
-const { showControlPanel } = await import('../modules/setupCheck.js').finally(() => hooks.deregister());
+const { showControlPanel, showTrackerOptions } = await import('../modules/setupCheck.js').finally(() => hooks.deregister());
 
 for (const [mounted, confirm] of [[false, true], [true, true], [true, false]]) {
     test('Hybrid preset preview with drawer mounted = ' + mounted + ', confirmed = ' + confirm, async t => {
@@ -78,3 +78,64 @@ for (const [mounted, confirm] of [[false, true], [true, true], [true, false]]) {
         if (mounted) assert.ok(input.checked);
     });
 }
+
+test('Update method · All chats persists as Automatic Codex across turns and never resets back to manual on reopen', async t => {
+    const settings = { enabled: true, engine: { ...HYBRID_COMBAT_DEFAULTS }, world: { enabled: false, frequency: 0, profile: '', autoMerge: true } };
+    let selectEl = null;
+    let previewEl = null;
+    const makeBox = () => {
+        const listeners = {};
+        selectEl = {
+            value: 'off',
+            addEventListener(type, fn) { listeners[type] = fn; },
+            triggerChange(val) { this.value = val; listeners.change?.(); },
+        };
+        previewEl = { innerHTML: '', querySelector: () => null };
+        return {
+            className: '',
+            innerHTML: '',
+            querySelector(sel) {
+                if (sel === '.momentum-track-mode') return selectEl;
+                if (sel === '.momentum-track-preview') return previewEl;
+                return null;
+            },
+        };
+    };
+    const original = globalThis.document;
+    t.after(() => {
+        delete globalThis.setupHost;
+        if (original === undefined) delete globalThis.document;
+        else globalThis.document = original;
+    });
+    globalThis.document = {
+        createElement: () => makeBox(),
+        querySelector: () => null,
+    };
+
+    // 1. User opens Tracking settings on first session (desired = 'manual'), switches dropdown to 'auto', and applies
+    globalThis.setupHost = {
+        getCurrentChatId: () => 'chat-1',
+        save() {},
+        refresh() {},
+        async callGenericPopup() {
+            assert.equal(selectEl.value, 'manual');
+            selectEl.triggerChange('auto');
+            return true;
+        },
+    };
+    const applied = await showTrackerOptions(() => settings, 'manual');
+    assert.equal(applied?.enabled, true);
+    assert.equal(settings.world.enabled, true);
+    assert.equal(settings.world.frequency, 1);
+
+    // 2. After sending messages, reopening Tracking settings (with no desired arg OR even with 'manual') stays on 'auto'!
+    const seenValues = [];
+    globalThis.setupHost.callGenericPopup = async () => {
+        seenValues.push(selectEl.value);
+        return false;
+    };
+    await showTrackerOptions(() => settings);
+    await showTrackerOptions(() => settings, 'manual');
+    assert.deepEqual(seenValues, ['auto', 'auto']);
+    assert.equal(settings.world.frequency, 1);
+});

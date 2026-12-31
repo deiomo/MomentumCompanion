@@ -371,8 +371,8 @@ function editProfile(entry, keys, submit, cancel) {
  *   onPin pins an NPC (null unpins) and returns the recomputed world.
  */
 export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, onCorrect = null, corrections = () => [], onUndo = null, health = null,
-    onMerge = null, getCompanions = () => [], autoMerge = () => false, setAutoMerge = null,
-    mergeProfiles = () => [], mergeProfile = () => '', setMergeProfile = null,
+    onMerge = null, getCompanions = () => [], autoMerge = () => true, setAutoMerge = null,
+    mergeProfiles = () => [], mergeProfile = () => '', mergeProfileOverride = null, setMergeProfile = null,
     trackingEnabled = null, onTrackingOptions = null, onUpdateNow = null } = {}) {
     let world = initialWorld;
     const root = el('div', 'momentum-codex');
@@ -843,10 +843,16 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             manualBox.append(el('div', 'momentum-muted', 'At least two NPCs are needed to merge.'));
         }
 
-        // Collapsible Auto-Merge Settings & Rules (keeps controls clean & out of the way!)
+        // Collapsible Auto-Merge Settings & Rules (automatic by default; collapsed to keep Merge screen clean)
         const settingsBox = el('details', 'momentum-codex-section');
-        settingsBox.open = Boolean(autoMerge() || mergeProfile());
-        const activeAutoSummary = [autoMerge() && 'verified aliases on', mergeProfile() && 'AI review on'].filter(Boolean).join(', ');
+        settingsBox.open = false;
+        const effectiveProfileId = mergeProfile();
+        const profiles = [...mergeProfiles()].sort((a, b) => a.name.localeCompare(b.name));
+        const activeProfileName = profiles.find(p => p.id === effectiveProfileId)?.name;
+        const activeAutoSummary = [
+            autoMerge() ? 'verified aliases on' : 'paused in this chat',
+            effectiveProfileId && (activeProfileName ? `AI review: ${activeProfileName}` : 'AI review on'),
+        ].filter(Boolean).join(', ');
         settingsBox.append(el('summary', '', 'Auto-merge settings & rules' + (activeAutoSummary ? ` (${activeAutoSummary})` : '')));
         const options = el('div', 'momentum-profile-editor');
         const automatic = el('input');
@@ -857,29 +863,38 @@ export function openCodex(initialWorld, { getPins = () => ({}), onPin = null, on
             if (!setAutoMerge?.(automatic.checked)) automatic.checked = autoMerge();
         });
         const autoLabel = el('label', 'momentum-profile-lock');
-        autoLabel.append(automatic, ' Auto-merge verified aliases in this chat (0 extra AI calls)');
-        options.append(autoLabel, el('small', 'momentum-muted', 'Merges locally after tracker updates when an alias is unique and backed by a confirmed public reveal or matching actor ID.'));
+        autoLabel.append(automatic, ' Auto-merge duplicate NPCs in this chat (on by default)');
+        options.append(autoLabel, el('small', 'momentum-muted', 'Merges verified public aliases locally (0 extra AI calls) and checks suspect duplicates automatically after tracker updates. Undoing an auto-merge pauses it in this chat.'));
         const aiRow = el('div', 'momentum-codex-tier');
-        const aiLabel = el('label', 'momentum-codex-tier', 'AI auto-merge in this chat:');
+        const aiLabel = el('label', 'momentum-codex-tier', 'AI auto-merge profile in this chat:');
         const connection = el('select', 'text_pole');
         connection.setAttribute('aria-label', 'AI auto-merge connection profile');
-        const profiles = [...mergeProfiles()].sort((a, b) => a.name.localeCompare(b.name));
-        connection.append(optionEl('Off', ''), ...profiles.map(p => optionEl(p.name, p.id)));
-        const selected = mergeProfile();
-        if (selected && !profiles.some(p => p.id === selected)) {
+        const overrideMode = mergeProfileOverride ? mergeProfileOverride() : (effectiveProfileId || '');
+        const autoOptionLabel = activeProfileName && overrideMode === 'auto'
+            ? `Automatic (${activeProfileName})`
+            : 'Automatic (tracker / active profile)';
+        connection.append(
+            optionEl(autoOptionLabel, 'auto'),
+            optionEl('Off in this chat', ''),
+            ...profiles.map(p => optionEl(p.name, p.id)),
+        );
+        const selected = overrideMode;
+        if (selected && selected !== 'auto' && !profiles.some(p => p.id === selected)) {
             const missing = optionEl('Missing profile (paused)', selected);
             missing.disabled = true;
             connection.append(missing);
         }
         connection.value = selected;
-        connection.disabled = !setMergeProfile || (!profiles.length && !selected);
+        connection.disabled = !setMergeProfile;
         connection.addEventListener('change', () => {
-            if (!setMergeProfile?.(connection.value)) connection.value = mergeProfile();
+            if (!setMergeProfile?.(connection.value)) {
+                connection.value = mergeProfileOverride ? mergeProfileOverride() : (mergeProfile() || '');
+            }
         });
         aiLabel.append(connection);
         aiRow.append(aiLabel);
-        options.append(aiRow, el('small', 'momentum-muted', 'Optional: sends two suspect NPC summaries + up to 8 chat excerpts (up to 1 extra request per tracker update outside combat). Party members, private identities and conflicting profiles always stay manual.'));
-        if (!profiles.length) options.append(el('small', 'momentum-muted', 'Create a SillyTavern Connection Profile to enable AI auto-merge.'));
+        options.append(aiRow, el('small', 'momentum-muted', 'Automatically uses your World Trackers / active Connection Profile when an explicit identity reveal appears in story prose (up to 1 extra request per tracker update outside combat). Party members, private identities and conflicting profiles always stay manual.'));
+        if (!profiles.length) options.append(el('small', 'momentum-muted', 'Create a SillyTavern Connection Profile to enable background AI duplicate review (verified alias merges still run automatically with 0 extra calls).'));
         options.append(el('small', 'momentum-muted', mergeExplanation));
         settingsBox.append(options);
 

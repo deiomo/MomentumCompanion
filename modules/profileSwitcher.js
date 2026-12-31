@@ -11,6 +11,12 @@ export function getConnectionProfiles() {
     return extension_settings.connectionManager?.profiles ?? [];
 }
 
+export function getActiveConnectionProfileId() {
+    const selected = extension_settings.connectionManager?.selectedProfile;
+    if (!selected) return '';
+    return getConnectionProfiles().some((profile) => profile.id === selected) ? selected : '';
+}
+
 export function resolveConnectionProfile(reference) {
     if (typeof reference !== 'string') return;
     const profiles = getConnectionProfiles();
