@@ -445,7 +445,8 @@ test('5,400-message multi-campaign RPG & HUD stress test across diverse recruits
                             const enemyCount = s.aftermath.recap
                                 ? s.aftermath.recap.defeated.length +
                                   s.aftermath.recap.killed.length +
-                                  s.aftermath.recap.yielded.length
+                                  s.aftermath.recap.yielded.length +
+                                  (s.aftermath.recap.fled?.length ?? 0)
                                 : 1;
                             if (s.aftermath.xp > M.awards[s.aftermath.cls ?? 'NORMAL BATTLE'] * Math.max(1, enemyCount)) {
                                 underdogWins++;

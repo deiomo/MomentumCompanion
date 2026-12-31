@@ -690,6 +690,131 @@ test('Hybrid alternatives prompt includes RPG_TALK verdicts and RPG_JOIN while o
     const strikePrompt = buildStatePrompt(strikeTurn);
     assert.match(strikePrompt, /check, ineffective, minor, meaningful, breakthrough, hostile/);
     assert.match(strikePrompt, /RPG_JOIN \{"name":"Exact Name"\}/);
+    assert.match(strikePrompt, /RPG_LEAVE \{"name":"Exact Name"\}/);
     assert.match(strikePrompt, /For a strike include target and verdict \(miss, glancing, hit, critical\)\./);
 });
+
+test('letting enemies flee or enemies retreating ends combat with victory recap, XP, and Nemesis tracking without misparsing as player FLEE', () => {
+    const solo = gm(
+        tag('JOIN', { name: 'Mira' }) +
+        tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: [{ name: 'Vane the Red', level: 4 }] }),
+    );
+
+    // Enemy-directed flee phrases must never trigger player FLEE
+    for (const phrase of [
+        'I lower my blade and let Vane the Red flee.',
+        'I let the enemies flee the battle.',
+        'Get out of here before I change my mind!',
+        'Run away while you still can!',
+    ]) {
+        const pendingState = run([solo, user(phrase)], { chatAction: 'code' });
+        assert.equal(pendingState.combat.pending.action, 'TALK', `expected TALK for: ${phrase}`);
+    }
+    assert.equal(run([solo, user('I turn and flee the battle!')], { chatAction: 'code' }).combat.pending.action, 'FLEE');
+
+    // 1. Freeform chat letting enemy flee with RPG_LEAVE alone (even while companion Mira still hasn't acted)
+    const leaveOnly = run([
+        solo,
+        user('I lower my weapon and let Vane the Red flee.'),
+        gm('Vane scrambles into the treeline. ' + tag('LEAVE', { name: 'Vane the Red' })),
+    ]);
+    assert.equal(leaveOnly.combat, null, 'combat ends immediately in victory when sole active enemy flees');
+    assert.equal(leaveOnly.aftermath?.outcome, 'victory');
+    assert.deepEqual(leaveOnly.aftermath?.recap?.fled, ['Vane the Red']);
+    assert.ok(leaveOnly.aftermath?.xp > 0, 'awards victory XP');
+    assert.equal(leaveOnly.nemeses?.[0]?.name, 'Vane the Red');
+    assert.equal(leaveOnly.nemeses?.[0]?.outcome, 'fled');
+    assert.match(buildStatePrompt(leaveOnly), /"fled":\["Vane the Red"\]/);
+
+    // 2. RPG_TALK + RPG_LEAVE (or RPG_LEAVE All enemies) on a multi-foe group
+    const duo = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: ['Raider 1', 'Raider 2'] }));
+    const groupLeave = run([
+        duo,
+        user('Drop everything and get out of here!'),
+        gm('Both raiders bolt into the brush. ' +
+            tag('TALK', { actor: 'Sol', target: 'Raider 1', verdict: 'breakthrough' }) +
+            tag('LEAVE', { name: 'All enemies' })),
+    ]);
+    assert.equal(groupLeave.combat, null);
+    assert.deepEqual(groupLeave.aftermath?.recap?.fled, ['Raider 1', 'Raider 2']);
+
+    // 3. RPG_ATTACK with kind:"flee" on enemy turn
+    const atkFlee = run([
+        solo,
+        user('[FIGHT → Vane the Red]'),
+        gm('Vane staggers and bolts! ' +
+            tag('FIGHT', { actor: 'Sol', target: 'Vane the Red', verdict: 'hit' }) +
+            tag('ATTACK', { attacker: 'Vane the Red', name: 'Bolts into the brush', kind: 'flee' })),
+    ]);
+    assert.equal(atkFlee.combat, null);
+    assert.deepEqual(atkFlee.aftermath?.recap?.fled, ['Vane the Red']);
+
+    // 4. Forgiving prose fallback when small model narrates enemy flight without RPG_LEAVE or RPG_ATTACK
+    const forgivingFlee = run([
+        solo,
+        user('I let them run away.'),
+        gm('Vane the Red turns tail and bolts away into the dark jungle.' +
+            tag('TALK', { actor: 'Sol', target: 'Vane the Red', verdict: 'breakthrough' })),
+    ]);
+    assert.equal(forgivingFlee.combat, null, 'forgiving mode closes combat when player lets foes flee and AI narrates flight');
+    assert.deepEqual(forgivingFlee.aftermath?.recap?.fled, ['Vane the Red']);
+
+    const taglessFlee = run([
+        solo,
+        user('I let Vane the Red flee.'),
+        gm('Vane the Red scrambles away into the undergrowth without looking back.'),
+    ]);
+    assert.equal(taglessFlee.combat, null, 'tagless forgiving reply also closes combat cleanly');
+
+    // 5. Partial flight keeps combat active for remaining attackers
+    const partial = run([
+        duo,
+        user('Run while you can!'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Raider 1', verdict: 'meaningful' }) +
+            tag('LEAVE', { name: 'Raider 1' }) +
+            tag('ATTACK', { attacker: 'Raider 2', name: ' desperate slash', target: 'Sol' })),
+    ]);
+    assert.ok(partial.combat, 'combat continues while Raider 2 remains active');
+    assert.equal(partial.combat.enemies.find(e => e.name === 'Raider 1')?.state, 'fled');
+    assert.equal(partial.combat.phase, 'defense');
+
+    // 6. Conditional offer ("if ...") and story-locked fights never auto-flee enemies
+    const conditional = run([
+        solo,
+        user('I will let Vane the Red flee if he drops the key.'),
+        gm('Vane hesitates, eyeing your blade, and bolts away? No, he waits for your move.' +
+            tag('TALK', { actor: 'Sol', target: 'Vane the Red', verdict: 'minor' })),
+    ]);
+    assert.ok(conditional.combat, 'withheld condition cannot auto-flee an enemy without an explicit tag');
+
+    const locked = gm(tag('ENCOUNTER', { class: 'BOSS', surrender: false, enemies: [{ name: 'Apex Warden', level: 12 }] }));
+    const lockedTry = run([
+        locked,
+        user('[TALK → Apex Warden] Leave us!'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Apex Warden', verdict: 'minor' }) +
+            tag('LEAVE', { name: 'Apex Warden' }) +
+            tag('ATTACK', { attacker: 'Apex Warden', name: 'Crushing Sweep', target: 'Sol' })),
+    ]);
+    assert.ok(lockedTry.combat, 'story-locked encounter blocks enemy flight');
+    assert.equal(lockedTry.combat.enemies[0].state, 'active');
+    assert.equal(lockedTry.combat.enemies[0].level, 12);
+});
+
+test('story encounter prompt requires explicit enemy level/tier above PC LV and parses high threat tiers', () => {
+    const storyPrompt = buildStatePrompt(run([]));
+    assert.match(storyPrompt, /enemies do NOT auto-scale above pc unless tagged — omitting "level"\/"tier" defaults foes to PC LV/);
+    assert.match(storyPrompt, /"overwhelming"\|"calamity"/);
+
+    const apex = run([
+        gm(tag('ENCOUNTER', {
+            class: 'BOSS',
+            random: false,
+            enemies: [{ name: 'Jungle Behemoth', tier: 'overwhelming', size: 'strong' }],
+        })),
+    ]);
+    const foe = apex.combat.enemies[0];
+    assert.equal(foe.level, 11, 'overwhelming tier adds +10 LV on uncapped story foe');
+    assert.ok(foe.maxHp >= 450, `expected high-LV strong BOSS HP >= 450, got ${foe.maxHp}`);
+});
+
 

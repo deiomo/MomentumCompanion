@@ -266,9 +266,10 @@ function renderRecap(state, keyboard) {
     }
     box.append(grid);
     for (const [label, names] of [
-        ['YIELDED', recap.yielded],
-        ['DEFEATED', recap.defeated],
-        ['KILLED', recap.killed],
+        ['YIELDED', recap.yielded ?? []],
+        ['FLED', recap.fled ?? []],
+        ['DEFEATED', recap.defeated ?? []],
+        ['KILLED', recap.killed ?? []],
     ]) {
         if (!names.length) continue;
         const line = el('div', 'momentum-recap-foes');

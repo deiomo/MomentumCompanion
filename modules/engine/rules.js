@@ -289,6 +289,7 @@ const LEVEL_TIER_OFFSETS = {
     alpha: 2,
     captain: 3,
     monstrous: 3,
+    giant: 3,
     elite: 4,
     champion: 4,
     commander: 4,
@@ -297,15 +298,22 @@ const LEVEL_TIER_OFFSETS = {
     apex: 4,
     colossal: 4,
     elder: 5,
+    boss: 5,
     legendary: 6,
     mythic: 6,
     grandmaster: 6,
     archmage: 6,
     warlord: 6,
     ancient: 6,
+    deadly: 6,
+    lethal: 6,
+    titan: 8,
+    titanic: 8,
     overwhelming: 10,
     calamity: 12,
+    catastrophic: 12,
     demigod: 15,
+    godlike: 15,
 };
 
 /**
@@ -1628,7 +1636,11 @@ const ENEMY_STATUS_TRICK_RE =
 const ENEMY_SKIP_MOVE_RE =
     /\b((?:weapon|gun|pistol|rifle|crossbow|bow)\s+jam(?:s|med|ming)?|jammed\s+(?:weapon|gun|pistol|rifle|trigger)|misfire[sd]?|cower(?:s|ing)?(?:\s+in\s+(?:fear|terror|corner))?|hesitat(?:e|es|ed|ing)|stagger(?:s|ed|ing)?\s+back|reel(?:s|ed|ing)?\s+back|catch(?:es|ing)?\s+(?:his|her|its|their)\s+breath|gasping\s+for\s+(?:air|breath)|fumble[sd]?\s+(?:weapon|blade|gun|reload))\b/i;
 
+const ENEMY_FLEE_MOVE_RE =
+    /\b(?:flee(?:s|ing)?(?:\s+(?:the\s+)?(?:fight|battle|combat|scene|field|room|woods|alley|into\b|from\b))?|run(?:s|ning)?\s+away|ran\s+away|bolt(?:s|ing)?\s+(?:from|out\s+of|into\b)|turn(?:s|ed|ing)?\s+tail(?:\s+and\s+(?:run|flee|bolt)\w*)?|rout(?:ed|s)?|make(?:s|ing)?\s+a\s+run\s+for\s+it|escape(?:s|d|ing)?\s+(?:the\s+)?(?:fight|battle|combat|scene|field))\b/i;
+
 const SKIP_TURN_KINDS = new Set(['skip', 'pass', 'wait', 'none', 'idle', 'hesitate', 'stagger', 'jam', 'fumble']);
+const FLEE_COMBAT_KINDS = new Set(['flee', 'fled', 'escape', 'escaped', 'rout', 'routed']);
 
 const NON_DAMAGING_KINDS = new Set([
     'tactical',
@@ -1686,11 +1698,39 @@ export function classifyEnemyMove(attackName, data = {}, { nsfw = false } = {}) 
     const rawKind = String(data?.kind ?? data?.type ?? data?.category ?? '')
         .trim()
         .toLowerCase();
+    const coverRetreat =
+        /\b(?:take|taking|duck(?:ing)?\s+into|retreat(?:ing)?\s+to|fall(?:ing)?\s+back\s+to)\s+(?:cover|range|far|the\s+back(?:line)?)\b/i.test(
+            name,
+        );
     const explicitSkip =
         SKIP_TURN_KINDS.has(rawKind) ||
         data?.skip === true ||
         /^(true|yes|1)$/i.test(String(data?.skip ?? '').trim());
     const hasStrikeWord = DAMAGING_STRIKE_WORD_RE.test(name);
+    const explicitFlee =
+        FLEE_COMBAT_KINDS.has(rawKind) ||
+        (rawKind === 'retreat' && !coverRetreat) ||
+        data?.flee === true ||
+        data?.fled === true ||
+        data?.escaped === true ||
+        /^(true|yes|1)$/i.test(String(data?.flee ?? data?.fled ?? '').trim());
+    const inferredFlee =
+        !explicitHasDamage &&
+        !hasStrikeWord &&
+        !coverRetreat &&
+        (explicitSkip || explicitNoDamage || (!data?.target && !data?.targets?.length)) &&
+        ENEMY_FLEE_MOVE_RE.test(name);
+    if (explicitFlee || inferredFlee) {
+        return {
+            nonDamaging: true,
+            skipTurn: true,
+            fleeCombat: true,
+            kind: 'flee',
+            status: null,
+            selfStatus: null,
+            selfHeal: false,
+        };
+    }
     if (explicitSkip || (!explicitHasDamage && !hasStrikeWord && ENEMY_SKIP_MOVE_RE.test(name))) {
         return {
             nonDamaging: true,

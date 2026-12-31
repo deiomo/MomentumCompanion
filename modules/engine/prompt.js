@@ -1145,14 +1145,14 @@ function defaultAftermathLine(s, { choicesActive = true } = {}) {
 function defaultCombatOpenLine(s) {
     const maxEnemies = getMaxEnemies(s);
     const hordeMin = getHordeThreshold(s);
-    return `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; optional "level":N [uncapped on story foes — e.g. a LV 1 party can meet a LV 20 veteran, master, or apex monster] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" on any foe/creature stronger or weaker than pc, plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage.`;
+    return `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; IMPORTANT: enemies do NOT auto-scale above pc unless tagged — omitting "level"/"tier" defaults foes to PC LV, so whenever lore or the scene establishes any foe/creature stronger or weaker than pc you MUST set explicit "level":N [uncapped on story foes — e.g. a LV 1 party facing a 10x stronger threat, veteran, master, or apex monster needs a high "level" like 10–25+, matching "class":"MINI-BOSS"|"BOSS", and "random":false if overriding a pending random encounter] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary"|"overwhelming"|"calamity", plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage.`;
 }
 
 function defaultCombatArenaLine(s) {
     const maxComp = getMaxCompanions(s);
     const maxEnemies = getMaxEnemies(s);
     const hordeMin = getHordeThreshold(s);
-    return `No story menus. Show contact or intent and stop at the next decision. {OUTCOME_RULE} Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if one leaves; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`;
+    return `No story menus. Show contact or intent and stop at the next decision. {OUTCOME_RULE} Emit RPG_JOIN {"name":"...","level":N} if an ally joins mid-fight (max ${maxComp} ${maxComp === 1 ? 'companion' : 'companions'}, optional "level" for veteran recruits; or RPG_LEAVE {"name":"..."} if a companion leaves or an active enemy flees/retreats from battle — fleeing foes leave combat immediately without attacking, ending combat if no active foes remain; max ${maxEnemies} active ${maxEnemies === 1 ? 'enemy' : 'enemies'}, ${hordeMin}+ = "size":"horde"), RPG_POS {"target":"Combatant","pos":"near"|"far"|"cover","spot":"short landmark"} if a combatant repositions or shifts arena cover/landmarks (and update RPG_ENV when cover objects are destroyed or smashed), and update RPG_CLOTHING {"target":"member","outfit":"..."} if clothing is torn, shifted, or removed.`;
 }
 
 function defaultDefenseJudgeLine() {
@@ -1197,7 +1197,7 @@ function defenseForecastRow(r) {
 function hybridTurn(s) {
     const c = s.combat;
     if (!c) return [
-        'Hybrid GM. Resolve only committed actions by intent and world logic. Preserve established abilities and limitations. Register changes once when caused. For a committed opening strike, include one FIGHT, SHOOT or offensive ITEM verdict immediately after RPG_ENCOUNTER and RPG_ENV. The engine owns rolls, resources and progression.',
+        'Hybrid GM. Resolve only committed actions by intent and world logic. Preserve established abilities and limitations. Register changes once when caused. For a committed opening strike, include one FIGHT, SHOOT or offensive ITEM verdict immediately after RPG_ENCOUNTER and RPG_ENV. Set explicit enemy "level" (uncapped on story foes) or "tier" plus matching "class" ("MINI-BOSS" or "BOSS") whenever opponents outclass or underlevel the party — omitting "level" defaults them to PC LV. The engine owns rolls, resources and progression.',
         'Record ordinary props with slot "item" and consumable true only for single uses. Keep equipment and established effects consistent.',
         ...(!s.enemyTraits ? ['Assign armored or cleave on individual encounter entries only when justified by equipment, size or tactics.'] : []),
     ];
@@ -1212,7 +1212,7 @@ function hybridTurn(s) {
     if (c.phase === 'defense') return lines;
     if (c.phase === 'player') lines.push(
         'Accept unlisted actions. Use RPG_ACT for tricks, gestures or interactions with verdict ineffective/minor/meaningful/breakthrough/hostile. Use a paid SKILL for special powers. Update RPG_ENV when terrain or props change. Stop for each waiting ally.',
-        'Stop on the last foe’s defeat, surrender or escape. Otherwise telegraph attacks only after all ready actors act. Wait for a separate defense reply.');
+        'Stop on the last foe’s defeat, surrender or escape (emit RPG_LEAVE {"name":"Exact Foe"} for any enemy that flees or is allowed to flee; fleeing foes leave combat immediately). Otherwise telegraph attacks only after all ready actors act. Wait for a separate defense reply.');
     const able = activeEnemies(s).filter(e => canAttack(s, e));
     if (c.pending?.action === 'TALK' || c.pending?.needsIntent) {
         const swayable = able.filter(e => canBuildResolve(c, e));
@@ -1234,7 +1234,7 @@ function hybridTurn(s) {
     if (c.skippedAttackers?.length) lines.push('Already passed this round, omit their moves: ' + c.skippedAttackers.join(', ') + '.');
     if (able.length && (c.phase === 'enemy' || ready.every(name => name === actor?.name || (c.pending?.team ?? c.pending?.hint?.team)?.includes(name)))) {
         lines.push('Match each RPG_ATTACK to a move and target actually shown in the scene. If an able foe freezes or holds back for the turn, show that and emit ' +
-            event('ATTACK', { attacker: able.length === 1 ? able[0].name : 'foe name', kind: 'skip' }) + ' with no target. Never invent a hit.');
+            event('ATTACK', { attacker: able.length === 1 ? able[0].name : 'foe name', kind: 'skip' }) + ' with no target (or RPG_LEAVE {"name":"foe name"} if they flee the battle). Never invent a hit.');
     }
     if (s.codeEnemyAdapt === false && actor?.recent?.length) {
         const recent = actor.recent.slice(0, 3).map(r => String(r.description || r.name || '').slice(0, 65)).filter(Boolean);
@@ -1390,7 +1390,8 @@ function storyLines(
     }
     if (s.aftermath) {
         const { outcome, recap, drop } = s.aftermath;
-        const { yielded, defeated, killed } = recap ?? {};
+        const { yielded, fled, defeated, killed } = recap ?? {};
+        const outcomeRecap = fled?.length ? { yielded, fled, defeated, killed } : { yielded, defeated, killed };
         const label =
             {
                 victory: 'VICTORY',
@@ -1407,7 +1408,7 @@ function storyLines(
         lines.push(
             `BATTLE OVER — ${label}. combat has ended; leave battle turns behind and ignore any unfinished enemy attack cue from the final combat reply.`,
             'confirmed outcome: ' +
-                JSON.stringify({ yielded, defeated, killed }) +
+                JSON.stringify(outcomeRecap) +
                 '. keep defeated foes distinct from killed foes. respect any agreed terms. rewards are already recorded.',
             aftermathBase + captiveAftermathNote,
         );
@@ -1440,9 +1441,9 @@ function storyLines(
 function aiOutcomeRules(s) {
     const c = s.combat;
     const changeRule = 'Every player action and defense event requires "changes": an array of signed integer deltas, one row per affected target, [] for no change. Use hp, momentum (party only), resolve (enemy only). Omit unchanged fields. Never send totals. Exact names only. Use targetSide for names shared across sides.';
-    const attackRule = 'After the last ready ally, telegraph one RPG_ATTACK per surviving capable enemy with attacker, name, target (exact standing member or ALL), damage (integer maximum per target, 0 for tactics), optional status on impact. Account for taunts, concealment and range before choosing. Match the narrated target exactly. Stop before impact. For a deliberate pass use {"attacker":"exact foe","kind":"skip"}. No attack on victory.';
+    const attackRule = 'After the last ready ally, telegraph one RPG_ATTACK per surviving capable enemy with attacker, name, target (exact standing member or ALL), damage (integer maximum per target, 0 for tactics), optional status on impact. Account for taunts, concealment and range before choosing. Match the narrated target exactly. Stop before impact. For a deliberate pass use {"attacker":"exact foe","kind":"skip"} (or emit RPG_LEAVE {"name":"exact foe"} if an enemy flees the battle). No attack on victory.';
     if (!c) return [
-        'When starting a fight, choose each enemy’s starting hp inside RPG_ENCOUNTER. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
+        'When starting a fight, set each enemy’s "level" (uncapped on story foes; omitting defaults to PC LV) and starting "hp" inside RPG_ENCOUNTER, escalating "class" to MINI-BOSS or BOSS whenever opponents outclass the party. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
         'Only for an actual opening strike or thrown item, add changes to RPG_FIGHT, RPG_SHOOT or RPG_ITEM after RPG_ENCOUNTER. ' + changeRule,
         'For surprise respect the free player ambush. For enemy ambushes include the incoming move. ' + attackRule,
     ];
@@ -1479,7 +1480,7 @@ function aiOutcomeRules(s) {
             changeRule,
             'RPG_FIGHT or RPG_SHOOT: miss, glancing, hit or critical. A solid basic hit usually deals 3–6 HP at LV 1. RPG_SKILL: tier quick/strong/ultimate, targets, name and verdict clean/partial/fizzle. Companion charges 25/50/100 M once (ultimate LV 3+). Never subtract costs. Award 5–20 M for effective basic actions or defense, 0 for items and skills.',
             'RPG_ITEM needs exact item and target. Respect registered effects, offensive verdict hit/glancing/miss. For improvised use include effect damage/status/buff/utility and status if applicable. Never duplicate with RPG_TAKE.',
-            'RPG_TALK or RPG_ACT covers gestures, environment, negotiation and recruitment. CHECK reveals tactical hints, +0 Resolve. Ineffective +0, minor +5–15, meaningful +20–40, breakthrough +50–100, hostile negative. Reduce repeats. MINI-BOSS cap 25 (team or breakthrough 50), BOSS cap 10 (team 25), CLIMAX locked. Allow a credible path to surrender or recruitment where eligible; if an enemy agrees to defect/join the party mid-battle, emit RPG_JOIN {"name":"Exact Name"} (they leave the enemy side immediately; omit RPG_ATTACK if no foes remain).',
+            'RPG_TALK or RPG_ACT covers gestures, environment, negotiation and recruitment. CHECK reveals tactical hints, +0 Resolve. Ineffective +0, minor +5–15, meaningful +20–40, breakthrough +50–100, hostile negative. Reduce repeats. MINI-BOSS cap 25 (team or breakthrough 50), BOSS cap 10 (team 25), CLIMAX locked. Allow a credible path to surrender, flight or recruitment where eligible; if an enemy agrees to defect/join the party mid-battle, emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"Exact Name"} if an enemy flees or is allowed to flee; they leave the enemy side immediately — omit RPG_ATTACK if no foes remain).',
             'RPG_SURRENDER demands yields/refuses only at 100% Resolve or the HP threshold. RPG_YIELD offers accepted/refused. RPG_FLEE success/failed against normal or mini-boss if mobile. RPG_GUARD and RPG_SKIP take one turn. If uncertain ask and omit events.',
             'Format example only: <!-- RPG_FIGHT {"actor":"member","target":"foe","verdict":"hit","changes":[{"target":"foe","hp":-4},{"target":"member","momentum":15}]} -->');
         if (hint.improvise) lines.push('Improvised item: include effect, status if applicable, verdict hit/glancing/miss, and consume true only if spent.');
@@ -1962,9 +1963,9 @@ function statePrompt(
             TALK:
                 `Non-attack / dialogue turn${p.target && !p.targetFlexible ? ` (addressed to ${p.target})` : ''}${p.description ? `: "${p.description}"` : ''} — ${talkWhoLabel} ${isTeamTalk ? 'are' : 'is'} speaking or acting non-violently rather than attacking (do NOT narrate ${talkWhoLabel} attacking and do NOT emit RPG_FIGHT).` +
                 talkResolveClause +
-                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party (including a swayed foe at 100% Resolve) emit RPG_JOIN {"name":"Exact Name"} — a defecting enemy leaves the enemy side immediately, ending the battle if no other enemies remain (omit RPG_ATTACK for them); emit RPG_LEAVE {"name":"..."} if a companion leaves; if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS"${s.contextualCombat ? '' : ',"turns":1'}}.`,
+                ` Play out the speech and reactions naturally: if an NPC or defecting foe agrees to join the party (including a swayed foe at 100% Resolve) emit RPG_JOIN {"name":"Exact Name"} — a defecting enemy leaves the enemy side immediately, ending the battle if no other enemies remain (omit RPG_ATTACK for them); if an active enemy flees/retreats or is allowed to flee, emit RPG_LEAVE {"name":"Exact Name"} for each fleeing foe (ending the battle immediately if no other enemies remain — omit RPG_ATTACK for them); emit RPG_LEAVE {"name":"..."} if a companion leaves; if words rattle, charm, fluster, distract, or provoke a foe you may emit RPG_STATUS {"target":"Foe","status":"STATUS"${s.contextualCombat ? '' : ',"turns":1'}}.`,
             SKIP: p.talk
-                ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"..."} if a companion leaves).`
+                ? `Non-attack / dialogue turn (${actor.name} is speaking or recruiting rather than attacking — do NOT narrate ${actor.name} attacking and do NOT emit RPG_FIGHT). Play out the speech or interaction naturally, and if an NPC agrees to join the party emit RPG_JOIN {"name":"Exact Name"} (or RPG_LEAVE {"name":"Exact Name"} if a companion leaves or an active enemy flees/is allowed to flee).`
                 : 'Wait. Emit RPG_SKIP {}.',
             FLEE: 'Emit RPG_FLEE {}. The escape ' + (p.success ? 'succeeded. Battle over — stop after RPG_FLEE. No attacks.' : 'failed.'),
             YIELD:

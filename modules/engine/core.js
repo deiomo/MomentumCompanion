@@ -842,7 +842,7 @@ function applyCarry(state, carry) {
             if (!raw || typeof raw !== 'object') continue;
             const name = cleanEntityName(raw.name, 40);
             if (!name) continue;
-            const outcome = raw.outcome === 'yielded' ? 'yielded' : 'defeated';
+            const outcome = raw.outcome === 'yielded' || raw.outcome === 'fled' ? raw.outcome : 'defeated';
             const cls = R.normalizeClass(raw.cls);
             const count = int(raw.count, 1, 999, 1);
             const lv = toInt(raw.level);
@@ -3685,7 +3685,13 @@ function mostInjuredPartyMember(state, fallback = null) {
 }
 
 const FREEFORM_FLEE_RE =
-    /^(?:i\s+|we\s+)?(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|get\s+out\s+of\s+here|sprint\s+for\s+the\s+exit)\b|\b(?:try\s+to\s+(?:flee|run\s+away|escape)|turn\s+and\s+(?:flee|run|bolt)|flee\s+(?:from\s+)?(?:the\s+)?(?:fight|battle|combat))\b/i;
+    /^(?:(?:i|we)\s+(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|get\s+out\s+of\s+here|sprint\s+for\s+the\s+exit)|let['’]?s\s+(?:flee|run\s+away|get\s+out\s+of\s+here|bolt|book\s+it)|(?:flee|run\s+away|escape|bolt|make\s+a\s+run\s+for\s+it|book\s+it|sprint\s+for\s+the\s+exit))\b|\b(?:(?:i|we)\s+(?:try\s+to\s+(?:flee|run\s+away|escape)|turn\s+and\s+(?:flee|run|bolt))|^try\s+to\s+(?:flee|run\s+away|escape)|^turn\s+and\s+(?:flee|run|bolt)|^flee\s+(?:from\s+)?(?:the\s+)?(?:fight|battle|combat))\b/i;
+const PLAYER_LET_ENEMY_FLEE_RE =
+    /\b(?:(?:let|lets|letting|allow|allows|allowing|permit|permits|permitting|watch|watches|watching)\s+(?:him|her|them|it|the\s+[\w\s'-]{1,32}?|all\s+of\s+them|everyone|[\p{Lu}][\p{L}\p{N}'-]*(?:\s+(?:the\s+|of\s+)?[\p{L}\p{N}'-]+){0,3}?)\s+(?:to\s+)?(?:flee|run(?:\s+away|\s+off)?|escape|bolt|retreat|go(?:\s+free)?|leave|live|walk(?:\s+away)?)|(?:tell|tells|telling|order|orders|ordering|warn|warns|warning|urge|urges|urging|scare|scares|scaring|chase|chases|chasing|drive|drives|driving)\s+(?:him|her|them|it|the\s+[\w\s'-]{1,32}?|all\s+of\s+them|[\p{Lu}][\p{L}\p{N}'-]*(?:\s+(?:the\s+|of\s+)?[\p{L}\p{N}'-]+){0,3}?)\s+(?:to\s+|into\s+|away\b|off\b)(?:flee\w*|run\w*|escape\w*|bolt\w*|retreat\w*|get\s+out|leave\w*)?|get\s+out\s+of\s+here\s*(?:before|while|,|!|$)|(?:run|flee)\s+(?:away\s+)?(?:while|before)\s+you\b|flee\s+for\s+your\s+lives?)\b/iu;
+const PROSE_ENEMY_FLED_RE =
+    /\b(?:flee(?:s|ing)?|fled|run(?:s|ning)?\s+(?:away|off|for\s+(?:it|the\s+\w+|their\s+lives?))|ran\s+(?:away|off)|bolt(?:s|ed|ing)?\s+(?:away|off|into|out|down|through|for)|scrambl(?:es?|ed|ing)\s+(?:away|off|into|out|back)|retreat(?:s|ed|ing)?\s+(?:into|down|out|away|from)|turn(?:s|ed)?\s+(?:tail|and\s+(?:run|ran|flee|fled|bolt\w*))|disappear(?:s|ed)?\s+into|vanish(?:es|ed)?\s+into|limp(?:s|ed)?\s+(?:away|off|into)|stagger(?:s|ed)?\s+(?:away|off|into)|sprint(?:s|ed)?\s+(?:away|off|into)|make(?:s)?\s+a\s+run\s+for\s+it|made\s+a\s+run\s+for\s+it)\b/i;
+const PROSE_REFUSED_FLEE_RE =
+    /\b(?:refus(?:es?|ed)\s+to\s+(?:flee|run|leave|retreat|back\s+down)|stand(?:s)?\s+(?:his|her|its|their)\s+ground|stood\s+(?:his|her|its|their)\s+ground|won['’]?t\s+(?:flee|run|retreat|back\s+down)|doesn['’]?t\s+(?:flee|run|budge|move)|do\s+not\s+(?:flee|run)|spit(?:s)?\s+at\s+your\s+mercy|laugh(?:s|ed)?\s+off)\b/i;
 const FREEFORM_YIELD_RE =
     /\b(?:i\s+(?:surrender|yield|give\s+up|lay\s+down\s+my\s+(?:arms|weapons?)|drop\s+my\s+(?:weapons?|sword|blade|gun|pistol|rifle|knife|staff|bow)\s+and\s+(?:surrender|yield|give\s+up))|we\s+(?:surrender|yield|give\s+up|lay\s+down\s+our\s+(?:arms|weapons?))|raise\s+(?:my|our)\s+hands\s+(?:and\s+)?(?:surrender|yield|in\s+surrender))\b/i;
 const FREEFORM_SURRENDER_RE =
@@ -4012,8 +4018,14 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
     }
     const namedFoe = matchedFoes.length === 1 ? matchedFoes[0] : null;
 
+    const isPureQuotedSpeech = /^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i;
+    const enemyDirectedFlee =
+        PLAYER_LET_ENEMY_FLEE_RE.test(raw) ||
+        isPureQuotedSpeech ||
+        /\b(?:while|before)\s+you\b|\byour\s+lives?\b/i.test(raw);
+
     // 2. Escape / Flee ("I turn and run away!", "flee the battle")
-    if (!hasStrike && FREEFORM_FLEE_RE.test(raw)) {
+    if (!hasStrike && !enemyDirectedFlee && FREEFORM_FLEE_RE.test(raw)) {
         if (M.canFlee(c, actor)) return { action: 'FLEE' };
         const escapeTierNeeded = M.ordinary(c.cls) ? 1 : 2;
         if (!c.locked && maxAffordableSkillTier(state, [actor]) >= escapeTierNeeded) {
@@ -4050,13 +4062,21 @@ export function inferFreeformCommand(state, actor, strippedText, { movedPos = nu
         };
     }
 
+    // 3b. Letting or ordering enemies to flee ("I let them flee", "Get out of here while you can!")
+    if (!hasStrike && PLAYER_LET_ENEMY_FLEE_RE.test(raw)) {
+        return {
+            action: 'TALK',
+            ...(namedFoe ? { target: namedFoe.name } : {}),
+            description: cleanText(fullRaw, 240),
+        };
+    }
+
     // 4. Pure defensive guard ("I raise my shield and brace for impact")
     if (!hasStrike && FREEFORM_DEFEND_RE.test(raw) && !FREEFORM_SUPPORT_SKILL_RE.test(raw) && !FREEFORM_MAGIC_SKILL_RE.test(raw)) {
         return { action: 'DEFEND' };
     }
 
     // 5. Explicit recruitment or pure quoted dialogue without combat/magic keywords
-    const isPureQuotedSpeech = /^["“”'‘’][\s\S]+["“”'‘’][.!?]*$/.test(raw) && !/\b(fight|kill|die)\b/i.test(raw);
     if (!hasStrike && (RECRUIT_INTENT_RE.test(raw) || isPureQuotedSpeech)) {
         return { action: 'TALK', description: cleanText(fullRaw, 240) };
     }
@@ -4435,13 +4455,21 @@ function decideChatAction(state, pending, tag) {
         if ((effect === 'escape' && !scope.escape) || (effect === 'persuade' && !scope.persuade)) return null;
         return cmd;
     }
-    if (action === 'SURRENDER' && !['yields', 'refuses'].includes(norm(data.verdict))) return null;
+    if (action === 'SURRENDER' && !['yields', 'refuses'].includes(norm(data.verdict)) && !isEnemyFleeVerdict(data.verdict)) return null;
     if (action === 'YIELD' && !['accepted', 'refused', 'accept', 'refuse', 'rejected'].includes(norm(data.verdict))) return null;
     if (action === 'FIGHT' || action === 'SHOOT') {
         if (!Object.hasOwn(R.FIGHT_VERDICTS, norm(data.verdict))) return null;
     }
-    if (['FIGHT', 'SHOOT', 'SURRENDER'].includes(action) || (action === 'TALK' && target)) {
+    const talkAllFled =
+        action === 'TALK' &&
+        target &&
+        /^(?:all(?:\s+(?:enemies|foes))?)$/i.test(String(target).trim()) &&
+        (isEnemyFleeVerdict(data.verdict) || isBoolTrue(data.fled) || isBoolTrue(data.escaped));
+    if (['FIGHT', 'SHOOT', 'SURRENDER'].includes(action) || (action === 'TALK' && target && !talkAllFled)) {
         if (exactMatches(foes, target).length !== 1 || (hint.target && !sameName(target, hint.target))) return null;
+        cmd.target = target;
+    } else if (talkAllFled) {
+        if (hint.target) return null;
         cmd.target = target;
     }
     return cmd;
@@ -5356,6 +5384,31 @@ function doYield(state, data, rng, events) {
     say(events, 'warn', `${actor.name} surrendered.`);
     endCombat(state, 'surrender', rng, events);
 }
+const ENEMY_FLEE_VERDICTS = new Set([
+    'fled',
+    'flees',
+    'flee',
+    'escaped',
+    'escapes',
+    'escape',
+    'retreated',
+    'retreats',
+    'retreat',
+    'routed',
+]);
+const isEnemyFleeVerdict = (v) => ENEMY_FLEE_VERDICTS.has(norm(v));
+
+function fleeEnemy(state, enemy, events) {
+    if (!state.combat || !enemy || enemy.state !== 'active' || state.combat.locked) return false;
+    enemy.state = 'fled';
+    clearCombatSpot(enemy);
+    clearEngagementWith(state, enemy.name);
+    state.combat.attacks = state.combat.attacks.filter((a) => identityKey(a.attacker) !== identityKey(enemy.name));
+    useUp(enemy, 'HESITANT');
+    say(events, 'info', `${enemy.name} fled!`);
+    return true;
+}
+
 function demand(state, data, rng, events) {
     const foes = activeEnemies(state);
     const p = state.combat.pending;
@@ -5371,6 +5424,11 @@ function demand(state, data, rng, events) {
             (foes.length === 1 ? foes[0] : null);
     }
     if (!enemy || !M.canDemand(enemy) || state.combat.locked) return;
+    if (isEnemyFleeVerdict(data.verdict) || (norm(data.verdict) === 'yields' && (isBoolTrue(data.fled) || isBoolTrue(data.escaped)))) {
+        fleeEnemy(state, enemy, events);
+        useTurn(state, currentActor(state), events);
+        return;
+    }
     if (norm(data.verdict) === 'yields') {
         enemy.state = 'yielded';
         clearCombatSpot(enemy);
@@ -5740,6 +5798,36 @@ function doTalk(state, data, rng, events) {
           ? active[0]
           : null;
 
+    if (!combat.locked && (isEnemyFleeVerdict(data?.verdict) || isBoolTrue(data?.fled) || isBoolTrue(data?.escaped))) {
+        const fledTargets = [];
+        const addFoe = (f) => {
+            if (f && !fledTargets.includes(f)) fledTargets.push(f);
+        };
+        if (Array.isArray(data?.targets) && data.targets.length) {
+            for (const rawT of data.targets) {
+                const q = cleanQueryName(rawT, 40);
+                if (/^(?:all(?:\s+(?:enemies|foes))?)$/i.test(q)) {
+                    for (const f of active) addFoe(f);
+                } else {
+                    addFoe(findEnemy(combat, q, { activeOnly: true }));
+                }
+            }
+        } else if (/^(?:all(?:\s+(?:enemies|foes))?)$/i.test(who)) {
+            for (const f of active) addFoe(f);
+        } else if (targetEnemy) {
+            addFoe(targetEnemy);
+        } else if (!who && active.length >= 1) {
+            for (const f of active) addFoe(f);
+        }
+        if (fledTargets.length) {
+            for (const f of fledTargets) fleeEnemy(state, f, events);
+            const momGain = R.RESOLVE_MOMENTUM_GAIN.meaningful;
+            if (momGain > 0) team.forEach((m) => M.change(m, momGain, events));
+            team.forEach((m) => useTurn(state, m, events));
+            return;
+        }
+    }
+
     if (!targetEnemy || !wantsResolveEval) {
         say(events, 'info', who ? `${whoLabel} spoke to ${who}.` : `${whoLabel} spoke.`);
         team.forEach((m) => useTurn(state, m, events));
@@ -5977,7 +6065,7 @@ function aiAction(state, pending, tag, rng, events, free = false) {
     const changes = readChanges(state, data, { action: tag.name, targets, team });
     if (!changes) return false;
     if (action === 'SURRENDER') {
-        if (!['yields', 'refuses'].includes(data.verdict)) return false;
+        if (!['yields', 'refuses'].includes(norm(data.verdict)) && !isEnemyFleeVerdict(data.verdict)) return false;
         demand(state, data, rng, events);
         return state.combat.acted.includes(actor.name);
     }
@@ -6002,6 +6090,14 @@ function aiAction(state, pending, tag, rng, events, free = false) {
             clearEngagementWith(state, scope.enemy.name);
             say(events, 'info', scope.enemy.name + ' yielded.');
         }
+    }
+    if (action === 'TALK' && !state.combat.locked && (isEnemyFleeVerdict(data.verdict) || isBoolTrue(data.fled) || isBoolTrue(data.escaped))) {
+        const active = activeEnemies(state);
+        const rawT = cleanQueryName(target ?? '', 40);
+        const toFlee = !rawT || /^(?:all(?:\s+(?:enemies|foes))?)$/i.test(rawT)
+            ? active
+            : [findEnemy(state.combat, rawT, { activeOnly: true })].filter(Boolean);
+        for (const f of toFlee) fleeEnemy(state, f, events);
     }
     if (item) spendAiItem(state, item, pending.propUse?.consume, events);
     if (!free) for (const m of team) useTurn(state, m, events);
@@ -6040,8 +6136,24 @@ function doAttack(state, data, rng, events) {
         say(events, 'warn', 'An enemy attack outside combat was ignored.');
         return;
     }
-    if (!activeEnemies(state).length || waitingMembers(state).length) return;
+    if (!activeEnemies(state).length) return;
     const rawAttacker = cleanQueryName(data.attacker ?? data.enemy, 40);
+    const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
+    const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
+    const moveInfo = R.classifyEnemyMove(name, data, { nsfw: Boolean(state.nsfw) });
+    if (moveInfo.fleeCombat && !combat.locked) {
+        const fleeingAttacker =
+            rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker)
+                ? findEnemy(combat, rawAttacker, { activeOnly: true })
+                : !waitingMembers(state).length
+                  ? activeEnemies(state).find((e) => !combat.attacks.some((a) => a.attacker === e.name))
+                  : null;
+        if (fleeingAttacker && (!state.aiOutcomes || (rawAttacker && sameName(fleeingAttacker.name, rawAttacker)))) {
+            fleeEnemy(state, fleeingAttacker, events);
+        }
+        return;
+    }
+    if (waitingMembers(state).length) return;
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
         attacker = activeEnemies(state).find((e) => canAttack(state, e) && !combat.attacks.some((a) => a.attacker === e.name));
@@ -6049,9 +6161,6 @@ function doAttack(state, data, rng, events) {
     if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
 
     const standing = state.party.filter((m) => !m.downed);
-    const rawAttackName = cleanQueryName(data.name ?? data.attack, 50);
-    const name = rawAttackName && !PLACEHOLDER_MOVE_RE.test(rawAttackName) ? rawAttackName : 'Attack';
-    const moveInfo = R.classifyEnemyMove(name, data, { nsfw: Boolean(state.nsfw) });
     const autoStatuses = state.codeAutoStatuses !== false;
     const explicitHitStatus = partyDebuff(state, data.status ?? data.debuff ?? data.inflict);
     if (state.aiOutcomes && (!rawAttacker || !sameName(attacker.name, rawAttacker) ||
@@ -6363,7 +6472,7 @@ function doDefend(state, data, rng, events) {
                 if (verdict === 'full' || (verdict === 'glancing' && attack.moveKind === 'status')) {
                     if (attack.moveKind === 'buff') {
                         const foe = findEnemy(combat, attack.attacker);
-                        if (!enemyBuffApplied && foe && !foe.defeated && !foe.yielded) {
+                        if (!enemyBuffApplied && foe && foe.state === 'active') {
                             enemyBuffApplied = true;
                             if (attack.selfCover && R.hasCoverProps(combat.env)) {
                                 foe.pos = 'cover';
@@ -6743,6 +6852,7 @@ function buildRecap(combat, outcome) {
         ...newStats(),
         ...(combat.stats ?? {}),
         yielded: names('yielded'),
+        fled: names('fled'),
         defeated: names('defeated'),
         killed: names('killed'),
     };
@@ -6756,9 +6866,10 @@ export function recapLine(recap) {
     if (recap.healed) parts.push(`${recap.healed} HP healed`);
     if (recap.items) parts.push(plural(recap.items, 'item') + ' used');
     if (recap.downs) parts.push(`downed ${recap.downs}×`);
-    if (recap.yielded.length) parts.push(`yielded ${recap.yielded.join(', ')}`);
-    if (recap.defeated.length) parts.push(`defeated ${recap.defeated.join(', ')}`);
-    if (recap.killed.length) parts.push(`killed ${recap.killed.join(', ')}`);
+    if (recap.yielded?.length) parts.push(`yielded ${recap.yielded.join(', ')}`);
+    if (recap.fled?.length) parts.push(`fled ${recap.fled.join(', ')}`);
+    if (recap.defeated?.length) parts.push(`defeated ${recap.defeated.join(', ')}`);
+    if (recap.killed?.length) parts.push(`killed ${recap.killed.join(', ')}`);
     return parts.join(' · ');
 }
 
@@ -6777,7 +6888,7 @@ function recordNemeses(state, combat) {
             if (idx >= 0) list.splice(idx, 1);
             continue;
         }
-        if (enemy.state === 'yielded' || enemy.state === 'defeated') {
+        if (enemy.state === 'yielded' || enemy.state === 'defeated' || enemy.state === 'fled') {
             const prevCount = idx >= 0 ? (list[idx].count ?? 1) : 0;
             if (idx >= 0) list.splice(idx, 1);
             list.push({
@@ -7771,27 +7882,52 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
 }
 
 function doLeave(state, data, events) {
-    const member = findMember(state, data.name);
-    if (!member || member.pc) return;
-    if (
-        state.combat?.pending &&
-        (identityKey(state.combat.pending.actor) === identityKey(member.name) ||
-            state.combat.pending.payments?.some((pay) => identityKey(pay.name) === identityKey(member.name)) ||
-            state.combat.pending.team?.some((n) => identityKey(n) === identityKey(member.name)))
-    ) {
-        refundPendingSkill(state, state.combat.pending, events);
-        delete state.combat.pending;
+    const enemyOnly =
+        data?.targetSide === 'enemy' || data?.side === 'enemy' || (data?.enemy != null && data?.name == null);
+    const query = data?.name ?? data?.enemy ?? data?.target;
+    const member = !enemyOnly ? findMember(state, query) : null;
+    if (member) {
+        if (member.pc) return { kind: null };
+        if (
+            state.combat?.pending &&
+            (identityKey(state.combat.pending.actor) === identityKey(member.name) ||
+                state.combat.pending.payments?.some((pay) => identityKey(pay.name) === identityKey(member.name)) ||
+                state.combat.pending.team?.some((n) => identityKey(n) === identityKey(member.name)))
+        ) {
+            refundPendingSkill(state, state.combat.pending, events);
+            delete state.combat.pending;
+        }
+        rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0);
+        for (const item of equippedItems(member)) returnGearToInventory(state, item);
+        state.party = state.party.filter((m) => m !== member);
+        if (state.combat) {
+            state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
+            if (state.combat.moved) delete state.combat.moved[member.name];
+        }
+        say(events, 'info', `${member.name} left the party.`);
+        clearEngagementWith(state, member.name);
+        collapsePositions(state, events);
+        return { kind: 'party', member };
     }
-    rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0);
-    for (const item of equippedItems(member)) returnGearToInventory(state, item);
-    state.party = state.party.filter((m) => m !== member);
     if (state.combat) {
-        state.combat.acted = state.combat.acted.filter((n) => n !== member.name);
-        if (state.combat.moved) delete state.combat.moved[member.name];
+        if (state.combat.locked) {
+            say(events, 'warn', 'Story-locked fight — enemies cannot flee.');
+            return { kind: null };
+        }
+        const rawFoe = cleanQueryName(query, 40);
+        if (!rawFoe) return { kind: null };
+        if (/^(?:all(?:\s+(?:enemies|foes))?)$/i.test(rawFoe)) {
+            const active = activeEnemies(state);
+            if (!active.length) return { kind: null };
+            for (const foe of active) fleeEnemy(state, foe, events);
+            return { kind: 'enemy', enemies: active };
+        }
+        const foe = findEnemy(state.combat, rawFoe, { activeOnly: true });
+        if (foe && fleeEnemy(state, foe, events)) {
+            return { kind: 'enemy', enemies: [foe] };
+        }
     }
-    say(events, 'info', `${member.name} left the party.`);
-    clearEngagementWith(state, member.name);
-    collapsePositions(state, events);
+    return { kind: null };
 }
 
 const INVALID_SPOT_WORDS = new Set([
@@ -9141,6 +9277,63 @@ function joinEnemyTarget(state, found, visible) {
     return null;
 }
 
+function fleeingEnemyTargets(state, found) {
+    if (!state.combat || state.combat.locked) return [];
+    const foes = activeEnemies(state);
+    if (!foes.length) return [];
+    const out = [];
+    const pushFoe = (foe) => {
+        if (foe && !out.includes(foe)) out.push(foe);
+    };
+    for (const tag of found) {
+        if (!tag?.data) continue;
+        if (tag.name === 'LEAVE') {
+            const d = tag.data;
+            const enemyOnly = d.targetSide === 'enemy' || d.side === 'enemy' || (d.enemy != null && d.name == null);
+            const q = cleanQueryName(d.name ?? d.enemy ?? d.target, 40);
+            if (!q || (!enemyOnly && findMember(state, q))) continue;
+            if (/^(?:all(?:\s+(?:enemies|foes))?)$/i.test(q)) {
+                for (const f of foes) pushFoe(f);
+            } else {
+                pushFoe(findEnemy(state.combat, q, { activeOnly: true }));
+            }
+        } else if (tag.name === 'ATTACK') {
+            const d = tag.data;
+            const rawAttacker = cleanQueryName(d.attacker ?? d.enemy, 40);
+            const attacker = rawAttacker ? findEnemy(state.combat, rawAttacker, { activeOnly: true }) : null;
+            if (!attacker) continue;
+            const moveInfo = R.classifyEnemyMove(cleanQueryName(d.name ?? d.attack, 50) || 'Attack', d, {
+                nsfw: Boolean(state.nsfw),
+            });
+            if (moveInfo.fleeCombat) pushFoe(attacker);
+        }
+    }
+    return out;
+}
+
+function forgivingLetEnemyFleeTargets(state, answeredText, found, visible) {
+    if (!state.forgiving || state.aiOutcomes || !state.combat || state.combat.locked || !M.ordinary(state.combat.cls)) {
+        return [];
+    }
+    const foes = activeEnemies(state);
+    if (!foes.length) return [];
+    const input = String(answeredText ?? '').trim();
+    if (!input || withheldAction(input) || DIRECT_STRIKE_VERB_RE.test(input) || !PLAYER_LET_ENEMY_FLEE_RE.test(input)) {
+        return [];
+    }
+    if (found.some((t) => t.name === 'ATTACK' && t.data)) return [];
+    if (typeof visible !== 'function') return [];
+    const replyProse = visible();
+    if (!replyProse.trim() || !PROSE_ENEMY_FLED_RE.test(replyProse) || PROSE_REFUSED_FLEE_RE.test(replyProse)) {
+        return [];
+    }
+    const pluralAll = /\b(?:them|all\s+of\s+them|everyone|the\s+(?:enemies|foes|bandits|raiders|guards|wolves|goblins|thugs|survivors|rest))\b/i.test(
+        input,
+    );
+    const namedInInput = !pluralAll ? matchFreeformEnemies(state, input) : [];
+    return namedInInput.length ? namedInInput : foes;
+}
+
 // Reject the entire mechanical reply before applying any ancillary events.
 // An invalid decision must not allow a second action, a hit or a resource debit.
 function acceptChatReply(state, found, events, visible) {
@@ -9188,6 +9381,24 @@ function acceptChatReply(state, found, events, visible) {
                 reserve(state, '', pending.seed, events, {
                     action: 'TALK',
                     target: recruited.name,
+                    description: pending.description,
+                    ...(pending.hint?.team ? { team: pending.hint.team } : {}),
+                });
+                return !state.combat.pending.invalid;
+            }
+            const fledFoes = fleeingEnemyTargets(state, found);
+            const forgivingFled = !fledFoes.length
+                ? forgivingLetEnemyFleeTargets(state, pending.description, found, visible)
+                : [];
+            const leavingFoes = fledFoes.length ? fledFoes : forgivingFled;
+            if (
+                leavingFoes.length &&
+                allowTalk &&
+                (!pending.hint?.target || leavingFoes.some((f) => sameName(pending.hint.target, f.name)))
+            ) {
+                reserve(state, '', pending.seed, events, {
+                    action: 'TALK',
+                    ...(leavingFoes.length === 1 ? { target: leavingFoes[0].name } : {}),
                     description: pending.description,
                     ...(pending.hint?.team ? { team: pending.hint.team } : {}),
                 });
@@ -9395,13 +9606,14 @@ export function applyMessage(state, message, index, tags = null, answered = null
         }
         // These commands require no judgment (or resolve TALK/ACT upfront using any RPG_TALK/RPG_ACT verdict tag before attacks).
         const actorNow = currentActor(state);
+        const explicitFledTargets = fleeingEnemyTargets(state, found);
         if (state.aiOutcomes && phase === 'player') {
             const decisions = found.filter(t => playerEvents.has(t.name));
             acted = decisions.length === 1 && aiAction(state, pending, decisions[0], makeRng(rollSeed), events);
             if (!acted && actorNow && pending && !pending.invalid &&
-                ['TALK', 'SURRENDER'].includes(pending.action) &&
+                ['TALK', 'SURRENDER', 'SKIP', 'INTENT'].includes(pending.action) &&
                 decisions.every(t => ['TALK', 'ACT', 'SURRENDER'].includes(t.name)) &&
-                joinEnemyTarget(state, found)) {
+                (joinEnemyTarget(state, found) || explicitFledTargets.length > 0)) {
                 const team = pending.team?.length ? pending.team.map(n => findMember(state, n)).filter(Boolean) : [actorNow];
                 for (const m of team) useTurn(state, m, events);
                 acted = true;
@@ -9439,6 +9651,7 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     const forgivingFallback = Boolean(
                         state.forgiving &&
                             !pendingJoinKeys.size &&
+                            !explicitFledTargets.length &&
                             visible().trim() &&
                             (pending.isActCommand ||
                                 (pending.target && findEnemy(state.combat, pending.target, { activeOnly: true }))),
@@ -9694,7 +9907,19 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     }
                 }
             } else if (name === 'LEAVE') {
-                doLeave(state, data, events);
+                const left = doLeave(state, data, events);
+                if (
+                    left?.kind === 'enemy' &&
+                    phase === 'player' &&
+                    !acted &&
+                    pending &&
+                    !pending.invalid &&
+                    ['TALK', 'SURRENDER', 'SKIP', 'INTENT'].includes(pending.action) &&
+                    currentActor(state)
+                ) {
+                    useTurn(state, currentActor(state), events);
+                    acted = true;
+                }
             } else if ((name === 'CLOTHING' || name === 'POS') && awaitsJoin(data.target)) {
                 postJoinActions.unshift({
                     who: data.target,
@@ -9990,6 +10215,21 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 flushDeferredGear();
             }
             if (
+                phase === 'player' &&
+                acted &&
+                state.combat &&
+                !state.combat.attacks.length &&
+                !explicitFledTargets.length &&
+                ['TALK', 'SURRENDER', 'SKIP', 'INTENT'].includes(pending?.action) &&
+                answered?.is_user
+            ) {
+                const autoFled = forgivingLetEnemyFleeTargets(state, answered.mes, found, visible);
+                if (autoFled.length) {
+                    state.usesEngine = true;
+                    for (const foe of autoFled) fleeEnemy(state, foe, events);
+                }
+            }
+            if (
                 state.combat &&
                 !state.combat.attacks.length &&
                 (phase === 'enemy' || (phase === 'player' && acted)) &&
@@ -10106,7 +10346,10 @@ function storedRoll(saved) {
     const roll = toInt(saved.roll);
     if (!saved.hit) return { hit: false, roll: roll === null ? null : clamp(roll, 1, 100) };
     const nemName = cleanText(saved.nemesis?.name, 40);
-    const nemOutcome = saved.nemesis?.outcome === 'yielded' ? 'yielded' : 'defeated';
+    const nemOutcome =
+        saved.nemesis?.outcome === 'yielded' || saved.nemesis?.outcome === 'fled'
+            ? saved.nemesis.outcome
+            : 'defeated';
     const lurk = toInt(saved.lurkTurns);
     return {
         hit: saved.hit,

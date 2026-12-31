@@ -215,3 +215,36 @@ test('Pure AI + HUD allows mid-battle enemy recruitment via RPG_JOIN (alone or w
     assert.equal(talkAndJoin.combat, null);
     assert.ok(talkAndJoin.party.some(m => m.name === 'Deputy'));
 });
+
+test('Pure AI + HUD ends combat cleanly in victory when enemies flee via RPG_LEAVE, RPG_TALK fled, or RPG_ATTACK kind:flee', () => {
+    const solo = gm(tag('ENCOUNTER', { class: 'NORMAL BATTLE', ambush: false, enemies: [{ name: 'Deputy', hp: 14, level: 2 }] }));
+
+    const leaveOnly = run([
+        solo,
+        user('I let Deputy run away.'),
+        gm('Deputy holsters her sidearm and bolts down the alley. ' + tag('LEAVE', { name: 'Deputy' })),
+    ]);
+    assert.equal(leaveOnly.combat, null);
+    assert.equal(leaveOnly.aftermath?.outcome, 'victory');
+    assert.deepEqual(leaveOnly.aftermath?.recap?.fled, ['Deputy']);
+
+    const talkFled = run([
+        solo,
+        user('[Sol TALK → Deputy] Get out of here!'),
+        gm(tag('TALK', { actor: 'Sol', target: 'Deputy', verdict: 'fled', changes: [] })),
+    ]);
+    assert.equal(talkFled.combat, null);
+    assert.deepEqual(talkFled.aftermath?.recap?.fled, ['Deputy']);
+
+    const atkFlee = run([
+        solo,
+        user('[Sol FIGHT → Deputy]'),
+        gm(
+            tag('FIGHT', { actor: 'Sol', target: 'Deputy', verdict: 'hit', changes: [{ target: 'Deputy', hp: -8 }] }) +
+            tag('ATTACK', { attacker: 'Deputy', name: 'Flees into the night', kind: 'flee' }),
+        ),
+    ]);
+    assert.equal(atkFlee.combat, null);
+    assert.deepEqual(atkFlee.aftermath?.recap?.fled, ['Deputy']);
+});
+
