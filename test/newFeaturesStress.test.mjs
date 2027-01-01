@@ -659,5 +659,21 @@ test('STRESS 5: Expanded fizzle & immunity rules (Fireball vs Fire Wizard = 0 dm
     assert.equal(defState.party[0].hp, defState.party[0].maxHp, 'fire-immune PC took 0 damage from Flame Wave');
     assert.equal(defState.party[0].statuses.BURNING, undefined, 'fire-immune PC did not catch BURNING');
     assert.ok(defEv.some((e) => /Pyra is immune to Fire Wizard's Flame Wave/i.test(e.text)));
+
+    // 6. Ungeared companion gear-sync cue clears as soon as RPG_EQUIP registers her shotgun
+    const gearState = createState({ pcName: 'Sol' });
+    applyMessage(
+        gearState,
+        ai(
+            tag('GIVE', { item: 'Pocket Knife', slot: 'weapon', equip: true }) +
+            tag('JOIN', { name: 'Hana' }),
+        ),
+        0,
+    );
+    const beforeGearPrompt = buildStatePrompt(gearState);
+    assert.match(beforeGearPrompt, /Unrecorded gear: Hana currently has no equipped gear in the HUD/);
+    applyMessage(gearState, ai('Hana pumps her shotgun.\n' + tag('EQUIP', { item: 'Pump Shotgun', slot: 'ranged', target: 'Hana' })), 1);
+    assert.equal(gearState.party[1].equipment.ranged?.name, 'Pump Shotgun');
+    assert.doesNotMatch(buildStatePrompt(gearState), /Unrecorded gear:/);
 });
 
