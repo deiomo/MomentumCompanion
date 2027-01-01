@@ -21,7 +21,8 @@ export function readChanges(state, data, { action, targets, team = [], impacts }
         const { hp = 0, momentum = 0, resolve = 0 } = row;
         if (['SKIP', 'GUARD'].includes(action) && (hp || resolve)) return null;
         if (['ITEM', 'SKILL'].includes(action) && momentum) return null;
-        if (!validDelta(hp, unit.maxHp) || !validDelta(momentum, 100) || !validDelta(resolve, 100)) return null;
+        const maxHpDelta = foes.includes(unit) && hp < 0 ? Math.max(unit.maxHp * 20, 99999) : unit.maxHp;
+        if (!validDelta(hp, maxHpDelta) || !validDelta(momentum, 100) || !validDelta(resolve, 100)) return null;
         if (foes.includes(unit)) {
             if (momentum || (resolve && !canBuildResolve(c, unit)) || (miss && (hp < 0 || resolve > 0))) return null;
             if (targets && !targets.some(t => same(t, unit.name) || same(t, 'All enemies'))) return null;

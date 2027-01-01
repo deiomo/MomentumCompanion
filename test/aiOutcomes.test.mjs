@@ -248,3 +248,17 @@ test('Pure AI + HUD ends combat cleanly in victory when enemies flee via RPG_LEA
     assert.deepEqual(atkFlee.aftermath?.recap?.fled, ['Deputy']);
 });
 
+test('Pure AI + HUD accepts overkill damage exceeding enemy maxHp (e.g. ×10 one-hit skills) and clamps cleanly to 0 HP', () => {
+    const overkill = tag('FIGHT', {
+        actor: 'Sol',
+        target: 'Deputy',
+        verdict: 'critical',
+        changes: [{ target: 'Deputy', hp: -120 }, { target: 'Sol', momentum: 20 }],
+    });
+    const s = run([start(), strike[1], gm(overkill)]);
+    assert.equal(s.combat, null, 'Overkill hit defeats Deputy (34 maxHp) and ends battle cleanly');
+    assert.equal(s.aftermath?.outcome, 'victory');
+    assert.equal(s.aftermath?.recap?.dealt, 34, 'Actual HP dealt clamps to Deputy maxHp');
+});
+
+
