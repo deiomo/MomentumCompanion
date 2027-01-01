@@ -8065,9 +8065,18 @@ function doGold(state, data, events) {
 
 function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = false, at = -1 } = {}) {
     syncPcLevel(state);
-    const raw = cleanEntityName(data.name, 40);
-    const exactFoe = exactMatches(activeEnemies(state), raw)[0] ??
-        (state.combat ? exactMatches(state.combat.enemies.filter(e => e.state === 'yielded'), raw)[0] : null);
+    const fromArg = cleanEntityName(data.from, 40);
+    const fromFoe = fromArg
+        ? exactMatches(activeEnemies(state), fromArg)[0] ??
+          (state.combat ? exactMatches(state.combat.enemies.filter(e => e.state === 'yielded'), fromArg)[0] : null)
+        : null;
+    const raw = fromFoe ? fromFoe.name : cleanEntityName(data.name, 40);
+    const revealedAs = cleanEntityName(
+        fromFoe ? data.name : (data.as ?? data.realName ?? data.rename),
+        40,
+    );
+    const exactFoe = fromFoe ?? (exactMatches(activeEnemies(state), raw)[0] ??
+        (state.combat ? exactMatches(state.combat.enemies.filter(e => e.state === 'yielded'), raw)[0] : null));
     const name = exactFoe?.name ?? canonicalName(state, raw);
     // Reject duplicate roster names while preserving distinct spellings.
     if (!name || deceased(state, name) || state.party.some((member) => identityKey(member.name) === identityKey(name))) return false;
@@ -8167,6 +8176,9 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const lvNote = joinLv !== pcLv ? `LV ${joinLv} · ` : '';
     const posNote = member.pos !== 'near' ? ` · ${R.POS_LABELS[member.pos]}` : '';
     say(events, 'good', `${name} joined the party (${lvNote}HP ${maxHp}${posNote}).`);
+    if (revealedAs && identityKey(revealedAs) !== identityKey(name)) {
+        renameNpc(state, { from: name, to: revealedAs, public: true }, at, events);
+    }
     return true;
 }
 
@@ -10419,12 +10431,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             } else if (name === 'JOIN') {
                 const wasOutOfCombat = !state.combat;
-                const defectedFoe = Boolean(state.combat && findEnemy(state.combat, data.name, { activeOnly: true }));
+                const defectedFoe = Boolean(state.combat && findEnemy(state.combat, data.from ?? data.name, { activeOnly: true }));
                 if (
                     doJoin(
                         state,
                         {
                             name: data.name,
+                            from: data.from,
+                            as: data.as,
+                            realName: data.realName,
+                            rename: data.rename,
                             level: data.level,
                             lv: data.lv,
                             tier: data.tier,

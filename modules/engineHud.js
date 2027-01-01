@@ -742,9 +742,25 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             const mXp = member.xp ?? 0;
             const formNode = formationControl(member);
             const row = el('div', 'momentum-member-row');
+            const isRenaming = ui.renameMember === member.name;
             row.append(
                 el('span', 'momentum-name', member.name + (member.downed ? ' (DOWNED)' : '')),
                 levelBadge(mLv, pcLv),
+                ...(onFix && canChangeGear
+                    ? [
+                          button(
+                              isRenaming ? '×' : '✎',
+                              'momentum-gear-btn momentum-rename-ally-btn',
+                              () => {
+                                  ui.renameMember = isRenaming ? null : member.name;
+                                  ui.renameDraft = isRenaming ? '' : '';
+                                  ui.focusKey = isRenaming ? `rename:${member.name}` : `rename-input:${member.name}`;
+                                  refreshHud();
+                              },
+                              { title: isRenaming ? 'Cancel rename' : `Rename ${member.name} in the party & Codex` },
+                          ),
+                      ]
+                    : []),
                 ...(formNode ? [formNode] : []),
                 bar(member.hp, member.maxHp, 'momentum-bar-hp'),
                 el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${mXp}/${XP_PER_LV_STEP * mLv} XP`),
@@ -752,6 +768,36 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             const status = statusChips(member, false);
             if (status) row.append(status);
             partyCard.append(row);
+            if (isRenaming && onFix && canChangeGear) {
+                const renameRow = el('div', 'momentum-quick-add momentum-rename-row');
+                const renameInput = el('input', 'text_pole momentum-quick-input');
+                renameInput.type = 'text';
+                renameInput.maxLength = 40;
+                renameInput.placeholder = `New name for ${member.name}…`;
+                renameInput.value = ui.renameDraft ?? '';
+                renameInput.dataset.momentumKey = `rename-input:${member.name}`;
+                renameInput.addEventListener('input', () => {
+                    ui.renameDraft = renameInput.value;
+                });
+                const submitRename = () => {
+                    const nextName = renameInput.value.trim();
+                    if (!nextName || nextName === member.name) return;
+                    ui.renameMember = null;
+                    ui.renameDraft = '';
+                    onFix({ op: 'rename', from: member.name, to: nextName });
+                };
+                renameInput.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        submitRename();
+                    }
+                });
+                renameRow.append(
+                    renameInput,
+                    button('Rename', 'momentum-gear-btn', submitRename, { title: `Rename ${member.name}` }),
+                );
+                partyCard.append(renameRow);
+            }
         }
     }
 

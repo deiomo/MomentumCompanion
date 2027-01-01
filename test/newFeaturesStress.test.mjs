@@ -675,5 +675,27 @@ test('STRESS 5: Expanded fizzle & immunity rules (Fireball vs Fire Wizard = 0 dm
     applyMessage(gearState, ai('Hana pumps her shotgun.\n' + tag('EQUIP', { item: 'Pump Shotgun', slot: 'ranged', target: 'Hana' })), 1);
     assert.equal(gearState.party[1].equipment.ranged?.name, 'Pump Shotgun');
     assert.doesNotMatch(buildStatePrompt(gearState), /Unrecorded gear:/);
+
+    // 7. Recruiting a numbered enemy with a revealed name ("Demon 2" -> "Asmodeus") renames them immediately!
+    const demonChat = [
+        ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Demon 1', level: 3 }, { name: 'Demon 2', level: 6 }] })),
+        ai('Demon 2 grins and bows: "Call me Asmodeus."\n' + tag('JOIN', { name: 'Demon 2', as: 'Asmodeus' })),
+    ];
+    const demonState = replayChat(demonChat).state;
+    assert.equal(demonState.party.length, 2);
+    assert.equal(demonState.party[1].name, 'Asmodeus');
+    assert.equal(demonState.party[1].level, 6, 'preserved Demon 2 level after instant rename');
+    assert.equal(demonState.combat.enemies.filter((e) => e.state === 'active').length, 1, 'Demon 2 left active enemies');
+    assert.equal(demonState.npcRenames?.at(-1)?.from, 'Demon 2');
+    assert.equal(demonState.npcRenames?.at(-1)?.to, 'Asmodeus');
+
+    // Also works with {"from":"Demon 2","name":"Asmodeus"}
+    const demonChat2 = [
+        ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Demon 2', level: 5 }] })),
+        ai('She gives her name as Asmodeus.\n' + tag('JOIN', { from: 'Demon 2', name: 'Asmodeus' })),
+    ];
+    const demonState2 = replayChat(demonChat2).state;
+    assert.equal(demonState2.party[1].name, 'Asmodeus');
+    assert.equal(demonState2.party[1].level, 5);
 });
 
