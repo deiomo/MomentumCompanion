@@ -1414,7 +1414,7 @@ function storyLines(
             target: openingItem.target || 'exact enemy', verdict: 'hit' });
         lines.push('Opening item attack. When the throw opens combat, emit RPG_ENCOUNTER and RPG_ENV then ' + use +
             ' with the exact spawned enemy or explicitly targeted All enemies for an area item. Judge hit, glancing or miss. ' +
-            'For surprise set "playerAmbush":true on RPG_ENCOUNTER and omit RPG_ATTACK. Never add FIGHT, SHOOT, TAKE or duplicate item statuses. A miss spends one item. If prevented before release, omit ITEM.');
+            'For surprise set "playerAmbush":true on RPG_ENCOUNTER and omit RPG_ATTACK. If the ambush item eliminates every foe on the spot, you ARE allowed to narrate the instant kill/takedown and immediate victory right in this reply (omit RPG_ATTACK and battle menus). Never add FIGHT, SHOOT, TAKE or duplicate item statuses. A miss spends one item. If prevented before release, omit ITEM.');
     } else if (s.chatItem === 'ai' || storyItemHit?.candidates) {
         lines.push('Interpret item use in context. For one immediate use emit RPG_ITEM with the exact carried item and recipient. For an unclear recipient or item, ask before consuming. No RPG_TAKE for consumption.');
     } else if (storyItemHit?.item) {
@@ -1484,17 +1484,19 @@ function storyLines(
         );
     }
     if (s.aftermath) {
-        const { outcome, recap, drop } = s.aftermath;
+        const { outcome, recap, drop, instantAmbush } = s.aftermath;
         const { yielded, fled, defeated, killed } = recap ?? {};
         const outcomeRecap = fled?.length ? { yielded, fled, defeated, killed } : { yielded, defeated, killed };
         const label =
-            {
-                victory: 'VICTORY',
-                escape: 'ESCAPE',
-                truce: 'TRUCE',
-                defeat: 'DEFEAT (the party was overwhelmed; no game over)',
-                surrender: 'SURRENDER (the party laid down their arms and yielded)',
-            }[outcome] ?? String(outcome).toUpperCase();
+            instantAmbush
+                ? 'INSTANT AMBUSH VICTORY (all foes were eliminated in the opening ambush before combat could start)'
+                : ({
+                      victory: 'VICTORY',
+                      escape: 'ESCAPE',
+                      truce: 'TRUCE',
+                      defeat: 'DEFEAT (the party was overwhelmed; no game over)',
+                      surrender: 'SURRENDER (the party laid down their arms and yielded)',
+                  }[outcome] ?? String(outcome).toUpperCase());
         const aftermathBase = resolveOverride(overrides, 'aftermath', defaultAftermathLine(s, { choicesActive }));
         const captiveAftermathNote =
             outcome === 'defeat' || outcome === 'surrender'
@@ -1522,8 +1524,12 @@ function storyLines(
         const ambushBit = openingStrike.ambush
             ? ' Add `"playerAmbush":true` on `RPG_ENCOUNTER` (gives the party +25 Momentum, starts surprised foes OFF-BALANCE, makes this opening strike free, and omit `RPG_ATTACK`).'
             : ' If catching foes off-guard/from stealth/cover, also add `"playerAmbush":true` on `RPG_ENCOUNTER` (+25 Momentum, foes start OFF-BALANCE, free opening strike, omit `RPG_ATTACK`).';
+        const instantWinBit =
+            ' If this ambush cleanly kills or eliminates every foe on the spot (e.g. a fatal blow on a fragile/outmatched target — use `"verdict":"critical"` and `"lethal":true` when fitting), you ARE allowed to narrate the instant kill and immediate victory right in this reply (still emit `RPG_ENCOUNTER` + `' +
+            tagKind +
+            '`, omit `RPG_ATTACK` and battle menus, and let the scene flow straight into the aftermath).';
         lines.push(
-            `OPENING STRIKE DETECTED: if ${strikerName}'s direct ${openingStrike.ranged ? 'shot' : 'strike'} opens combat against a foe, right after \`RPG_ENCOUNTER\` and \`RPG_ENV\` immediately append ${event(tagKind, { actor: strikerName, target: 'Enemy', verdict: 'hit' })} (with exact foe name & verdict) so the hit deals real HP damage instead of leaving the target at full HP.${ambushBit}`,
+            `OPENING STRIKE DETECTED: if ${strikerName}'s direct ${openingStrike.ranged ? 'shot' : 'strike'} opens combat against a foe, right after \`RPG_ENCOUNTER\` and \`RPG_ENV\` immediately append ${event(tagKind, { actor: strikerName, target: 'Enemy', verdict: 'hit' })} (with exact foe name & verdict) so the hit deals real HP damage instead of leaving the target at full HP.${ambushBit}${instantWinBit}`,
         );
     }
     if (encounter && (!openingStrike || s.encounter?.pending?.spotted)) {
@@ -1553,7 +1559,7 @@ function aiOutcomeRules(s) {
     if (!c) return [
         'When starting a fight, set each enemy’s own "class" ("NORMAL BATTLE"|"MINI-BOSS"|"BOSS"|"CLIMAX BATTLE" matching that individual foe’s actual fighting strength, independent of the encounter’s "class" for story stakes — e.g. weak mastermind "NORMAL BATTLE" + monstrous bodyguard "CLIMAX BATTLE"), "level" (uncapped on story foes; omitting defaults to PC LV), and starting "hp" inside RPG_ENCOUNTER. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
         'Only for an actual opening strike or thrown item, add changes to RPG_FIGHT, RPG_SHOOT or RPG_ITEM after RPG_ENCOUNTER. ' + changeRule,
-        'For surprise respect the free player ambush. For enemy ambushes include the incoming move. ' + attackRule,
+        'For surprise respect the free player ambush; if the ambush opening strike or item eliminates every foe on the spot, narrate the instant kill and immediate victory right away and omit RPG_ATTACK. For enemy ambushes include the incoming move. ' + attackRule,
     ];
     const statsBit = characterStatsActive(s) ? 'stats (STR attack, VIT endurance, DEF mitigation, SPD dodge/flee), ' : '';
     const lines = [

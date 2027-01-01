@@ -262,8 +262,23 @@ function renderRecap(state, keyboard) {
     box.setAttribute('role', 'status');
     box.setAttribute('aria-label', `Battle recap: ${recapLine(recap)}`);
     const head = el('div', 'momentum-battle-head');
-    head.append(el('span', 'momentum-recap-outcome', recapOutcomeLabel(recap.outcome)));
-    head.append(el('span', 'momentum-round', `${recap.cls} · ${recap.rounds} ${recap.rounds === 1 ? 'ROUND' : 'ROUNDS'}`));
+    const isInstantAmbush = Boolean(after.instantAmbush || recap.instantAmbush);
+    head.append(
+        el(
+            'span',
+            'momentum-recap-outcome',
+            isInstantAmbush ? '⚡ INSTANT AMBUSH VICTORY' : recapOutcomeLabel(recap.outcome),
+        ),
+    );
+    head.append(
+        el(
+            'span',
+            'momentum-round',
+            isInstantAmbush
+                ? `${recap.cls} · INSTANT WIN`
+                : `${recap.cls} · ${recap.rounds} ${recap.rounds === 1 ? 'ROUND' : 'ROUNDS'}`,
+        ),
+    );
     box.append(head);
     const loot = after.xp ? ['+' + after.xp + ' XP'] : [];
     if (after.gold) loot.push(`+${money(after.gold, state.currency)}`);

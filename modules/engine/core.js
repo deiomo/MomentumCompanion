@@ -7190,10 +7190,11 @@ function startNextRound(state, rng, events) {
 }
 
 /** What a fight came to, for the recap under the last reply and in the HUD. */
-function buildRecap(combat, outcome) {
+function buildRecap(combat, outcome, { instantAmbush = false } = {}) {
     const names = (wanted) => combat.enemies.filter((e) => e.state === wanted).map((e) => e.name);
     return {
         outcome,
+        ...(instantAmbush ? { instantAmbush: true } : {}),
         cls: combat.cls,
         theme: combat.theme ?? null,
         rounds: combat.round,
@@ -7210,7 +7211,11 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** "3 rounds · 42 damage dealt · …" (exported for the HUD). */
 export function recapLine(recap) {
-    const parts = [plural(recap.rounds, 'round'), `${recap.dealt} damage dealt`, `${recap.taken} taken`];
+    const parts = [
+        recap.instantAmbush ? 'instant ambush win' : plural(recap.rounds, 'round'),
+        `${recap.dealt} damage dealt`,
+        `${recap.taken} taken`,
+    ];
     if (recap.healed) parts.push(`${recap.healed} HP healed`);
     if (recap.items) parts.push(plural(recap.items, 'item') + ' used');
     if (recap.downs) parts.push(`downed ${recap.downs}×`);
@@ -7259,7 +7264,14 @@ function recordNemeses(state, combat) {
 function endCombat(state, outcome, rng, events) {
     const combat = state.combat;
     if (!combat) return;
-    const aftermath = { outcome, cls: combat.cls, gold: 0, drop: false };
+    const instantAmbush = Boolean(
+        outcome === 'victory' &&
+            combat.playerAmbush &&
+            combat.round === 1 &&
+            !combat.acted?.length &&
+            !combat.defenses?.length,
+    );
+    const aftermath = { outcome, ...(instantAmbush ? { instantAmbush: true } : {}), cls: combat.cls, gold: 0, drop: false };
     if (outcome === 'victory') {
         const pcLv = getLv(state);
         const baseXp = M.awards[combat.cls] * combat.enemies.length;
@@ -7276,7 +7288,9 @@ function endCombat(state, outcome, rng, events) {
         say(
             events,
             'good',
-            `YOU WON! Got ${R.money(aftermath.gold, state.currency)}.${aftermath.drop ? ' Something dropped!' : ''}`,
+            instantAmbush
+                ? `INSTANT AMBUSH VICTORY! Eliminated all foes before they could react! Got ${R.money(aftermath.gold, state.currency)}.${aftermath.drop ? ' Something dropped!' : ''}`
+                : `YOU WON! Got ${R.money(aftermath.gold, state.currency)}.${aftermath.drop ? ' Something dropped!' : ''}`,
         );
     } else if (outcome === 'reset') {
         say(events, 'info', 'Battle reset.');
@@ -7288,7 +7302,7 @@ function endCombat(state, outcome, rng, events) {
         say(events, 'info', outcome === 'escape' ? 'You escaped.' : 'The fight ended in a truce.');
     }
     if (outcome !== 'reset') {
-        aftermath.recap = buildRecap(combat, outcome);
+        aftermath.recap = buildRecap(combat, outcome, { instantAmbush });
         recordNemeses(state, combat);
         events.push({ kind: 'recap', text: `Recap: ${recapLine(aftermath.recap)}.`, playerOnly: true });
     }

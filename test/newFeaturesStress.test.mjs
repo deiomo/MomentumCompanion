@@ -981,6 +981,44 @@ test('Opening PC level calibration via RPG_SETUP scales experienced PCs once and
     assert.doesNotMatch(buildStatePrompt(rookieRes.state), /"pcLevel":L/);
 });
 
+test('Instant ambush kill marks INSTANT AMBUSH VICTORY clearly and allows immediate instant-win narration', () => {
+    const setupChat = [
+        { is_user: false, mes: 'You stalk a lone sentry.<!-- RPG_SETUP {"currency":"Gold","mealPrice":10,"pcLevel":5} -->' },
+    ];
+    const preState = replayChat(setupChat, { pcName: 'Vex' }).state;
+    const ambushPrompt = buildStatePrompt(preState, {
+        playerMessage: 'I ambush the sentry from the shadows and slash him down!',
+    });
+    assert.match(ambushPrompt, /OPENING STRIKE DETECTED/);
+    assert.match(ambushPrompt, /allowed to narrate the instant kill and immediate victory right in this reply/i);
+
+    const ambushChat = [
+        ...setupChat,
+        { is_user: true, mes: 'I ambush the sentry from the shadows and slash him down!' },
+        {
+            is_user: false,
+            mes:
+                'Before the sentry can draw breath, Vex drops him cleanly in a single lethal strike.' +
+                '<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","playerAmbush":true,"enemies":[{"name":"Sentry","class":"NORMAL BATTLE","size":"weak","level":1}]} -->' +
+                '<!-- RPG_ENV {"objects":["Stone pillar"],"bystanders":[],"factors":["Shadows"]} -->' +
+                '<!-- RPG_FIGHT {"actor":"Vex","target":"Sentry","verdict":"critical","lethal":true} -->',
+        },
+    ];
+    const res = replayChat(ambushChat, { pcName: 'Vex' });
+    assert.equal(res.state.combat, null, 'Instant ambush kill ends combat immediately');
+    assert.equal(res.state.aftermath?.outcome, 'victory');
+    assert.equal(res.state.aftermath?.instantAmbush, true, 'aftermath flagged as instantAmbush');
+    assert.equal(res.state.aftermath?.recap?.instantAmbush, true, 'recap flagged as instantAmbush');
+    assert.deepEqual(res.state.aftermath?.recap?.killed, ['Sentry']);
+    const turnEvents = (res.events.get(2) ?? []).map((e) => e.text).join('\n');
+    assert.match(turnEvents, /INSTANT AMBUSH VICTORY! Eliminated all foes before they could react!/);
+    assert.match(turnEvents, /Recap: instant ambush win/);
+
+    const aftermathPrompt = buildStatePrompt(res.state);
+    assert.match(aftermathPrompt, /BATTLE OVER — INSTANT AMBUSH VICTORY/);
+});
+
+
 
 
 
