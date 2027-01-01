@@ -1285,7 +1285,7 @@ export function hesitantSkipsAttack(state, enemy) {
         enemy &&
             enemy.state === 'active' &&
             hasStatus(enemy, 'HESITANT') &&
-            M.ordinary(state?.combat?.cls) &&
+            M.ordinary(R.enemyBattleClass(enemy, state?.combat?.cls)) &&
             !enemy.hesitantWeakOnly,
     );
 }
@@ -1302,7 +1302,7 @@ export function wildAttack(state, enemy) {
         enemy.state !== 'active' ||
         !hasStatus(enemy, 'CONFUSED') ||
         hasStatus(enemy, 'FEAR') ||
-        (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(combat.cls)) ||
+        (hasStatus(enemy, 'ENTHRALLED') && M.ordinary(R.enemyBattleClass(enemy, combat.cls))) ||
         hesitantSkipsAttack(state, enemy)
     )
         return null;
@@ -1758,7 +1758,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
             : (explicitLv ?? rolledRandomLv ?? pcLv);
         if ((explicitLv !== null || remembered) && !isRandom) rememberNpcLevel(state, name, foeLv);
 
-        const maxHp = enemyMaxHp(state, state.combat.cls, entry, rng, foeLv, {
+        const enemyCls = R.parseBattleClass(entry?.class ?? entry?.cls) ?? state.combat.cls;
+        const maxHp = enemyMaxHp(state, enemyCls, entry, rng, foeLv, {
             partyCount: standingPartyCount,
             enemyCount: activeGroupCount,
         });
@@ -1811,6 +1812,7 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         const initResolve = noResolve ? 0 : clamp(toInt(entry?.resolve) ?? 0, 0, 100);
         const foeObj = {
             name, actorId: actor.id, encounterId: 'spawn-' + state.spawnSerial,
+            cls: enemyCls,
             level: foeLv,
             hp: maxHp,
             maxHp,
@@ -6432,12 +6434,15 @@ function doAttack(state, data, rng, events) {
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
         attacker = activeEnemies(state).find(
-            (e) => canAttack(state, e) && attacksFor(e).length < R.enemyMaxActionsPerRound(combat.cls, e, activeCount),
+            (e) =>
+                canAttack(state, e) &&
+                attacksFor(e).length < R.enemyMaxActionsPerRound(R.enemyBattleClass(e, combat.cls), e, activeCount),
         );
     }
     if (!canAttack(state, attacker)) return;
+    const attackerCls = R.enemyBattleClass(attacker, combat.cls);
     const priorAttacks = attacksFor(attacker);
-    const maxActions = R.enemyMaxActionsPerRound(combat.cls, attacker, activeCount);
+    const maxActions = R.enemyMaxActionsPerRound(attackerCls, attacker, activeCount);
     if (priorAttacks.length >= maxActions) return;
 
     const standing = state.party.filter((m) => !m.downed);
@@ -6574,9 +6579,9 @@ function doAttack(state, data, rng, events) {
     }
 
     const enemyLv = attacker.level ?? getLv(state);
-    const base = R.ATTACK_POWER[combat.cls];
+    const base = R.ATTACK_POWER[attackerCls];
     let power = base * (all && targets.length > 1 ? R.SWEEP_DAMAGE_MULT : 1);
-    const growth = 1 + R.ENEMY_GROWTH_PER_LV[combat.cls].attack * (enemyLv - 1);
+    const growth = 1 + R.ENEMY_GROWTH_PER_LV[attackerCls].attack * (enemyLv - 1);
     power *= growth;
     const priorDamaging = priorAttacks.filter((a) => !a.nonDamaging);
     const isMultiActionDamaging = priorDamaging.length >= 1;
@@ -6591,7 +6596,7 @@ function doAttack(state, data, rng, events) {
             }
         }
     }
-    const why = [`${combat.cls} hits for ${Math.round(base * 100)}% of base max HP`];
+    const why = [`${attackerCls} hits for ${Math.round(base * 100)}% of base max HP`];
     if (all && targets.length > 1) why.push(`everyone at once ${times(R.SWEEP_DAMAGE_MULT)}`);
     if (isMultiActionDamaging) why.push(`multi-action ${times(R.BOSS_MULTI_ACTION_MULT)}`);
     if (growth !== 1) why.push(`LV ${enemyLv} ${times(growth)}`);
@@ -6617,7 +6622,7 @@ function doAttack(state, data, rng, events) {
     mod('SMITTEN', 0.75);
     mod('SATISFIED', 0.5);
     mod('UNDRESSED', 0.8);
-    if (!M.ordinary(combat.cls)) mod('ENTHRALLED', 0.75);
+    if (!M.ordinary(attackerCls)) mod('ENTHRALLED', 0.75);
     if (!hesitantSkipsAttack(state, attacker)) mod('HESITANT', 0.75);
 
     const hits = targets.map((member) => {
@@ -7349,7 +7354,7 @@ function doStatus(state, data, events, { markFresh } = {}) {
             target.hesitantRound === state.combat.round - 1 ||
             target.hesitantSkipRound === state.combat.round - 1)
     ) return;
-    if (rawStatus === 'FEAR' && state.combat && state.combat.cls !== 'NORMAL BATTLE' && isEnemy) {
+    if (rawStatus === 'FEAR' && state.combat && R.enemyBattleClass(target, state.combat.cls) !== 'NORMAL BATTLE' && isEnemy) {
         say(events, 'warn', 'FEAR does not work on MINI-BOSS or stronger enemies.');
         return;
     }

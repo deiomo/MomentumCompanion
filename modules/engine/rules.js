@@ -457,16 +457,29 @@ export function normalizeVerdict(value, table, fallback) {
     return alias && Object.hasOwn(table, alias) ? alias : fallback;
 }
 
-export function normalizeClass(value) {
+export function parseBattleClass(value) {
     const text = String(value ?? '')
         .toUpperCase()
         .replace(/\s+/g, ' ')
         .trim();
+    if (!text) return null;
     if (BATTLE_CLASSES.includes(text)) return text;
     if (/CLIMAX/.test(text)) return 'CLIMAX BATTLE';
     if (/MINI/.test(text)) return 'MINI-BOSS';
     if (/BOSS/.test(text)) return 'BOSS';
-    return 'NORMAL BATTLE';
+    if (/^(NORMAL|ORDINARY|STANDARD|MINION|MOBS?|FODDER|GRUNT|WEAK)$/.test(text) || /NORMAL/.test(text)) {
+        return 'NORMAL BATTLE';
+    }
+    return null;
+}
+
+export function normalizeClass(value) {
+    return parseBattleClass(value) ?? 'NORMAL BATTLE';
+}
+
+/** Returns an individual enemy's combat tier, falling back to the encounter's battle class. */
+export function enemyBattleClass(enemy, encounterCls) {
+    return parseBattleClass(enemy?.cls ?? enemy?.class) ?? normalizeClass(encounterCls);
 }
 
 const STATUS_SYNONYMS = {

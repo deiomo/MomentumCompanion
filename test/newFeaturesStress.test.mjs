@@ -868,4 +868,73 @@ test('Glancing hits always inflict a 1-turn status effect on PC and companions a
     assert.equal(pureAiRes.state.party[0].statuses.BURNING, 1, 'Pure AI + HUD glancing hit inflicts 1-turn thematic status');
 });
 
+test('Per-enemy combat class decouples weak mastermind from monstrous bodyguard in a CLIMAX BATTLE', () => {
+    const storyState = createState({ pcName: 'Hero' });
+    const storyPrompt = buildStatePrompt(storyState);
+    assert.match(storyPrompt, /every enemy MUST ALSO have its own "class"/i);
+
+    const climaxChat = [
+        {
+            is_user: false,
+            mes:
+                'The schemer hides behind his monstrous hound!' +
+                '<!-- RPG_ENCOUNTER {"class":"CLIMAX BATTLE","enemies":[' +
+                '{"name":"Lord Coward","class":"NORMAL BATTLE","size":"weak","level":1},' +
+                '{"name":"Iron Hound","class":"CLIMAX BATTLE","size":"strong","level":5}' +
+                ']} -->',
+        },
+        { is_user: true, mes: '[SKIP]' },
+    ];
+    const startRes = replayChat(climaxChat, { pcName: 'Hero' });
+    const [coward, hound] = startRes.state.combat.enemies;
+
+    assert.equal(startRes.state.combat.cls, 'CLIMAX BATTLE', 'Encounter stakes stay CLIMAX BATTLE');
+    assert.equal(coward.cls, 'NORMAL BATTLE');
+    assert.equal(hound.cls, 'CLIMAX BATTLE');
+    assert.ok(coward.maxHp <= 15, `Weak NORMAL mastermind gets Normal weak HP (got ${coward.maxHp})`);
+    assert.ok(hound.maxHp >= 250, `Strong LV 5 CLIMAX bodyguard gets massive Climax HP (got ${hound.maxHp})`);
+    assert.equal(coward.noResolve, true, 'CLIMAX encounter still locks Resolve');
+
+    const turnPrompt = buildStatePrompt(startRes.state, { playerMessage: '[SKIP]' });
+    assert.match(turnPrompt, /Lord Coward \[NORMAL\]/);
+    assert.match(turnPrompt, /Multi-action boss turn: Iron Hound may emit up to 2/);
+    assert.doesNotMatch(turnPrompt, /Multi-action boss turn:.*Lord Coward/);
+
+    // Enemy turn: Lord Coward is capped at 1 Normal-power attack; Iron Hound gets 2 Climax-power attacks
+    climaxChat.push({
+        is_user: false,
+        mes:
+            'They move!' +
+            '<!-- RPG_SKIP {"actor":"Hero"} -->' +
+            '<!-- RPG_ATTACK {"attacker":"Lord Coward","name":"Panic Slap","target":"Hero"} -->' +
+            '<!-- RPG_ATTACK {"attacker":"Lord Coward","name":"Second Slap","target":"Hero"} -->' +
+            '<!-- RPG_ATTACK {"attacker":"Iron Hound","name":"Rend","target":"Hero"} -->' +
+            '<!-- RPG_ATTACK {"attacker":"Iron Hound","name":"Tremor","target":"Hero"} -->',
+    });
+    const atkRes = replayChat(climaxChat, { pcName: 'Hero' });
+    const cowardAtks = atkRes.state.combat.attacks.filter((a) => a.attacker === 'Lord Coward');
+    const houndAtks = atkRes.state.combat.attacks.filter((a) => a.attacker === 'Iron Hound');
+    assert.equal(cowardAtks.length, 1, 'NORMAL-classed mastermind is capped at 1 action');
+    assert.equal(cowardAtks[0].hits[0].damage, 6, 'NORMAL-classed mastermind deals 30% base HP (6 on 20 HP), not Climax damage');
+    assert.equal(houndAtks.length, 2, 'CLIMAX-classed bodyguard gets 2 actions');
+    assert.ok(houndAtks[0].hits[0].damage > cowardAtks[0].hits[0].damage * 2, 'CLIMAX bodyguard hits far harder');
+
+    // FEAR works on the NORMAL mastermind but is blocked on the CLIMAX bodyguard
+    const fearChat = [
+        climaxChat[0],
+        { is_user: true, mes: '[SKIP]' },
+        {
+            is_user: false,
+            mes:
+                'Terror!<!-- RPG_SKIP {"actor":"Hero"} -->' +
+                '<!-- RPG_STATUS {"target":"Lord Coward","status":"FEAR","turns":2} -->' +
+                '<!-- RPG_STATUS {"target":"Iron Hound","status":"FEAR","turns":2} -->',
+        },
+    ];
+    const fearRes = replayChat(fearChat, { pcName: 'Hero' });
+    assert.equal(fearRes.state.combat.enemies[0].statuses.FEAR, 2, 'NORMAL mastermind can be affected by FEAR');
+    assert.equal(fearRes.state.combat.enemies[1].statuses.FEAR, undefined, 'CLIMAX bodyguard is immune to FEAR');
+});
+
+
 

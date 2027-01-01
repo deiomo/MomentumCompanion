@@ -60,6 +60,7 @@ import {
     teamSkillMultiplier,
     canBuildResolve,
     enemyMaxActionsPerRound,
+    enemyBattleClass,
 } from './rules.js';
 import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -775,8 +776,14 @@ const brief = (m, s = null, { nsfwEnemies = false } = {}) => {
     const res = s?.aiOutcomes && m.line !== undefined
         ? canBuildResolve(s.combat, m) ? `Resolve ${m.resolve ?? 0}% · surrender ≤${m.line}% HP` : 'Resolve locked'
         : m.line !== undefined && (m.resolve ?? 0) > 0 ? `RES ${m.resolve}%` : '';
+    const foeCls = m.line !== undefined && s?.combat ? enemyBattleClass(m, s.combat.cls) : null;
+    const foeClsBadge =
+        foeCls && foeCls !== s.combat.cls
+            ? `[${foeCls.replace(' BATTLE', '')}]`
+            : '';
     return [
         m.name,
+        foeClsBadge,
         lv && lv !== baseLv ? `[LV ${lv}]` : '',
         pos ? `[${pos}]` : '',
         m.downed ? (s?.aiOutcomes ? 'down ' + health : 'down') : health,
@@ -1215,7 +1222,7 @@ function defaultAftermathLine(s, { choicesActive = true } = {}) {
 function defaultCombatOpenLine(s) {
     const maxEnemies = getMaxEnemies(s);
     const hordeMin = getHordeThreshold(s);
-    return `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","level":N}]} (or MINI-BOSS/BOSS/CLIMAX BATTLE; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; IMPORTANT: enemies do NOT auto-scale above pc unless tagged — omitting "level"/"tier" defaults foes to PC LV, so whenever lore or the scene establishes any foe/creature stronger or weaker than pc you MUST set explicit "level":N [uncapped on story foes — e.g. a LV 1 party facing a 10x stronger threat, veteran, master, or apex monster needs a high "level" like 10–25+, matching "class":"MINI-BOSS"|"BOSS", and "random":false if overriding a pending random encounter] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary"|"overwhelming"|"calamity", plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage.`;
+    return `open combat when pc initiates hostility, an npc starts a fight (hostile, playful, competitive, petty, or for ridiculous reasons or no reason at all, even in Safe zones), a lethal trap or sudden hazard triggers, or a RANDOM ENCOUNTER engages in battle (note: ON-FIELD SPOTTED encounters roam nearby in prose first via RPG_SPOT {"foes":"..."} without starting combat until pc ambushes/confronts them or gets spotted; emit RPG_EVADE {} if pc slips completely past them unseen or talks/defuses them into leaving without a fight): emit RPG_ENCOUNTER {"class":"NORMAL BATTLE","enemies":[{"name":"distinct foe","class":"NORMAL BATTLE","level":N}]} (encounter "class" sets story stakes, flee/Resolve rules, and rewards: NORMAL BATTLE/MINI-BOSS/BOSS/CLIMAX BATTLE; every enemy MUST ALSO have its own "class":"NORMAL BATTLE"|"MINI-BOSS"|"BOSS"|"CLIMAX BATTLE" matching that individual character's actual fighting strength — e.g. in a CLIMAX BATTLE against a weak mastermind and their monstrous bodyguard, give the mastermind "class":"NORMAL BATTLE","size":"weak" and the bodyguard "class":"CLIMAX BATTLE"; up to ${maxEnemies} distinct ${maxEnemies === 1 ? 'enemy' : 'enemies'}, or ${hordeMin}+ foes fought as one enemy with "size":"horde"; IMPORTANT: enemies do NOT auto-scale above pc unless tagged — omitting "level"/"tier" defaults foes to PC LV, so whenever lore or the scene establishes any foe/creature stronger or weaker than pc you MUST set explicit "level":N [uncapped on story foes — e.g. a LV 1 party facing a 10x stronger threat, veteran, master, or apex monster needs a high "level" like 10–25+, matching per-enemy "class":"MINI-BOSS"|"BOSS"|"CLIMAX BATTLE", and "random":false if overriding a pending random encounter] or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary"|"overwhelming"|"calamity", plus "size":"weak"|"strong"|"horde", "pos":"far"|"cover", "spot":"short landmark", "guarded":bool [heavy armor, shields, stone/metal hides], "cleave":bool, "mindless":bool, "surrender":bool, "playerAmbush":true when pc catches foes off-guard/from stealth/cover [+25 Momentum, foes start OFF-BALANCE, free opening strike with no enemy counter-attack], or "ambush":true with opening RPG_ATTACK when enemies or triggered traps/hazards get the drop on the party — never kill a healthy pc instantly in one story message without a defense turn) + RPG_ENV {"objects":[],"bystanders":[],"factors":[]}. When pc opens combat with a direct strike or shot, append RPG_FIGHT or RPG_SHOOT right after RPG_ENCOUNTER so the opening hit deals real HP damage.`;
 }
 
 function defaultCombatArenaLine(s) {
@@ -1536,7 +1543,7 @@ function aiOutcomeRules(s) {
     const changeRule = 'Every player action and defense event requires "changes": an array of signed integer deltas, one row per affected target, [] for no change. Use hp, momentum (party only), resolve (enemy only). Omit unchanged fields. Never send totals. Exact names only. Use targetSide for names shared across sides.';
     const attackRule = 'After the last ready ally, telegraph one RPG_ATTACK per surviving capable enemy with attacker, name, target (exact standing member or ALL), damage (integer maximum per target, 0 for tactics), optional status on impact. Account for taunts, concealment and range before choosing. Match the narrated target exactly. Stop before impact. For a deliberate pass use {"attacker":"exact foe","kind":"skip"} (or emit RPG_LEAVE {"name":"exact foe"} if an enemy flees the battle). No attack on victory.';
     if (!c) return [
-        'When starting a fight, set each enemy’s "level" (uncapped on story foes; omitting defaults to PC LV) and starting "hp" inside RPG_ENCOUNTER, escalating "class" to MINI-BOSS or BOSS whenever opponents outclass the party. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
+        'When starting a fight, set each enemy’s own "class" ("NORMAL BATTLE"|"MINI-BOSS"|"BOSS"|"CLIMAX BATTLE" matching that individual foe’s actual fighting strength, independent of the encounter’s "class" for story stakes — e.g. weak mastermind "NORMAL BATTLE" + monstrous bodyguard "CLIMAX BATTLE"), "level" (uncapped on story foes; omitting defaults to PC LV), and starting "hp" inside RPG_ENCOUNTER. Scale to ability, party and stakes. LV 1 starting ranges: normal 10–20 HP, mini-boss 30–45, boss 90–135, climax 120–165. Normal foes deal light single attacks, mini-bosses pressure for about 30% max HP and bosses threaten about 50%.',
         'Only for an actual opening strike or thrown item, add changes to RPG_FIGHT, RPG_SHOOT or RPG_ITEM after RPG_ENCOUNTER. ' + changeRule,
         'For surprise respect the free player ambush. For enemy ambushes include the incoming move. ' + attackRule,
     ];
@@ -2143,7 +2150,7 @@ function statePrompt(
     if (attackers.length) {
         lines.push(classCue);
         const multiActionBosses = attackerFoes.filter(
-            (e) => enemyMaxActionsPerRound(c.cls, e, survivors.length) >= 2,
+            (e) => enemyMaxActionsPerRound(enemyBattleClass(e, c.cls), e, survivors.length) >= 2,
         );
         if (multiActionBosses.length) {
             lines.push(
@@ -2215,7 +2222,7 @@ function statePrompt(
                     name: canSweep ? 'Sweep' : rangedFoe ? 'Shot' : 'Strike',
                     target: prefilledTarget,
                 });
-                if (attackerFoes.length === 1 && enemyMaxActionsPerRound(c.cls, foeObj, survivors.length) >= 2) {
+                if (attackerFoes.length === 1 && enemyMaxActionsPerRound(enemyBattleClass(foeObj, c.cls), foeObj, survivors.length) >= 2) {
                     const secondTarget = standing.length > 1 ? 'ALL' : prefilledTarget;
                     const secondary = event('ATTACK', {
                         attacker: foeObj.name,
