@@ -2901,6 +2901,13 @@ function doFight(state, data, rng, events, { ranged: forceRanged = false, consum
             );
         }
 
+        const immune = isBoolTrue(data.immune) || norm(data.verdict) === 'immune';
+        if (immune) {
+            M.change(actor, M.gain.miss, events);
+            say(events, 'warn', `${target.name} is immune to ${actor.name}'s ${ranged ? 'shot' : 'attack'}!`);
+            if (consumeTurn) useTurn(state, actor, events);
+            return;
+        }
         const verdict = R.normalizeVerdict(data.verdict, R.FIGHT_VERDICTS, 'hit');
         M.change(actor, M.gain[verdict], events);
         const roll =
@@ -4638,7 +4645,7 @@ function decideChatAction(state, pending, tag) {
         return { ...cmd, description: it.name, target };
     }
     if (action === 'SKILL') {
-        if (!['clean', 'partial', 'fizzle'].includes(norm(data.verdict))) return null;
+        if (!['clean', 'partial', 'fizzle', 'immune'].includes(norm(data.verdict))) return null;
         const tier = ['quick', 'strong', 'ultimate'].indexOf(identityKey(data.tier ?? 'quick'));
         const members = hint.team?.map(n => exactMatches(state.party, n)[0]) ?? [actor];
         const max = maxAffordableSkillTier(state, members);
@@ -5149,6 +5156,7 @@ function normalizeSkillVerdict(raw) {
     const s = String(raw ?? '').trim();
     if (/^(verdict|clean[|/]partial[|/]fizzle)$/i.test(s)) return 'partial';
     const v = norm(s);
+    if (v === 'immune') return 'fizzle';
     return ['clean', 'partial', 'fizzle'].includes(v) ? v : '';
 }
 
@@ -5230,7 +5238,8 @@ function skill(state, data, rng, events) {
         else if (persuade) effect = 'persuade';
         else if (escape) effect = 'escape';
     }
-    const v = normalizeSkillVerdict(data.verdict);
+    const immune = isBoolTrue(data.immune) || norm(data.verdict) === 'immune' || norm(data.reason) === 'immune';
+    const v = immune ? 'fizzle' : normalizeSkillVerdict(data.verdict);
     const strength = v === 'clean' ? 1 : v === 'partial' ? 0.5 : 0;
     const turns = Math.ceil((p.tier + 1) * strength);
     const priorRecent = a.recent.slice(0, 2);
@@ -5568,6 +5577,16 @@ function skill(state, data, rng, events) {
             return;
         }
     }
+    if (immune) {
+        say(
+            events,
+            'warn',
+            isTeam
+                ? 'Team skill negated — target is immune (no Momentum refunded).'
+                : 'Skill negated — target is immune (no Momentum refunded).',
+        );
+        return;
+    }
     say(
         events,
         'warn',
@@ -5701,6 +5720,7 @@ function mentionsProp(text, name) {
 
 function normalizeItemVerdict(raw) {
     const verdict = norm(raw);
+    if (verdict === 'immune') return 'miss';
     return ['hit', 'glancing', 'miss'].includes(verdict) ? verdict : '';
 }
 
@@ -5782,7 +5802,7 @@ function offensiveTargets(state, item, target) {
 
 // Resolve only the stored effect. Share cover, resistances, combos, kill
 // credit and escalation with strikes, without weapon procs or skill costs.
-function useOffensiveItem(state, actor, item, target, events, verdict = 'hit', consumeTurn = true) {
+function useOffensiveItem(state, actor, item, target, events, verdict = 'hit', consumeTurn = true, immune = false) {
     const targets = offensiveTargets(state, item, target);
     if (!targets.length || !actor || actor !== currentActor(state)) return;
     const status = itemStatus(item, state.codeAutoStatuses !== false);
@@ -5791,8 +5811,9 @@ function useOffensiveItem(state, actor, item, target, events, verdict = 'hit', c
     const base = R.ITEM_BASE_POWER + memberFightPower(state, actor);
     const cue = [({ BURNING: 'fire', CHILLED: 'ice', SHOCKED: 'shock' })[status], item.name].join(' ');
     say(events, 'good', actor.name + ' used ' + item.name + ' → ' + target + '.');
-    if (verdict === 'miss') say(events, 'info', item.name + ' missed.');
-    for (const foe of verdict === 'miss' ? [] : targets) {
+    if (immune) say(events, 'warn', target + ' is immune to ' + item.name + '!');
+    else if (verdict === 'miss') say(events, 'info', item.name + ' missed.');
+    for (const foe of immune || verdict === 'miss' ? [] : targets) {
         const hit = item.damage === false ? null : strike(state, actor, foe, base, scale, events, {
             fromItem: true, mode: 'ranged', isAoE: area, skillText: cue,
         });
@@ -5838,7 +5859,8 @@ function doItem(state, data, events) {
     const item = findItem(state, data.item ?? data.name);
     const prop = state.combat?.pending?.propUse;
     if (prop && isImprovisedProp(item)) return resolveProp(state, actor, item, prop, events);
-    if (item?.offense) return useOffensiveItem(state, actor, item, data.target, events, state.contextualCombat ? data.verdict : 'hit');
+    const itemImmune = isBoolTrue(data.immune) || norm(data.verdict) === 'immune';
+    if (item?.offense) return useOffensiveItem(state, actor, item, data.target, events, state.contextualCombat ? data.verdict : 'hit', true, itemImmune);
     if (!item) {
         say(events, 'warn', `There is no "${cleanQueryName(data.item ?? data.name, 40) || '?'}" in the inventory.`);
     } else {
@@ -6629,6 +6651,10 @@ function doDefend(state, data, rng, events) {
             const member = findMember(state, hit.name);
             if (!member || member.downed) continue;
             const result = lookup(attack, member);
+            if (isBoolTrue(result?.immune) || norm(result?.verdict) === 'immune') {
+                say(events, 'good', `${member.name} is immune to ${attack.attacker}'s ${attack.name} (0 damage)!`);
+                continue;
+            }
             const rawVerdict = String(result?.verdict ?? '').trim();
             let verdict = PLACEHOLDER_DEF_VERDICT_RE.test(rawVerdict)
                 ? 'glancing'
@@ -10179,12 +10205,16 @@ export function applyMessage(state, message, index, tags = null, answered = null
                 }
             } else {
                 const name = pending.action === 'DEFEND' ? 'GUARD' : pending.action;
+                const itemTagData = name === 'ITEM' ? found.find(t => t.name === 'ITEM')?.data : null;
                 HANDLERS[name](
                     state,
                     { actor: actorNow.name, item: pending.description, target: pending.target, talk: Boolean(pending.talk),
                         verdict: pending.offensive && state.contextualCombat
-                            ? normalizeItemVerdict(found.find(t => t.name === 'ITEM')?.data?.verdict)
-                            : undefined },
+                            ? normalizeItemVerdict(itemTagData?.verdict)
+                            : undefined,
+                        ...(itemTagData && (isBoolTrue(itemTagData.immune) || norm(itemTagData.verdict) === 'immune')
+                            ? { immune: true }
+                            : {}) },
                     makeRng(rollSeed),
                     events,
                 );

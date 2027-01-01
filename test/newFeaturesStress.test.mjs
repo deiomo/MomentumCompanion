@@ -568,3 +568,96 @@ test('STRESS 4: Codex appearance field across 120 NPCs, XSS/truncation, locks, p
         globalThis.document = prevDoc;
     }
 });
+
+test('STRESS 5: Expanded fizzle & immunity rules (Fireball vs Fire Wizard = 0 dmg & no refund, ordinary fizzle = 50% refund, immune FIGHT & ITEM)', () => {
+    // 1. Prompt includes expanded fizzle/immunity guidance in both Hybrid and Full Code modes
+    const promptState = createState({ pcName: 'Sol', contextualCombat: true });
+    applyMessage(promptState, ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Fire Wizard', maxHp: 40 }] })), 0);
+    promptState.party[0].momentum = 50;
+    applyMessage(promptState, user('[SKILL Strong → Fire Wizard] Sol: Fireball'), 1);
+    const hybridSkillPrompt = buildStatePrompt(promptState);
+    assert.match(hybridSkillPrompt, /fire vs fire wizard/i);
+    assert.match(hybridSkillPrompt, /"immune":true/);
+
+    // 2. Immune SKILL (Fireball vs Fire Wizard): 0 damage, no BURNING, NO 50% Momentum refund (50 -> 0)
+    const immuneEvents = applyMessage(
+        promptState,
+        ai(
+            'The Fire Wizard absorbs the flames effortlessly!\n' +
+            tag('SKILL', { actor: 'Sol', name: 'Fireball', effect: 'damage', targets: ['Fire Wizard'], verdict: 'fizzle', immune: true }),
+        ),
+        2,
+    );
+    assert.equal(promptState.combat.enemies[0].hp, promptState.combat.enemies[0].maxHp, 'Fire Wizard took 0 damage from Fireball');
+    assert.equal(promptState.combat.enemies[0].statuses.BURNING, undefined, 'no BURNING applied on immune');
+    assert.equal(promptState.party[0].momentum, 0, 'no Momentum refunded on immune fizzle');
+    assert.ok(immuneEvents.some((e) => /immune \(no Momentum refunded\)/i.test(e.text)));
+
+    // 3. Ordinary fizzle (non-immune, e.g. out of reach): 0 damage + 50% Momentum refund (50 -> 25)
+    const fizzleState = createState({ pcName: 'Sol', contextualCombat: true });
+    applyMessage(fizzleState, ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Sky Hawk', maxHp: 30 }] })), 0);
+    fizzleState.party[0].momentum = 50;
+    applyMessage(fizzleState, user('[SKILL Strong → Sky Hawk] Sol: Ground Slam'), 1);
+    applyMessage(
+        fizzleState,
+        ai(tag('SKILL', { actor: 'Sol', name: 'Ground Slam', effect: 'damage', targets: ['Sky Hawk'], verdict: 'fizzle' })),
+        2,
+    );
+    assert.equal(fizzleState.combat.enemies[0].hp, fizzleState.combat.enemies[0].maxHp);
+    assert.equal(fizzleState.party[0].momentum, 25, 'ordinary fizzle still refunds 50% Momentum');
+
+    // 4. Immune FIGHT (mundane blade vs Ghost) and Immune offensive ITEM (Poison Vial vs Skeleton)
+    const fightState = createState({ pcName: 'Sol', contextualCombat: true });
+    applyMessage(
+        fightState,
+        ai(
+            tag('GIVE', { item: 'Poison Vial', qty: 1, slot: 'item', offense: 'single', inflict: 'POISONED' }) +
+            tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Phantom', maxHp: 30 }, { name: 'Skeleton', maxHp: 30 }] }),
+        ),
+        0,
+    );
+    applyMessage(fightState, user('[FIGHT → Phantom]'), 1);
+    const fightEv = applyMessage(
+        fightState,
+        ai(tag('FIGHT', { actor: 'Sol', target: 'Phantom', verdict: 'miss', immune: true })),
+        2,
+    );
+    assert.equal(fightState.combat.enemies[0].hp, fightState.combat.enemies[0].maxHp, 'Phantom took 0 damage from mundane blade');
+    assert.ok(fightEv.some((e) => /Phantom is immune/i.test(e.text)));
+
+    // Next round: throw Poison Vial at immune Skeleton
+    fightState.combat.phase = 'player';
+    fightState.combat.acted = [];
+    applyMessage(fightState, user('[ITEM → Skeleton] Poison Vial'), 3);
+    const itemEv = applyMessage(
+        fightState,
+        ai(tag('ITEM', { actor: 'Sol', item: 'Poison Vial', target: 'Skeleton', verdict: 'immune', immune: true })),
+        4,
+    );
+    assert.equal(fightState.combat.enemies[1].hp, fightState.combat.enemies[1].maxHp, 'Skeleton took 0 damage from Poison Vial');
+    assert.equal(fightState.combat.enemies[1].statuses.POISONED, undefined, 'Skeleton not poisoned');
+    assert.equal(fightState.inventory.find((i) => i.name === 'Poison Vial'), undefined, 'vial still consumed');
+    assert.ok(itemEv.some((e) => /Skeleton is immune to Poison Vial/i.test(e.text)));
+
+    // 5. Two-way immunity: Fire Wizard launches Flame Wave at a fire-immune PC -> 0 damage, no BURNING!
+    const defState = createState({ pcName: 'Pyra', contextualCombat: true });
+    applyMessage(defState, ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Fire Wizard', maxHp: 40 }] })), 0);
+    applyMessage(defState, user('[SKIP]'), 1);
+    applyMessage(
+        defState,
+        ai(tag('SKIP', { actor: 'Pyra' }) + tag('ATTACK', { attacker: 'Fire Wizard', name: 'Flame Wave', target: 'Pyra', status: 'BURNING' })),
+        2,
+    );
+    const defPrompt = buildStatePrompt(defState);
+    assert.match(defPrompt, /"immune":true/);
+    applyMessage(defState, user('Pyra walks straight through the flames unbothered.'), 3);
+    const defEv = applyMessage(
+        defState,
+        ai(tag('DEFEND', { results: [{ attacker: 'Fire Wizard', target: 'Pyra', verdict: 'clean', immune: true, move: 'fire immunity' }] })),
+        4,
+    );
+    assert.equal(defState.party[0].hp, defState.party[0].maxHp, 'fire-immune PC took 0 damage from Flame Wave');
+    assert.equal(defState.party[0].statuses.BURNING, undefined, 'fire-immune PC did not catch BURNING');
+    assert.ok(defEv.some((e) => /Pyra is immune to Fire Wizard's Flame Wave/i.test(e.text)));
+});
+

@@ -55,7 +55,8 @@ export function readImpacts(state, results) {
         for (const hit of attack.hits) {
             const index = remaining.findIndex(r => same(r?.attacker, attack.attacker) && same(r?.target, hit.name));
             if (index < 0) return null;
-            const [{ damage, verdict, move }] = remaining.splice(index, 1);
+            const [{ damage, verdict: rawVerdict, move, immune }] = remaining.splice(index, 1);
+            const verdict = immune === true || String(rawVerdict ?? '').trim().toLowerCase() === 'immune' ? 'clean' : rawVerdict;
             const member = state.party.find(m => m.name === hit.name);
             if (!member || !['full', 'glancing', 'clean', 'counter'].includes(verdict) ||
                 !Number.isSafeInteger(damage) || damage < 0 || damage > hit.damage ||
