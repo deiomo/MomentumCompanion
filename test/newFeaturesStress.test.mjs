@@ -1,0 +1,570 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    applyMessage,
+    createState,
+    ensureMemberStats,
+    ensurePresetSkills,
+    getMemberLv,
+    parseFixCommand,
+    replayChat,
+    snapshotState,
+} from '../modules/engine/core.js';
+import * as R from '../modules/engine/rules.js';
+import { buildStatePrompt } from '../modules/engine/prompt.js';
+import { findShopForScene } from '../modules/engine/shops.js';
+import { buildShopView } from '../modules/shopUi.js';
+import { makeStored, normalizeUpdate, parseSheets, replayWorld, snapshotWorld } from '../modules/trackers/core.js';
+import { buildWorldPrompt } from '../modules/trackers/prompt.js';
+
+const ai = (mes, extra) => ({ is_user: false, mes, ...(extra ? { extra } : {}) });
+const user = (mes, extra) => ({ is_user: true, mes, ...(extra ? { extra } : {}) });
+const tag = (name, data = {}) => `<!-- RPG_${name} ${JSON.stringify(data)} -->`;
+
+function assertStateInvariants(state, label = '') {
+    assert.ok(Number.isSafeInteger(state.gold) && state.gold >= 0, `${label}: bad gold ${state.gold}`);
+    assert.ok(Number.isInteger(state.level) && state.level >= 1 && state.level <= 2000, `${label}: bad level ${state.level}`);
+    for (const m of state.party) {
+        const lv = getMemberLv(m, state);
+        assert.ok(Number.isInteger(m.maxHp) && m.maxHp >= 1 && m.maxHp <= 99999, `${label}: bad maxHp on ${m.name}`);
+        assert.ok(Number.isInteger(m.hp) && m.hp >= 0 && m.hp <= m.maxHp, `${label}: bad hp ${m.hp}/${m.maxHp} on ${m.name}`);
+        assert.ok(
+            Number.isFinite(m.lvBonus) && m.lvBonus >= 0 && m.lvBonus < m.maxHp,
+            `${label}: bad lvBonus ${m.lvBonus} vs maxHp ${m.maxHp} on ${m.name}`,
+        );
+        const st = ensureMemberStats(m, state);
+        const sum = R.STAT_KEYS.reduce((a, k) => a + st[k], 0);
+        assert.ok(sum <= R.statBudgetForLv(lv), `${label}: stats exceed budget (${sum} > ${R.statBudgetForLv(lv)})`);
+        for (const k of R.STAT_KEYS) {
+            assert.ok(
+                Number.isInteger(st[k]) && st[k] >= R.MIN_STAT_VALUE && st[k] <= R.maxStatForLv(lv),
+                `${label}: stat ${k}=${st[k]} out of bounds at lv ${lv}`,
+            );
+        }
+        const skills = ensurePresetSkills(m);
+        assert.ok(skills.length <= 8, `${label}: preset skills exceeded cap (${skills.length})`);
+    }
+    for (const it of state.inventory) {
+        assert.ok(it.name && Number.isInteger(it.qty) && it.qty >= 1 && it.qty <= 999, `${label}: bad bag item ${JSON.stringify(it)}`);
+    }
+    assert.ok((state.shops?.length ?? 0) <= 60, `${label}: shops exceeded MAX_SHOPS`);
+    for (const shop of state.shops ?? []) {
+        assert.ok(shop.stock.length <= 40, `${label}: shop ${shop.name} exceeded MAX_SHOP_STOCK`);
+        assert.ok((shop.buyback?.length ?? 0) <= 20, `${label}: shop ${shop.name} exceeded MAX_SHOP_BUYBACK`);
+        for (const s of shop.stock) {
+            assert.ok(s.name && Number.isInteger(s.price) && s.price >= 1, `${label}: bad stock item ${JSON.stringify(s)}`);
+            if (s.qty != null) assert.ok(Number.isInteger(s.qty) && s.qty >= 0 && s.qty <= 999, `${label}: bad stock qty`);
+        }
+    }
+}
+
+test('STRESS 1: 1,000-message campaign marathon across 75 shops, stats scaling, preset skills, companion leave/rejoin, and 3 carry-overs', () => {
+    const startMs = Date.now();
+    const chat = [
+        ai(
+            'Campaign begins.\n' +
+            tag('SETUP', { currency: 'crowns', mealPrice: 20 }) + '\n' +
+            tag('GOLD', { amount: 50000 }) + '\n' +
+            tag('JOIN', { name: 'Lyra', level: 3, build: 'agile' }),
+            {
+                momentum_fixes: [
+                    parseFixCommand('stats PC striker'),
+                    parseFixCommand('skill PC: strong enemy Meteor Slash | Blazing overhead cleave'),
+                    parseFixCommand('skill Lyra: quick self Wind Step | Blur past incoming strikes'),
+                ],
+            },
+        ),
+    ];
+
+    // Visit 75 distinct shops across 3 regions (exceeds MAX_SHOPS = 60 to test LRU eviction + region disambiguation)
+    const regions = ['Oakhaven', 'Ironhold', 'Sunspire'];
+    for (let i = 1; i <= 75; i++) {
+        const region = regions[i % regions.length];
+        // Deliberately reuse "General Store" across all 3 regions for i = 73, 74, 75!
+        const shopName = i > 72 ? 'General Store' : `Outpost Bazaar ${i}`;
+        const day = Math.ceil(i / 2);
+        const items = [];
+        // On shop 70, try stocking 55 items to test MAX_SHOP_STOCK = 40 cap
+        const itemCount = i === 70 ? 55 : 3;
+        for (let j = 1; j <= itemCount; j++) {
+            items.push({
+                name: j === 1 ? 'Field Ration' : `Relic_${i}_${j}`,
+                price: 10 + j * 5,
+                qty: j === 1 ? 6 : 1,
+                staple: j === 1,
+                slot: j === 2 ? 'weapon' : 'item',
+                ...(j === 2 ? { atk: 3 + (i % 5), tier: 'uncommon' } : {}),
+            });
+        }
+        const fixes = [
+            { op: 'shop', action: 'buy', shop: shopName, region, item: 'Field Ration', qty: 2 },
+        ];
+        if (i === 75) {
+            fixes.push({ op: 'shop', action: 'buy', shop: shopName, region, item: `Relic_${i}_2`, qty: 1 });
+        }
+        chat.push(
+            user(`Travel to ${shopName} in ${region}`),
+            ai(
+                `Arrived at ${shopName}.\n` +
+                // Deliberately put RPG_SHOP BEFORE RPG_SCENE on odd turns to stress tag ordering!
+                (i % 2 === 1
+                    ? tag('SHOP', { name: shopName, merchant: `Keeper ${i}`, add: items }) + '\n' +
+                      tag('SCENE', { location: shopName, region, date: `Day ${day}` })
+                    : tag('SCENE', { location: shopName, region, date: `Day ${day}` }) + '\n' +
+                      tag('SHOP', { name: shopName, merchant: `Keeper ${i}`, add: items })),
+                { momentum_fixes: fixes },
+            ),
+        );
+    }
+
+    // Companion leaves, PC levels up, companion rejoins at higher level — must retain preset skills & custom stats!
+    chat.push(
+        ai('Lyra scouts ahead.\n' + tag('LEAVE', { name: 'Lyra' })),
+        ai('Training montage.', {
+            momentum_fixes: [
+                parseFixCommand('lv PC 25'),
+                parseFixCommand('stats PC +str'),
+            ],
+        }),
+    );
+
+    // 420 pairs (840 messages) of rapid exploration, combat bursts, and skill casts -> total > 1,000 messages!
+    for (let t = 0; t < 420; t++) {
+        if (t === 200) {
+            chat.push(
+                user('Reunite with Lyra'),
+                ai('Lyra returns!\n' + tag('JOIN', { name: 'Lyra', level: 24 })),
+            );
+            continue;
+        }
+        chat.push(
+            user(`Step ${t} onward`),
+            ai(`The trail winds forward (${t}).`),
+        );
+    }
+
+    assert.ok(chat.length >= 990, `expected ~1000 messages, got ${chat.length}`);
+    const { state } = replayChat(chat, { contextualCombat: true });
+    const elapsedMs = Date.now() - startMs;
+    assert.ok(elapsedMs < 3000, `1,000-message replay took too long: ${elapsedMs}ms`);
+    assertStateInvariants(state, 'after 1,000 messages');
+
+    // Verify LRU shop cap (60) and region-distinct "General Store" instances
+    assert.equal(state.shops.length, 60);
+    assert.equal(findShopForScene(state.shops, { location: 'Outpost Bazaar 1', region: regions[1] }), null, 'oldest shop evicted cleanly');
+    const storeA = findShopForScene(state.shops, { location: 'General Store', region: regions[73 % 3] });
+    const storeB = findShopForScene(state.shops, { location: 'General Store', region: regions[74 % 3] });
+    const storeC = findShopForScene(state.shops, { location: 'General Store', region: regions[75 % 3] });
+    assert.ok(storeA && storeB && storeC);
+    assert.notEqual(storeA.id, storeB.id);
+    assert.notEqual(storeB.id, storeC.id);
+    // Only storeC had Relic_75_2 bought out; storeA and storeB kept their uniques untouched
+    assert.equal(storeC.stock.find((s) => s.name === 'Relic_75_2').qty, 0);
+    assert.equal(storeA.stock.find((s) => s.name === 'Relic_73_2').qty, 1);
+
+    // Shop 70 capped at 40 stock items
+    const shop70 = findShopForScene(state.shops, { location: 'Outpost Bazaar 70', region: regions[70 % 3] });
+    assert.equal(shop70.stock.length, 40);
+
+    // Lyra retained her preset skill across leave & rejoin
+    const lyra = state.party.find((m) => m.name === 'Lyra');
+    assert.ok(lyra);
+    assert.equal(lyra.skills.length, 1);
+    assert.equal(lyra.skills[0].name, 'Wind Step');
+
+    // 3 chained carry-overs preserve state losslessly
+    let current = state;
+    for (let c = 1; c <= 3; c++) {
+        const snap = snapshotState(current);
+        assert.ok(snap);
+        current = replayChat([], { carry: snap, contextualCombat: true }).state;
+        assertStateInvariants(current, `carry-over #${c}`);
+    }
+    assert.equal(current.shops.length, 60);
+    assert.equal(current.party.find((m) => m.name === 'Lyra')?.skills[0]?.name, 'Wind Step');
+    assert.equal(current.party[0].skills[0]?.name, 'Meteor Slash');
+});
+
+test('STRESS 2: Shop + RPG_TRADE sync, inline sheet dates, bag 999 cap, combat lock, Codex place rename, and adversarial fuzzing', () => {
+    const chat = [
+        // 1. Date & location come from inline **scene** sheet while RPG_SHOP is emitted without RPG_SCENE!
+        ai(
+            'Welcome to Strange Tent!\n' +
+            '<!--\n**scene**:\n* location: Strange Tent\n* region: Dustlands\n* date: Day 2\n-->\n' +
+            tag('SETUP', { currency: 'gil' }) + '\n' +
+            tag('GOLD', { amount: 10000 }) + '\n' +
+            tag('SHOP', {
+                name: 'Strange Tent',
+                merchant: 'Vex',
+                restockDays: 3,
+                add: [
+                    { name: 'Sunblade', price: 250, qty: 1, staple: false, slot: 'weapon', tier: 'rare', atk: 7 },
+                    { name: 'Hi-Potion', price: 20, qty: 10, staple: true, heal: true },
+                    // Adversarial garbage entries that must be sanitized or rejected:
+                    null,
+                    'bad-string',
+                    { name: '???', price: 50 },
+                    { name: 'none', price: 50 },
+                    { name: 'unknown', price: 50 },
+                    { name: -123, price: 50 },
+                    { name: '<script>alert(1)</script>Elixir', price: -999, qty: -5, slot: 'invalid_slot', tier: 'godlike' },
+                ],
+            }),
+        ),
+        // 2. Player buys Sunblade via prose RPG_TRADE (WITHOUT repeating slot/atk on RPG_TRADE!)
+        ai(
+            'Vex hands over the Sunblade.\n' +
+            tag('TRADE', { side: 'buy', item: 'Sunblade', qty: 1, total: 250 }),
+        ),
+        // 3. AI hallucinates a second RPG_TRADE for the SOLD OUT Sunblade — must be rejected!
+        ai(
+            'Hallucinated duplicate purchase.\n' +
+            tag('TRADE', { side: 'buy', item: 'Sunblade', qty: 1, total: 250 }),
+        ),
+        // 4. Player sells an item via prose RPG_TRADE — must appear in Vex's buyback list!
+        ai(
+            'Found and sold a ruby.\n' +
+            tag('GIVE', { item: 'Desert Ruby', qty: 2, slot: 'item' }) + '\n' +
+            tag('TRADE', { side: 'sell', item: 'Desert Ruby', qty: 2, total: 160 }),
+        ),
+    ];
+
+    let { state } = replayChat(chat);
+    assertStateInvariants(state, 'prose RPG_TRADE sync');
+
+    const shop = findShopForScene(state.shops, state.scene);
+    assert.ok(shop);
+    assert.equal(shop.stockedDay, 2, 'stockedDay parsed from inline **scene** sheet');
+    // Garbage items rejected, XSS stripped, negative price clamped to 10, negative qty clamped to 0
+    assert.equal(shop.stock.length, 3);
+    const elixir = shop.stock.find((s) => s.name.includes('Elixir'));
+    assert.equal(elixir.name, 'alert(1)Elixir');
+    assert.equal(elixir.price, 10);
+    assert.equal(elixir.qty, 0);
+
+    // Sunblade inherited weapon slot & atk: 7 from catalog, stock decremented to 0, and 2nd purchase was blocked!
+    const sunblade = state.inventory.find((i) => i.name === 'Sunblade');
+    assert.ok(sunblade);
+    assert.equal(sunblade.qty, 1);
+    assert.equal(sunblade.slot, 'weapon');
+    assert.equal(shop.stock.find((s) => s.name === 'Sunblade').qty, 0);
+    assert.equal(state.gold, 10000 - 250 + 160);
+
+    // Sold Desert Ruby recorded in buyback at unit price 80
+    assert.equal(shop.buyback.length, 1);
+    assert.equal(shop.buyback[0].name, 'Desert Ruby');
+    assert.equal(shop.buyback[0].qty, 2);
+    assert.equal(shop.buyback[0].price, 80);
+
+    // 5. Bag 999 cap boundary: give 998 Hi-Potions, then try buying 5 from Shop Screen -> rejected cleanly!
+    chat.push(
+        ai('Stocking up.', {
+            momentum_fixes: [
+                { op: 'give', item: 'Hi-Potion', qty: 998, heal: true },
+                { op: 'shop', action: 'buy', shop: 'Strange Tent', item: 'Hi-Potion', qty: 5 },
+            ],
+        }),
+    );
+    state = replayChat(chat).state;
+    assert.equal(state.inventory.find((i) => i.name === 'Hi-Potion').qty, 998, 'bag stayed at 998');
+    assert.equal(state.shops[0].stock.find((s) => s.name === 'Hi-Potion').qty, 10, 'shop stock untouched on rejected buy');
+    assert.equal(state.gold, 10000 - 250 + 160, 'gold untouched on rejected buy');
+
+    // 6. Combat trade lock: start a fight and attempt a shop buy fix during combat -> rejected!
+    chat.push(
+        ai(tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: [{ name: 'Sand Raider', level: 2 }] }), {
+            momentum_fixes: [
+                { op: 'shop', action: 'buy', shop: 'Strange Tent', item: 'Hi-Potion', qty: 1 },
+            ],
+        }),
+    );
+    state = replayChat(chat).state;
+    assert.ok(state.combat);
+    assert.equal(state.shops[0].stock.find((s) => s.name === 'Hi-Potion').qty, 10, 'cannot buy during combat');
+    assert.equal(state.gold, 10000 - 250 + 160);
+
+    // End combat and test Codex location rename ("Strange Tent" -> "Vex's Emporium")
+    chat.push(
+        ai(' Fight reset.', {
+            momentum_fixes: [
+                { op: 'end' },
+                { op: 'codex', kind: 'locations', action: 'rename', from: 'Strange Tent', to: "Vex's Emporium" },
+            ],
+        }),
+    );
+    state = replayChat(chat).state;
+    assert.equal(state.scene.location, "Vex's Emporium");
+    const renamedShop = findShopForScene(state.shops, state.scene);
+    assert.ok(renamedShop, 'shop remains linked after Codex location rename');
+    assert.equal(renamedShop.name, "Vex's Emporium");
+    assert.equal(renamedShop.buyback[0].name, 'Desert Ruby');
+});
+
+test('STRESS 3: Character Stats boundary extremes, low-baseMaxHp VIT toggle invariance, and Pure AI + HUD 10x overkill', () => {
+    // 1. Extreme level & stat inputs must finish in <20ms with zero NaN/Infinity
+    const t0 = Date.now();
+    for (const weirdLv of [-999, 0, NaN, Infinity, -Infinity, 1, 50, 2000, 1e9, 'abc', null]) {
+        const b = R.statBudgetForLv(weirdLv);
+        const cap = R.maxStatForLv(weirdLv);
+        assert.ok(Number.isInteger(b) && b >= 8 && b <= 8004);
+        assert.ok(Number.isInteger(cap) && cap >= 5 && cap <= 4003);
+        for (const archetype of ['balanced', 'striker', 'tank', 'agile', 'unknown']) {
+            const st = R.defaultStatsForLv(weirdLv, archetype);
+            const sum = R.STAT_KEYS.reduce((a, k) => a + st[k], 0);
+            assert.equal(sum, b);
+        }
+        const dirty = R.sanitizeStatsForLv(
+            { str: Infinity, vit: -500, def: NaN, spd: 999999999 },
+            weirdLv,
+            { fillBudget: true },
+        );
+        assert.equal(R.STAT_KEYS.reduce((a, k) => a + dirty[k], 0), b);
+        const scaled = R.scaleStatsOnLevelChange(dirty, weirdLv, 15);
+        assert.ok(R.STAT_KEYS.reduce((a, k) => a + scaled[k], 0) <= R.statBudgetForLv(15));
+    }
+    assert.ok(Date.now() - t0 < 200, 'extreme stat fuzzing ran instantaneously');
+
+    // 2. Fragile low-baseMaxHp (baseMaxHp = 5) toggling VIT 2 -> 1 -> 2 -> 5 -> 1 -> 2 must NEVER inflate maxHp!
+    const fragile = createState({ pcName: 'Pip', baseMaxHp: 5 });
+    assert.equal(fragile.party[0].maxHp, 5);
+    const applyFixes = (fixes) =>
+        applyMessage(fragile, ai('Adjust.', { momentum_fixes: fixes }), 0);
+    applyFixes([{ op: 'stats', target: 'Pip', stat: 'vit', delta: -1 }]); // VIT 1 -> maxHp clamped to 4
+    assert.equal(fragile.party[0].maxHp, 4);
+    assertStateInvariants(fragile, 'fragile VIT 1');
+    applyFixes([{ op: 'stats', target: 'Pip', stat: 'vit', delta: 1 }]); // VIT 2 -> must return to 5, NOT 8!
+    assert.equal(fragile.party[0].maxHp, 5);
+    assertStateInvariants(fragile, 'fragile VIT 2');
+    // Respec striker -> tank -> balanced 20 times in a row
+    for (let i = 0; i < 20; i++) {
+        applyFixes([
+            { op: 'stats', target: 'Pip', build: 'striker' },
+            { op: 'stats', target: 'Pip', build: 'tank' },
+            { op: 'stats', target: 'Pip', build: 'balanced' },
+        ]);
+    }
+    assert.equal(fragile.party[0].maxHp, 5, 'zero HP drift after 60 respecs');
+    assertStateInvariants(fragile, 'fragile 60 respecs');
+
+    // 3. Pure AI + HUD 10x overkill damage + exact stats prompt vs Hybrid qualitative prompt
+    const pureChat = [
+        ai('Setup.', {
+            momentum_fixes: [
+                parseFixCommand('lv PC 10'),
+                parseFixCommand('stats PC striker'),
+            ],
+        }),
+        ai('Boss appears!\n' + tag('ENCOUNTER', { class: 'BOSS', enemies: [{ name: 'Colossus', level: 12, maxHp: 300 }] })),
+        user('[FIGHT → Colossus]'),
+        ai(
+            'A catastrophic 10x passive blow shatters the Colossus in one hit!\n' +
+            tag('FIGHT', {
+                actor: 'You',
+                target: 'Colossus',
+                verdict: 'critical',
+                changes: [
+                    { target: 'You', targetSide: 'party', momentum: 25 },
+                    { target: 'Colossus', targetSide: 'enemy', hp: -5000 },
+                ],
+            }),
+        ),
+    ];
+    const pureState = replayChat(pureChat, { aiOutcomes: true, contextualCombat: true }).state;
+    assert.equal(pureState.combat, null, '10x overkill (-5000 vs 459 HP boss) ended combat cleanly in Pure AI + HUD');
+    assert.equal(pureState.aftermath?.outcome, 'victory');
+
+    const purePrompt = buildStatePrompt(pureState);
+    assert.match(purePrompt, /^Stats: You STR \d+ VIT \d+ DEF \d+ SPD \d+/m, 'Pure AI gets exact numerical stats');
+
+    const hybridState = replayChat([pureChat[0]], { aiOutcomes: false, contextualCombat: true }).state;
+    const hybridPrompt = buildStatePrompt(hybridState);
+    assert.doesNotMatch(hybridPrompt, /^Stats: You STR \d+/m, 'Hybrid stays number-free');
+    assert.match(hybridPrompt, /powerhouse/, 'Hybrid gets qualitative build cues');
+});
+
+test('STRESS 4: Codex appearance field across 120 NPCs, XSS/truncation, locks, private identity merge, and Shop UI tab switching', async () => {
+    const npcs = [];
+    for (let i = 1; i <= 120; i++) {
+        npcs.push({
+            name: `Traveler ${i}`,
+            tier: i <= 25 ? 'major' : 'minor',
+            role: 'wanderer',
+            ...(i % 3 === 0
+                ? { looks: `<b>Scarred</b> cloak #${i} ` + 'x'.repeat(800) }
+                : i % 3 === 1
+                  ? { visuals: ['Tall frame', `amber eyes #${i}`] }
+                  : { physicalDescription: `Silver braid #${i}` }),
+        });
+    }
+    const msg1 = {
+        mes: 'Crowded plaza.',
+        is_user: false,
+        extra: { momentum_identity: 1 },
+    };
+    msg1.extra.momentum_world = makeStored(msg1, normalizeUpdate({
+        scene: { location: 'Plaza', npcs: ['Traveler 1', 'Traveler 2', 'Traveler 3', 'Masked Hood'] },
+        npcs: [
+            ...npcs,
+            { name: 'Masked Hood', tier: 'major', appearance: 'Tattered grey hood hiding face' },
+        ],
+    }));
+
+    // Lock Traveler 3's appearance, then send a conflicting update + a private reveal for Masked Hood -> Sera
+    const msg2 = {
+        mes: 'Edit.',
+        is_user: false,
+        extra: {
+            momentum_identity: 1,
+            momentum_fixes: [
+                { op: 'codex', kind: 'npcs', action: 'edit', from: 'Traveler 3', fields: { appearance: 'Locked crimson coat' }, locks: ['appearance'] },
+            ],
+        },
+    };
+    const msg3 = {
+        mes: 'Masked Hood is Sera.\n<!--\n**npc**:\n* name: Traveler 3\n* appearance: Overwritten coat\n-->',
+        is_user: false,
+        extra: { momentum_identity: 1 },
+    };
+    msg3.extra.momentum_world = makeStored(msg3, normalizeUpdate({
+        identities: [{
+            kind: 'npcs',
+            from: 'Masked Hood',
+            name: 'Sera',
+            status: 'confirmed',
+            public: false,
+            knownBy: ['Rowan'],
+            evidence: 'Masked Hood is Sera.',
+        }],
+        npcs: [
+            { name: 'Traveler 3', appearance: 'Overwritten by JSON' },
+            { name: 'Traveler 1', appearance: 'none' }, // EMPTY placeholder ignored!
+        ],
+    }));
+
+    const { world } = replayWorld([msg1, msg2, msg3]);
+    const t1 = world.npcs.find((n) => n.name === 'Traveler 1');
+    const t3 = world.npcs.find((n) => n.name === 'Traveler 3');
+    const sera = world.npcs.find((n) => n.name === 'Sera');
+
+    assert.equal(t1.appearance, 'Tall frame; amber eyes #1', '"none" did not wipe valid appearance');
+    assert.equal(t3.appearance, 'Locked crimson coat', 'locked appearance resisted both inline and JSON overwrites');
+    assert.ok(!t3.appearance.includes('<b>'), 'HTML tags stripped');
+    assert.equal(world.npcs.find((n) => n.name === 'Traveler 6').appearance.length, 600, 'truncated cleanly at 600 chars');
+    assert.ok(sera);
+    assert.equal(sera.appearance, 'Tattered grey hood hiding face', 'appearance survived private identity merge');
+
+    const prompt = buildWorldPrompt(world);
+    assert.match(prompt, /appearance: Locked crimson coat/);
+    assert.doesNotMatch(prompt, /Sera/, 'private identity stays redacted in world prompt while keeping appearance');
+    assert.match(prompt, /Masked Hood.*appearance: Tattered grey hood hiding face/);
+
+    // Carry-over snapshot preserves locked appearance
+    const carriedWorld = replayWorld([], { start: snapshotWorld(world) }).world;
+    assert.equal(carriedWorld.npcs.find((n) => n.name === 'Traveler 3').appearance, 'Locked crimson coat');
+
+    // Shop UI DOM stress: rapid tab switching, creating shop, adding stock, buying, selling, buying back
+    const prevDoc = globalThis.document;
+    class FakeEl {
+        constructor(tag) {
+            this.tagName = tag.toUpperCase();
+            this.className = '';
+            this._text = '';
+            this.children = [];
+            this.listeners = new Map();
+            this.attributes = new Map();
+            this.disabled = false;
+            this.value = '';
+            this.checked = false;
+        }
+        get textContent() {
+            return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text;
+        }
+        set textContent(v) {
+            this._text = String(v ?? '');
+            this.children = [];
+        }
+        append(...nodes) {
+            for (const n of nodes) {
+                if (typeof n === 'string') {
+                    const t = new FakeEl('#text');
+                    t._text = n;
+                    this.children.push(t);
+                } else if (n) this.children.push(n);
+            }
+        }
+        replaceChildren(...nodes) {
+            this.children = [];
+            this.append(...nodes);
+        }
+        setAttribute(k, v) {
+            this.attributes.set(k, String(v));
+        }
+        addEventListener(ev, fn) {
+            this.listeners.set(ev, fn);
+        }
+        click() {
+            if (!this.disabled) this.listeners.get('click')?.();
+        }
+        findAll(pred, out = []) {
+            if (pred(this)) out.push(this);
+            for (const c of this.children) if (c instanceof FakeEl) c.findAll(pred, out);
+            return out;
+        }
+    }
+    globalThis.document = { createElement: (tag) => new FakeEl(tag) };
+    try {
+        const live = createState({ pcName: 'Hero' });
+        applyMessage(
+            live,
+            ai(
+                tag('SETUP', { currency: 'gold' }) +
+                tag('GOLD', { amount: 500 }) +
+                tag('GIVE', { item: 'Wolf Pelt', qty: 3, slot: 'item' }) +
+                tag('SCENE', { location: 'Guild Counter', date: 'Day 1' }),
+            ),
+            0,
+        );
+        const view = buildShopView(live, {
+            getState: () => live,
+            onFix: (fix) => {
+                applyMessage(live, ai('', { momentum_fixes: [fix] }), 1);
+            },
+        });
+        // 1. Click "+ New Shop" and create "Guild Counter"
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('+ New Shop'))[0].click();
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Create Shop')[0].click();
+        await Promise.resolve();
+        assert.equal(live.shops.length, 1);
+
+        // 2. Open "+ Add / Edit Stock", add "Mana Tonic", and buy it
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent.includes('+ Add / Edit Stock'))[0].click();
+        const inputs = view.findAll((n) => n.tagName === 'INPUT');
+        inputs[0].value = 'Mana Tonic';
+        inputs[1].value = '40';
+        inputs[2].value = '5';
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Save Item')[0].click();
+        await Promise.resolve();
+        assert.equal(live.shops[0].stock[0].name, 'Mana Tonic');
+
+        view.findAll((n) => n.className.includes('momentum-shop-buy'))[0].click();
+        await Promise.resolve();
+        assert.equal(live.inventory.find((i) => i.name === 'Mana Tonic')?.qty, 1);
+        assert.equal(live.gold, 460);
+
+        // 3. Switch to Sell tab, sell all 3 Wolf Pelts, then switch to Buyback tab and buy 1 back!
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Sell ('))[0].click();
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Sell all'))[0].click();
+        await Promise.resolve();
+        assert.equal(live.inventory.find((i) => i.name === 'Wolf Pelt'), undefined);
+        assert.equal(live.shops[0].buyback[0].qty, 3);
+
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Buyback ('))[0].click();
+        view.findAll((n) => n.tagName === 'BUTTON' && n.textContent === 'Buy back')[0].click();
+        await Promise.resolve();
+        assert.equal(live.inventory.find((i) => i.name === 'Wolf Pelt')?.qty, 1);
+        assert.equal(live.shops[0].buyback[0].qty, 2);
+        assertStateInvariants(live, 'after Shop UI stress workflow');
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});

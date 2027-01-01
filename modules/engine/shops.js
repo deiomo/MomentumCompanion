@@ -1,7 +1,8 @@
 // Persistent, living shop ledgers keyed by location + region.
 // Stock survives hundreds of turns, swipes, branching, and chat carry-over
 // without relying on LLM context memory.
-import { identityKey } from './text.js';
+import { PLACEHOLDER_NAMES } from './npcIdentity.js';
+import { identityKey, nameKey } from './text.js';
 import * as R from './rules.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -13,6 +14,7 @@ const toInt = (value) => {
 export const MAX_SHOPS = 60;
 export const MAX_SHOP_STOCK = 40;
 export const MAX_SHOP_BUYBACK = 20;
+export const MAX_BAG_ITEM_QTY = 999;
 export const DEFAULT_RESTOCK_DAYS = 3;
 export const DEFAULT_BUYBACK_RATE = 0.5;
 
@@ -22,6 +24,16 @@ const VALID_TIERS = new Set(['common', 'uncommon', 'rare', 'epic', 'legendary'])
 function cleanStr(value, max = 60) {
     if (value === null || value === undefined || typeof value === 'boolean') return '';
     return String(value).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function cleanShopItemName(value, max = 40) {
+    if (typeof value === 'number') return '';
+    const cleaned = cleanStr(value, max);
+    if (!cleaned || (!nameKey(cleaned) && !/\p{Extended_Pictographic}/u.test(cleaned)) || /^-\d+(?:\.\d+)?$/.test(cleaned)) {
+        return '';
+    }
+    if (PLACEHOLDER_NAMES.has(cleaned.toLowerCase()) || /^(?:unknown|unnamed|blank|\?+)$/i.test(cleaned)) return '';
+    return cleaned;
 }
 
 /** Extracts an in-game day number from a scene date string like "Day 14, Tuesday". */
@@ -43,7 +55,7 @@ export function shopKey(name, region = '') {
 /** Normalizes a single shop catalog or buyback item. */
 export function normalizeShopItem(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const name = cleanStr(raw.name ?? raw.item, 40);
+    const name = cleanShopItemName(raw.name ?? raw.item, 40);
     if (!name) return null;
     const rawPrice = toInt(raw.price ?? raw.cost ?? raw.value);
     const price = rawPrice !== null && rawPrice > 0 ? clamp(rawPrice, 1, 999999999) : 10;
@@ -143,22 +155,24 @@ export function cloneShops(shops) {
     }));
 }
 
-/** Finds a shop by exact id, name, or location (+ optional region). */
+/** Finds a shop by exact id, name, or location (+ optional region, never colliding across distinct regions). */
 export function findShop(shops, query, region = '') {
     if (!Array.isArray(shops) || !shops.length) return null;
     const q = cleanStr(query, 60);
     if (!q) return null;
-    const exactId = shopKey(q, region);
-    const byId = shops.find((s) => s.id === exactId || s.id === q);
+    const byId = shops.find((s) => s.id === q);
     if (byId) return byId;
+    const exactId = shopKey(q, region);
     const qKey = identityKey(q);
     const rKey = identityKey(region);
-    // Prefer region-matching shop first, then fall back to location/name match.
     if (rKey) {
         const regMatch = shops.find(
-            (s) => identityKey(s.region) === rKey && (identityKey(s.location) === qKey || identityKey(s.name) === qKey),
+            (s) =>
+                s.id === exactId ||
+                (identityKey(s.region) === rKey && (identityKey(s.location) === qKey || identityKey(s.name) === qKey)),
         );
         if (regMatch) return regMatch;
+        return shops.find((s) => !s.region && (identityKey(s.location) === qKey || identityKey(s.name) === qKey)) ?? null;
     }
     return shops.find((s) => identityKey(s.location) === qKey || identityKey(s.name) === qKey) ?? null;
 }
@@ -227,16 +241,37 @@ function upsertStockItem(stock, rawItem) {
     return item;
 }
 
+/** Records a sold item into a shop's per-merchant buyback ledger. */
+export function recordShopBuyback(shop, held, qty, unitPrice) {
+    if (!shop || !held) return;
+    const price = clamp(toInt(unitPrice) ?? 1, 1, 999999999);
+    const amount = clamp(toInt(qty) ?? 1, 1, MAX_BAG_ITEM_QTY);
+    const buybackSnap = normalizeShopItem({ ...held, price, qty: amount, staple: false });
+    if (!buybackSnap) return;
+    shop.buyback ??= [];
+    const existingBb = shop.buyback.find(
+        (b) => identityKey(b.name) === identityKey(buybackSnap.name) && b.price === price,
+    );
+    if (existingBb) {
+        existingBb.qty = clamp((existingBb.qty ?? 1) + amount, 1, MAX_BAG_ITEM_QTY);
+    } else {
+        shop.buyback.push(buybackSnap);
+        if (shop.buyback.length > MAX_SHOP_BUYBACK) shop.buyback.shift();
+    }
+}
+
 /**
  * Applies an incremental RPG_SHOP tag from the AI.
  * Never wipes existing stock unless `data.replace === true`.
  */
-export function applyShopTag(state, data, events, { day = null } = {}) {
+export function applyShopTag(state, data, events, { day = null, scene = null } = {}) {
     if (!data || typeof data !== 'object') return null;
-    const rawName = cleanStr(data.name ?? data.shop ?? data.location ?? state.scene?.location, 60);
-    if (!rawName) return null;
-    const location = cleanStr(data.location ?? state.scene?.location, 60) || rawName;
-    const region = cleanStr(data.region ?? state.scene?.region, 60);
+    const activeScene = scene ?? state.scene;
+    const effDay = day ?? parseDayNumber(activeScene?.date);
+    const rawName = cleanStr(data.name ?? data.shop ?? data.location ?? activeScene?.location, 60);
+    if (!rawName || PLACEHOLDER_NAMES.has(rawName.toLowerCase())) return null;
+    const location = cleanStr(data.location ?? activeScene?.location, 60) || rawName;
+    const region = cleanStr(data.region ?? activeScene?.region, 60);
     state.shops ??= [];
 
     let shop = findShop(state.shops, rawName, region) ?? findShop(state.shops, location, region);
@@ -250,7 +285,7 @@ export function applyShopTag(state, data, events, { day = null } = {}) {
             merchant: data.merchant ?? data.keeper ?? data.owner,
             restockDays: data.restockDays,
             buybackRate: data.buybackRate,
-            stockedDay: day ?? undefined,
+            stockedDay: effDay ?? undefined,
             stockedLevel: state.level ?? 1,
             stock: [],
             buyback: [],
@@ -261,12 +296,15 @@ export function applyShopTag(state, data, events, { day = null } = {}) {
         if (data.merchant || data.keeper || data.owner) {
             shop.merchant = cleanStr(data.merchant ?? data.keeper ?? data.owner, 40) || shop.merchant;
         }
-        if (region && !shop.region) shop.region = region;
+        if (region && !shop.region) {
+            shop.region = region;
+            shop.id = shopKey(shop.location, region) || shop.id;
+        }
         const rDays = toInt(data.restockDays);
         if (rDays !== null) shop.restockDays = clamp(rDays, 1, 365);
     }
 
-    if (day !== null) applyShopRestock(shop, day);
+    if (effDay !== null) applyShopRestock(shop, effDay);
 
     if (data.replace === true) shop.stock = [];
 
@@ -289,11 +327,11 @@ export function applyShopTag(state, data, events, { day = null } = {}) {
 
     let restocked = 0;
     if (data.restock === true) {
-        restocked = applyShopRestock(shop, day, { force: true });
+        restocked = applyShopRestock(shop, effDay, { force: true });
     }
 
     if (created || added.length || data.replace === true) {
-        if (day !== null) shop.stockedDay = day;
+        if (effDay !== null) shop.stockedDay = effDay;
         shop.stockedLevel = state.level ?? 1;
     }
 
@@ -314,12 +352,16 @@ export function applyShopTag(state, data, events, { day = null } = {}) {
 export function applyShopFix(state, fix, rng, events, { day = null, doGive, doTake, doGold, findItem, say }) {
     state.shops ??= [];
     const action = String(fix.action ?? '').toLowerCase();
+    if (['buy', 'sell', 'buyback'].includes(action) && (state.combat || state.gameOver)) {
+        say(events, 'warn', 'Cannot trade during combat.');
+        return;
+    }
     const region = cleanStr(fix.region ?? state.scene?.region, 60);
     const shopRef = cleanStr(fix.shopId ?? fix.shop ?? fix.location ?? state.scene?.location, 60);
 
     if (action === 'create') {
         const name = cleanStr(fix.name ?? shopRef, 60);
-        if (!name) return;
+        if (!name || PLACEHOLDER_NAMES.has(name.toLowerCase())) return;
         const existing = findShop(state.shops, name, region);
         if (existing) {
             say(events, 'fix', `Shop "${existing.name}" is already open.`);
@@ -395,7 +437,16 @@ export function applyShopFix(state, fix, rng, events, { day = null, doGive, doTa
             say(events, 'warn', `${shop.name} only has ${entry.qty}× ${entry.name} left.`);
             return;
         }
+        const held = findItem(state, entry.name, { allowShorthand: false });
+        if ((held?.qty ?? 0) + qty > MAX_BAG_ITEM_QTY) {
+            say(events, 'warn', `The full quantity of ${entry.name} would exceed the ${MAX_BAG_ITEM_QTY} item limit.`);
+            return;
+        }
         const total = entry.price * qty;
+        if (!Number.isSafeInteger(total) || total <= 0) {
+            say(events, 'warn', 'Purchase total exceeds the money limit.');
+            return;
+        }
         if (state.gold < total) {
             say(events, 'warn', `Not enough ${state.currency || 'money'} for ${qty}× ${entry.name} (need ${R.money(total, state.currency)}).`);
             return;
@@ -417,24 +468,15 @@ export function applyShopFix(state, fix, rng, events, { day = null, doGive, doTa
         }
         const unitPrice = toInt(fix.price) > 0 ? clamp(toInt(fix.price), 1, 999999999) : estimateSellPrice(held, shop, state);
         const total = unitPrice * qty;
-        if (!Number.isSafeInteger(state.gold + total)) {
+        if (!Number.isSafeInteger(total) || total <= 0 || !Number.isSafeInteger(state.gold + total)) {
             say(events, 'warn', 'Sale would exceed the money limit.');
             return;
         }
-        const buybackSnap = normalizeShopItem({ ...held, price: unitPrice, qty, staple: false });
+        const heldCopy = { ...held };
         doTake(state, { item: held.name, qty }, events);
         doGold(state, { amount: total }, events);
-        if (buybackSnap) {
-            shop.buyback ??= [];
-            const existingBb = shop.buyback.find((b) => identityKey(b.name) === identityKey(buybackSnap.name) && b.price === unitPrice);
-            if (existingBb) {
-                existingBb.qty = clamp((existingBb.qty ?? 1) + qty, 1, 999);
-            } else {
-                shop.buyback.push(buybackSnap);
-                if (shop.buyback.length > MAX_SHOP_BUYBACK) shop.buyback.shift();
-            }
-        }
-        say(events, 'good', `Sold ${qty > 1 ? qty + '× ' : ''}${held.name} to ${shop.name} for ${R.money(total, state.currency)}.`);
+        recordShopBuyback(shop, heldCopy, qty, unitPrice);
+        say(events, 'good', `Sold ${qty > 1 ? qty + '× ' : ''}${heldCopy.name} to ${shop.name} for ${R.money(total, state.currency)}.`);
         return;
     }
 
@@ -447,8 +489,17 @@ export function applyShopFix(state, fix, rng, events, { day = null, doGive, doTa
             return;
         }
         const entry = shop.buyback[idx];
-        const qty = clamp(toInt(fix.qty) ?? 1, 1, entry.qty ?? 1);
+        const qty = clamp(toInt(fix.qty) ?? 1, 1, Math.min(99, entry.qty ?? 1));
+        const held = findItem(state, entry.name, { allowShorthand: false });
+        if ((held?.qty ?? 0) + qty > MAX_BAG_ITEM_QTY) {
+            say(events, 'warn', `The full quantity of ${entry.name} would exceed the ${MAX_BAG_ITEM_QTY} item limit.`);
+            return;
+        }
         const total = entry.price * qty;
+        if (!Number.isSafeInteger(total) || total <= 0) {
+            say(events, 'warn', 'Buyback total exceeds the money limit.');
+            return;
+        }
         if (state.gold < total) {
             say(events, 'warn', `Not enough ${state.currency || 'money'} to buy back ${entry.name}.`);
             return;

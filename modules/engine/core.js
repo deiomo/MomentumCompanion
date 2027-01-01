@@ -6,7 +6,17 @@ import {
     attributedReveals, canonicalName, revealSource, renameProblem, renameInCombat,
 } from './npcIdentity.js';
 import { currencyAliases, setCurrency, tradeEvents, wholeAmount } from './economy.js';
-import { applyShopFix, applyShopTag, cloneShops, normalizeShop, parseDayNumber } from './shops.js';
+import {
+    applyShopFix,
+    applyShopRestock,
+    applyShopTag,
+    cloneShops,
+    findShopForScene,
+    normalizeShop,
+    parseDayNumber,
+    recordShopBuyback,
+    shopKey,
+} from './shops.js';
 import { familiarOffense, offensiveFields, offensiveLabel, itemStatus } from './offensiveItems.js';
 import { readChanges, readImpacts } from './aiOutcomes.js';
 import * as M from './momentum.js';
@@ -288,6 +298,9 @@ export function memberFightPower(state, member) {
 
 function memberBaseHp(member) {
     if (!member || typeof member !== 'object') return R.DEFAULT_PC_MAX_HP;
+    if (member.maxHp === 4 && Number.isFinite(member.clampedBaseHp) && member.clampedBaseHp >= 1) {
+        return member.clampedBaseHp;
+    }
     if (member.stats?.vit === 1 && !(member.lvBonus > 0)) {
         return Math.max(1, member.maxHp - R.vitHpBonus(1));
     }
@@ -299,8 +312,11 @@ function applyMemberStats(state, member, nextStats) {
     const prevMax = Math.max(1, member.maxHp);
     const lv = getMemberLv(member, state);
     const vitBonus = characterStatsActive(state) ? R.vitHpBonus(nextStats.vit) : R.HP_PER_LV * (lv - 1);
+    const unclamped = baseHp + vitBonus;
+    if (unclamped < 4) member.clampedBaseHp = baseHp;
+    else delete member.clampedBaseHp;
     member.stats = nextStats;
-    member.maxHp = Math.max(4, baseHp + vitBonus);
+    member.maxHp = Math.max(4, unclamped);
     member.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, member.maxHp - 1));
     if (member.downed) {
         member.hp = 0;
@@ -832,6 +848,7 @@ export function snapshotState(state) {
                 name: member.name,
                 hp: member.hp,
                 maxHp: member.maxHp,
+                ...(member.maxHp === 4 && Number.isFinite(member.clampedBaseHp) ? { clampedBaseHp: member.clampedBaseHp } : {}),
                 level: lv,
                 xp: member.pc ? state.xp : clamp(toInt(member.xp) ?? 0, 0, 40 * lv - 1),
                 lvBonus: member.lvBonus ?? 0,
@@ -937,6 +954,11 @@ function applyCarry(state, carry) {
         member.skills = Array.isArray(from.skills) ? from.skills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS) : [];
         member.maxHp = int(from.maxHp, 1, 9999, member.maxHp);
         member.lvBonus = int(from.lvBonus, 0, member.maxHp - 1, 0);
+        if (member.maxHp === 4 && toInt(from.clampedBaseHp) !== null) {
+            member.clampedBaseHp = int(from.clampedBaseHp, 1, 9999, 4);
+        } else {
+            delete member.clampedBaseHp;
+        }
         // Between fights nobody is down: a carried 0 HP comes back as 1.
         member.hp = int(from.hp, 1, member.maxHp, member.maxHp);
         member.clothing = cleanText(from.clothing, 180);
@@ -7954,7 +7976,7 @@ function doTake(state, data, events) {
 
 // One completed shop exchange. Validate both sides before touching either
 // ledger. Use exact bag names for sales, never a similarly named equipped item.
-function doTrade(state, data, rng, events) {
+function doTrade(state, data, rng, events, { scene = null } = {}) {
     const label = data.item ?? data.name;
     const item = typeof label === 'string' && label.trim().length <= 40 ? cleanItemName(label) : '';
     const total = wholeAmount(data.total);
@@ -7965,16 +7987,29 @@ function doTrade(state, data, rng, events) {
     if (!item || !total || !qty || (!buying && data.side !== 'sell')) {
         return reject('Use buy or sell, an exact item name, a positive quantity and a whole total price.');
     }
+    const activeScene = scene ?? state.scene;
+    const activeShop = findShopForScene(state.shops, activeScene);
+    const day = parseDayNumber(activeScene?.date);
+    if (activeShop && day !== null) applyShopRestock(activeShop, day);
+
     if (buying) {
         if (state.gold < total) return reject('Not enough money for ' + item + '.');
         if (qty > (state.codeGearScaling === false ? MAX_ITEM_QTY : 99) || (held?.qty ?? 0) + qty > MAX_ITEM_QTY) {
             return reject('The full quantity of ' + item + ' would exceed the item limit.');
         }
-        doGive(state, { ...data, item, qty }, events, { rng });
+        const shopEntry = activeShop?.stock?.find((s) => identityKey(s.name) === identityKey(item)) ?? null;
+        if (shopEntry && shopEntry.qty != null && shopEntry.qty < qty) {
+            return reject(`${activeShop.name} only has ${shopEntry.qty}× ${shopEntry.name} left in stock.`);
+        }
+        const giveData = shopEntry ? { ...shopEntry, ...data, item: shopEntry.name, qty } : { ...data, item, qty };
+        doGive(state, giveData, events, { rng });
+        if (shopEntry && shopEntry.qty != null) shopEntry.qty = Math.max(0, shopEntry.qty - qty);
     } else {
         if (!held || held.qty < qty) return reject('Not enough ' + item + ' in the bag.');
         if (!Number.isSafeInteger(state.gold + total)) return reject('The balance would exceed the money limit.');
+        const heldCopy = { ...held };
         doTake(state, { item, qty }, events);
+        if (activeShop) recordShopBuyback(activeShop, heldCopy, qty, Math.max(1, Math.round(total / qty)));
     }
     doGold(state, { amount: buying ? -total : total }, events);
 }
@@ -8400,6 +8435,7 @@ function doSetup(state, data, events) {
         const pcLv = getLv(state);
         const pcStats = ensureMemberStats(pc, state);
         const vitBonus = characterStatsActive(state) ? R.vitHpBonus(pcStats.vit) : R.HP_PER_LV * (pcLv - 1);
+        delete pc.clampedBaseHp;
         pc.maxHp = Math.max(4, clamp(maxHp, 10, 99) + vitBonus);
         pc.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, pc.maxHp - 1));
         pc.hp = pc.maxHp;
@@ -8446,8 +8482,18 @@ function linkPlace(state, { from, to, public: visible = true, manual = false, re
     if (!visible) place.publicName = old?.publicName || from;
     list.push(place);
     if (list.length > 200) list.shift();
+    const resolvedLabel = place.publicName || place.name;
     if (state.scene && placeProfile(list, state.scene.location, state.scene.region) === place) {
-        state.scene.location = place.publicName || place.name;
+        state.scene.location = resolvedLabel;
+    }
+    if (Array.isArray(state.shops)) {
+        for (const shop of state.shops) {
+            if (placeProfile(list, shop.location, shop.region) === place) {
+                if (identityKey(shop.name) === identityKey(shop.location)) shop.name = resolvedLabel;
+                shop.location = resolvedLabel;
+                shop.id = shopKey(shop.location, shop.region ?? '') || shop.id;
+            }
+        }
     }
 }
 
@@ -8566,6 +8612,37 @@ function syncAuxiliaryScene(state, message, tags, sheet) {
         if (k === 'focus') delete merged.activity;
     }
     if (Object.keys(merged).length) doScene(state, merged, null, { fromAuxiliary: true });
+}
+
+/** Previews the reply's effective scene (location, region, date) so RPG_SHOP / RPG_TRADE see it even when emitted before RPG_SCENE or via inline/tracker sheets. */
+function previewReplyScene(state, message, tags, sheet) {
+    let next = state.scene ? { ...state.scene } : {};
+    const savedWorld = message?.extra?.momentum_world;
+    const saved = savedWorld && savedWorld.hash === hashString(message?.mes ?? '') ? savedWorld.update?.scene : null;
+    for (const aux of [sheet, saved]) {
+        if (!aux) continue;
+        for (const [key, maxLen] of [['location', 80], ['region', 60], ['date', 40]]) {
+            const val = cleanText(aux[key], maxLen);
+            if (val && !PLACEHOLDER_NAMES.has(val.toLowerCase())) next[key] = val;
+        }
+    }
+    for (const tag of tags ?? []) {
+        if (tag.name !== 'SCENE' || !tag.data || typeof tag.data !== 'object') continue;
+        if (isBoolTrue(tag.data.clear)) {
+            next = {};
+            continue;
+        }
+        for (const [key, maxLen] of [['location', 80], ['region', 60], ['date', 40]]) {
+            if (!(key in tag.data)) continue;
+            const val = cleanText(tag.data[key], maxLen);
+            if (val && !PLACEHOLDER_NAMES.has(val.toLowerCase())) next[key] = val;
+        }
+    }
+    if (state.placeAliases && next.location) {
+        const place = placeProfile(state.placeAliases, next.location, next.region);
+        if (place) next.location = place.publicName || place.name;
+    }
+    return Object.keys(next).length ? next : null;
 }
 
 /** Story replies after which a Conversation/Resting activity that nobody re-stated gets a check-in. */
@@ -8874,12 +8951,35 @@ export function parseFixCommand(input) {
             const full = words.join(' ').trim();
             if (!full) return null;
             const sep = full.match(/^([^:|=]{1,40})\s*[:|]\s*(.*)$/);
-            const target = sep ? sep[1].trim() || 'PC' : 'PC';
-            const body = (sep ? sep[2] : full).trim();
+            let target = sep ? sep[1].trim() || 'PC' : 'PC';
+            let body = (sep ? sep[2] : full).trim();
             if (!body) return null;
+            if (!sep) {
+                const spaceBuild = body.match(/^(.{1,40}?)\s+([a-z_-]+)$/i);
+                if (spaceBuild && (R.normalizeStatBuild(spaceBuild[2]) || /^reset$/i.test(spaceBuild[2])) && !R.normalizeStatBuild(body)) {
+                    target = spaceBuild[1].trim() || 'PC';
+                    body = spaceBuild[2].trim();
+                } else {
+                    const spaceDelta = body.match(/^(?:(.{1,40}?)\s+)?([+-])\s*(str|vit|def|spd)$/i)
+                        ?? body.match(/^(.{1,40}?)\s+(str|vit|def|spd)\s*([+-]\s*\d+)$/i);
+                    if (spaceDelta) {
+                        if (spaceDelta[2] === '+' || spaceDelta[2] === '-') {
+                            return { op: 'stats', target: spaceDelta[1]?.trim() || 'PC', stat: spaceDelta[3].toLowerCase(), delta: spaceDelta[2] === '+' ? 1 : -1 };
+                        }
+                        const d = Number(spaceDelta[3].replace(/\s+/g, ''));
+                        return Number.isFinite(d) && d !== 0
+                            ? { op: 'stats', target: spaceDelta[1].trim() || 'PC', stat: spaceDelta[2].toLowerCase(), delta: Math.trunc(d) }
+                            : null;
+                    }
+                }
+            }
             if (/^reset$/i.test(body)) return { op: 'stats', target, build: 'balanced' };
             const preset = R.normalizeStatBuild(body);
             if (preset) return { op: 'stats', target, build: preset };
+            const signFirst = body.match(/^([+-])\s*(str|vit|def|spd)$/i);
+            if (signFirst) {
+                return { op: 'stats', target, stat: signFirst[2].toLowerCase(), delta: signFirst[1] === '+' ? 1 : -1 };
+            }
             const deltaMatch = body.match(/^(str|vit|def|spd)\s*([+-]\s*\d+)$/i);
             if (deltaMatch) {
                 const d = Number(deltaMatch[2].replace(/\s+/g, ''));
@@ -8995,6 +9095,7 @@ function applyFix(state, fix, rng, events, index = -1) {
             if (!target || value === null) break;
             if (fix.op === 'maxhp') {
                 target.maxHp = clamp(value, 1, 9999);
+                delete target.clampedBaseHp;
                 if (target.lvBonus !== undefined) target.lvBonus = clamp(target.lvBonus, 0, target.maxHp - 1);
             }
             target.hp = clamp(fix.op === 'hp' ? value : target.hp, 0, target.maxHp);
@@ -10447,6 +10548,12 @@ export function applyMessage(state, message, index, tags = null, answered = null
                     } else {
                         doGive(state, { ...data, heal: resolvedHeal }, events, { rng, dropTier });
                     }
+                } else if (name === 'SHOP') {
+                    const effScene = previewReplyScene(state, message, found, sheets?.scene);
+                    applyShopTag(state, data, events, { scene: effScene, day: parseDayNumber(effScene?.date) });
+                } else if (name === 'TRADE') {
+                    const effScene = previewReplyScene(state, message, found, sheets?.scene);
+                    doTrade(state, data, rng, events, { scene: effScene });
                 } else HANDLERS[name]?.(state, data, rng, events);
             }
         });
