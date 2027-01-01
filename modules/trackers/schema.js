@@ -13,7 +13,7 @@ export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'faction
 export const NPC_SECTIONS = [
     ['Identity', ['name', 'nickname', 'aliases', 'age', 'race', 'role']],
     ['Current status & whereabouts', ['lifeState', 'condition', 'statusWhere', 'statusFeel']],
-    ['Appearance', ['colour', 'physiology']],
+    ['Appearance', ['colour', 'appearance', 'physiology']],
     ['Personality & behavior', ['psychology', 'traits', 'irrationality', 'triggers', 'ambition']],
     ['Voice & dialogue', ['tone', 'dialogue']],
     ['Relationships & allegiances', ['connection', 'bonds', 'sociology', 'loyalty', 'faction', 'factionStanding']],
@@ -83,6 +83,7 @@ function fieldKey(raw) {
         task: 'tasks', objectives: 'tasks', notes: 'ooc', gmnotes: 'ooc', place: 'location',
         nick: 'nickname', alias: 'aliases', previousname: 'previousName', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
         relation: 'relations', goal: 'goals', zonetype: 'zone',
+        looks: 'appearance', visuals: 'appearance', physicalappearance: 'appearance', physicaldescription: 'appearance',
         sceneactivity: 'activity', focus: 'activity', freedom: 'captive', captivity: 'captive', prisoner: 'captive',
     };
     return Object.hasOwn(aliases, key) ? aliases[key] : key;

@@ -166,7 +166,7 @@ const FIELD_LABELS = {
     people: 'NOTABLE PEOPLE', actions: 'ACTIVITIES & SERVICES', objects: 'OBJECTS & RESOURCES',
     rules: 'RULES & DANGERS', time: 'SCHEDULE & CHANGES', access: 'WAYS IN, OUT & NEARBY DESTINATIONS',
     factionStanding: 'FACTION STANDING', lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
-    aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR',
+    aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR', appearance: 'APPEARANCE',
 };
 
 const WHY_TEXT = {

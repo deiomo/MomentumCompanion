@@ -11,7 +11,7 @@ const OBSERVATION_LABELS = {
     tone: 'VOICE & TONE', dialogue: 'EXAMPLE DIALOGUE', factionStanding: 'FACTION STANDING',
     lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
     aliases: 'ALSO KNOWN AS', condition: 'CONDITION', traits: 'TRAITS', faction: 'FACTION',
-    age: 'AGE', physiology: 'APPEARANCE', psychology: 'PERSONALITY', backstory: 'BACKSTORY',
+    age: 'AGE', appearance: 'APPEARANCE', physiology: 'PHYSIOLOGY', psychology: 'PERSONALITY', backstory: 'BACKSTORY',
     memories: 'MEMORIES', knows: 'KNOWN FACTS', secrets: 'SECRETS',
 };
 

@@ -25,7 +25,7 @@ const example = {
     "alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
     "identities":[{"kind":"npcs","from":"Pointman 2","name":"Tomas","status":"confirmed","evidence":"Pointman 2 is Tomas.","public":false,"knownBy":["Mara"]}],
     "transfers":[{"from":"","to":"","fact":"","evidence":""}],
-    "npcs":[{"name":"","nickname":"","age":"","race":"","role":"","statusWhere":"","statusFeel":"","connection":"","triggers":"","tone":"","dialogue":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
+    "npcs":[{"name":"","nickname":"","age":"","race":"","role":"","statusWhere":"","statusFeel":"","connection":"","triggers":"","tone":"","dialogue":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","appearance":"","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
     "locations":[{"name":"","nickname":"","type":"","scale":"","partOf":"","contains":[],"traffic":"","people":[],"actions":"","objects":"","rules":"","time":"","region":"","owner":"","condition":"","access":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
     "news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
 };
@@ -48,7 +48,7 @@ update from the newest message with stated or clearly implied facts, exact names
 * \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.`];
     if (fields.alife) lines.push(`* \`alife\`: active threads on and off screen (online, offline, goals, relations${settings.trackNews === false ? '' : ', factions, developments'}). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.`);
     if (fields.npcs) lines.push(`* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. keep minor profiles brief. record established facts only. keep A-Life plans and Nemesis possibilities separate from confirmed changes.
-* npc: age, race/species, role, statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
+* npc: age, race/species, role, appearance (visible features, hair, eyes, build, scars, clothing), statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
 * location: include region to distinguish same-named places. type, scale, partOf (direct parent), contains (direct sublocations), access (ways in/out and nearby destinations), traffic (usual occupants), people (associated npcs), actions (activities/services), objects (resources), rules (restrictions/dangers), time (hours, shifts or cycles). respect condition and local time. usual visitors are not necessarily present. keep neighboring places separate.
 * use exact names for links. replace people or contains with the full current list only when changed. send "[clear]" for explicitly removed whereabouts, emotion, condition, owner, links, traffic, services, objects, rules, schedule or access. omit guesses and unchanged details.
 * use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels separately and directly stating they refer to the same person or place). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
@@ -133,17 +133,17 @@ function npcSummary(npc, present, battle) {
     const name = `*  ${npcLabel({ ...npc, name: publicLabel, aliases })}`;
     const identity = [npc.role, npc.race, npc.age && 'age ' + npc.age].filter(Boolean).join(', ');
     // A minor NPC gets one short note: who they are at a glance.
-    if (npc.major === false) return `${name} (minor): ${cut(identity || npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}${notes}`;
+    if (npc.major === false) return `${name} (minor): ${cut(identity || npc.appearance || npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}${notes}`;
     const sample = present && !battle && npc.dialogue &&
         !npc.secrets?.some(fact => identityKey(npc.dialogue).includes(identityKey(fact)));
     const personality = [npc.psychology, npc.traits];
     const combat = [npc.strengths && 'strengths: ' + npc.strengths, npc.weaknesses && 'weaknesses: ' + npc.weaknesses,
         npc.nemesis && 'nemesis: ' + npc.nemesis];
-    const parts = [cut(identity, 65), present && npc.tone && 'voice: ' + cut(npc.tone, 55),
+    const parts = [cut(identity, 65), npc.appearance && 'appearance: ' + cut(npc.appearance, 90), present && npc.tone && 'voice: ' + cut(npc.tone, 55),
         sample && 'past speech: “' + cut(npc.dialogue, 85) + '”',
         ...(battle ? [...combat, ...personality] : [...personality, ...combat])]
         .filter(Boolean).join('; ');
-    return `${name}: ${cut(parts || npc.physiology || 'no notes yet', 320)}${notes}`;
+    return `${name}: ${cut(parts || npc.appearance || npc.physiology || 'no notes yet', 320)}${notes}`;
 }
 
 /** Majors first (up to `majors`), then minors (up to `minors`), each group in list order. */

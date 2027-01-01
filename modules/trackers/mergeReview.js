@@ -20,7 +20,7 @@ const instructions = [
 // Never transmit internal IDs, revision history, private notes or the whole Codex.
 function summary(npc) {
     const result = { name: npc.name };
-    for (const key of ['nickname', 'aliases', 'age', 'race', 'role', 'faction', 'physiology', 'traits', 'connection', 'backstory']) {
+    for (const key of ['nickname', 'aliases', 'age', 'race', 'role', 'faction', 'appearance', 'physiology', 'traits', 'connection', 'backstory']) {
         if (npc[key]) result[key] = plain(Array.isArray(npc[key]) ? npc[key].join(', ') : npc[key], 240);
     }
     return result;

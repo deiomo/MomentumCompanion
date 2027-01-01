@@ -185,3 +185,37 @@ test('confirmed direct parent overrides an outdated list in both the Codex and t
     assert.match(line, /contains: Café/);
     assert.doesNotMatch(line, /Lab|West Ring/);
 });
+
+test('npc appearance field parses from JSON and inline sheets, supports aliases and locks, and surfaces in world prompt', () => {
+    const inline = parseSheets('<!--\n**npc**:\n* name: Sera\n* physical appearance: Silver bob, scarred brow, weathered leather coat\n-->');
+    assert.equal(inline.npcs[0].appearance, 'Silver bob, scarred brow, weathered leather coat');
+
+    const chat = [
+        reply('Sera steps into the lantern light.', {
+            scene: { location: 'Dock', npcs: ['Sera', 'Dockhand'] },
+            npcs: [
+                { name: 'Sera', tier: 'major', role: 'scout', looks: 'Silver bob, weathered leather coat' },
+                { name: 'Dockhand', tier: 'minor', appearance: 'Broad shoulders, salt-stained wool cap' },
+            ],
+        }),
+        reply('Edit.', null, [
+            { op: 'codex', kind: 'npcs', from: 'Sera', action: 'edit', fields: { appearance: 'Silver bob, scar over left eye, dark coat' }, locks: ['appearance'] },
+        ]),
+        reply('Later.', {
+            npcs: [{ name: 'Sera', appearance: 'Changed by tracker' }],
+        }),
+    ];
+    const world = read(chat);
+    const sera = world.npcs.find(n => n.name === 'Sera');
+    const hand = world.npcs.find(n => n.name === 'Dockhand');
+    assert.equal(sera.appearance, 'Silver bob, scar over left eye, dark coat');
+    assert.equal(hand.appearance, 'Broad shoulders, salt-stained wool cap');
+
+    const carried = read([], { start: snapshotWorld(world) });
+    assert.equal(carried.npcs.find(n => n.name === 'Sera').appearance, 'Silver bob, scar over left eye, dark coat');
+
+    const block = buildWorldPrompt(world);
+    assert.match(block, /appearance: Silver bob, scar over left eye, dark coat/);
+    assert.match(block, /Dockhand \(minor\): Broad shoulders, salt-stained wool cap/);
+});
+
