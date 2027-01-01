@@ -4,7 +4,7 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, characterStatsActive, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberEffectiveStats, memberFightPower, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
+import { activeEnemies, characterStatsActive, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, ensurePresetSkills, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberEffectiveStats, memberFightPower, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
 import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, defGuardMultiplier, detectEnemyAttackSynergy, detectStatBuild, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, innateDefMitigation, maxStatForLv, MIN_STAT_VALUE, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, spdDefenseMomentumBonus, spdFleeBonus, STAT_BUILD_LABELS, STAT_BUILDS, STAT_KEYS, STAT_LABELS, statBudgetForLv, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, unspentStatPoints, usableCoverProps } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { placeHud } from './hudWindow.js';
@@ -46,6 +46,11 @@ const ui = {
     addItemKind: 'auto',
     addItemQty: 1,
     addItemName: '',
+    addSkillOpen: false,
+    addSkillTier: 0,
+    addSkillScope: 'enemy',
+    addSkillName: '',
+    addSkillDesc: '',
     editClothingOpen: false,
     clothingDraft: null,
 };
@@ -1256,7 +1261,159 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         statsCard.append(statsRow);
     }
 
-    grid.append(statusCard, clothingCard, partyCard, ...(statsCard ? [statsCard] : []), equipCard, invCard);
+    // Preset Skills card (saved 1-click skills per party member)
+    const skillsCard = el('div', 'momentum-status-box momentum-status-skills');
+    const savedSkills = ensurePresetSkills(equipTarget);
+    const skillScopeLabels = {
+        enemy: 'Enemy',
+        all: 'All enemies',
+        self: 'Self',
+        ally: 'Ally',
+        party: 'Party',
+    };
+    const skillsHead = el('div', 'momentum-equip-head');
+    skillsHead.append(
+        el(
+            'div',
+            'momentum-status-caption',
+            state.party.length > 1 ? `▸ PRESET SKILLS · ${equipTarget.name}` : '▸ PRESET SKILLS',
+        ),
+    );
+    const skillsRight = el('div', 'momentum-equip-head-right');
+    if (savedSkills.length) {
+        skillsRight.append(el('span', 'momentum-equip-totals', `${savedSkills.length}/12 saved`));
+    }
+    if (onFix) {
+        const addSkillToggle = button(
+            ui.addSkillOpen ? 'Cancel' : '+ Add Skill',
+            'momentum-gear-btn',
+            () => {
+                ui.addSkillOpen = !ui.addSkillOpen;
+                ui.focusKey = ui.addSkillOpen ? 'add-skill-name' : 'toggle-add-skill';
+                refreshHud();
+            },
+            {
+                disabled: !canChangeGear,
+                title: canChangeGear
+                    ? `Save a reusable preset skill for ${equipTarget.name} (1-click cast in SKILL menu)`
+                    : 'Cannot edit preset skills while a reply is generating',
+            },
+        );
+        addSkillToggle.dataset.momentumKey = 'toggle-add-skill';
+        skillsRight.append(addSkillToggle);
+    }
+    skillsHead.append(skillsRight);
+    skillsCard.append(skillsHead);
+    if (ui.addSkillOpen && onFix && canChangeGear) {
+        const activeTierIdx = [0, 1, 2].includes(Number(ui.addSkillTier)) ? Number(ui.addSkillTier) : 0;
+        const activeScope = Object.hasOwn(skillScopeLabels, ui.addSkillScope) ? ui.addSkillScope : 'enemy';
+        const skillForm = el('div', 'momentum-quick-add momentum-skill-form');
+
+        const nameInput = el('input', 'text_pole momentum-quick-input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 48;
+        nameInput.placeholder = 'Skill name (e.g. Flame Slash, Flash Step, Mend)';
+        nameInput.value = ui.addSkillName ?? '';
+        nameInput.dataset.momentumKey = 'add-skill-name';
+        nameInput.addEventListener('input', () => {
+            ui.addSkillName = nameInput.value;
+        });
+
+        const tierSel = el('select', 'text_pole momentum-quick-select');
+        tierSel.setAttribute('aria-label', 'Skill power tier');
+        tierSel.dataset.momentumKey = 'add-skill-tier';
+        M.tiers.forEach((t, idx) => {
+            tierSel.append(makeOption(String(idx), `${t.name} · ${t.cost}M`, idx === activeTierIdx));
+        });
+        tierSel.value = String(activeTierIdx);
+        tierSel.addEventListener('change', () => {
+            ui.addSkillTier = Number(tierSel.value) || 0;
+        });
+
+        const scopeSel = el('select', 'text_pole momentum-quick-select');
+        scopeSel.setAttribute('aria-label', 'Default target');
+        scopeSel.dataset.momentumKey = 'add-skill-scope';
+        for (const [key, label] of Object.entries(skillScopeLabels)) {
+            scopeSel.append(makeOption(key, label, key === activeScope));
+        }
+        scopeSel.value = activeScope;
+        scopeSel.addEventListener('change', () => {
+            ui.addSkillScope = scopeSel.value;
+        });
+
+        const descInput = el('input', 'text_pole momentum-quick-input momentum-skill-desc-input');
+        descInput.type = 'text';
+        descInput.maxLength = 240;
+        descInput.placeholder = 'Optional description / effect (e.g. Cleave with a blazing arc of fire)';
+        descInput.value = ui.addSkillDesc ?? '';
+        descInput.dataset.momentumKey = 'add-skill-desc';
+        descInput.addEventListener('input', () => {
+            ui.addSkillDesc = descInput.value;
+        });
+
+        const submitSkill = () => {
+            const name = String(nameInput.value ?? '').trim();
+            if (!name) {
+                nameInput.focus?.();
+                return;
+            }
+            const tier = [0, 1, 2].includes(Number(tierSel.value)) ? Number(tierSel.value) : 0;
+            const scope = Object.hasOwn(skillScopeLabels, scopeSel.value) ? scopeSel.value : 'enemy';
+            const description = String(descInput.value ?? '').trim();
+            ui.addSkillName = '';
+            ui.addSkillDesc = '';
+            ui.addSkillOpen = false;
+            onFix({ op: 'skill', action: 'add', target: equipTarget.name, name, tier, scope, description });
+        };
+        nameInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitSkill();
+            }
+        });
+        descInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault?.();
+                submitSkill();
+            }
+        });
+        const saveSkillBtn = button('Save', 'momentum-gear-btn', submitSkill);
+        saveSkillBtn.dataset.momentumKey = 'submit-add-skill';
+        skillForm.append(nameInput, tierSel, scopeSel, descInput, saveSkillBtn);
+        skillsCard.append(skillForm);
+    }
+    if (!savedSkills.length) {
+        skillsCard.append(
+            el('div', 'momentum-muted', 'No preset skills yet. Add reusable signature moves for 1-click casting in battle.'),
+        );
+    } else {
+        const list = el('div', 'momentum-inv-list');
+        for (const sk of savedSkills) {
+            const t = M.tiers[sk.tier] ?? M.tiers[0];
+            const scopeLabel = skillScopeLabels[sk.scope] ?? 'Enemy';
+            const chip = el('span', 'momentum-inv-chip momentum-preset-skill-chip');
+            chip.title = sk.description ? `${sk.name}: ${sk.description}` : sk.name;
+            chip.append(el('span', '', `★ ${sk.name} · ${t.name} (${t.cost}M) · ${scopeLabel}`));
+            if (onFix) {
+                const rmBtn = button(
+                    '✕',
+                    'momentum-gear-btn momentum-skill-rm',
+                    () => onFix({ op: 'skill', action: 'remove', target: equipTarget.name, name: sk.name }),
+                    {
+                        disabled: !canChangeGear,
+                        title: `Remove preset skill "${sk.name}"`,
+                    },
+                );
+                rmBtn.setAttribute('aria-label', `Remove ${sk.name}`);
+                rmBtn.dataset.momentumKey = `rm-skill:${equipTarget.name}:${sk.name}`;
+                chip.append(rmBtn);
+            }
+            list.append(chip);
+        }
+        skillsCard.append(list);
+    }
+
+    grid.append(statusCard, clothingCard, partyCard, ...(statsCard ? [statsCard] : []), skillsCard, equipCard, invCard);
     box.append(grid);
 
     if (state.carried) box.append(el('div', 'momentum-muted momentum-carried', 'Carried over from an earlier chat.'));
@@ -2269,9 +2426,81 @@ function playerMenu(state, actor, send, onFix = null) {
             }
         }
         if (!chosen) sub.append(el('div', 'momentum-hint', 'Quick skills need 25 Momentum per participant. Build it with FIGHT, SHOOT or DEFEND.'));
+        const presetSkills = ensurePresetSkills(actor);
+        if (presetSkills.length) {
+            const resolvePresetTarget = (scope) => {
+                if (scope === 'all') return enemies.length > 1 ? 'All enemies' : selectedFoe;
+                if (scope === 'self') return actor.name;
+                if (scope === 'party') return allies.length > 1 ? 'Party' : actor.name;
+                if (scope === 'ally') return allies.includes(activeSkillTarget) ? activeSkillTarget : actor.name;
+                return selectedFoe || activeSkillTarget;
+            };
+            sub.append(
+                optionRow(
+                    'Presets',
+                    presetSkills.map((sk) => {
+                        const t = M.tiers[sk.tier] ?? M.tiers[0];
+                        const effTarget = resolvePresetTarget(sk.scope);
+                        const needsTeamForQuickParty =
+                            !isTeam && sk.tier === 0 && /^(party|all allies|whole party)$/i.test(effTarget);
+                        const payload = sk.description ? `${sk.name} — ${sk.description}` : sk.name;
+                        const btn = optionButton(
+                            `★ ${sk.name} · ${t.cost}${isTeam ? ' each' : ''} → ${effTarget}`,
+                            () => cast(t, effTarget, payload),
+                            {
+                                className: 'momentum-send momentum-preset-cast',
+                                disabled: !canTeamAfford(t) || needsTeamForQuickParty,
+                                title: needsTeamForQuickParty
+                                    ? 'Quick Party skills require a Team SKILL (toggle a teammate in Team up)'
+                                    : !canTeamAfford(t)
+                                      ? tierBlockReason(t)
+                                      : sk.description || sk.name,
+                            },
+                        );
+                        btn.dataset.momentumKey = `cast-preset:${actor.name}:${sk.name}`;
+                        return btn;
+                    }),
+                ),
+            );
+        }
         sub.append(optionRow('Power', buttons), targetRow);
         if (partnerChips.length) sub.append(optionRow('Team up', partnerChips));
-        sub.append(text, submit);
+        sub.append(text);
+        if (onFix) {
+            const actionBar = el('div', 'momentum-skill-actions');
+            const savePresetBtn = button(
+                '★ Save preset',
+                'momentum-gear-btn momentum-save-preset-btn',
+                () => {
+                    const raw = text.value.trim();
+                    if (!raw) {
+                        text.focus();
+                        return;
+                    }
+                    const split = raw.match(/^([^—:\n]{1,48}?)\s*(?:—|:|-)\s*(.+)$/);
+                    const name = (split ? split[1] : raw.slice(0, 36)).trim();
+                    const description = (split ? split[2] : raw.length > 36 ? raw : '').trim();
+                    const tierIdx = chosen ? Math.max(0, M.tiers.indexOf(chosen)) : 0;
+                    const scope =
+                        activeSkillTarget === 'All enemies'
+                            ? 'all'
+                            : activeSkillTarget === 'Party'
+                              ? 'party'
+                              : activeSkillTarget === actor.name
+                                ? 'self'
+                                : allies.includes(activeSkillTarget)
+                                  ? 'ally'
+                                  : 'enemy';
+                    onFix({ op: 'skill', action: 'add', target: actor.name, name, tier: tierIdx, scope, description });
+                },
+                { title: 'Save the current skill text, power tier, and target scope as a 1-click preset for this character' },
+            );
+            savePresetBtn.dataset.momentumKey = `save-preset:${actor.name}`;
+            actionBar.append(submit, savePresetBtn);
+            sub.append(actionBar);
+        } else {
+            sub.append(submit);
+        }
 
         const extraRows = [];
         const hasIdeas = combat.options?.actor === actor.name && combat.options.ideas?.length > 0;

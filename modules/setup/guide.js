@@ -87,8 +87,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Melee (FIGHT) and ranged (SHOOT) strikes deal weapon-scaled damage and build Momentum (+15–25 M). Spamming basic melee makes smart foes adapt with dodge/GUARDED armor — crack their guard with a SKILL or counter!',
             },
             {
-                lead: 'SKILL & TEAM SKILL',
-                body: 'Spend 25 (Quick), 50 (Strong), or 100 (Ultimate, LV 3+) Momentum for custom moves, arena hooks, and elemental combos (CHILLED → Freeze/Shatter, Shock + CHILLED → BOUND, Fire + POISON/OIL → Volatile Ignition). Toggle "Combine with…" inside SKILL so 2+ ready allies pool Momentum for a high-multiplier TEAM SKILL (uses each participant\'s turn).',
+                lead: 'SKILL, Preset Skills & TEAM SKILL',
+                body: 'Spend 25 (Quick), 50 (Strong), or 100 (Ultimate, LV 3+) Momentum for custom moves, arena hooks, and elemental combos (CHILLED → Freeze/Shatter, Shock + CHILLED → BOUND, Fire + POISON/OIL → Volatile Ignition). Save reusable signature skills per party member in Party & Inventory → Preset Skills, via ★ Save preset inside the SKILL menu, or with /momentum skill for 1-click casting (carried over across chats). Toggle "Combine with…" inside SKILL so 2+ ready allies pool Momentum for a high-multiplier TEAM SKILL (uses each participant\'s turn).',
             },
             {
                 lead: 'Positioning (Front / Back / Cover)',
@@ -154,7 +154,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Quick Slash Commands',
-                body: '/momentum check (setup & style picker) · /momentum control (Code vs AI switches) · /momentum prompts (prompt editor & live preview) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum stats [name:] <striker|tank|agile|balanced | str <n> ...> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
+                body: '/momentum check (setup & style picker) · /momentum control (Code vs AI switches) · /momentum prompts (prompt editor & live preview) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum stats [name:] <striker|tank|agile|balanced | str <n> ...> · /momentum skill [name:] <quick|strong|ultimate> [enemy|all|self|ally|party] <skill> [| desc] · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
             },
         ],
     },

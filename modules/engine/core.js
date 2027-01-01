@@ -186,11 +186,64 @@ export function memberInflicts(state, member, { mode = 'melee' } = {}) {
     return out;
 }
 
+const PRESET_SKILL_SCOPES = ['enemy', 'all', 'self', 'ally', 'party'];
+const MAX_PRESET_SKILLS = 12;
+
+function normalizeSkillTierIndex(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return clamp(Math.trunc(raw), 0, 2);
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (s === '0' || s === 'quick' || s === 'q' || s === '25') return 0;
+    if (s === '1' || s === 'strong' || s === 's' || s === '50') return 1;
+    if (s === '2' || s === 'ultimate' || s === 'ult' || s === 'u' || s === '100') return 2;
+    return 0;
+}
+
+function normalizeSkillScope(raw) {
+    const s = String(raw ?? '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    if (s === 'all' || s === 'allenemies' || s === 'aoe' || s === 'group' || s === 'foes') return 'all';
+    if (s === 'self' || s === 'me') return 'self';
+    if (s === 'ally' || s === 'teammate' || s === 'friend') return 'ally';
+    if (s === 'party' || s === 'allallies' || s === 'team') return 'party';
+    return 'enemy';
+}
+
+function normalizePresetSkill(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const name = cleanText(raw.name, 48);
+    if (!name) return null;
+    const tier = normalizeSkillTierIndex(raw.tier);
+    const scope = normalizeSkillScope(raw.scope ?? raw.target);
+    const description = cleanText(raw.description ?? raw.desc ?? '', 240);
+    return { name, tier, scope, description };
+}
+
+export function ensurePresetSkills(member) {
+    if (!member || typeof member !== 'object') return [];
+    if (!Array.isArray(member.skills)) {
+        member.skills = [];
+        return member.skills;
+    }
+    const seen = new Set();
+    const clean = [];
+    for (const raw of member.skills) {
+        const entry = normalizePresetSkill(raw);
+        if (!entry) continue;
+        const key = identityKey(entry.name);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        clean.push(entry);
+        if (clean.length >= MAX_PRESET_SKILLS) break;
+    }
+    member.skills = clean;
+    return member.skills;
+}
+
 function makeMember(name, maxHp, pc = false, level = 1) {
     const lv = Math.max(1, Math.floor(Number(level) || 1));
     return {
         momentum: 0,
         recent: [],
+        skills: [],
         name,
         hp: maxHp,
         maxHp,
@@ -575,6 +628,11 @@ function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
         const cleanStats = R.sanitizeStatsForLv(rawStats, lv);
         if (!R.isDefaultBalancedStats(cleanStats, lv)) record.stats = cleanStats;
     }
+    const rawSkills = Array.isArray(previous?.skills) ? previous.skills : prevEntry?.skills;
+    if (Array.isArray(rawSkills) && rawSkills.length) {
+        const cleanSkills = rawSkills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS);
+        if (cleanSkills.length) record.skills = cleanSkills;
+    }
     if (at >= 0) state.npcLevels.splice(at, 1);
     state.npcLevels.push(record);
     if (state.npcLevels.length > NPC_LOG_MAX) {
@@ -767,6 +825,7 @@ export function snapshotState(state) {
             const eq = ensureEquipment(member);
             const lv = getMemberLv(member, state);
             const stats = ensureMemberStats(member, state);
+            const skills = ensurePresetSkills(member);
             return {
                 name: member.name,
                 hp: member.hp,
@@ -775,6 +834,7 @@ export function snapshotState(state) {
                 xp: member.pc ? state.xp : clamp(toInt(member.xp) ?? 0, 0, 40 * lv - 1),
                 lvBonus: member.lvBonus ?? 0,
                 stats: { ...stats },
+                ...(skills.length ? { skills: skills.map((sk) => ({ ...sk })) } : {}),
                 clothing: member.clothing || '',
                 equipment: {
                     weapon: cloneGearItem(eq.weapon),
@@ -806,6 +866,7 @@ export function snapshotState(state) {
                   npcLevels: state.npcLevels.map((n) => ({
                       ...n,
                       ...(n.stats ? { stats: { ...n.stats } } : {}),
+                      ...(Array.isArray(n.skills) && n.skills.length ? { skills: n.skills.map((sk) => ({ ...sk })) } : {}),
                   })),
               }
             : {}),
@@ -870,6 +931,7 @@ function applyCarry(state, carry) {
             ? state.xp
             : int(from.xp, 0, 40 * member.level - 1, hasOwnLv ? 0 : Math.min(state.xp, 40 * member.level - 1));
         member.stats = R.sanitizeStatsForLv(from.stats, member.level);
+        member.skills = Array.isArray(from.skills) ? from.skills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS) : [];
         member.maxHp = int(from.maxHp, 1, 9999, member.maxHp);
         member.lvBonus = int(from.lvBonus, 0, member.maxHp - 1, 0);
         // Between fights nobody is down: a carried 0 HP comes back as 1.
@@ -906,7 +968,7 @@ function applyCarry(state, carry) {
         sizeUp(member, raw);
         state.party.push(member);
         logNpc(state, 'party', name);
-        rememberNpcLevel(state, name, member.level, member.xp, { stats: member.stats });
+        rememberNpcLevel(state, name, member.level, member.xp, { stats: member.stats, skills: member.skills });
     }
     syncPartyFormation(state);
     const items = Array.isArray(carry.inventory) ? carry.inventory : [];
@@ -7985,9 +8047,13 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         (state.combat.env === null || R.hasCoverProps(state.combat.env))
             ? 'cover'
             : joinFormation;
+    const joinSkills = Array.isArray(remembered?.skills)
+        ? remembered.skills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS)
+        : [];
     const member = {
         ...makeMember(name, maxHp, false, joinLv),
         stats: joinStats,
+        skills: joinSkills,
         actorId: formerFoe?.actorId ?? actor.id,
         xp: joinXp,
         lvBonus: clamp(Math.max(0, vitBonus), 0, Math.max(0, maxHp - 1)),
@@ -8021,6 +8087,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     rememberNpcLevel(state, name, joinLv, joinXp, {
         ...(rival ? { rivalOutcome: rival.outcome, rivalCount: rival.count } : {}),
         stats: joinStats,
+        skills: joinSkills,
     });
     const lvNote = joinLv !== pcLv ? `LV ${joinLv} · ` : '';
     const posNote = member.pos !== 'near' ? ` · ${R.POS_LABELS[member.pos]}` : '';
@@ -8046,6 +8113,7 @@ function doLeave(state, data, events) {
         }
         rememberNpcLevel(state, member.name, getMemberLv(member, state), member.xp ?? 0, {
             stats: ensureMemberStats(member, state),
+            skills: ensurePresetSkills(member),
         });
         for (const item of equippedItems(member)) returnGearToInventory(state, item);
         state.party = state.party.filter((m) => m !== member);
@@ -8852,6 +8920,35 @@ export function parseFixCommand(input) {
             }
             return anyStat ? { op: 'stats', target, stats: parsed } : null;
         }
+        case 'skill':
+        case 'skills':
+        case 'preset': {
+            const full = words.join(' ').trim();
+            if (!full) return null;
+            const sep = full.match(/^([^:|]{1,40})\s*:\s*(.*)$/);
+            const target = sep ? sep[1].trim() || 'PC' : 'PC';
+            const body = (sep ? sep[2] : full).trim();
+            if (!body) return null;
+            if (/^clear$/i.test(body)) return { op: 'skill', action: 'clear', target };
+            const rm = body.match(/^(?:remove|delete|rm)\s+(.+)$/i);
+            if (rm) return { op: 'skill', action: 'remove', target, name: cleanText(rm[1], 48) };
+            const pipeIdx = body.indexOf('|');
+            const headStr = (pipeIdx >= 0 ? body.slice(0, pipeIdx) : body).trim();
+            const descStr = pipeIdx >= 0 ? cleanText(body.slice(pipeIdx + 1), 240) : '';
+            const headWords = headStr.split(/\s+/).filter(Boolean);
+            if (headWords[0] && /^add$/i.test(headWords[0])) headWords.shift();
+            let tier = 0;
+            if (headWords[0] && /^(?:quick|strong|ultimate|ult)$/i.test(headWords[0])) {
+                tier = normalizeSkillTierIndex(headWords.shift());
+            }
+            let scope = 'enemy';
+            if (headWords[0] && /^(?:enemy|all|aoe|self|ally|party)$/i.test(headWords[0])) {
+                scope = normalizeSkillScope(headWords.shift());
+            }
+            const name = cleanText(headWords.join(' '), 48);
+            if (!name) return null;
+            return { op: 'skill', action: 'add', target, name, tier, scope, description: descStr };
+        }
         case 'end':
         case 'revive':
         case 'evade':
@@ -9006,6 +9103,46 @@ function applyFix(state, fix, rng, events, index = -1) {
                 'fix',
                 `${target.name} stats set to STR ${nextStats.str} · VIT ${nextStats.vit} · DEF ${nextStats.def} · SPD ${nextStats.spd} (HP ${target.hp}/${target.maxHp}).`,
             );
+            break;
+        }
+        case 'skill': {
+            const target = findMember(state, fix.target ?? 'PC');
+            if (!target) break;
+            const list = ensurePresetSkills(target);
+            const act = String(fix.action ?? 'add').toLowerCase();
+            if (act === 'clear') {
+                target.skills = [];
+                if (!target.pc) rememberNpcLevel(state, target.name, getMemberLv(target, state), target.xp ?? 0, { skills: [] });
+                say(events, 'fix', `Cleared preset skills for ${target.name}.`);
+                break;
+            }
+            if (act === 'remove') {
+                const key = identityKey(fix.name);
+                if (!key) break;
+                const beforeLen = list.length;
+                target.skills = list.filter((sk) => identityKey(sk.name) !== key);
+                if (target.skills.length !== beforeLen) {
+                    if (!target.pc) rememberNpcLevel(state, target.name, getMemberLv(target, state), target.xp ?? 0, { skills: target.skills });
+                    say(events, 'fix', `Removed preset skill "${cleanText(fix.name, 48)}" from ${target.name}.`);
+                }
+                break;
+            }
+            const entry = normalizePresetSkill(fix);
+            if (!entry) break;
+            const key = identityKey(entry.name);
+            const idx = list.findIndex((sk) => identityKey(sk.name) === key);
+            if (idx >= 0) {
+                list[idx] = entry;
+            } else {
+                if (list.length >= MAX_PRESET_SKILLS) {
+                    say(events, 'warn', `${target.name} already has ${MAX_PRESET_SKILLS} preset skills (remove one first).`);
+                    break;
+                }
+                list.push(entry);
+            }
+            if (!target.pc) rememberNpcLevel(state, target.name, getMemberLv(target, state), target.xp ?? 0, { skills: list });
+            const tierName = M.tiers[entry.tier]?.name ?? 'Quick';
+            say(events, 'fix', `Saved preset skill "${entry.name}" (${tierName}) for ${target.name}.`);
             break;
         }
         case 'reward': {

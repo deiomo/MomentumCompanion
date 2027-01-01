@@ -2798,8 +2798,40 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 
 .momentum-status-items,
 .momentum-status-equip,
-.momentum-status-stats {
+.momentum-status-stats,
+.momentum-status-skills {
     grid-column: 1 / -1;
+}
+
+.momentum-skill-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.momentum-skill-desc-input {
+    flex: 1 1 220px;
+}
+
+.momentum-skill-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.momentum-skill-actions .momentum-submit-btn {
+    flex: 1 1 auto;
+}
+
+.momentum-save-preset-btn {
+    white-space: nowrap;
+}
+
+.momentum-skill-rm {
+    padding: 0 5px !important;
+    margin-left: 4px;
+    line-height: 1.2;
 }
 
 .momentum-status-caption {

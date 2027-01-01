@@ -456,3 +456,225 @@ test('Companion custom stats persist across leave/rejoin, chat carry-over, turnR
         delete globalThis.CSS;
     }
 });
+
+test('Preset Skills: /momentum skill parsing, leave/rejoin & carry-over persistence, Party & Inventory card, and 1-click combat casting', () => {
+    assert.deepEqual(parseFixCommand('skill strong all Flame Wave | Sweeping arc of fire'), {
+        op: 'skill',
+        action: 'add',
+        target: 'PC',
+        name: 'Flame Wave',
+        tier: 1,
+        scope: 'all',
+        description: 'Sweeping arc of fire',
+    });
+    assert.deepEqual(parseFixCommand('skill Lyra: quick self Aegis Ward'), {
+        op: 'skill',
+        action: 'add',
+        target: 'Lyra',
+        name: 'Aegis Ward',
+        tier: 0,
+        scope: 'self',
+        description: '',
+    });
+    assert.deepEqual(parseFixCommand('skill remove Flame Wave'), {
+        op: 'skill',
+        action: 'remove',
+        target: 'PC',
+        name: 'Flame Wave',
+    });
+
+    const chat = [
+        {
+            is_user: false,
+            mes: tag('JOIN', { name: 'Lyra' }),
+            extra: {
+                momentum_fixes: [
+                    parseFixCommand('skill quick Flame Slash | Blazing diagonal cut'),
+                    parseFixCommand('skill strong all Inferno Nova | Scorch every foe'),
+                    parseFixCommand('skill Lyra: quick self Shield Bash'),
+                ],
+            },
+        },
+        { is_user: false, mes: tag('LEAVE', { name: 'Lyra' }) },
+        { is_user: false, mes: tag('JOIN', { name: 'Lyra' }) },
+    ];
+    const replayed = replayChat(chat, { pcName: 'Sol' }).state;
+    assert.equal(replayed.party[0].skills.length, 2);
+    assert.equal(replayed.party[1].skills.length, 1, 'Rejoining companion restores saved preset skills');
+    assert.equal(replayed.party[1].skills[0].name, 'Shield Bash');
+
+    // Carry-over into a new chat preserves preset skills
+    const snap = snapshotState(replayed);
+    const carried = replayChat([], { pcName: 'Sol', carry: snap }).state;
+    assert.deepEqual(carried.party[0].skills.map((s) => s.name), ['Flame Slash', 'Inferno Nova']);
+    assert.deepEqual(carried.party[1].skills.map((s) => s.name), ['Shield Bash']);
+
+    // Start a battle with 50 Momentum on Sol and verify 1-click preset casting + Party & Inventory removal in HUD
+    applyMessage(carried, { is_user: false, mes: tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Raider', 'Scout'] }) }, 1);
+    carried.party[0].momentum = 50;
+
+    class FakeEl {
+        constructor(tagName) {
+            this.tagName = tagName.toUpperCase();
+            this.className = '';
+            this.id = '';
+            this.title = '';
+            this.disabled = false;
+            this.value = '';
+            this.dataset = {};
+            this.attrs = {};
+            this.style = { setProperty() {}, removeProperty() {} };
+            this.children = [];
+            this.parentElement = null;
+            this.listeners = new Map();
+            this._text = '';
+            this.classList = {
+                add: (...cls) => {
+                    const set = new Set(this.className.split(/\s+/).filter(Boolean));
+                    for (const c of cls) set.add(c);
+                    this.className = [...set].join(' ');
+                },
+                remove: (...cls) => {
+                    const set = new Set(this.className.split(/\s+/).filter(Boolean));
+                    for (const c of cls) set.delete(c);
+                    this.className = [...set].join(' ');
+                },
+                toggle: (c, force) => {
+                    const has = this.classList.contains(c);
+                    const next = force === undefined ? !has : Boolean(force);
+                    if (next) this.classList.add(c);
+                    else this.classList.remove(c);
+                    return next;
+                },
+                contains: (c) => this.className.split(/\s+/).includes(c),
+            };
+        }
+        get textContent() {
+            return this._text + this.children.map((c) => c.textContent).join('');
+        }
+        set textContent(v) {
+            this._text = String(v ?? '');
+            this.children = [];
+        }
+        contains(node) {
+            let cur = node;
+            while (cur) {
+                if (cur === this) return true;
+                cur = cur.parentElement;
+            }
+            return false;
+        }
+        setAttribute(k, v) {
+            this.attrs[k] = String(v);
+        }
+        getAttribute(k) {
+            return this.attrs[k] ?? null;
+        }
+        append(...nodes) {
+            for (const n of nodes) {
+                if (!n) continue;
+                if (n.parentElement) n.parentElement.children = n.parentElement.children.filter((x) => x !== n);
+                n.parentElement = this;
+                this.children.push(n);
+            }
+        }
+        prepend(...nodes) {
+            for (const n of nodes.reverse()) {
+                if (!n) continue;
+                if (n.parentElement) n.parentElement.children = n.parentElement.children.filter((x) => x !== n);
+                n.parentElement = this;
+                this.children.unshift(n);
+            }
+        }
+        replaceChildren(...nodes) {
+            this.children = [];
+            this.append(...nodes);
+        }
+        remove() {
+            if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+            this.parentElement = null;
+        }
+        addEventListener(ev, fn) {
+            this.listeners.set(ev, fn);
+        }
+        click() {
+            if (!this.disabled) this.listeners.get('click')?.({ detail: 1 });
+        }
+        focus() {
+            globalThis.document.activeElement = this;
+        }
+        querySelector(sel) {
+            return this.querySelectorAll(sel)[0] ?? null;
+        }
+        querySelectorAll(sel) {
+            const out = [];
+            const match = (node) => {
+                if (sel.startsWith('#')) return node.id === sel.slice(1);
+                if (sel.startsWith('.')) return node.classList.contains(sel.slice(1));
+                const m = sel.match(/^\[data-momentum-key="(.+)"\]$/);
+                if (m) return node.dataset.momentumKey === m[1];
+                return false;
+            };
+            const walk = (n) => {
+                for (const c of n.children) {
+                    if (match(c)) out.push(c);
+                    walk(c);
+                }
+            };
+            walk(this);
+            return out;
+        }
+    }
+
+    const body = new FakeEl('body');
+    const host = new FakeEl('div');
+    host.id = 'form_sheld';
+    body.append(host);
+    globalThis.document = {
+        body,
+        activeElement: null,
+        createElement: (t) => new FakeEl(t),
+        getElementById: (id) => (id === 'form_sheld' ? host : body.querySelector(`#${id}`)),
+    };
+    globalThis.window = { innerWidth: 1280, innerHeight: 800, addEventListener: () => {}, removeEventListener: () => {} };
+    globalThis.CSS = { escape: (s) => s };
+
+    try {
+        const sent = [];
+        const fixes = [];
+        renderHud(carried, {
+            enabled: true,
+            collapsed: false,
+            send: (cmd, auto) => sent.push({ cmd, auto }),
+            onToggle: () => {},
+            onFix: (f) => fixes.push(f),
+        });
+        const hud = globalThis.document.getElementById('momentum-hud');
+        // Open SKILL menu and 1-click cast Inferno Nova (Strong, All enemies)
+        hud.querySelector('[data-momentum-key="cmd:SKILL"]').click();
+        assert.match(hud.textContent, /★ Flame Slash/);
+        assert.match(hud.textContent, /★ Inferno Nova · 50 → All enemies/);
+        const infernoBtn = hud
+            .querySelectorAll('.momentum-preset-cast')
+            .find((b) => b.textContent.includes('Inferno Nova'));
+        assert.ok(infernoBtn, 'Inferno Nova preset button rendered');
+        infernoBtn.click();
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].cmd, '[SKILL Strong → All enemies] Sol: Inferno Nova — Scorch every foe');
+        assert.equal(sent[0].auto, true);
+
+        // Open Party & Inventory and click remove on Flame Slash
+        if (!hud.textContent.includes('▸ PRESET SKILLS')) {
+            hud.querySelector('[data-momentum-key="details"]').click();
+        }
+        assert.match(hud.textContent, /▸ PRESET SKILLS · Sol/);
+        hud.querySelector('[data-momentum-key="rm-skill:Sol:Flame Slash"]').click();
+        assert.deepEqual(fixes.at(-1), { op: 'skill', action: 'remove', target: 'Sol', name: 'Flame Slash' });
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+        delete globalThis.CSS;
+    }
+});
+

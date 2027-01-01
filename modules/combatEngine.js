@@ -1119,6 +1119,7 @@ const USAGE = [
     '/momentum hp <name> <n>, /momentum maxhp <name> <n>: set HP (party member or enemy)',
     '/momentum lv [name] <n>: set LV (PC, companion, or enemy)',
     '/momentum stats [name:] <balanced|striker|tank|agile | str <n> vit <n> def <n> spd <n> | str +1>',
+    '/momentum skill [name:] <quick|strong|ultimate> [enemy|all|self|ally|party] <skill name> [| description] (or remove <name> / clear)',
     '/momentum gold <n>',
     '/momentum reward <typical normal victory amount or auto>',
     '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|ranged|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
@@ -1201,11 +1202,12 @@ function registerCommand() {
                 } else await applyEngineFix(fix);
                 return '';
             }
-            if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos' || fix.op === 'stats') {
+            if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos' || fix.op === 'stats' || fix.op === 'skill') {
                 const { state } = computeEngine();
-                if (!findCombatant(state, fix.target, fix.op === 'stats' ? { side: 'party' } : undefined)) {
+                const partyOnly = fix.op === 'stats' || fix.op === 'skill';
+                if (!findCombatant(state, fix.target, partyOnly ? { side: 'party' } : undefined)) {
                     toastr.error(
-                        fix.op === 'stats'
+                        partyOnly
                             ? `No party member called "${fix.target}".`
                             : `No party member or enemy called "${fix.target}".`,
                         'Momentum',
