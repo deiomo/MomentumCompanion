@@ -3766,6 +3766,26 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     gap: 6px;
     margin-bottom: 4px;
 }
+.momentum-story-party {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 0.86em;
+}
+.momentum-story-ally {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--edge, rgba(255, 255, 255, 0.14));
+    background: rgba(0, 0, 0, 0.16);
+}
+.momentum-story-ally.is-down {
+    opacity: 0.6;
+}
 
 /* ---------- Shop Screen ---------- */
 .momentum-shop {

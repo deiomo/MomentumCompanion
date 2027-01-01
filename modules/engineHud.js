@@ -425,6 +425,7 @@ function renderSummary(state, { captive = false, spotted = null } = {}) {
     box.append(
         el('span', 'momentum-hud-crest', '✦'),
         el('span', 'momentum-hud-pc', pc.name),
+        levelBadge(getLv(state), getLv(state)),
         el('span', 'momentum-hud-hp', `HP ${pc.hp}/${pc.maxHp}`),
         ...(state.gameOver ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-down', 'GAME OVER')] : []),
         ...(captive ? [el('span', 'momentum-hud-sep', '·'), el('span', 'momentum-hud-captive', '🔒 CAPTIVE')] : []),
@@ -435,10 +436,28 @@ function renderSummary(state, { captive = false, spotted = null } = {}) {
         el(
             'span',
             'momentum-hud-meta momentum-long',
-            `LV ${getLv(state)} · ${state.xp}/${XP_PER_LV_STEP * state.level} XP${state.gold || state.currency ? ` · ${money(state.gold, state.currency)}` : ''}`,
+            `${state.xp}/${XP_PER_LV_STEP * state.level} XP${state.gold || state.currency ? ` · ${money(state.gold, state.currency)}` : ''}`,
         ),
     );
     return box;
+}
+
+function renderStoryPartyStrip(state) {
+    const companions = state.party.slice(1);
+    if (!companions.length) return null;
+    const pcLv = getLv(state);
+    const bar = el('div', 'momentum-story-party');
+    for (const member of companions) {
+        const mLv = getMemberLv(member, state);
+        const pill = el('span', `momentum-story-ally${member.downed ? ' is-down' : ''}`);
+        pill.append(
+            el('span', 'momentum-name', member.name),
+            levelBadge(mLv, pcLv),
+            el('span', 'momentum-num', member.downed ? 'DOWNED' : `${member.hp}/${member.maxHp}`),
+        );
+        bar.append(pill);
+    }
+    return bar;
 }
 
 function renderSpottedEncounterBar(spotted, state, { send = null, writing = false, onFix = null } = {}) {
@@ -776,7 +795,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         const tabs = el('div', 'momentum-equip-tabs');
         for (const member of state.party) {
             const selected = member === equipTarget;
-            const tab = button(member.name, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
+            const tab = button(`${member.name} · LV ${getMemberLv(member, state)}`, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
                 ui.equipMember = member.name;
                 ui.focusKey = `eqtab:${member.name}`;
                 refreshHud();
@@ -1165,7 +1184,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
             const statTabs = el('div', 'momentum-equip-tabs');
             for (const member of state.party) {
                 const selected = member === equipTarget;
-                const tab = button(member.name, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
+                const tab = button(`${member.name} · LV ${getMemberLv(member, state)}`, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
                     ui.equipMember = member.name;
                     ui.focusKey = `stattab:${member.name}`;
                     refreshHud();
@@ -3052,6 +3071,10 @@ export function renderHud(
                 );
             }
             hud.append(nudge);
+        }
+        if (!ui.detailsOpen) {
+            const storyParty = renderStoryPartyStrip(state);
+            if (storyParty) hud.append(storyParty);
         }
         if (!worldBarShown && !ui.detailsOpen && (spotted || hasSceneState(activeScene))) {
             hud.append(renderSceneStateBar(activeScene, { onFix: sceneFix, spotted }));
