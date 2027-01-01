@@ -88,7 +88,15 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'SKILL, Preset Skills & TEAM SKILL',
-                body: 'Spend 25 (Quick), 50 (Strong), or 100 (Ultimate, LV 3+) Momentum for custom moves, arena hooks, and elemental combos (CHILLED → Freeze/Shatter, Shock + CHILLED → BOUND, Fire + POISON/OIL → Volatile Ignition). Save reusable signature skills per party member in Party & Inventory → Preset Skills, via ★ Save preset inside the SKILL menu, or with /momentum skill for 1-click casting (carried over across chats). Toggle "Combine with…" inside SKILL so 2+ ready allies pool Momentum for a high-multiplier TEAM SKILL (uses each participant\'s turn).',
+                body: 'Spend 25 (Quick), 50 (Strong), or 100 (Ultimate, LV 3+) Momentum for custom moves, arena hooks, and elemental combos (CHILLED → Freeze/Shatter, Shock + CHILLED → STUNNED against foes or BOUND against allies, Fire + POISONED or flammable terrain → Volatile Ignition). Save reusable signature skills per party member in Party & Inventory → Preset Skills, via ★ Save preset inside the SKILL menu, or with /momentum skill for 1-click casting (carried over across chats). Toggle "Combine with…" inside SKILL so 2+ ready allies pool Momentum for a high-multiplier TEAM SKILL (uses each participant\'s turn).',
+            },
+            {
+                lead: 'Status combos',
+                body: 'With automatic combos on, set up a condition and land a damaging SKILL. SOAKED + ice slows a foe (Snap Freeze), while shock breaks its guard (Short Circuit). OILED + fire burns (Flashover), while a trip knocks it OFF-BALANCE (Slip Up). BRITTLE + a slam exposes it (Fault Line), while a slash causes bleeding (Splinter). UNNERVED + a psychic attack confuses it (Panic Spiral), while a grapple disarms it (Shakedown). Each combo spends its setup. Enemies can use these too. A clean defense or counter prevents the combo.',
+            },
+            {
+                lead: 'STEADFAST and FINISHER',
+                body: 'Use STEADFAST to soften glancing hits. FINISHER boosts FIGHT and SHOOT against enemies at 35% HP or less.',
             },
             {
                 lead: 'Positioning (Front / Back / Cover)',

@@ -2059,6 +2059,8 @@ function calcFightDamage(state, actor, target, roll, verdict, { ranged = false }
     if (damage > 0 && hasStatus(actor, 'INSPIRED')) mod(true, 'INSPIRED', 1.5);
     if (damage > 0 && hasStatus(actor, 'CONCEALED')) mod(true, 'CONCEALED', 1.5);
     if (overwatchActive) mod(true, 'OVERWATCH', 1.5);
+    mod(hasStatus(actor, 'FINISHER') && target.hp <= target.maxHp * 0.35, 'FINISHER', 1.3);
+    mod(!ranged && hasStatus(target, 'BRITTLE'), `${target.name} BRITTLE`, 1.2);
     mod(hasStatus(actor, 'EMPOWERED'), 'EMPOWERED', 1.5);
     mod(hasStatus(target, 'EXPOSED'), 'EXPOSED', 1.5);
     mod(hasStatus(actor, 'RATTLED'), 'RATTLED', 0.75);
@@ -2691,6 +2693,14 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
         damage *= 0.5;
         why.push(`BRACED ${times(0.5)}`);
         useUp(member, 'BRACED');
+    }
+    if (damage > 0 && verdict === 'glancing' && hasStatus(member, 'STEADFAST')) {
+        damage *= 0.7;
+        why.push('STEADFAST ×0.7');
+    }
+    if (damage > 0 && verdict === 'full' && hasStatus(member, 'BRITTLE')) {
+        damage *= 1.2;
+        why.push('BRITTLE ×1.2');
     }
     if (damage > 0 && hasStatus(member, 'SUNDERED')) {
         damage *= 1.35;
@@ -5139,7 +5149,7 @@ function strike(
             say(
                 events,
                 'good',
-                `SYNERGY · ${synergy.label}! ${e.name}'s ${synergy.consumeStatus} shattered for ${times(synergy.mult)} damage!`,
+                `SYNERGY · ${synergy.label}! ${e.name}'s ${synergy.consumeStatus} ${synergy.id === 'SHATTER' ? 'shattered' : 'was consumed'} for ${times(synergy.mult)} damage!`,
             );
         } else {
             say(
@@ -5378,6 +5388,7 @@ function skill(state, data, rng, events) {
                             'MARKED',
                             'CORRODED',
                             'DISARMED',
+                            ...R.SETUP_STATUSES,
                             'SHOCKED',
                             'UNDRESSED',
                             'OVERSTIMULATED',
@@ -5475,7 +5486,7 @@ function skill(state, data, rng, events) {
             const effTurns = Math.min(R.MAX_STATUS_TURNS, turns);
             for (const m of state.party.filter((member) => !member.downed)) {
                 const markFresh =
-                    ['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'ALLURING'].includes(
+                    ['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'FINISHER', 'ALLURING'].includes(
                         rawStatus,
                     ) && c.acted.includes(m.name);
                 const { status, escalatedFrom } = applyStatusEffect(state, m, rawStatus, effTurns, {
@@ -5500,7 +5511,7 @@ function skill(state, data, rng, events) {
             const effTurns = adapted ? 1 : Math.min(R.MAX_STATUS_TURNS, turns + bonusTurn);
             // Offensive effects tick after the beneficiary's next opportunity to use them.
             const markFresh =
-                (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'ALLURING'].includes(
+                (['EMPOWERED', 'INSPIRED', 'SURGING', 'CONCEALED', 'OVERWATCH', 'WARDED', 'FINISHER', 'ALLURING'].includes(
                     rawStatus,
                 ) &&
                     (target === a || c.acted.includes(target.name))) ||
@@ -5511,6 +5522,7 @@ function skill(state, data, rng, events) {
                     'MARKED',
                     'CORRODED',
                     'DISARMED',
+                    ...R.SETUP_STATUSES,
                     'SHOCKED',
                     'UNDRESSED',
                     'OVERSTIMULATED',
@@ -5837,7 +5849,7 @@ function useOffensiveItem(state, actor, item, target, events, verdict = 'hit', c
             // Debuffs used during this enemy phase expire at the round boundary.
             // Keep an opening for the next attacker if this is the last party turn.
             const markFresh = waitingMembers(state).length === 1 &&
-                ['EXPOSED', 'OFF-BALANCE', 'MARKED', 'CORRODED', 'SHOCKED'].includes(status);
+                [...R.SETUP_STATUSES, 'EXPOSED', 'OFF-BALANCE', 'MARKED', 'CORRODED', 'SHOCKED'].includes(status);
             doStatus(state, { actor: actor.name, target: foe.name, targetSide: 'enemy', status, turns: 1 }, events, { markFresh });
         }
     }
@@ -5936,7 +5948,7 @@ function resolveCap(cls, verdict, teamSize) {
 
 function resolveStatusBonus(actor, target, team, isTeam) {
     let other = 1;
-    if (hasStatus(actor, 'RATTLED') || hasStatus(actor, 'SHAMED') || hasStatus(actor, 'SUBMISSIVE')) other *= 0.75;
+    if (hasStatus(actor, 'RATTLED') || hasStatus(actor, 'SHAMED') || hasStatus(actor, 'SUBMISSIVE') || hasStatus(actor, 'UNNERVED')) other *= 0.75;
     if (team.some((m) => hasStatus(m, 'ALLURING'))) other *= 1.5;
     if (hasStatus(target, 'SMITTEN')) {
         other *= target.smittenBy && team.some((m) => m.name === target.smittenBy) ? 1.75 : 1.5;
@@ -5957,7 +5969,8 @@ function resolveStatusBonus(actor, target, team, isTeam) {
         hasStatus(target, 'OFF-BALANCE') ||
         hasStatus(target, 'DISTRACTED') ||
         hasStatus(target, 'CONFUSED') ||
-        hasStatus(target, 'HESITANT')
+        hasStatus(target, 'HESITANT') ||
+        hasStatus(target, 'UNNERVED')
     ) {
         other *= 1.25;
     }
@@ -5975,10 +5988,10 @@ function resolveStatusNames(actor, target, isTeam, usedInspired, team = [actor])
         : ['FLUSTERED', 'CHARMED', 'DISARMED', 'TEASED', 'OVERSTIMULATED', 'LUST-DRUNK', 'ENTHRALLED'].find((s) =>
               hasStatus(target, s),
           );
-    const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED', 'HESITANT'].find((s) =>
+    const softHit = ['TIRED', 'WEAKENED', 'OFF-BALANCE', 'DISTRACTED', 'CONFUSED', 'HESITANT', 'UNNERVED'].find((s) =>
         hasStatus(target, s),
     );
-    const speakerDebuff = ['RATTLED', 'SHAMED', 'SUBMISSIVE'].find((s) => hasStatus(actor, s));
+    const speakerDebuff = ['RATTLED', 'SHAMED', 'SUBMISSIVE', 'UNNERVED'].find((s) => hasStatus(actor, s));
     const hasAlluring = team.some((m) => hasStatus(m, 'ALLURING'));
     const names = [
         speakerDebuff && `${speakerDebuff} ×0.75`,
@@ -6661,6 +6674,8 @@ function doAttack(state, data, rng, events) {
 
 /** Picks a thematic party debuff for any damaging enemy hit (1t on glancing, 2t on full). */
 function inferEnemyHitStatus(state, attack) {
+    const setup = R.inferSetupStatus(attack.name);
+    if (setup) return setup;
     const cue = `${attack.attacker ?? ''} ${attack.name ?? ''}`;
     if (state.nsfw) {
         if (/\b(tear|tore|torn|rip|shred|strip|unbutton|undress|snatch|tug|skirt|cloth|bodice)/i.test(cue))
@@ -6938,11 +6953,10 @@ function doDefend(state, data, rng, events) {
             }
             if (enemySyn && damage > 0 && enemySyn.consumeStatus && hasStatus(member, enemySyn.consumeStatus)) {
                 useUp(member, enemySyn.consumeStatus);
-                say(
-                    events,
-                    'bad',
-                    `SYNERGY · ${enemySyn.label}! ${attack.name} shattered ${member.name}'s ${enemySyn.consumeStatus} (${times(enemySyn.mult)} damage)!`,
-                );
+                if (!enemySyn.status || explicitStatus || member.hp <= 0) {
+                    const verb = enemySyn.id === 'SHATTER' ? 'shattered' : 'consumed';
+                    say(events, 'bad', `SYNERGY · ${enemySyn.label}! ${attack.name} ${verb} ${member.name}'s ${enemySyn.consumeStatus} (${times(enemySyn.mult)} damage)!`);
+                }
             }
             if (damage > 0 && member.hp > 0) {
                 if (explicitStatus) {
@@ -7129,7 +7143,10 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
             !isEnemy && state && characterStatsActive(state) && (status === 'BURNING' || status === 'POISONED')
                 ? R.vitDotReduction(memberEffectiveStats(state, entity).vit, getMemberLv(entity, state))
                 : 0;
-        const damage = Math.max(1, rollInt(rng, ...R.TICK_DAMAGE) - dotReduction);
+        // Water and oil cancel each other's modifiers if both are present.
+        const burnBonus = status === 'BURNING'
+            ? 2 * (Number(hasStatus(entity, 'OILED')) - Number(hasStatus(entity, 'SOAKED'))) : 0;
+        const damage = Math.max(1, rollInt(rng, ...R.TICK_DAMAGE) + burnBonus - dotReduction);
         const before = entity.hp;
         entity.hp = Math.max(isEnemy ? 1 : 0, entity.hp - damage);
         const dealt = before - entity.hp;
@@ -7138,7 +7155,7 @@ function tickStatuses(entity, rng, events, isEnemy, fresh, state = null) {
             events,
             'bad',
             `${entity.name} took ${dealt} from ${status}. HP ${entity.hp}/${entity.maxHp}.`,
-            `${status} deals ${R.TICK_DAMAGE[0]}–${R.TICK_DAMAGE[1]} at the start of each round${dotReduction ? ' (−1 VIT resistance, min 1)' : ''}${isEnemy ? ' (never below 1 HP for enemies)' : ''}`,
+            `${status} deals ${R.TICK_DAMAGE[0]}–${R.TICK_DAMAGE[1]} at the start of each round${burnBonus ? (burnBonus > 0 ? ' (+2 OILED)' : ' (−2 SOAKED)') : ''}${dotReduction ? ' (−1 VIT resistance, min 1)' : ''}${isEnemy ? ' (never below 1 HP for enemies)' : ''}`,
         );
         if (!isEnemy && status === 'APHRODISIAC' && entity.momentum > 0) {
             M.change(entity, -R.APHRODISIAC_MOMENTUM_DRAIN, events, { raw: true });

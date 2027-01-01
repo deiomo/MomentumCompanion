@@ -2550,7 +2550,7 @@ function renderMainPane() {
             ['ui', '🔤 HUD Buttons, Headers & Badges'],
             ['sfw', '🎲 SFW Encounter Angles'],
             ['nsfw', '🔞 Built-In NSFW Themes (44)'],
-            ['statuses', '✨ HUD Status Effect Descriptions (53)'],
+            ['statuses', `✨ HUD Status Effect Descriptions (${Object.keys(STATUS_INFO).length})`],
         ]) {
             const b = el('button', `mcs-pill${state.flavorSubTab === id ? ' is-active' : ''}`, lbl);
             b.type = 'button';

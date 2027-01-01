@@ -71,7 +71,7 @@ A deterministic, replayable turn-based RPG engine driven by the extension while 
 - **Character Stats & AI Build Cues (`STR` / `VIT` / `DEF` / `SPD`, on by default):** Party members start balanced at `2 / 2 / 2 / 2` and automatically gain `+1` to each stat on level-up (`0` mandatory point-spending homework). Between battles, freely reallocate points via `−` / `+` or 1-click **`Balanced` / `Striker` / `Tank` / `Agile`** presets in `Party & Inventory` (or `/momentum stats`): `STR` scales base attack across `FIGHT`, `SHOOT`, `SKILL`, offensive `ITEM`s, and counters; `VIT` scales Max HP (`+4 HP` per point above 2 without inflating enemy `%` attacks) and shrugs off `-1` `BURNING`/`POISONED` tick damage when specialized; `DEF` grants diminishing innate mitigation (stacking multiplicatively with armor) and strengthens `[DEFEND]` to `×0.4` when specialized; `SPD` grants bonus Momentum on clean/counter dodges, `+1`/`+2` on `FLEE` rolls, lower random ambush risk, and `+1` on-field spotting turn. Specialized or dumped stats also inject number-free qualitative `Builds:` and turn-specific `Build cue` guidance into `[MOMENTUM ENGINE]` (toggleable anytime in `/momentum control`).
 - **4-Slot Equipment (`weapon`, `ranged`, `armor`, `accessory`):** `ATK` bonuses, `DEF` damage mitigation, ranged tags, on-hit status procs, and status immunity wards — equippable from the `Party & Inventory` panel, via `RPG_GIVE`/`RPG_EQUIP`, or via `/momentum equip`.
 - **Status reference** — With the combat engine enabled, the AI receives the available party buffs, party debuffs and enemy statuses on every story and combat turn. The roster shows which effects are active. The list respects battle class and optional status settings, even with preset rule trimming enabled.
-- **Enemy adaptation and status combos** — With code-controlled adaptation, enemies can dodge or guard against repeated `FIGHT` or `SHOOT` attacks. Intelligent foes can adapt after two matching solo skill hits. Switch approaches to break a stance like `ADAPTED: FIRE`. With automatic statuses enabled, Companion also handles elemental combos (`CHILLED → Shatter / Freeze`, `Shock + CHILLED → Conductive Shock`, `Fire + POISON/BURNING → Volatile Ignition`), bloodied `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and NSFW escalations (`AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK`).
+- **Enemy adaptation and status combos** — With code-controlled adaptation, enemies can dodge or guard against repeated `FIGHT` or `SHOOT` attacks. Intelligent foes can adapt after two matching solo skill hits. Switch approaches to break a stance like `ADAPTED: FIRE`. With automatic statuses enabled, Companion also handles elemental combos (`CHILLED → Shatter / Freeze`, `Shock + CHILLED → Conductive Shock`, `Fire + POISONED or flammable terrain → Volatile Ignition`), bloodied `ENRAGED`, lingering `EXHAUSTED` wounds after KOs, and NSFW escalations (`AROUSED → ON-THE-EDGE`, `FLUSTERED → LUST-DRUNK`).
 - **Small-Model Resilience:** Pre-rolled dice, lethal outcome previews, pseudo-JSON repair, forgiving prose-to-tag recovery, and deterministic replay.
 - **Game Over & No-Game-Over Mode:** Dramatic game-over handling on party wipe, or toggle **No game over on party wipe** for knockout/capture/DoL aftermath scenes.
 
@@ -92,6 +92,25 @@ Choose **Pure AI + HUD** in `/momentum control` if you want the GM to decide how
 - The GM sees exact HP, Momentum, Resolve, equipment and active conditions. It sets damage, healing, Momentum changes, Resolve and status effects in hidden events alongside the story. Normal foes use simple attacks. Mini-bosses use linked threats. Bosses pressure the party with layered attacks and resist quick persuasion.
 - Companion keeps the HUD, typed actions, turn order, gear, consumable counts, skill costs, status timers, XP, levels and victory rewards. It checks the acting member and applies reported changes once. Defending still takes a separate reply.
 - Combat difficulty depends on your model. If a result is missing or invalid, retry the move or regenerate the reply. A missing enemy move leaves **ENEMY TURN** available. Use **Hybrid** for consistent engine calculations.
+
+### Status combos
+
+With automatic combos enabled, apply a condition, then land a damaging SKILL or matching offensive item. For example, soak a guard, then use `[SKILL Quick → Guard] Ice lance` to limit its attacks or `[SKILL Quick → Guard] Lightning bolt` to break its guard. A matching setup takes priority over terrain and is spent once per target. Enemies can use the same combinations. A clean defense or counter preserves the setup and prevents the combo.
+
+| Condition | Follow-up | Combo | Damage | On an enemy | On a party member |
+| --- | --- | --- | --- | --- | --- |
+| SOAKED | Ice | Snap Freeze | ×1.20 | SLOWED | BOUND |
+| SOAKED | Shock | Short Circuit | ×1.25 | SHOCKED | CONCUSSED |
+| OILED | Fire | Flashover | ×1.30 | BURNING | BURNING |
+| OILED | Trip or shove | Slip Up | ×1.15 | OFF-BALANCE | BOUND |
+| BRITTLE | Blunt impact | Fault Line | ×1.30 | EXPOSED | SUNDERED |
+| BRITTLE | Slash or pierce | Splinter | ×1.20 | BLEEDING | BLEEDING |
+| UNNERVED | Psychic attack | Panic Spiral | ×1.15 | CONFUSED | RATTLED |
+| UNNERVED | Grapple or disarm | Shakedown | ×1.20 | DISARMED | DISARMED |
+
+SOAKED reduces each BURNING tick by 2, down to 1. OILED adds 2. BRITTLE makes melee FIGHT hits against enemies and full hits against allies 20% stronger. UNNERVED helps persuasion against a foe and hinders a party speaker. **STEADFAST** reduces glancing damage by 30%. **FINISHER** boosts FIGHT and SHOOT damage by 30% against foes at 35% HP or less.
+
+The table shows default multipliers. Adjust them under **Tactical Status Synergy Multipliers** in the offline editor. Pure AI mode leaves outcomes to the GM.
 
 ### Offensive items
 

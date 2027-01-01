@@ -781,7 +781,7 @@ test('obscure edge cases: newly expanded non-elemental SKILL & enemy combos and 
     assert.equal(bareLazy.hp, 16, 'Bare 1-word "cover" repeat is still downgraded');
 });
 
-test('4,800-message multi-chapter SFW/NSFW stress test exercises all 65 statuses, combos, weapon calibers, freeform chat, forecasts, and carry-over', () => {
+test('4,800-message multi-chapter SFW/NSFW stress test exercises statuses, combos, weapon calibers, freeform chat, forecasts, and carry-over', () => {
     const { doc, win } = makeFakeDom();
     const prevDoc = globalThis.document;
     const prevWin = globalThis.window;
@@ -1191,7 +1191,7 @@ test('4,800-message multi-chapter SFW/NSFW stress test exercises all 65 statuses
                                 targets: [tName],
                                 verdict: chosenVerdict,
                                 creative: rng() < 0.5,
-                                ...(rng() < 0.4 ? { status: pick(riderPool) } : {}),
+                                ...(rng() < 0.4 ? { status: pick([...riderPool, ...R.SETUP_STATUSES]) } : {}),
                             }),
                         );
                     }

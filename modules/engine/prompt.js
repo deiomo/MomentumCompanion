@@ -35,6 +35,7 @@ import { assessDefense, codeOwnsDefense, defenseInputs, describeDefense, recentD
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import {
+    SETUP_COMBOS,
     ENEMY_STATUSES,
     NSFW_ENEMY_STATUSES,
     PARTY_BUFFS,
@@ -110,6 +111,12 @@ export function enemyConditionTag(enemy, { nsfwEnemies = false } = {}) {
 }
 
 const PARTY_STATUS_CUES = {
+    STEADFAST: 'holding firm against glancing blows',
+    FINISHER: 'ready to finish a badly hurt foe with a strike or shot',
+    SOAKED: 'drenched, less vulnerable to lingering flames',
+    OILED: 'slick with fuel, vulnerable to lingering flames',
+    BRITTLE: 'vulnerable to direct hits',
+    UNNERVED: 'voice shaking, less persuasive',
     BOUND: "can't move — only block, item, or ally cover works",
     FOCUSED: 'widened defense timing — judge clean/counter generously',
     RIPOSTE: 'poised to counter — clean defense triggers a counter-strike',
@@ -145,6 +152,10 @@ const PARTY_STATUS_CUES = {
 };
 
 const ENEMY_STATUS_CUES = {
+    SOAKED: PARTY_STATUS_CUES.SOAKED,
+    OILED: PARTY_STATUS_CUES.OILED,
+    BRITTLE: 'fragile against melee strikes',
+    UNNERVED: 'losing nerve, easier to persuade',
     EXPOSED: 'wide open to heavy hits',
     WEAKENED: 'weakened swings',
     'OFF-BALANCE': 'off-balance — clumsier next attack',
@@ -2252,6 +2263,12 @@ function statePrompt(
             attackerFoes.some((foeObj) => canDemand(foeObj) || (foeObj.resolve ?? 0) >= 75);
         for (const m of standingMembers) {
             const st = m.statuses ?? {};
+            for (const combo of SETUP_COMBOS) {
+                if (st[combo.setup] > 0) {
+                    const move = combo.id === 'SLIP_UP' ? 'trip' : combo.id === 'SHAKEDOWN' ? 'grapple' : combo.approach;
+                    enemyTacticCues.push(`${m.name} is ${combo.setup} → ${move} triggers ${combo.label} (${combo.party})`);
+                }
+            }
             // 1. Grounded & elemental combo / escalation primes
             if (st.SUPPRESSED > 0) {
                 enemyTacticCues.push(`${m.name} is SUPPRESSED → flanking/breach/CQC triggers Pin & Flank (×1.25 + SUNDERED)`);

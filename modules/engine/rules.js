@@ -193,6 +193,8 @@ export function statusCombosEnabled(state, attack) {
         (state.codeAutoStatuses !== false || state.codeStatusCombos === true);
 }
 
+// These conditions can be applied to either side.
+export const SETUP_STATUSES = ['SOAKED', 'OILED', 'BRITTLE', 'UNNERVED'];
 export const PARTY_BUFFS = [
     'SHIELDED',
     'EMPOWERED',
@@ -205,6 +207,8 @@ export const PARTY_BUFFS = [
     'TAUNTING',
     'CONCEALED',
     'OVERWATCH',
+    'STEADFAST',
+    'FINISHER',
     'WARDED',
 ];
 export const NSFW_PARTY_BUFFS = ['ALLURING'];
@@ -222,6 +226,7 @@ export const PARTY_DEBUFFS = [
     'DISARMED',
     'SUPPRESSED',
     'CONCUSSED',
+    ...SETUP_STATUSES,
 ];
 export const NSFW_PARTY_DEBUFFS = [
     'AROUSED',
@@ -262,6 +267,7 @@ export const ENEMY_STATUSES = [
     'SUPPRESSED',
     'SHOCKED',
     'HESITANT',
+    ...SETUP_STATUSES,
 ];
 export const NSFW_ENEMY_STATUSES = [
     'LUST-DRUNK',
@@ -600,6 +606,12 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
     if (isEnemy && !isBuff && enemyPool.includes(cleaned)) return cleaned;
     if (!isEnemy && !isBuff && (partyDebuffPool.includes(cleaned) || partyBuffPool.includes(cleaned))) return cleaned;
 
+    if (!isBuff) {
+        if (['DRENCHED', 'WET', 'WATERLOGGED'].includes(cleaned)) return 'SOAKED';
+        if (['OIL-SLICKED', 'GREASED', 'OIL-COATED'].includes(cleaned)) return 'OILED';
+        if (['FRAGILE', 'EMBRITTLED'].includes(cleaned)) return 'BRITTLE';
+        if (['UNSETTLED', 'NERVE-SHAKEN'].includes(cleaned)) return 'UNNERVED';
+    }
     // Context-aware synonyms
     if (['LOCKED-ON', 'LOCK-ON', 'OVERWATCH', 'DEADEYE', 'SNIPING'].includes(cleaned)) {
         return isBuff || !isEnemy ? 'OVERWATCH' : 'MARKED';
@@ -701,6 +713,15 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
     return mapped;
 }
 
+// Match the move itself, never a target's or attacker's name.
+export function inferSetupStatus(text) {
+    if (/\b(?:soak(?:ed|ing)?|drench\w*|water (?:jet|blast|cannon)|tidal wave)\b/i.test(text)) return 'SOAKED';
+    if (/\b(?:oiled|oil (?:slick|spray|flasks?|bombs?|grenades?|spill)|grease (?:trap|spray))\b/i.test(text)) return 'OILED';
+    if (/\b(?:brittle|embrittl\w*|crystalli[sz]\w*)\b/i.test(text)) return 'BRITTLE';
+    if (/\b(?:unnerv\w*|unsettling (?:glare|whisper)|dread aura)\b/i.test(text)) return 'UNNERVED';
+    return null;
+}
+
 /**
  * Fallback status/buff picker when a smaller model emits `RPG_SKILL` with `"effect":"status"|"debuff"|"buff"`
  * or a creative `"effect":"damage"` rider without naming a valid canonical `"status"` / `"buff"` field.
@@ -708,6 +729,8 @@ export function normalizeStatusName(raw, { isEnemy = true, isBuff = false, nsfw 
 export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary = true } = {}) {
     const cue = String(text ?? '');
     if (isBuff) {
+        if (/\b(?:steadfast|hold the line)\b/i.test(cue)) return 'STEADFAST';
+        if (/\b(?:finisher|execution stance)\b/i.test(cue)) return 'FINISHER';
         if (nsfw && /\b(allur|seduc|sultry|entic|flaunt|glamour)/i.test(cue)) return 'ALLURING';
         if (/\b(overwatch|lock(?:ed)?[- ]on|deadeye|snipe|crosshair|scope)/i.test(cue)) return 'OVERWATCH';
         if (/\b(status\s+ward|warded|purify|aegis|immun)/i.test(cue)) return 'WARDED';
@@ -722,6 +745,8 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
         if (/\b(inspire|cheer|rally|song|bolster)/i.test(cue)) return 'INSPIRED';
         return 'EMPOWERED';
     }
+    const setup = inferSetupStatus(cue);
+    if (setup) return setup;
     if (nsfw) {
         if (/\b(overstimulat|brink|overload\s+pleasure)/i.test(cue)) return 'OVERSTIMULATED';
         if (/\b(smitten|obsess|infatuat|devot)/i.test(cue)) return 'SMITTEN';
@@ -767,6 +792,12 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
  * parts in plain words are judged by the AI.
  */
 export const STATUS_INFO = {
+    STEADFAST: 'Glancing hits deal ×0.7 of their usual damage.',
+    FINISHER: 'FIGHT and SHOOT deal ×1.3 damage against enemies at or below 35% HP.',
+    BRITTLE: 'Foes take ×1.2 melee FIGHT damage. Allies take ×1.2 damage on full hits. Follow with a slam for Fault Line or a slash for Splinter.',
+    UNNERVED: 'TALK/ACT gains ×1.25 Resolve against an unnerved foe or ×0.75 from an unnerved speaker. Follow with a mind attack for Panic Spiral or a grapple for Shakedown.',
+    SOAKED: 'BURNING deals 2 less damage per tick (minimum 1). Follow with ice for Snap Freeze or shock for Short Circuit.',
+    OILED: 'BURNING deals 2 more damage per tick. Follow with fire for Flashover or a trip for Slip Up.',
     SHIELDED: 'Takes half damage.',
     EMPOWERED: 'Deals ×1.5 damage.',
     STUNNED: 'Skips the attack.',
@@ -906,6 +937,14 @@ export const CREATIVE_SKILL_REFUNDS = [5, 10, 20];
 export let ADAPTED_SKILL_MULT = 0.7;
 
 export const SYNERGY_MULTS = {
+    SNAP_FREEZE: 1.2,
+    SHORT_CIRCUIT: 1.25,
+    FLASHOVER: 1.3,
+    SLIP_UP: 1.15,
+    FAULT_LINE: 1.3,
+    SPLINTER: 1.2,
+    PANIC_SPIRAL: 1.15,
+    SHAKEDOWN: 1.2,
     SHATTER: 1.35,
     TAKEDOWN: 1.3,
     CONDUCTIVE_SHOCK: 1.25,
@@ -1184,6 +1223,32 @@ const NSFW_PIN_EXPLOIT_RE =
 const NSFW_DOM_EXPLOIT_RE =
     /\b(command\w*|order\w*|obey\w*|heel|kneel\w*|beg|begg\w*|dominat\w*|humiliat\w*|mock\w*|jeer\w*|taunt\w*|sham\w*|collar\w*|leash\w*|spank\w*|crop\w*|whip\w*|lash\w*|slap\w*|degrad\w*|master|mistress)\b/i;
 
+// A single targeted setup wins over ambient terrain. Only the matching
+// condition is consumed. Each side uses its own legal outcome and duration.
+export const SETUP_COMBOS = [
+    { id: 'SNAP_FREEZE', label: 'Snap Freeze', setup: 'SOAKED', approach: 'ICE', enemy: 'SLOWED', party: 'BOUND', turns: 1 },
+    { id: 'SHORT_CIRCUIT', label: 'Short Circuit', setup: 'SOAKED', approach: 'SHOCK', enemy: 'SHOCKED', party: 'CONCUSSED', turns: 1 },
+    { id: 'FLASHOVER', label: 'Flashover', setup: 'OILED', approach: 'FIRE', enemy: 'BURNING', party: 'BURNING', turns: 3 },
+    { id: 'SLIP_UP', label: 'Slip Up', trigger: /\b(?:trip(?:s|ped|ping)?|shov(?:e[ds]?|ing)|pull\w*|yank\w*)\b/i, setup: 'OILED', approach: 'CONTROL', enemy: 'OFF-BALANCE', party: 'BOUND', turns: 1 },
+    { id: 'FAULT_LINE', label: 'Fault Line', setup: 'BRITTLE', approach: 'BLUNT', enemy: 'EXPOSED', party: 'SUNDERED', turns: 1 },
+    { id: 'SPLINTER', label: 'Splinter', setup: 'BRITTLE', approach: 'BLADE', enemy: 'BLEEDING', party: 'BLEEDING', turns: 2 },
+    { id: 'PANIC_SPIRAL', label: 'Panic Spiral', setup: 'UNNERVED', approach: 'MIND', enemy: 'CONFUSED', party: 'RATTLED', turns: 1 },
+    { id: 'SHAKEDOWN', label: 'Shakedown', trigger: /\b(?:grappl|disarm|bind|pin)\w*/i, setup: 'UNNERVED', approach: 'CONTROL', enemy: 'DISARMED', party: 'DISARMED', turns: 1 },
+];
+
+function setupCombo(statuses, approach, incoming, move) {
+    // Shooting a gun and setting something alight both use the word "fire".
+    if (approach === 'FIRE' && /\b(?:(?:rifle|pistol|gun|covering|suppressive|rapid|automatic|machine gun) fire|fire (?:a |the |my |his |her |their )?(?:rifle|gun|pistol|shot|bullet)s?)\b/i.test(move)) return null;
+    const row = SETUP_COMBOS.find(c => c.approach === approach && statuses[c.setup] > 0 &&
+        (!c.trigger || c.trigger.test(move)));
+    if (!row) return null;
+    const { id, label, setup, turns } = row;
+    const common = { id, label, mult: SYNERGY_MULTS[id], consumeStatus: setup };
+    return incoming
+        ? { ...common, status: row.party, fullTurns: turns, glancingTurns: Math.max(1, turns - 1) }
+        : { ...common, status: row.enemy, turns, bonusMomentum: 0 };
+}
+
 /**
  * Deterministic Elemental, Tactical & Party Skill Synergy detector.
  * Depends ONLY on `state` + `pending` (`skillText`, `tierIndex`, `actor`, `target`, `party`, `env`, `scene`)
@@ -1205,6 +1270,9 @@ export function detectSkillSynergy({
     const app = approach ?? classifySkillApproach(text);
     const statuses = target.statuses ?? {};
     const participants = Array.isArray(teamMembers) && teamMembers.length >= 2 ? teamMembers : actor ? [actor] : [];
+
+    const combo = setupCombo(statuses, app.key, false, text);
+    if (combo) return combo;
 
     // 1. Conductive Shock: Lightning/Shock + Wet arena/weather OR Chilled target → ×1.25 damage + 1t STUNNED
     if (app.key === 'SHOCK') {
@@ -1381,10 +1449,12 @@ export function detectEnemyAttackSynergy({
     const primary = String(attackName || attackText || '').trim();
     const combined = `${attackerName} ${primary}`.trim();
     let app = classifySkillApproach(primary);
+    const statuses = member.statuses ?? {};
+    const combo = setupCombo(statuses, app.key, true, primary);
+    if (combo) return combo;
     if (app.key.startsWith('SKILL:') && attackerName) {
         app = classifySkillApproach(combined);
     }
-    const statuses = member.statuses ?? {};
 
     if (app.key === 'SHOCK') {
         if ((statuses.CHILLED ?? 0) > 0 || hasWetArena(env, scene)) {
@@ -1734,6 +1804,8 @@ function inferNonDamagingStatus(name, explicitStatus, nsfw = false) {
         return cleanExp;
     }
     const s = String(name ?? '');
+    const setup = inferSetupStatus(s);
+    if (setup) return setup;
     if (nsfw && /\b(hypno|mesmer|trance|pendulum|siren|spiral)\b/i.test(s)) return 'HYPNOTIZED';
     if (nsfw && /\b(mount|straddl|pin(?:ned)?\s+down)\b/i.test(s)) return 'MOUNTED';
     if (nsfw && /\b(heel\b|obey|submit|dominat)\b/i.test(s)) return 'SUBMISSIVE';

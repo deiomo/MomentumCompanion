@@ -1,6 +1,6 @@
 // A stack owns its effects. The use event can select a target, never supply
 // damage, upgrade a single shot to an area attack or invent a status.
-import { ENEMY_STATUSES } from './rules.js';
+import { ENEMY_STATUSES, inferSetupStatus } from './rules.js';
 
 const area = /\b(?:bombs?|grenades?|flash[ -]?bangs?|firebombs?|molotovs?(?: cocktails?)?)$/i;
 const single = /\b(?:throwing (?:knives|knife|stars?|axes?|darts?)|shuriken|(?:acid|poison|poisoned|venom|fire|frost|shock) (?:vials?|flasks?|darts?)|(?:vial|flask|bottle) of (?:acid|poison|venom))$/i;
@@ -13,6 +13,8 @@ export function familiarOffense(name) {
 }
 
 function inferredStatus(name) {
+    const setup = inferSetupStatus(name);
+    if (setup) return setup;
     if (/\b(?:flash|flashbangs?|smoke)\b/i.test(name)) return 'BLINDED';
     if (/\b(?:stun|sleep)\b/i.test(name)) return 'STUNNED';
     if (/\b(?:fire|firebombs?|flame|incendiary|molotovs?)\b/i.test(name)) return 'BURNING';
