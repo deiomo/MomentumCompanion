@@ -194,7 +194,7 @@ test('Floating HUD renders immediately on fresh chats, toggles VOHAD Player Stat
         assert.ok(hud, 'HUD renders on fresh chat');
         assert.equal(hud.parentElement, host);
         assert.equal(hud.dataset.skin, 'classic');
-        assert.match(hud.textContent, /✦.*Rowan.*HP 24\/26.*50M.*LV 3.*145 Gold/);
+        assert.match(hud.textContent, /✦.*Rowan.*LV 3.*HP 24\/26.*50M.*85\/120 XP.*145 Gold.*Lyra.*LV 3.*18\/22/);
 
         // Click Status button to expand the VOHAD-style Player Status card.
         // Another file may have left the drawer open in a shared-process run.
