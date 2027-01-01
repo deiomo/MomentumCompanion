@@ -31,6 +31,7 @@ import { ENCOUNTER_DEFAULTS, ENCOUNTER_METHODS, encounterMethod, NSFW_DEFAULTS, 
 import { clampMaxCompanions, DEFAULT_REWARD_BASE, MAX_REWARD_BASE, rewardBase, victoryReward } from './engine/rules.js';
 import { activeSpottedEncounter } from './sceneBadges.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
+import { openShopScreen } from './shopUi.js';
 import { canFloat, defaultRect } from './hudWindow.js';
 
 const PROMPT_KEY = 'momentum_engine_state';
@@ -838,6 +839,15 @@ function updateChatPreview() {
     if (!old) form.before(line);
 }
 
+function showShop() {
+    if (!hasChat() || !isOn()) return;
+    return openShopScreen(getContext, {
+        getState: () => latest?.state ?? null,
+        getScene: () => (latest?.state ? mergedScene(undefined, latest.state) : null),
+        onFix: (fix) => addFix(fix),
+    });
+}
+
 function draw() {
     updateChatPreview();
     const settings = engineSettings();
@@ -854,6 +864,7 @@ function draw() {
         send: sendCommand,
         sendOnClick: settings.sendOnClick,
         onCodex: showCodex,
+        onShop: hasChat() ? showShop : null,
         hints: settings.dismissedHints ?? {},
         onDismissHint: key => {
             (engineSettings().dismissedHints ??= {})[key] = true;
@@ -1165,6 +1176,10 @@ function registerCommand() {
             }
             if (!isOn()) {
                 toastr.warning('Turn on the combat engine in Extensions → Momentum Companion (or /momentum control) first.');
+                return '';
+            }
+            if (low === 'shop' || low === 'shops') {
+                await showShop();
                 return '';
             }
             if (!text || low === 'state') {

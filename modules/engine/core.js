@@ -6,6 +6,7 @@ import {
     attributedReveals, canonicalName, revealSource, renameProblem, renameInCombat,
 } from './npcIdentity.js';
 import { currencyAliases, setCurrency, tradeEvents, wholeAmount } from './economy.js';
+import { applyShopFix, applyShopTag, cloneShops, normalizeShop, parseDayNumber } from './shops.js';
 import { familiarOffense, offensiveFields, offensiveLabel, itemStatus } from './offensiveItems.js';
 import { readChanges, readImpacts } from './aiOutcomes.js';
 import * as M from './momentum.js';
@@ -517,6 +518,7 @@ export function createState({
         level: 1,
         party: [makeMember(cleanText(pcName, 40) || 'You', maxHp, true, 1)],
         inventory: [],
+        shops: [],
         combat: null,
         gameOver: false,
         aftermath: null,
@@ -848,6 +850,7 @@ export function snapshotState(state) {
             };
         }),
         inventory: state.inventory.map((item) => cloneGearItem(item)),
+        ...(Array.isArray(state.shops) && state.shops.length ? { shops: cloneShops(state.shops) } : {}),
         ...(state.scene ? { scene: { ...state.scene } } : {}),
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
@@ -986,6 +989,9 @@ function applyCarry(state, carry) {
         }
         stacks.set(key, cleaned);
         state.inventory.push(cleaned);
+    }
+    if (Array.isArray(carry.shops)) {
+        state.shops = carry.shops.map(normalizeShop).filter(Boolean).slice(0, 60);
     }
     if (carry.scene && typeof carry.scene === 'object' && !Array.isArray(carry.scene)) {
         doScene(state, carry.scene, null);
@@ -9170,6 +9176,16 @@ function applyFix(state, fix, rng, events, index = -1) {
         case 'take':
             doTake(state, fix, events);
             break;
+        case 'shop':
+            applyShopFix(state, fix, rng, events, {
+                day: parseDayNumber(state.scene?.date),
+                doGive,
+                doTake,
+                doGold,
+                findItem,
+                say,
+            });
+            break;
         case 'equip':
             doEquip(state, fix, rng, events, { uncapped: true });
             break;
@@ -9333,6 +9349,7 @@ const HANDLERS = {
     TAKE: (s, d, rng, ev) => doTake(s, d, ev),
     GOLD: (s, d, rng, ev) => doGold(s, d, ev),
     TRADE: doTrade,
+    SHOP: (s, d, rng, ev) => applyShopTag(s, d, ev, { day: parseDayNumber(s.scene?.date) }),
     JOIN: (s, d, rng, ev, idx) => doJoin(s, d, ev, { at: idx }),
     LEAVE: (s, d, rng, ev) => doLeave(s, d, ev),
     REST: (s, d, rng, ev) => {

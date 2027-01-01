@@ -24,6 +24,7 @@ export const TAG_NAMES = [
     'TAKE',
     'GOLD',
     'TRADE',
+    'SHOP',
     'JOIN',
     'RENAME',
     'LEAVE',

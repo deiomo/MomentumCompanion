@@ -7,6 +7,7 @@ import * as M from './engine/momentum.js';
 import { activeEnemies, characterStatsActive, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, ensurePresetSkills, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberEffectiveStats, memberFightPower, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
 import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, defGuardMultiplier, detectEnemyAttackSynergy, detectStatBuild, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, innateDefMitigation, maxStatForLv, MIN_STAT_VALUE, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, spdDefenseMomentumBonus, spdFleeBonus, STAT_BUILD_LABELS, STAT_BUILDS, STAT_KEYS, STAT_LABELS, statBudgetForLv, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, unspentStatPoints, usableCoverProps } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
+import { findShopForScene } from './engine/shops.js';
 import { placeHud } from './hudWindow.js';
 import { activeSpottedEncounter, hasSceneState, renderSceneBadges, sceneState, spottedCountdown } from './sceneBadges.js';
 import { notifyHudCutout } from './visualFx.js';
@@ -2756,6 +2757,7 @@ export function renderHud(
         send,
         sendOnClick = true,
         onCodex = null,
+        onShop = null,
         hints = {},
         onDismissHint = null,
         collapsed,
@@ -2786,6 +2788,7 @@ export function renderHud(
         send,
         sendOnClick,
         onCodex,
+        onShop,
         hints,
         onDismissHint,
         collapsed,
@@ -2924,7 +2927,17 @@ export function renderHud(
         undo.dataset.momentumKey = 'undo';
         top.append(undo);
     }
-    top.append(details, ...(codexTopBtn ? [codexTopBtn] : []), ...(chatButton ? [chatButton] : []), ...(layout ? [layout] : []), toggle);
+    const activeShop = !state.combat ? findShopForScene(state.shops, activeScene) : null;
+    let shopTopBtn = null;
+    if (onShop && activeShop) {
+        shopTopBtn = button('', 'momentum-hud-toggle momentum-hud-shop', onShop, {
+            disabled: writing,
+            title: `Open ${activeShop.name} shop screen`,
+        });
+        setLabel(shopTopBtn, `🛒 ${activeShop.name}`, '🛒');
+        shopTopBtn.dataset.momentumKey = 'shop';
+    }
+    top.append(details, ...(shopTopBtn ? [shopTopBtn] : []), ...(codexTopBtn ? [codexTopBtn] : []), ...(chatButton ? [chatButton] : []), ...(layout ? [layout] : []), toggle);
     if (floating) top.title = 'Drag to move · double-click to reset';
     hud.append(top);
     hud.classList.toggle('is-keyboard', Boolean(keyboard));
@@ -2934,9 +2947,22 @@ export function renderHud(
         notifyHudCutout();
     };
     if (collapsed) return finish();
-    if (ui.detailsOpen && onCodex) {
-        const openCodexLabel = codexReviewCount > 0 ? `Open Codex (${codexReviewCount})` : 'Open Codex';
-        hud.append(button(openCodexLabel, 'momentum-hud-toggle momentum-open-codex', onCodex, { disabled: writing }));
+    if (ui.detailsOpen && (onCodex || onShop)) {
+        const bar = el('div', 'momentum-hud-quickbar');
+        if (onCodex) {
+            const openCodexLabel = codexReviewCount > 0 ? `Open Codex (${codexReviewCount})` : 'Open Codex';
+            bar.append(button(openCodexLabel, 'momentum-hud-toggle momentum-open-codex', onCodex, { disabled: writing }));
+        }
+        if (onShop) {
+            const shopCount = Array.isArray(state.shops) ? state.shops.length : 0;
+            const openShopLabel = activeShop
+                ? `🛒 Shop: ${activeShop.name}`
+                : shopCount > 0
+                  ? `🛒 Shops (${shopCount})`
+                  : '🛒 Open Shop';
+            bar.append(button(openShopLabel, 'momentum-hud-toggle momentum-open-shop', onShop, { disabled: writing }));
+        }
+        hud.append(bar);
     }
     if (ui.detailsOpen)
         hud.append(
