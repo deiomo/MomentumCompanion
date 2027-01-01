@@ -936,5 +936,51 @@ test('Per-enemy combat class decouples weak mastermind from monstrous bodyguard 
     assert.equal(fearRes.state.combat.enemies[1].statuses.FEAR, undefined, 'CLIMAX bodyguard is immune to FEAR');
 });
 
+test('Opening PC level calibration via RPG_SETUP scales experienced PCs once and never overwrites repeat tags or carried campaigns', () => {
+    const fresh = createState({ pcName: 'Vex' });
+    const openPrompt = buildStatePrompt(fresh);
+    assert.match(openPrompt, /"pcLevel":L/);
+
+    const chat = [
+        {
+            is_user: false,
+            mes: 'You are a seasoned mercenary walking into Neo-Osaka.<!-- RPG_SETUP {"currency":"Credits","mealPrice":15,"pcLevel":6,"build":"striker"} -->',
+        },
+        { is_user: true, mes: 'I check my rifle.' },
+        {
+            is_user: false,
+            mes: 'Everything checks out.<!-- RPG_SETUP {"pcLevel":50} -->',
+        },
+    ];
+    const res = replayChat(chat, { pcName: 'Vex' });
+    assert.equal(res.state.level, 6, 'PC calibrated to LV 6 on opening RPG_SETUP and ignored repeat pcLevel:50');
+    assert.equal(res.state.party[0].level, 6);
+    assert.equal(res.state.pcLevelCalibrated, true);
+    assert.ok(res.state.party[0].maxHp > 20, `LV 6 PC maxHp scaled up (got ${res.state.party[0].maxHp})`);
+    assert.equal(res.state.party[0].hp, res.state.party[0].maxHp, 'PC starts at full calibrated HP');
+    assert.ok(res.state.party[0].stats.str > res.state.party[0].stats.def, 'Optional striker build applied on calibration');
+
+    const afterPrompt = buildStatePrompt(res.state);
+    assert.doesNotMatch(afterPrompt, /"pcLevel":L/, 'pcLevel calibration hint disappears once calibrated');
+
+    // Carried-over LV 1 campaign cannot be overwritten by RPG_SETUP pcLevel
+    const lv1Carry = snapshotState(createState({ pcName: 'Rookie' }));
+    const carriedRes = replayChat(
+        [{ is_user: false, mes: 'New chapter!<!-- RPG_SETUP {"pcLevel":12} -->' }],
+        { pcName: 'Rookie', carry: lv1Carry },
+    );
+    assert.equal(carriedRes.state.level, 1, 'Carried-over campaign ignores opening RPG_SETUP pcLevel');
+
+    // Explicit pcLevel:1 keeps LV 1 and suppresses future calibration hints
+    const rookieRes = replayChat(
+        [{ is_user: false, mes: 'Your first day out.<!-- RPG_SETUP {"currency":"Gold","mealPrice":10,"pcLevel":1} -->' }],
+        { pcName: 'Rookie' },
+    );
+    assert.equal(rookieRes.state.level, 1);
+    assert.equal(rookieRes.state.pcLevelCalibrated, true);
+    assert.doesNotMatch(buildStatePrompt(rookieRes.state), /"pcLevel":L/);
+});
+
+
 
 

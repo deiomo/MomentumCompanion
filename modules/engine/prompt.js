@@ -1376,13 +1376,21 @@ function storyLines(
             ? Boolean(storyChoices)
             : !Array.isArray(presetPrompts) ||
               !presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
-    const setupHint = s.rewardBase && s.currency ? '' :
-        s.rewardManual ? ' RPG_SETUP {"currency":"local unit"} once established.' :
-        ' Once the local economy is known, append RPG_SETUP {"currency":"local unit","mealPrice":N} once. ' +
-        (s.currency ? 'Keep the current unit ' + JSON.stringify(s.currency) + '. ' : 'Use the local currency name. ') +
-        'Replace N with the typical price of one basic meal in whole local units (1 to 1000000000). ' +
-        'Use established prices or estimate for this setting. Include currencyAliases for established equivalent names or symbols, even for fictional units. ' +
-        'This sets future victory payouts only. Do not give money or buy food for setup.';
+    const needsPcLv = !s.pcLevelCalibrated && s.level === 1 && s.xp === 0 && !s.stats?.battles;
+    const pcLvScale =
+        '(1 = rookie/untrained, 2–3 = trained/experienced fighter, 4–6 = seasoned veteran/elite, 7–10+ = legendary master/apex, uncapped if lore demands it; optional "build":"balanced"|"striker"|"tank"|"swift"|"agile"|"glass")';
+    const setupHint = s.rewardBase && s.currency
+        ? needsPcLv
+            ? ` On the opening reply, append RPG_SETUP {"pcLevel":L} once based on the PC’s established combat experience ${pcLvScale}.`
+            : ''
+        : (s.rewardManual
+              ? ' RPG_SETUP {"currency":"local unit"} once established.'
+              : ' Once the local economy is known, append RPG_SETUP {"currency":"local unit","mealPrice":N} once. ' +
+                (s.currency ? 'Keep the current unit ' + JSON.stringify(s.currency) + '. ' : 'Use the local currency name. ') +
+                'Replace N with the typical price of one basic meal in whole local units (1 to 1000000000). ' +
+                'Use established prices or estimate for this setting. Include currencyAliases for established equivalent names or symbols, even for fictional units. ' +
+                'This sets future victory payouts only. Do not give money or buy food for setup.') +
+          (needsPcLv ? ` Also include "pcLevel":L once in RPG_SETUP based on the PC’s established combat experience ${pcLvScale}.` : '');
     const lines = [];
     const planLock = presetPrompts ? buildPlanPrefill(presetPrompts, { seed: messageIndex }) : null;
     if (planLock) lines.push(planLock);

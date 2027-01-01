@@ -913,6 +913,7 @@ function applyCarry(state, carry) {
     };
     state.level = int(carry.level, 1, 2000, 1);
     state.xp = int(carry.xp, 0, R.XP_PER_LV_STEP * state.level - 1, 0);
+    state.pcLevelCalibrated = true;
     state.gold = int(carry.gold, 0, Number.MAX_SAFE_INTEGER, 0);
     if (R.rewardBase(carry.rewardBase)) {
         state.rewardBase = R.rewardBase(carry.rewardBase);
@@ -8565,6 +8566,39 @@ function doSetup(state, data, events) {
         state.rewardManual = false;
         say(events, 'info', 'Typical victory reward set to ' + R.money(price, state.currency) + '.');
     }
+    const rawPcLv = data.pcLevel ?? data.pcLv ?? data.level ?? data.lv ?? data.tier ?? data.rank;
+    const startLv = R.parseEntityLevel(rawPcLv, 1, { uncapped: true });
+    let calibratedLv = null;
+    if (
+        startLv !== null &&
+        !state.combat &&
+        !state.pcLevelCalibrated &&
+        state.level === 1 &&
+        state.xp === 0 &&
+        !state.stats?.battles
+    ) {
+        state.pcLevelCalibrated = true;
+        if (startLv > 1) {
+            const pc = state.party[0];
+            const preset = R.normalizeStatBuild(data.build);
+            const nextStats = preset
+                ? R.defaultStatsForLv(startLv, preset)
+                : R.scaleStatsOnLevelChange(ensureMemberStats(pc, state), 1, startLv);
+            const baseHp = memberBaseHp(pc);
+            const vitBonus = characterStatsActive(state) ? R.vitHpBonus(nextStats.vit) : R.HP_PER_LV * (startLv - 1);
+            state.level = startLv;
+            state.xp = 0;
+            pc.level = startLv;
+            pc.xp = 0;
+            pc.stats = nextStats;
+            delete pc.clampedBaseHp;
+            pc.maxHp = Math.max(4, baseHp + vitBonus);
+            pc.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, pc.maxHp - 1));
+            pc.hp = pc.maxHp;
+            calibratedLv = startLv;
+            say(events, 'info', `Starting PC level calibrated to LV ${startLv} (HP ${pc.hp}/${pc.maxHp}).`);
+        }
+    }
     const maxHp = toInt(data.maxHp);
     if (maxHp && !state.combat) {
         const pc = state.party[0];
@@ -8580,7 +8614,7 @@ function doSetup(state, data, events) {
         say(
             events,
             'info',
-            `Setup: ${[currency && `currency ${currency}`, maxHp && `max HP ${state.party[0].maxHp}`].filter(Boolean).join(', ')}.`,
+            `Setup: ${[currency && `currency ${currency}`, calibratedLv && `starting LV ${calibratedLv}`, maxHp && `max HP ${state.party[0].maxHp}`].filter(Boolean).join(', ')}.`,
         );
 }
 
@@ -9600,7 +9634,24 @@ const HANDLERS = {
         }
         say(ev, 'good', 'Rested. Party HP restored.');
     },
-    SETUP: (s, d, rng, ev) => doSetup(s, { currency: d.currency, currencyAliases: d.currencyAliases, mealPrice: d.mealPrice }, ev),
+    SETUP: (s, d, rng, ev) =>
+        doSetup(
+            s,
+            {
+                currency: d.currency,
+                currencyAliases: d.currencyAliases,
+                mealPrice: d.mealPrice,
+                pcLevel: d.pcLevel,
+                pcLv: d.pcLv,
+                level: d.level,
+                lv: d.lv,
+                tier: d.tier,
+                rank: d.rank,
+                build: d.build,
+                maxHp: d.maxHp,
+            },
+            ev,
+        ),
 };
 
 /** Things that hold no matter which tags came in. */
