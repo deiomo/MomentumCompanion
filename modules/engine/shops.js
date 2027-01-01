@@ -196,6 +196,12 @@ export function findShopForScene(shops, scene) {
     return findShop(shops, scene.location, scene.region ?? '');
 }
 
+/** True when the party's current scene is at this shop. */
+export function isPartyAtShop(shop, scene) {
+    if (!shop || !scene?.location) return false;
+    return Boolean(findShopForScene([shop], scene));
+}
+
 /** Refills staple items in a shop if enough in-game days have elapsed. Returns number of restocked items. */
 export function applyShopRestock(shop, currentDay, { force = false } = {}) {
     if (!shop || !Array.isArray(shop.stock)) return 0;
@@ -402,6 +408,11 @@ export function applyShopFix(state, fix, rng, events, { day = null, doGive, doTa
     }
     if (!shop) {
         say(events, 'warn', `Shop "${shopRef || '?'}" not found.`);
+        return;
+    }
+    if (['buy', 'sell', 'buyback'].includes(action) && !fix.force && !isPartyAtShop(shop, state.scene)) {
+        const where = state.scene?.location ? ` (currently at ${state.scene.location})` : '';
+        say(events, 'warn', `Preview only: head to ${shop.location || shop.name} in the story to trade there${where}.`);
         return;
     }
     if (day !== null) applyShopRestock(shop, day);

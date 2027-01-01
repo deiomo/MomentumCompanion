@@ -223,7 +223,73 @@ test('buildShopView renders Buy/Sell/Buyback tabs and dispatches shop fixes', as
         await Promise.resolve();
         assert.equal(fixes.length, 1);
         assert.deepEqual(fixes[0], { op: 'shop', action: 'buy', shopId: 'forge', item: 'Iron Sword', qty: 1 });
+
+        // Moving away from the shop turns it into preview-only mode: stock stays visible, Buy/Sell/Buyback are disabled.
+        state.scene = { location: 'Town Square', date: 'Day 1' };
+        state.shops[0].buyback = [{ name: 'Old Dagger', price: 15, qty: 1, slot: 'weapon', atk: 1 }];
+        const awayView = buildShopView(state, {
+            onFix: (fix) => fixes.push(fix),
+            getState: () => state,
+        });
+        const banner = awayView.findAll((n) => n.className.includes('momentum-shop-preview-banner'))[0];
+        assert.ok(banner, 'Preview-only banner shown when away from shop');
+        assert.match(banner.textContent, /Preview only — head to Forge.*currently at Town Square/);
+        const awayBuyBtn = awayView.findAll((n) => n.className.includes('momentum-shop-buy'))[0];
+        assert.equal(awayBuyBtn.disabled, true, 'Buy button disabled while away from shop');
+        // Switch to Sell tab and verify Sell is disabled
+        const sellTab = awayView.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Sell'))[0];
+        sellTab.click();
+        const awaySellBtn = awayView.findAll((n) => n.tagName === 'BUTTON' && n.className.includes('momentum-shop-sell'))[0];
+        assert.equal(awaySellBtn.disabled, true, 'Sell button disabled while away from shop');
+        // Switch to Buyback tab and verify Buy back is disabled
+        const buybackTab = awayView.findAll((n) => n.tagName === 'BUTTON' && n.textContent.startsWith('Buyback'))[0];
+        buybackTab.click();
+        const awayBuybackBtn = awayView.findAll((n) => n.className.includes('momentum-shop-buy'))[0];
+        assert.equal(awayBuybackBtn.disabled, true, 'Buyback button disabled while away from shop');
     } finally {
         globalThis.document = prevDoc;
     }
+
+    // Engine-level guard: remote buy/sell fixes are rejected while away, and succeed once back at the shop
+    const remoteChat = [
+        ai(
+            '<!-- RPG_SETUP {"currency":"gold","mealPrice":10} -->' +
+            '<!-- RPG_GOLD {"amount":100} -->' +
+            '<!-- RPG_SCENE {"location":"Forge","date":"Day 1"} -->' +
+            '<!-- RPG_SHOP {"name":"Forge","location":"Forge","add":[{"name":"Iron Sword","price":60,"qty":1,"staple":false,"slot":"weapon","atk":3}]} -->',
+        ),
+        user('I head out to the Town Square.'),
+        ai(
+            'You step into the Town Square.<!-- RPG_SCENE {"location":"Town Square","date":"Day 1"} -->',
+            {
+                momentum_fixes: [
+                    { op: 'shop', action: 'buy', shop: 'Forge', item: 'Iron Sword', qty: 1 },
+                ],
+            },
+        ),
+    ];
+    const awayRes = replayChat(remoteChat);
+    assert.equal(awayRes.state.gold, 100, 'Remote buy did not spend gold while away from Forge');
+    assert.equal(awayRes.state.shops[0].stock[0].qty, 1, 'Remote buy did not decrement Forge stock');
+    assert.match(
+        (awayRes.events.get(2) ?? []).map((e) => e.text).join('\n'),
+        /Preview only: head to Forge in the story to trade there/,
+    );
+
+    // Returning to Forge allows buying normally
+    remoteChat.push(
+        user('I head back into the Forge.'),
+        ai(
+            'Back at the anvil.<!-- RPG_SCENE {"location":"Forge","date":"Day 1"} -->',
+            {
+                momentum_fixes: [
+                    { op: 'shop', action: 'buy', shop: 'Forge', item: 'Iron Sword', qty: 1 },
+                ],
+            },
+        ),
+    );
+    const backRes = replayChat(remoteChat);
+    assert.equal(backRes.state.gold, 40, 'Returning to Forge allows buying Iron Sword');
+    assert.equal(backRes.state.shops[0].stock[0].qty, 0);
 });
+

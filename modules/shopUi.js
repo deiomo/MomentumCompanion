@@ -7,6 +7,7 @@ import {
     cloneShops,
     estimateSellPrice,
     findShopForScene,
+    isPartyAtShop,
     parseDayNumber,
 } from './engine/shops.js';
 
@@ -93,6 +94,9 @@ export function buildShopView(initialState, { scene: initialScene = null, onFix 
         }
         const shop = rawShops.find((s) => s.id === ui.selectedShopId) ?? null;
         const canEdit = Boolean(onFix && !state.combat && !state.gameOver);
+        const atSelectedShop = Boolean(shop && isPartyAtShop(shop, scene));
+        const canTrade = Boolean(canEdit && atSelectedShop);
+        const awayTip = shop && !atSelectedShop ? `Head to ${shop.location || shop.name} in the story to trade here` : '';
         const cur = state.currency || 'money';
 
         // Header bar
@@ -196,6 +200,15 @@ export function buildShopView(initialState, { scene: initialScene = null, onFix 
 
         if (state.combat) {
             root.append(el('div', 'momentum-muted', 'Trading is disabled during combat.'));
+        } else if (!atSelectedShop) {
+            const where = scene?.location ? ` (currently at ${scene.location})` : '';
+            root.append(
+                el(
+                    'div',
+                    'momentum-shop-notice momentum-shop-preview-banner',
+                    `Preview only — head to ${shop.location || shop.name} in the story to buy or sell here${where}.`,
+                ),
+            );
         }
 
         // Tabs
@@ -237,17 +250,17 @@ export function buildShopView(initialState, { scene: initialScene = null, onFix 
                 actions.append(el('span', 'momentum-shop-stock', stockLabel));
                 actions.append(el('span', 'momentum-shop-price', R.money(item.price, cur)));
 
-                const canBuyOne = canEdit && !ui.busy && (item.qty == null || item.qty >= 1) && (state.gold ?? 0) >= item.price;
+                const canBuyOne = canTrade && !ui.busy && (item.qty == null || item.qty >= 1) && (state.gold ?? 0) >= item.price;
                 actions.append(
                     btn('Buy', 'momentum-world-btn momentum-shop-buy', () =>
                         runFix({ op: 'shop', action: 'buy', shopId: shop.id, item: item.name, qty: 1 }, `Bought ${item.name}.`),
-                    { disabled: !canBuyOne }),
+                    { disabled: !canBuyOne, title: awayTip }),
                 );
                 if ((item.qty == null || item.qty >= 5) && (state.gold ?? 0) >= item.price * 5) {
                     actions.append(
                         btn('×5', 'momentum-world-btn', () =>
                             runFix({ op: 'shop', action: 'buy', shopId: shop.id, item: item.name, qty: 5 }, `Bought 5× ${item.name}.`),
-                        { disabled: !canEdit || ui.busy }),
+                        { disabled: !canTrade || ui.busy, title: awayTip }),
                     );
                 }
                 if (canEdit) {
@@ -351,20 +364,21 @@ export function buildShopView(initialState, { scene: initialScene = null, onFix 
                 priceIn.type = 'number';
                 priceIn.min = '1';
                 priceIn.value = String(suggested);
+                priceIn.disabled = !canTrade || ui.busy;
                 priceIn.setAttribute('aria-label', `Sell price for ${item.name}`);
                 actions.append(priceIn, el('span', 'momentum-muted', cur));
                 actions.append(
                     btn('Sell 1', 'momentum-world-btn momentum-shop-sell', () => {
                         const unit = Math.max(1, Number(priceIn.value) || suggested);
                         runFix({ op: 'shop', action: 'sell', shopId: shop.id, item: item.name, qty: 1, price: unit }, `Sold ${item.name}.`);
-                    }, { disabled: !canEdit || ui.busy }),
+                    }, { disabled: !canTrade || ui.busy, title: awayTip }),
                 );
                 if (item.qty > 1) {
                     actions.append(
                         btn(`Sell all (${item.qty})`, 'momentum-world-btn', () => {
                             const unit = Math.max(1, Number(priceIn.value) || suggested);
                             runFix({ op: 'shop', action: 'sell', shopId: shop.id, item: item.name, qty: item.qty, price: unit }, `Sold ${item.qty}× ${item.name}.`);
-                        }, { disabled: !canEdit || ui.busy }),
+                        }, { disabled: !canTrade || ui.busy, title: awayTip }),
                     );
                 }
                 row.append(info, actions);
@@ -387,11 +401,11 @@ export function buildShopView(initialState, { scene: initialScene = null, onFix 
 
                 const actions = el('div', 'momentum-shop-item-actions');
                 actions.append(el('span', 'momentum-shop-price', R.money(item.price, cur)));
-                const canAfford = canEdit && !ui.busy && (state.gold ?? 0) >= item.price;
+                const canAfford = canTrade && !ui.busy && (state.gold ?? 0) >= item.price;
                 actions.append(
                     btn('Buy back', 'momentum-world-btn momentum-shop-buy', () =>
                         runFix({ op: 'shop', action: 'buyback', shopId: shop.id, item: item.name, qty: 1 }, `Bought back ${item.name}.`),
-                    { disabled: !canAfford }),
+                    { disabled: !canAfford, title: awayTip }),
                 );
                 row.append(info, actions);
                 body.append(row);
