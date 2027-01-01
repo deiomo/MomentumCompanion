@@ -39,8 +39,18 @@ export const NPC_FIELDS = NPC_SECTIONS.flatMap(([, keys]) => keys);
 export const LOCATION_FIELDS = LOCATION_SECTIONS.flatMap(([, keys]) => keys);
 export const NEWS_FIELDS = ['name', 'date', 'type', 'origin', 'involved', 'event', 'effect', 'backstory'];
 
-const FIELD_LENGTH = 600;
-export const LIST_LENGTH = 8;
+import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
+
+let FIELD_LENGTH = 600;
+export let LIST_LENGTH = 8;
+
+function syncTrackerSchemaFromMasterConfig(cfg = MASTER_CONFIG) {
+    const tr = cfg?.prompts?.tracker ?? {};
+    if (Number.isFinite(tr.fieldLength)) FIELD_LENGTH = Math.max(40, Math.trunc(tr.fieldLength));
+    if (Number.isFinite(tr.listLength)) LIST_LENGTH = Math.max(1, Math.trunc(tr.listLength));
+}
+syncTrackerSchemaFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncTrackerSchemaFromMasterConfig);
 
 export function profileFieldLength(key) {
     if (PROFILE_LISTS.includes(key)) return LIST_LENGTH * 201;

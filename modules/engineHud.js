@@ -5,12 +5,13 @@ import * as M from './engine/momentum.js';
 // Everything is built with DOM calls and textContent: names come from the AI.
 
 import { activeEnemies, characterStatsActive, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, ensurePresetSkills, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberEffectiveStats, memberFightPower, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
-import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, defGuardMultiplier, detectEnemyAttackSynergy, detectStatBuild, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, innateDefMitigation, maxStatForLv, MIN_STAT_VALUE, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, spdDefenseMomentumBonus, spdFleeBonus, STAT_BUILD_LABELS, STAT_BUILDS, STAT_KEYS, STAT_LABELS, statBudgetForLv, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, unspentStatPoints, usableCoverProps } from './engine/rules.js';
+import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, defGuardMultiplier, detectEnemyAttackSynergy, detectStatBuild, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, innateDefMitigation, maxStatForLv, MIN_STAT_VALUE, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, spdDefenseMomentumBonus, spdFleeBonus, STAT_BUILD_LABELS, STAT_BUILDS, STAT_KEYS, STAT_LABELS, statBudgetForLv, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, unspentStatPoints, usableCoverProps, XP_PER_LV_STEP } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { findShopForScene } from './engine/shops.js';
 import { placeHud } from './hudWindow.js';
 import { activeSpottedEncounter, hasSceneState, renderSceneBadges, sceneState, spottedCountdown } from './sceneBadges.js';
 import { notifyHudCutout } from './visualFx.js';
+import { MASTER_CONFIG } from './masterConfig.js';
 
 const HUD_ID = 'momentum-hud';
 // Result breakdowns the player opened, by message, line and text.
@@ -97,11 +98,11 @@ async function submitTurn(send, command) {
     ui.stagedSpot = null;
 }
 
-function commandButton(label, className, onClick, options = {}, icon = label) {
+function commandButton(label, className, onClick, options = {}, cmdKey = label) {
     const node = button('', `momentum-menu-btn ${className}`.trim(), onClick, options);
     node.append(el('span', 'momentum-menu-label', label));
     node.setAttribute('aria-label', label);
-    node.dataset.momentumKey = `cmd:${label}`;
+    node.dataset.momentumKey = `cmd:${cmdKey}`;
     return node;
 }
 
@@ -241,7 +242,17 @@ function renderChatPanel(chat, { inCombat = false } = {}) {
     return box;
 }
 
-const OUTCOME_LABELS = { victory: 'VICTORY', truce: 'TRUCE', escape: 'ESCAPED', defeat: 'DEFEATED', surrender: 'SURRENDERED' };
+function recapOutcomeLabel(outcome) {
+    const b = MASTER_CONFIG.uiText?.banners ?? {};
+    const map = {
+        victory: b.recapVictory ?? 'VICTORY',
+        truce: b.recapTruce ?? 'TRUCE',
+        escape: b.recapEscape ?? 'ESCAPED',
+        defeat: b.recapDefeat ?? 'DEFEATED',
+        surrender: b.recapSurrender ?? 'SURRENDERED',
+    };
+    return map[outcome] ?? outcome.toUpperCase();
+}
 
 /** The after-battle recap: shown until the next reply, or until you close it. */
 function renderRecap(state, keyboard) {
@@ -251,12 +262,12 @@ function renderRecap(state, keyboard) {
     box.setAttribute('role', 'status');
     box.setAttribute('aria-label', `Battle recap: ${recapLine(recap)}`);
     const head = el('div', 'momentum-battle-head');
-    head.append(el('span', 'momentum-recap-outcome', OUTCOME_LABELS[recap.outcome] ?? recap.outcome.toUpperCase()));
+    head.append(el('span', 'momentum-recap-outcome', recapOutcomeLabel(recap.outcome)));
     head.append(el('span', 'momentum-round', `${recap.cls} · ${recap.rounds} ${recap.rounds === 1 ? 'ROUND' : 'ROUNDS'}`));
     box.append(head);
     const loot = after.xp ? ['+' + after.xp + ' XP'] : [];
     if (after.gold) loot.push(`+${money(after.gold, state.currency)}`);
-    if (after.drop) loot.push('Something dropped!');
+    if (after.drop) loot.push(MASTER_CONFIG.uiText?.banners?.itemDropNote ?? 'Something dropped!');
     if (loot.length) box.append(el('div', 'momentum-recap-loot', loot.join(' · ')));
     const grid = el('div', 'momentum-recap-grid');
     for (const [label, value] of [
@@ -305,7 +316,7 @@ function recapKey(after) {
 function renderChoices(choices, send) {
     const box = el('div', 'momentum-choices');
     const head = el('div', 'momentum-choices-head');
-    head.append(el('span', 'momentum-hud-label', 'WHAT WILL YOU DO?'));
+    head.append(el('span', 'momentum-hud-label', MASTER_CONFIG.uiText?.headers?.choicesTitle ?? 'WHAT WILL YOU DO?'));
     const close = button(
         '×',
         'momentum-hud-toggle momentum-choices-close',
@@ -318,7 +329,7 @@ function renderChoices(choices, send) {
     close.setAttribute('aria-label', 'Hide these choices');
     head.append(close);
     box.append(head);
-    offerHint(box, 'choices', 'Choose an option, type its number, or write your own action in chat.');
+    offerHint(box, 'choices', MASTER_CONFIG.uiText?.tips?.choices ?? 'Choose an option, type its number, or write your own action in chat.');
     const list = el('div', 'momentum-option-list');
     choices.list.forEach((choice, n) => {
         const label = choice.length > 140 ? choice.slice(0, 139) + '…' : choice;
@@ -424,7 +435,7 @@ function renderSummary(state, { captive = false, spotted = null } = {}) {
         el(
             'span',
             'momentum-hud-meta momentum-long',
-            `LV ${getLv(state)} · ${state.xp}/${40 * state.level} XP${state.gold || state.currency ? ` · ${money(state.gold, state.currency)}` : ''}`,
+            `LV ${getLv(state)} · ${state.xp}/${XP_PER_LV_STEP * state.level} XP${state.gold || state.currency ? ` · ${money(state.gold, state.currency)}` : ''}`,
         ),
     );
     return box;
@@ -543,7 +554,7 @@ function renderSceneStateBar(scene, { onFix = null, showLocation = true, spotted
 
 function renderDetails(state, { onContinue = null, onFix = null, canChangeGear = true, scene = null, spotted = null } = {}) {
     const pc = state.party[0];
-    const nextXp = 40 * state.level;
+    const nextXp = XP_PER_LV_STEP * state.level;
     const equipTarget = state.party.find((m) => m.name === ui.equipMember) ?? pc;
     const box = el('div', 'momentum-hud-details momentum-status-card');
     const formationControl = (member) => {
@@ -717,7 +728,7 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
                 levelBadge(mLv, pcLv),
                 ...(formNode ? [formNode] : []),
                 bar(member.hp, member.maxHp, 'momentum-bar-hp'),
-                el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${mXp}/${40 * mLv} XP`),
+                el('span', 'momentum-num', `${member.hp}/${member.maxHp} · ${mXp}/${XP_PER_LV_STEP * mLv} XP`),
             );
             const status = statusChips(member, false);
             if (status) row.append(status);
@@ -1592,7 +1603,7 @@ function enemyRow(enemy, state, send, { selectable = false, selected = false, mu
     else if (currentActor(state) && !currentActor(state).statuses?.SHAMED && M.canDemand(enemy))
         head.append(
             button(
-                'DEMAND SURRENDER',
+                MASTER_CONFIG.uiText?.commands?.demandSurrender ?? 'DEMAND SURRENDER',
                 'momentum-demand',
                 () => {
                     const actorNow = currentActor(state);
@@ -1880,10 +1891,19 @@ function playerMenu(state, actor, send, onFix = null) {
     const hasRanged = Boolean(rangedWeapon?.name);
     const disarmed = Boolean(actor.statuses?.DISARMED > 0);
     if ((!hasRanged || disarmed) && ui.menu === 'SHOOT') ui.menu = null;
+    const cmdText = MASTER_CONFIG.uiText?.commands ?? {};
+    const cmdLabels = {
+        FIGHT: cmdText.fight ?? 'FIGHT',
+        SHOOT: cmdText.shoot ?? 'SHOOT',
+        SKILL: cmdText.skill ?? 'SKILL',
+        ITEM: cmdText.item ?? 'ITEM',
+        DEFEND: cmdText.defend ?? 'DEFEND',
+        TALK: cmdText.talk ?? 'TALK/ACT',
+    };
     const menuOrder = hasRanged ? ['FIGHT', 'SHOOT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'] : ['FIGHT', 'SKILL', 'ITEM', 'DEFEND', 'TALK'];
     for (const name of menuOrder) {
         const toneCls = name === 'FIGHT' || name === 'SHOOT' ? 'is-foe-cmd' : name === 'ITEM' || name === 'DEFEND' ? 'is-ally-cmd' : '';
-        const btn = menuToggle(name, name === 'TALK' ? 'TALK/ACT' : name);
+        const btn = menuToggle(name, cmdLabels[name] ?? name);
         if (toneCls) btn.classList.add(toneCls);
         if (name === 'FIGHT' && boundInFar) {
             btn.disabled = true;
@@ -1907,7 +1927,7 @@ function playerMenu(state, actor, send, onFix = null) {
     const pinnedFromFlee = Boolean(
         actor.statuses?.BOUND > 0 || actor.statuses?.SUPPRESSED > 0 || actor.statuses?.MOUNTED > 0,
     );
-    const fleeMenuBtn = menuToggle('FLEE', 'FLEE/SURRENDER');
+    const fleeMenuBtn = menuToggle('FLEE', cmdText.fleeMenu ?? 'FLEE/SURRENDER');
     fleeMenuBtn.title = 'Attempt to flee combat or surrender to the enemy';
     row.append(fleeMenuBtn);
     box.append(turnBar, ...(coverBar ? [coverBar] : []), row);
@@ -2133,7 +2153,7 @@ function playerMenu(state, actor, send, onFix = null) {
         const canActorFlee = M.canFlee(combat, actor);
         text.placeholder = 'Optional flavour (how you bolt for the exit, or lay down arms and surrender…)';
         const fleeBtn = optionButton(
-            'Flee',
+            cmdText.flee ?? 'Flee',
             () => {
                 const flavour = text.value.trim();
                 sendAndClear(flavour ? `[${actor.name} FLEE] ${prefixSpeaker(actor.name, flavour)}` : `[${actor.name} FLEE]`, true);
@@ -2150,7 +2170,7 @@ function playerMenu(state, actor, send, onFix = null) {
         );
         fleeBtn.dataset.momentumKey = 'flee:run';
         const surrenderBtn = optionButton(
-            'Surrender',
+            cmdText.surrender ?? 'Surrender',
             () => {
                 const flavour = text.value.trim();
                 sendAndClear(flavour ? `[${actor.name} YIELD] ${prefixSpeaker(actor.name, flavour)}` : `[${actor.name} YIELD]`, true);
@@ -2686,6 +2706,13 @@ function defenseMenu(state, send) {
     box.append(list);
     const habits = recentDefenses(state);
     if (habits) box.append(habits);
+    const defText = MASTER_CONFIG.uiText?.defense ?? {};
+    const defLabels = {
+        DODGE: defText.dodge ?? 'DODGE',
+        BLOCK: defText.block ?? 'BLOCK',
+        COUNTER: defText.counter ?? 'COUNTER',
+        INTERRUPT: defText.interrupt ?? 'INTERRUPT',
+    };
     const row = el('div', 'momentum-menu');
     const defCommands = allTactical
         ? ['INTERRUPT', 'COUNTER', 'DODGE', 'BLOCK']
@@ -2693,13 +2720,14 @@ function defenseMenu(state, send) {
           ? ['DODGE', 'BLOCK', 'INTERRUPT', 'COUNTER']
           : ['DODGE', 'BLOCK', 'COUNTER'];
     for (const name of defCommands) {
+        const display = defLabels[name] ?? name;
         row.append(
-            commandButton(name, 'momentum-draft', () => send(`${name}: `, false), {
+            commandButton(display, 'momentum-draft', () => send(`${name}: `, false), {
                 title:
                     name === 'INTERRUPT'
                         ? "Describe how you stop or foil the enemy's tactical action before it finishes"
                         : 'Describe how; the clearer the answer to the attack, the better',
-            }),
+            }, name),
         );
     }
     row.append(menuToggle('ENV'));
@@ -2842,19 +2870,29 @@ export function renderHud(
             spotted: collapsed && !worldBarShown ? spotted : null,
         }),
     );
-    const toggle = button(collapsed ? 'Show' : 'Hide', 'momentum-hud-toggle', onToggle);
+    const tb = MASTER_CONFIG.uiText?.topBar ?? {};
+    const hd = MASTER_CONFIG.uiText?.headers ?? {};
+    const cmdT = MASTER_CONFIG.uiText?.commands ?? {};
+    const tipT = MASTER_CONFIG.uiText?.tips ?? {};
+
+    const toggle = button(collapsed ? (tb.show ?? 'Show') : (tb.hide ?? 'Hide'), 'momentum-hud-toggle', onToggle);
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.dataset.momentumKey = 'hide';
     const details = button('', `momentum-hud-toggle${ui.detailsOpen ? ' is-selected' : ''}`, () => {
         ui.detailsOpen = !ui.detailsOpen;
         refreshHud();
     });
-    setLabel(details, ui.detailsOpen ? 'Party & Inventory ▾' : 'Party & Inventory ▸', 'Party & Bag');
+    setLabel(
+        details,
+        ui.detailsOpen ? (tb.partyOpen ?? 'Party & Inventory ▾') : (tb.partyClosed ?? 'Party & Inventory ▸'),
+        tb.partyShort ?? 'Party & Bag',
+    );
     details.setAttribute('aria-expanded', String(ui.detailsOpen));
     details.dataset.momentumKey = 'details';
     let codexTopBtn = null;
     if (onCodex && !worldBarShown && !state.combat && !state.gameOver) {
-        const codexLabel = codexReviewCount > 0 ? `Codex (${codexReviewCount})` : 'Codex';
+        const baseCodex = tb.codex ?? 'Codex';
+        const codexLabel = codexReviewCount > 0 ? `${baseCodex} (${codexReviewCount})` : baseCodex;
         codexTopBtn = button(
             '',
             `momentum-hud-toggle momentum-hud-codex${codexReviewCount > 0 ? ' is-set' : ''}`,
@@ -2907,7 +2945,7 @@ export function renderHud(
     let layout = null;
     if (onLayout && canFloat) {
         layout = button(
-            floating ? 'Dock' : 'Float',
+            floating ? (tb.dock ?? 'Dock') : (tb.float ?? 'Float'),
             'momentum-hud-toggle momentum-hud-layout',
             () => onLayout(floating ? 'docked' : 'floating'),
             {
@@ -2923,7 +2961,7 @@ export function renderHud(
             disabled: writing,
             title: writing ? 'Wait for the reply to finish' : 'Delete the last reply and your command, to redo the turn',
         });
-        setLabel(undo, '↶ Undo', '↶');
+        setLabel(undo, tb.undo ?? '↶ Undo', tb.undoShort ?? '↶');
         undo.dataset.momentumKey = 'undo';
         top.append(undo);
     }
@@ -2950,16 +2988,18 @@ export function renderHud(
     if (ui.detailsOpen && (onCodex || onShop)) {
         const bar = el('div', 'momentum-hud-quickbar');
         if (onCodex) {
-            const openCodexLabel = codexReviewCount > 0 ? `Open Codex (${codexReviewCount})` : 'Open Codex';
+            const baseOpenCodex = tb.openCodex ?? 'Open Codex';
+            const openCodexLabel = codexReviewCount > 0 ? `${baseOpenCodex} (${codexReviewCount})` : baseOpenCodex;
             bar.append(button(openCodexLabel, 'momentum-hud-toggle momentum-open-codex', onCodex, { disabled: writing }));
         }
         if (onShop) {
             const shopCount = Array.isArray(state.shops) ? state.shops.length : 0;
+            const baseShop = tb.openShop ?? '🛒 Open Shop';
             const openShopLabel = activeShop
                 ? `🛒 Shop: ${activeShop.name}`
                 : shopCount > 0
                   ? `🛒 Shops (${shopCount})`
-                  : '🛒 Open Shop';
+                  : baseShop;
             bar.append(button(openShopLabel, 'momentum-hud-toggle momentum-open-shop', onShop, { disabled: writing }));
         }
         hud.append(bar);
@@ -2977,8 +3017,8 @@ export function renderHud(
     if (showChat && ui.chatOpen) hud.append(renderChatPanel(chat, { inCombat: Boolean(state.combat) }));
 
     if (state.gameOver) {
-        hud.append(el('div', 'momentum-gameover', 'GAME OVER'));
-        hud.append(el('div', 'momentum-hint', 'Press ↶ Undo to take back the last turn, or use /momentum revive.'));
+        hud.append(el('div', 'momentum-gameover', hd.gameOver ?? 'GAME OVER'));
+        hud.append(el('div', 'momentum-hint', hd.gameOverHint ?? 'Press ↶ Undo to take back the last turn, or use /momentum revive.'));
         return finish();
     }
     const combat = state.combat;
@@ -3042,7 +3082,11 @@ export function renderHud(
 
     const battle = el('div', 'momentum-battle');
     const header = el('div', 'momentum-battle-head');
-    const phase = { player: 'PLAYER PHASE', enemy: 'ENEMY TURN', defense: 'DEFENSE' }[combat.phase];
+    const phase = {
+        player: hd.playerPhase ?? 'PLAYER PHASE',
+        enemy: hd.enemyPhase ?? 'ENEMY TURN',
+        defense: hd.defensePhase ?? 'DEFENSE',
+    }[combat.phase];
     const cls = el('span', 'momentum-class', combat.cls);
     header.append(cls, el('span', 'momentum-round', `ROUND ${combat.round} · ${phase}`));
     if (combat.theme) {
@@ -3058,7 +3102,7 @@ export function renderHud(
     const selectedEnemy = canTargetEnemies ? resolveSelectedEnemy(state) : null;
     const multiEnemy = activeFoes.length > 1;
     const foeHead = el('div', 'momentum-side-head is-foe');
-    foeHead.append(el('span', 'momentum-side-tag is-foe', `⚔ ENEMIES (${activeFoes.length})`));
+    foeHead.append(el('span', 'momentum-side-tag is-foe', `${hd.enemies ?? '⚔ ENEMIES'} (${activeFoes.length})`));
     if (canTargetEnemies && multiEnemy && selectedEnemy) {
         foeHead.append(
             el('span', 'momentum-target-hint', `SELECT TARGET · click an enemy card (${selectedEnemy.name} targeted)`),
@@ -3079,24 +3123,36 @@ export function renderHud(
     battle.append(enemies);
 
     const allyHead = el('div', 'momentum-side-head is-ally');
-    allyHead.append(el('span', 'momentum-side-tag is-ally', `🛡 ALLIES (${state.party.length})`));
+    allyHead.append(el('span', 'momentum-side-tag is-ally', `${hd.allies ?? '🛡 ALLIES'} (${state.party.length})`));
     battle.append(allyHead);
     battle.append(partyStrip(state));
 
     if (combat.phase === 'player') {
         if (actor) {
-            if (!ui.menu) offerHint(battle, 'attack', 'Pick an enemy and use FIGHT to build Momentum. Quick skills cost 25. DEFEND spends this turn to reduce incoming damage.');
+            if (!ui.menu) {
+                offerHint(
+                    battle,
+                    'attack',
+                    tipT.attack ?? 'Pick an enemy and use FIGHT to build Momentum. Quick skills cost 25. DEFEND spends this turn to reduce incoming damage.',
+                );
+            }
             battle.append(playerMenu(state, actor, send, writing ? null : onFix));
         }
     } else if (combat.phase === 'enemy') {
-        battle.append(el('div', 'momentum-turn is-foe', 'AWAITING ENEMY ACTION'));
+        battle.append(el('div', 'momentum-turn is-foe', cmdT.awaitingEnemy ?? 'AWAITING ENEMY ACTION'));
         const row = el('div', 'momentum-menu');
         row.append(
-            commandButton('ENEMY TURN', 'momentum-send', () => send('(Wait for the enemies to make their move.)', true), {}, 'WAIT'),
+            commandButton(
+                cmdT.enemyTurnBtn ?? 'ENEMY TURN',
+                'momentum-send',
+                () => send('(Wait for the enemies to make their move.)', true),
+                {},
+                'ENEMY TURN',
+            ),
         );
         battle.append(row);
     } else {
-        battle.append(el('div', 'momentum-turn is-foe', 'DEFEND YOURSELF'));
+        battle.append(el('div', 'momentum-turn is-foe', cmdT.defendYourself ?? 'DEFEND YOURSELF'));
         const incoming = combat.attacks.find(a => a.hits.length);
         if (incoming) offerHint(battle, 'defense', `Respond now, even if you chose DEFEND. For example, “${incoming.hits[0].name} ${incoming.nonDamaging ? 'interrupts' : 'dodges'} ${incoming.attacker}’s ${incoming.name} by moving behind cover.” Describe each defender.`);
         battle.append(defenseMenu(state, send));

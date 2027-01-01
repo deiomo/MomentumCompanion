@@ -3,6 +3,7 @@
 // Built with DOM calls and textContent only: the scene values come from an AI.
 
 import { normalizeSceneActivity, normalizeSceneCaptive, normalizeSceneZone } from './engine/rules.js';
+import { MASTER_CONFIG } from './masterConfig.js';
 
 const ACTIVITY_ORDER = ['Exploring', 'Conversation', 'Resting'];
 const ACTIVITY_ICON = { Exploring: '🧭', Conversation: '💬', Resting: '💤' };
@@ -77,15 +78,21 @@ export function hasSceneState(scene) {
  */
 export function renderSceneBadges(scene, { onFix = null, className = '', spotted = null } = {}) {
     const { zone, activity, captive } = sceneState(scene);
+    const sb = MASTER_CONFIG.uiText?.sceneBadges ?? {};
     const box = document.createElement('div');
     box.className = `momentum-scene-badges ${className}`.trim();
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', 'Scene state');
 
     if (zone || onFix || spotted) {
+        const spottedPrefix = sb.spottedPrefix ?? '👁 Random Enemy Spotted:';
         const label = spotted
-            ? `👁 Random Enemy Spotted: ${spottedCountdown(spotted)}`
-            : zone === 'Safe' ? '🟢 Safe' : zone === 'Dangerous' ? '🟠 Dangerous' : '⚪ Zone?';
+            ? `${spottedPrefix} ${spottedCountdown(spotted)}`
+            : zone === 'Safe'
+              ? (sb.safe ?? '🟢 Safe')
+              : zone === 'Dangerous'
+                ? (sb.dangerous ?? '🟠 Dangerous')
+                : (sb.unknownZone ?? '⚪ Zone?');
         const zoneTitle = zone ? `Zone: ${zone}` : 'Zone not set';
         const hint = spotted
             ? `${label}${spotted.label ? ' · ' + spotted.label : ''} · ${zoneTitle}`
@@ -102,8 +109,14 @@ export function renderSceneBadges(scene, { onFix = null, className = '', spotted
     }
 
     const nextActivity = ACTIVITY_ORDER[(ACTIVITY_ORDER.indexOf(activity) + 1) % ACTIVITY_ORDER.length];
+    const actText =
+        activity === 'Conversation'
+            ? (sb.conversation ?? 'Conversation')
+            : activity === 'Resting'
+              ? (sb.resting ?? 'Resting')
+              : (sb.exploring ?? 'Exploring');
     box.append(
-        pill(`${ACTIVITY_ICON[activity]} ${activity}`, {
+        pill(`${ACTIVITY_ICON[activity]} ${actText}`, {
             extraClass: 'is-activity',
             onClick: onFix ? () => onFix({ op: 'scene', activity: nextActivity }) : null,
             title: `${ACTIVITY_HELP[activity]}${onFix ? ` · click to switch to ${nextActivity}` : ''}`,
@@ -112,7 +125,7 @@ export function renderSceneBadges(scene, { onFix = null, className = '', spotted
     );
 
     box.append(
-        pill(captive ? '🔒 Captive' : '🔓 Free', {
+        pill(captive ? (sb.captive ?? '🔒 Captive') : (sb.free ?? '🔓 Free'), {
             extraClass: 'is-freedom',
             onClick: onFix ? () => onFix({ op: 'scene', captive: !captive }) : null,
             title: `${captive ? 'Captive: held by foes — ordinary random encounters are paused; escape and captor fights still happen' : 'Free: not held captive'}${onFix ? ` · click to switch to ${captive ? 'Free' : 'Captive'}` : ''}`,

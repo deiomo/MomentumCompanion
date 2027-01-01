@@ -1,10 +1,12 @@
 // Fixed Momentum numbers. The AI picks verdicts; these tables turn them into results.
 
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from '../masterConfig.js';
+
 export const BATTLE_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS', 'BOSS', 'CLIMAX BATTLE'];
 
-export const MAX_COMPANIONS = 3;
+export let MAX_COMPANIONS = 3;
 export const MIN_COMPANION_LIMIT = 0;
-export const MAX_COMPANION_LIMIT = 12;
+export let MAX_COMPANION_LIMIT = 12;
 
 /** Clamps the configurable max recruitable companions setting (default 3, range 0–12). */
 export function clampMaxCompanions(value) {
@@ -24,14 +26,18 @@ export function hordeThresholdForCompanions(maxCompanions = MAX_COMPANIONS) {
     return maxEnemiesForCompanions(maxCompanions) + 1;
 }
 
-export const HP_PER_LV = 4;
-export const DEFAULT_PC_MAX_HP = 20;
+export let HP_PER_LV = 4;
+export let DEFAULT_PC_MAX_HP = 20;
+export let XP_PER_LV_STEP = 40;
+export let PC_ATK_PER_LV = 2;
+export let COMPANION_ATK_PER_LV = 1;
+export let COMPANION_HP_SHARE = 0.9;
 // No default currency: the AI names it with RPG_SETUP in the first reply, or you set one.
-export const DEFAULT_CURRENCY = '';
+export let DEFAULT_CURRENCY = '';
 
 // Victory rewards use one ordinary local meal as their average purchasing
 // power. Keep the original 2d10 + 5 distribution and RNG consumption.
-export const DEFAULT_REWARD_BASE = 16;
+export let DEFAULT_REWARD_BASE = 16;
 export const MAX_REWARD_BASE = 1_000_000_000;
 export function rewardBase(value) {
     if (typeof value === 'string' && /^[0-9]+$/.test(value.trim())) value = Number(value);
@@ -39,13 +45,13 @@ export function rewardBase(value) {
 }
 
 export function victoryReward(roll, cls, base) {
-    const normal = (rewardBase(base) ?? DEFAULT_REWARD_BASE) * roll / DEFAULT_REWARD_BASE;
+    const normal = (rewardBase(base) ?? DEFAULT_REWARD_BASE) * roll / 16;
     return Math.max(1, Math.round(normal * REWARD_MULTIPLIER[cls]));
 }
 
 /** "5 G", or "5 money" while no currency has been named. */
 export function money(amount, currency) {
-    return `${amount} ${currency || 'money'}`;
+    return `${amount} ${currency || DEFAULT_CURRENCY || 'money'}`;
 }
 
 /**
@@ -66,7 +72,7 @@ export const OUTNUMBERED_HP_PER_ALLY = {
     BOSS: 0,
     'CLIMAX BATTLE': 0,
 };
-export const MAX_OUTNUMBERED_HP_MULT = 2;
+export let MAX_OUTNUMBERED_HP_MULT = 2;
 
 export function outnumberedEnemyHpMult(cls, standingPartyCount = 1, enemyGroupCount = 1) {
     const bonus = OUTNUMBERED_HP_PER_ALLY[cls] ?? 0;
@@ -94,6 +100,7 @@ export const ATTACK_POWER = {
     BOSS: 0.6,
     'CLIMAX BATTLE': 0.65,
 };
+export let SWEEP_DAMAGE_MULT = 0.75;
 
 export const REWARD_MULTIPLIER = {
     'NORMAL BATTLE': 1,
@@ -111,31 +118,40 @@ export const ITEM_DROP_CHANCE = {
 };
 
 /** A healing item from the story heals at most this share of the PC's max HP (at least MIN_ITEM_HEAL_CAP). */
-export const ITEM_HEAL_CAP = 0.5;
-export const MIN_ITEM_HEAL_CAP = 4;
+export let ITEM_HEAL_CAP = 0.5;
+export let MIN_ITEM_HEAL_CAP = 4;
 
 // Offensive consumables add the user's level-based fight power, without weapon stats.
-export const ITEM_BASE_POWER = 5;
-export const ITEM_AREA_MULT = 0.65;
+export let ITEM_BASE_POWER = 5;
+export let ITEM_AREA_MULT = 0.65;
 
 /** FIGHT damage is (1d6 + attack) times this. */
 export const FIGHT_VERDICTS = { miss: 0, glancing: 0.5, hit: 1, critical: 1.5 };
 
 /** Damage multiplier for each defense verdict. */
 export const DEFENSE_VERDICTS = { full: 1, glancing: 0.65, clean: 0, counter: 0 };
-export const SENSITIVE_GLANCING_MULT = 0.85;
-export const SUBMISSIVE_GLANCING_MULT = 0.8;
-export const AMBUSH_CHANCE = 0.3;
-export const ENEMY_TRAIT_CHANCE = 0.3;
+export let SENSITIVE_GLANCING_MULT = 0.85;
+export let SUBMISSIVE_GLANCING_MULT = 0.8;
+export let COUNTER_DAMAGE_MULT = 0.5;
+export let RIPOSTE_COUNTER_MULT = 0.75;
+export let GUARD_DAMAGE_MULT = 0.5;
+export let GUARD_MOMENTUM_GAIN = 20;
+export let AMBUSH_MOMENTUM_GAIN = 25;
+export let VARIED_DEFENSE_BONUS = 5;
+export let MARKED_HIT_MOMENTUM_BONUS = 10;
+export let AMBUSH_CHANCE = 0.3;
+export let ENEMY_TRAIT_CHANCE = 0.3;
+export let NEMESIS_RETURN_CHANCE = 0.2;
+export const FLEE_MIN_ROLL = { normal: 4, miniBoss: 5 };
 
 /**
  * Consecutive FIGHTs by the same party member without using any SKILL give enemies an
  * escalating chance to read their rhythm and either dodge (miss) or raise GUARDED:
  * 1st FIGHT = 0%, 2nd = 10%, 3rd = 20%, 4th = 30%, 5th = 40%, 6th+ = 50%.
  */
-export const FIGHT_STREAK_BASE_CHANCE = 0.1;
-export const FIGHT_STREAK_STEP_CHANCE = 0.1;
-export const FIGHT_STREAK_MAX_CHANCE = 0.5;
+export let FIGHT_STREAK_BASE_CHANCE = 0.1;
+export let FIGHT_STREAK_STEP_CHANCE = 0.1;
+export let FIGHT_STREAK_MAX_CHANCE = 0.5;
 
 export function fightStreakAdaptChance(priorFights) {
     const n = Math.floor(Number(priorFights) || 0);
@@ -231,9 +247,9 @@ export const NSFW_ENEMY_STATUSES = [
 ];
 export const TICK_STATUSES = ['BURNING', 'POISONED', 'APHRODISIAC'];
 export const TICK_DAMAGE = [2, 4];
-export const BLEED_SHARE = 0.1;
-export const REGEN_SHARE = 0.1;
-export const APHRODISIAC_MOMENTUM_DRAIN = 10;
+export let BLEED_SHARE = 0.1;
+export let REGEN_SHARE = 0.1;
+export let APHRODISIAC_MOMENTUM_DRAIN = 10;
 
 /** A CONFUSED enemy's attack each round: chance to miss everyone, hit itself or hit another enemy (else it attacks normally). */
 export const CONFUSED_ODDS = { miss: 0.3, self: 0.2, ally: 0.2 };
@@ -241,22 +257,22 @@ export const CONFUSED_ODDS = { miss: 0.3, self: 0.2, ally: 0.2 };
 export const CONFUSED_DAMAGE = [0.1, 0.2];
 
 /** Number of resolved defenses remembered independently for each party member. */
-export const DEFENSE_LOG_SIZE = 3;
+export let DEFENSE_LOG_SIZE = 3;
 
 /** Classes a random encounter may be; a stronger fight starting at the same time is the story's own. */
 export const RANDOM_ENCOUNTER_CLASSES = ['NORMAL BATTLE', 'MINI-BOSS'];
-export const MAX_STATUS_TURNS = 3;
+export let MAX_STATUS_TURNS = 3;
 
 /** Maximum levels above the PC that fresh AI-tagged companions or random-encounter foes may be assigned (story foes are uncapped). */
-export const MAX_RELATIVE_LV_OFFSET = 10;
+export let MAX_RELATIVE_LV_OFFSET = 10;
 /** Per-level damage bonus (+8%/LV) when an enemy outlevels the defending party member. */
-export const ENEMY_LV_ADVANTAGE_PER_LV = 0.08;
+export let ENEMY_LV_ADVANTAGE_PER_LV = 0.08;
 /** Per-level damage reduction (-5%/LV, down to ×0.6) when a party member outlevels the attacking enemy. */
-export const ENEMY_LV_DISADVANTAGE_PER_LV = 0.05;
-export const MIN_ENEMY_LV_MULT = 0.6;
+export let ENEMY_LV_DISADVANTAGE_PER_LV = 0.05;
+export let MIN_ENEMY_LV_MULT = 0.6;
 /** Bonus XP per average enemy LV above the PC (+20%/LV, up to ×2.5). */
-export const UNDERDOG_XP_PER_LV = 0.2;
-export const MAX_UNDERDOG_XP_MULT = 2.5;
+export let UNDERDOG_XP_PER_LV = 0.2;
+export let MAX_UNDERDOG_XP_MULT = 2.5;
 
 const LEVEL_TIER_OFFSETS = {
     rookie: -1,
@@ -370,11 +386,12 @@ export function underdogXpMultiplier(pcLv, enemyLevels) {
 
 /** FIGHT attack: LV (or STR when Character Stats are active) makes the PC much stronger; companions grow more slowly. */
 export function fightPower(lv, isPc = true, str = null) {
+    const step = isPc ? PC_ATK_PER_LV : COMPANION_ATK_PER_LV;
     if (str !== null && str !== undefined) {
         const s = Math.max(MIN_STAT_VALUE, Math.floor(Number(str) || 1));
-        return Math.max(0, 1 + (isPc ? 2 : 1) * (s - 2));
+        return Math.max(0, 1 + step * (s - 2));
     }
-    return 1 + (isPc ? 2 : 1) * (Math.max(1, Math.floor(Number(lv) || 1)) - 1);
+    return 1 + step * (Math.max(1, Math.floor(Number(lv) || 1)) - 1);
 }
 
 /** Reads loose AI wording into one key of a verdict table. */
@@ -709,7 +726,7 @@ export function inferSkillStatus(text, { isBuff = false, nsfw = false, ordinary 
  * What each status does, for the HUD (tap a status to read it). Numbers are the engine's; the
  * parts in plain words are judged by the AI.
  */
-const STATUS_INFO = {
+export const STATUS_INFO = {
     SHIELDED: 'Takes half damage.',
     EMPOWERED: 'Deals ×1.5 damage.',
     STUNNED: 'Skips the attack.',
@@ -768,6 +785,12 @@ const STATUS_INFO = {
 /** One status explained, for a party member or an enemy. */
 export function statusInfo(status, isEnemy = false) {
     const name = String(status ?? '').toUpperCase();
+    const overrides = MASTER_CONFIG.prompts?.flavor?.statusInfoOverrides;
+    if (overrides) {
+        const specificKey = `${name}:${isEnemy ? 'enemy' : 'party'}`;
+        if (typeof overrides[specificKey] === 'string' && overrides[specificKey].trim()) return overrides[specificKey].trim();
+        if (typeof overrides[name] === 'string' && overrides[name].trim()) return overrides[name].trim();
+    }
     if (name === 'BOUND')
         return isEnemy
             ? "Takes ×1.15 FIGHT damage, and can't dodge, flee or charge."
@@ -781,7 +804,7 @@ export function statusInfo(status, isEnemy = false) {
             ? 'Pinned under fire: deals ×0.7 attack damage and cannot use multi-target ALL sweeps.'
             : 'Pinned down: cannot reposition or FLEE, and rushing into melee FIGHT deals ×0.6 (SHOOT, DEFEND, ITEM, and TALK/ACT work normally).';
     if (name === 'BLEEDING')
-        return `Takes 10% max HP damage at the start of each round${isEnemy ? ' (never below 1 HP)' : ' (cured by healing items)'}.`;
+        return `Takes ${Math.round(BLEED_SHARE * 100)}% max HP damage at the start of each round${isEnemy ? ' (never below 1 HP)' : ' (cured by healing items)'}.`;
     if (name === 'BLINDED')
         return isEnemy
             ? 'Deals ×0.7 attack damage with wild, readable swings.'
@@ -807,11 +830,11 @@ export const SLOT_ICONS = { weapon: '⚔', ranged: '🏹', armor: '🛡', access
 export const SLOT_LABELS = { weapon: 'Weapon', ranged: 'Ranged', armor: 'Armor', accessory: 'Accessory' };
 
 /** Ranged SHOOT pierces enemy GUARDED better than basic melee FIGHT (×0.75 vs ×0.5). */
-export const RANGED_GUARDED_MULT = 0.75;
+export let RANGED_GUARDED_MULT = 0.75;
 
 /** Each point of DEF reduces incoming enemy hit damage by 6%, capped at 7 total DEF (42% reduction). */
-export const DEF_MITIGATION_PER_POINT = 0.06;
-export const MAX_TOTAL_DEF = 7;
+export let DEF_MITIGATION_PER_POINT = 0.06;
+export let MAX_TOTAL_DEF = 7;
 
 export const GEAR_TIER_RANGES = {
     common: { weaponAtk: [2, 3], armorDef: [1, 2], accStat: [1, 1], chance: 30 },
@@ -840,7 +863,7 @@ export function formatGearStats(item, { showMitigation = false } = {}) {
 export const CREATIVE_SKILL_REFUNDS = [5, 10, 20];
 
 /** Damage multiplier when a smart enemy is actively adapted against the repeated SKILL approach. */
-export const ADAPTED_SKILL_MULT = 0.7;
+export let ADAPTED_SKILL_MULT = 0.7;
 
 export const SYNERGY_MULTS = {
     SHATTER: 1.35,
@@ -1459,30 +1482,30 @@ export const POS_LABELS = {
 };
 
 /** Melee rush break-through multiplier against an enemy screened in FAR (also pulls target to NEAR). */
-export const FIGHT_VS_FAR_MULT = 0.75;
+export let FIGHT_VS_FAR_MULT = 0.75;
 
 /** Melee FIGHT multiplier when the attacker breaks out of their own COVER to strike (also moves them to NEAR). */
-export const FIGHT_FROM_COVER_MULT = 0.8;
+export let FIGHT_FROM_COVER_MULT = 0.8;
 
 /** Solo single-target melee SKILL multiplier when the attacker breaks out of their own COVER (AoE/Team/counters exempt). */
-export const SKILL_MELEE_FROM_COVER_MULT = 0.9;
+export let SKILL_MELEE_FROM_COVER_MULT = 0.9;
 
 /** Ranged SHOOT point-blank crowding penalty when shooter is in NEAR during a multi-combatant brawl. */
-export const SHOOT_CROWDED_MULT = 0.85;
+export let SHOOT_CROWDED_MULT = 0.85;
 
 /** Ranged SHOOT clear line-of-sight bonus from Backline (FAR). */
-export const SHOOT_FAR_MULT = 1.1;
+export let SHOOT_FAR_MULT = 1.1;
 
 /** Ranged SHOOT multiplier against an enemy in COVER. */
-export const SHOOT_VS_COVER_MULT = 0.65;
+export let SHOOT_VS_COVER_MULT = 0.65;
 
 /** Ranged single-target SKILL multiplier against an enemy in COVER (AoE & melee skills bypass/flush cover). */
-export const SKILL_RANGED_VS_COVER_MULT = 0.75;
+export let SKILL_RANGED_VS_COVER_MULT = 0.75;
 
 /** Incoming damage multipliers for a party member in COVER or screened in Backline (FAR). */
-export const COVER_RANGED_TAKE_MULT = 0.65;
-export const COVER_MELEE_TAKE_MULT = 0.85;
-export const BACKLINE_SCREENED_MELEE_MULT = 0.75;
+export let COVER_RANGED_TAKE_MULT = 0.65;
+export let COVER_MELEE_TAKE_MULT = 0.85;
+export let BACKLINE_SCREENED_MELEE_MULT = 0.75;
 
 const BACKLINE_FOE_RE =
     /\b(archer|sniper|gunner|rifleman|marksman|crossbow(?:man)?|bowman|pistoleer|sharpshooter|turret|artillerist|slinger)\b/i;
@@ -1806,10 +1829,12 @@ export function classifyEnemyMove(attackName, data = {}, { nsfw = false } = {}) 
 // ---------- Team SKILL Combos ----------
 
 /** Guarded enemy damage multiplier against a combined multi-member Team SKILL (pierces GUARDED better than solo 0.5x before shattering it). */
-export const TEAM_SKILL_GUARDED_MULT = 0.75;
+export let TEAM_SKILL_GUARDED_MULT = 0.75;
 
 /** Whole-party healing share unlocked when 2+ party members combine into a Quick Team SKILL. */
-export const TEAM_QUICK_PARTY_HEAL = 0.15;
+export let TEAM_QUICK_PARTY_HEAL = 0.15;
+
+export const TEAM_SKILL_MULTS = { two: 1.2, three: 1.35, fourPlus: 1.5 };
 
 /**
  * Team SKILL combo synergy multiplier applied on top of the summed base power of all participating members
@@ -1819,9 +1844,9 @@ export const TEAM_QUICK_PARTY_HEAL = 0.15;
 export function teamSkillMultiplier(teamSize) {
     const n = Math.floor(Number(teamSize) || 1);
     if (n <= 1) return 1;
-    if (n === 2) return 1.2;
-    if (n === 3) return 1.35;
-    return 1.5;
+    if (n === 2) return TEAM_SKILL_MULTS.two;
+    if (n === 3) return TEAM_SKILL_MULTS.three;
+    return TEAM_SKILL_MULTS.fourPlus;
 }
 
 // ---------- Non-Violent TALK/ACT & Enemy Resolve (0–100%) ----------
@@ -1858,7 +1883,7 @@ export const RESOLVE_CAPS = {
 };
 
 /** Combined positive status multiplier cap on TALK/ACT Resolve gain. */
-export const MAX_RESOLVE_STATUS_BONUS = 2;
+export let MAX_RESOLVE_STATUS_BONUS = 2;
 
 export function teamResolveCapMultiplier(teamSize) {
     const n = Math.floor(Number(teamSize) || 1);
@@ -2015,7 +2040,23 @@ export const STAT_BUILD_LABELS = {
 export const MIN_STAT_VALUE = 1;
 export const MAX_STAT_LEVEL = 2000;
 /** Points above balanced (LV + 1) needed to count as specialized for perks and AI build cues (stat >= LV + 3). */
-export const STAT_SPECIAL_LEAD = 2;
+export let STAT_SPECIAL_LEAD = 2;
+let STAT_POINTS_PER_LV = 4;
+let STAT_CAP_BASE = 3;
+let STAT_CAP_PER_LV = 2;
+let VIT_DOT_REDUCTION = 1;
+let DEF_DUMP_PENALTY = -0.05;
+let DEF_CURVE_HALF_POINT = 20;
+let SPECIALIZED_GUARD_MULT = 0.4;
+let SPD_CLEAN_MOM_LEAD2 = 3;
+let SPD_CLEAN_MOM_LEAD3 = 5;
+let SPD_DUMP_CLEAN_MOM_PENALTY = -3;
+let SPD_FLEE_BONUS_1 = 1;
+let SPD_FLEE_BONUS_2 = 2;
+let SPD_DUMP_FLEE_PENALTY = -1;
+let SPD_SCOUT_AMBUSH_MULT = 0.5;
+let SPD_SLOW_PARTY_AMBUSH_MULT = 1.35;
+let SPD_SCOUT_LURK_BONUS = 1;
 
 function clampStatLv(lv) {
     const n = Number(lv);
@@ -2024,12 +2065,12 @@ function clampStatLv(lv) {
 
 /** Total stat points available at a given level: 8 at LV 1 (+4 per level above 1). */
 export function statBudgetForLv(lv = 1) {
-    return 4 * (clampStatLv(lv) + 1);
+    return STAT_POINTS_PER_LV * (clampStatLv(lv) + 1);
 }
 
 /** Maximum points allowed in any single stat at a given level: 5 at LV 1, 7 at LV 2, 13 at LV 5, 23 at LV 10. */
 export function maxStatForLv(lv = 1) {
-    return 2 * clampStatLv(lv) + 3;
+    return STAT_CAP_PER_LV * clampStatLv(lv) + STAT_CAP_BASE;
 }
 
 /** Normalizes loose AI or command build names onto one of STAT_BUILDS, or null if unrecognized. */
@@ -2052,10 +2093,10 @@ export function normalizeStatBuild(value) {
 /** Builds a complete, budget-accurate STR/VIT/DEF/SPD spread for a given level and archetype preset. */
 export function defaultStatsForLv(lv = 1, build = 'balanced') {
     const l = clampStatLv(lv);
-    const base = l + 1;
+    const base = Math.max(MIN_STAT_VALUE, Math.floor(statBudgetForLv(l) / 4));
     const kind = normalizeStatBuild(build) ?? 'balanced';
     if (kind === 'balanced') {
-        return { str: base, vit: base, def: base, spd: base };
+        return sanitizeStatsForLv({ str: base, vit: base, def: base, spd: base }, l, { fillBudget: true });
     }
     const cap = maxStatForLv(l);
     const cut = Math.max(1, Math.floor((l + 1) / 2));
@@ -2063,19 +2104,19 @@ export function defaultStatsForLv(lv = 1, build = 'balanced') {
     const primaryAdd = Math.min(cap - base, Math.max(2, Math.round((freed * 2) / 3)));
     const secondaryAdd = Math.max(0, freed - primaryAdd);
     if (kind === 'striker') {
-        return { str: base + primaryAdd, vit: base - cut, def: base - cut, spd: base + secondaryAdd };
+        return sanitizeStatsForLv({ str: base + primaryAdd, vit: base - cut, def: base - cut, spd: base + secondaryAdd }, l);
     }
     if (kind === 'tank') {
-        return { str: base - cut, vit: base + secondaryAdd, def: base + primaryAdd, spd: base - cut };
+        return sanitizeStatsForLv({ str: base - cut, vit: base + secondaryAdd, def: base + primaryAdd, spd: base - cut }, l);
     }
-    return { str: base + secondaryAdd, vit: base - cut, def: base - cut, spd: base + primaryAdd };
+    return sanitizeStatsForLv({ str: base + secondaryAdd, vit: base - cut, def: base - cut, spd: base + primaryAdd }, l);
 }
 
 /** True when all four stats sit at the balanced baseline (LV + 1 each). */
 export function isDefaultBalancedStats(stats, lv = 1) {
     if (!stats || typeof stats !== 'object') return true;
-    const base = clampStatLv(lv) + 1;
-    return STAT_KEYS.every((k) => Math.floor(Number(stats[k]) || 0) === base);
+    const balanced = defaultStatsForLv(clampStatLv(lv), 'balanced');
+    return STAT_KEYS.every((k) => Math.floor(Number(stats[k]) || 0) === balanced[k]);
 }
 
 /** Returns which preset build matches `stats` exactly at `lv`, or `'custom'` when manually tuned. */
@@ -2100,7 +2141,7 @@ export function sanitizeStatsForLv(raw, lv = 1, { fillBudget = false } = {}) {
     }
     const cap = maxStatForLv(l);
     const budget = statBudgetForLv(l);
-    const base = l + 1;
+    const base = Math.max(MIN_STAT_VALUE, Math.floor(budget / 4));
     const out = {};
     for (const k of STAT_KEYS) {
         const n = Number(raw[k]);
@@ -2190,7 +2231,7 @@ export function vitDotReduction(vit = 2, lv = 1) {
     const l = clampStatLv(lv);
     const n = Number(vit);
     const v = Number.isFinite(n) ? Math.max(MIN_STAT_VALUE, Math.floor(n)) : 2;
-    return v >= l + 1 + STAT_SPECIAL_LEAD ? 1 : 0;
+    return v >= l + 1 + STAT_SPECIAL_LEAD ? VIT_DOT_REDUCTION : 0;
 }
 
 /**
@@ -2202,21 +2243,21 @@ export function vitDotReduction(vit = 2, lv = 1) {
 export function innateDefMitigation(def = 2, lv = 1) {
     const n = Number(def);
     const d = Number.isFinite(n) ? Math.min(maxStatForLv(MAX_STAT_LEVEL), Math.max(MIN_STAT_VALUE, Math.floor(n))) : 2;
-    if (d <= 1) return -0.05;
+    if (d <= 1) return DEF_DUMP_PENALTY;
     if (d === 2) return 0;
     const l = clampStatLv(lv);
     const pts = Math.max(0, d - 2);
     const spec = Math.max(0, d - (l + 1));
     const score = 0.5 * pts + spec;
-    return score / (score + 20);
+    return score / (score + Math.max(1, DEF_CURVE_HALF_POINT));
 }
 
-/** Incoming damage multiplier for an active [DEFEND] guard: ×0.4 when DEF is specialized (DEF >= LV + 3), else ×0.5. */
+/** Incoming damage multiplier for an active [DEFEND] guard: ×0.4 when DEF is specialized (DEF >= LV + 3), else GUARD_DAMAGE_MULT (×0.5). */
 export function defGuardMultiplier(def = 2, lv = 1) {
     const l = clampStatLv(lv);
     const n = Number(def);
     const d = Number.isFinite(n) ? Math.max(MIN_STAT_VALUE, Math.floor(n)) : 2;
-    return d >= l + 1 + STAT_SPECIAL_LEAD ? 0.4 : 0.5;
+    return d >= l + 1 + STAT_SPECIAL_LEAD ? SPECIALIZED_GUARD_MULT : GUARD_DAMAGE_MULT;
 }
 
 /** Signed SPD lead relative to the balanced baseline (LV + 1): 0 when balanced, positive when specialized, negative when below baseline. */
@@ -2232,10 +2273,10 @@ export function spdDefenseMomentumBonus(spd = 2, lv = 1, verdict = 'clean') {
     if (verdict !== 'clean' && verdict !== 'counter') return 0;
     const n = Number(spd);
     const s = Number.isFinite(n) ? Math.max(MIN_STAT_VALUE, Math.floor(n)) : 2;
-    if (s <= 1) return verdict === 'clean' ? -3 : 0;
+    if (s <= 1) return verdict === 'clean' ? SPD_DUMP_CLEAN_MOM_PENALTY : 0;
     const lead = spdLead(s, lv);
-    if (lead >= 3) return 5;
-    if (lead >= STAT_SPECIAL_LEAD) return 3;
+    if (lead >= STAT_SPECIAL_LEAD + 1) return SPD_CLEAN_MOM_LEAD3;
+    if (lead >= STAT_SPECIAL_LEAD) return SPD_CLEAN_MOM_LEAD2;
     return 0;
 }
 
@@ -2243,23 +2284,23 @@ export function spdDefenseMomentumBonus(spd = 2, lv = 1, verdict = 'clean') {
 export function spdFleeBonus(spd = 2, lv = 1) {
     const n = Number(spd);
     const s = Number.isFinite(n) ? Math.max(MIN_STAT_VALUE, Math.floor(n)) : 2;
-    if (s <= 1) return -1;
+    if (s <= 1) return SPD_DUMP_FLEE_PENALTY;
     const lead = spdLead(s, lv);
-    if (lead >= 4 || s >= 10) return 2;
-    if (lead >= STAT_SPECIAL_LEAD || s >= 6) return 1;
+    if (lead >= STAT_SPECIAL_LEAD + 2 || s >= 10) return SPD_FLEE_BONUS_2;
+    if (lead >= STAT_SPECIAL_LEAD || s >= 6) return SPD_FLEE_BONUS_1;
     return 0;
 }
 
 /** Multiplier on random enemy ambush chance based on the party's best SPD lead (halved when an agile scout has lead >= 2; +35% if whole party is slow). */
 export function spdAmbushChanceMult(bestLead = 0, allSlow = false) {
-    if (bestLead >= STAT_SPECIAL_LEAD) return 0.5;
-    if (allSlow && bestLead < 0) return 1.35;
+    if (bestLead >= STAT_SPECIAL_LEAD) return SPD_SCOUT_AMBUSH_MULT;
+    if (allSlow && bestLead < 0) return SPD_SLOW_PARTY_AMBUSH_MULT;
     return 1;
 }
 
 /** Extra roaming/lurking turns granted on spotted ON-FIELD encounters when the party has an agile scout (lead >= 2). */
 export function spdOnFieldLurkBonus(bestLead = 0) {
-    return bestLead >= STAT_SPECIAL_LEAD ? 1 : 0;
+    return bestLead >= STAT_SPECIAL_LEAD ? SPD_SCOUT_LURK_BONUS : 0;
 }
 
 /**
@@ -2296,4 +2337,133 @@ export function describeMemberBuildTraits(stats, lv = 1) {
     return { traits, high, dumped };
 }
 
+// ---------- Master Config Live Sync ----------
+
+export function syncRulesFromMasterConfig(cfg = MASTER_CONFIG) {
+    const b = cfg?.balance;
+    if (!b) return;
+    const p = b.party ?? {};
+    const cs = b.stats ?? {};
+    const e = b.enemies ?? {};
+    const m = b.momentum ?? {};
+    const c = b.combat ?? {};
+    const d = b.diplomacy ?? {};
+    const ec = b.economy ?? {};
+
+    if (Number.isFinite(p.maxCompanions)) MAX_COMPANIONS = Math.max(0, Math.trunc(p.maxCompanions));
+    if (Number.isFinite(p.maxCompanionLimit)) MAX_COMPANION_LIMIT = Math.max(1, Math.trunc(p.maxCompanionLimit));
+    if (Number.isFinite(p.hpPerLv)) HP_PER_LV = p.hpPerLv;
+    if (Number.isFinite(p.defaultPcMaxHp)) DEFAULT_PC_MAX_HP = p.defaultPcMaxHp;
+    if (Number.isFinite(p.xpPerLvStep)) XP_PER_LV_STEP = Math.max(1, Math.trunc(p.xpPerLvStep));
+    if (Number.isFinite(p.pcAtkPerLv)) PC_ATK_PER_LV = p.pcAtkPerLv;
+    if (Number.isFinite(p.companionAtkPerLv)) COMPANION_ATK_PER_LV = p.companionAtkPerLv;
+    if (Number.isFinite(p.companionHpShare)) COMPANION_HP_SHARE = p.companionHpShare;
+    if (Number.isFinite(p.underdogXpPerLv)) UNDERDOG_XP_PER_LV = p.underdogXpPerLv;
+    if (Number.isFinite(p.maxUnderdogXpMult)) MAX_UNDERDOG_XP_MULT = p.maxUnderdogXpMult;
+    if (Number.isFinite(p.maxRelativeLvOffset)) MAX_RELATIVE_LV_OFFSET = Math.max(0, Math.trunc(p.maxRelativeLvOffset));
+
+    if (Number.isFinite(cs.specialLead)) STAT_SPECIAL_LEAD = Math.max(1, Math.trunc(cs.specialLead));
+    if (Number.isFinite(cs.pointsPerLv)) STAT_POINTS_PER_LV = Math.max(2, Math.trunc(cs.pointsPerLv));
+    if (Number.isFinite(cs.capBase)) STAT_CAP_BASE = Math.max(1, Math.trunc(cs.capBase));
+    if (Number.isFinite(cs.capPerLv)) STAT_CAP_PER_LV = Math.max(1, Math.trunc(cs.capPerLv));
+    if (Number.isFinite(cs.vitDotReduction)) VIT_DOT_REDUCTION = Math.max(0, Math.trunc(cs.vitDotReduction));
+    if (Number.isFinite(cs.defDumpPenalty)) DEF_DUMP_PENALTY = cs.defDumpPenalty;
+    if (Number.isFinite(cs.defCurveHalfPoint)) DEF_CURVE_HALF_POINT = Math.max(1, cs.defCurveHalfPoint);
+    if (Number.isFinite(cs.specializedGuardMult)) SPECIALIZED_GUARD_MULT = cs.specializedGuardMult;
+    if (Number.isFinite(cs.spdCleanMomLead2)) SPD_CLEAN_MOM_LEAD2 = Math.trunc(cs.spdCleanMomLead2);
+    if (Number.isFinite(cs.spdCleanMomLead3)) SPD_CLEAN_MOM_LEAD3 = Math.trunc(cs.spdCleanMomLead3);
+    if (Number.isFinite(cs.spdDumpCleanMomPenalty)) SPD_DUMP_CLEAN_MOM_PENALTY = Math.trunc(cs.spdDumpCleanMomPenalty);
+    if (Number.isFinite(cs.spdFleeBonus1)) SPD_FLEE_BONUS_1 = Math.trunc(cs.spdFleeBonus1);
+    if (Number.isFinite(cs.spdFleeBonus2)) SPD_FLEE_BONUS_2 = Math.trunc(cs.spdFleeBonus2);
+    if (Number.isFinite(cs.spdDumpFleePenalty)) SPD_DUMP_FLEE_PENALTY = Math.trunc(cs.spdDumpFleePenalty);
+    if (Number.isFinite(cs.spdScoutAmbushMult)) SPD_SCOUT_AMBUSH_MULT = cs.spdScoutAmbushMult;
+    if (Number.isFinite(cs.spdSlowPartyAmbushMult)) SPD_SLOW_PARTY_AMBUSH_MULT = cs.spdSlowPartyAmbushMult;
+    if (Number.isFinite(cs.spdScoutLurkBonus)) SPD_SCOUT_LURK_BONUS = Math.max(0, Math.trunc(cs.spdScoutLurkBonus));
+
+    const uiStats = cfg?.uiText?.stats;
+    if (uiStats?.labels) Object.assign(STAT_LABELS, deepClone(uiStats.labels));
+    if (uiStats?.builds) Object.assign(STAT_BUILD_LABELS, deepClone(uiStats.builds));
+
+    if (e.enemyGrowthPerLv) Object.assign(ENEMY_GROWTH_PER_LV, deepClone(e.enemyGrowthPerLv));
+    if (e.outnumberedHpPerAlly) Object.assign(OUTNUMBERED_HP_PER_ALLY, deepClone(e.outnumberedHpPerAlly));
+    if (Number.isFinite(e.maxOutnumberedHpMult)) MAX_OUTNUMBERED_HP_MULT = e.maxOutnumberedHpMult;
+    if (e.enemyHp) Object.assign(ENEMY_HP, deepClone(e.enemyHp));
+    if (e.enemySize) Object.assign(ENEMY_SIZE, deepClone(e.enemySize));
+    if (e.attackPower) Object.assign(ATTACK_POWER, deepClone(e.attackPower));
+    if (Number.isFinite(e.sweepDamageMult)) SWEEP_DAMAGE_MULT = e.sweepDamageMult;
+    if (Number.isFinite(e.enemyLvAdvantagePerLv)) ENEMY_LV_ADVANTAGE_PER_LV = e.enemyLvAdvantagePerLv;
+    if (Number.isFinite(e.enemyLvDisadvantagePerLv)) ENEMY_LV_DISADVANTAGE_PER_LV = e.enemyLvDisadvantagePerLv;
+    if (Number.isFinite(e.minEnemyLvMult)) MIN_ENEMY_LV_MULT = e.minEnemyLvMult;
+    if (Number.isFinite(e.ambushChance)) AMBUSH_CHANCE = e.ambushChance;
+    if (Number.isFinite(e.enemyTraitChance)) ENEMY_TRAIT_CHANCE = e.enemyTraitChance;
+    if (Number.isFinite(e.nemesisReturnChance)) NEMESIS_RETURN_CHANCE = e.nemesisReturnChance;
+
+    if (Number.isFinite(m.guardMomentumGain)) GUARD_MOMENTUM_GAIN = m.guardMomentumGain;
+    if (Number.isFinite(m.ambushMomentumGain)) AMBUSH_MOMENTUM_GAIN = m.ambushMomentumGain;
+    if (Number.isFinite(m.variedDefenseBonus)) VARIED_DEFENSE_BONUS = m.variedDefenseBonus;
+    if (Number.isFinite(m.markedHitMomentumBonus)) MARKED_HIT_MOMENTUM_BONUS = m.markedHitMomentumBonus;
+    if (Array.isArray(m.creativeSkillRefunds) && m.creativeSkillRefunds.length === 3) {
+        CREATIVE_SKILL_REFUNDS.splice(0, 3, ...m.creativeSkillRefunds);
+    }
+    if (m.teamSkillMults) Object.assign(TEAM_SKILL_MULTS, deepClone(m.teamSkillMults));
+    if (Number.isFinite(m.teamSkillGuardedMult)) TEAM_SKILL_GUARDED_MULT = m.teamSkillGuardedMult;
+    if (Number.isFinite(m.teamQuickPartyHeal)) TEAM_QUICK_PARTY_HEAL = m.teamQuickPartyHeal;
+    if (Number.isFinite(m.adaptedSkillMult)) ADAPTED_SKILL_MULT = m.adaptedSkillMult;
+    if (m.synergyMults) Object.assign(SYNERGY_MULTS, deepClone(m.synergyMults));
+
+    if (c.fightVerdicts) Object.assign(FIGHT_VERDICTS, deepClone(c.fightVerdicts));
+    if (c.defenseVerdicts) Object.assign(DEFENSE_VERDICTS, deepClone(c.defenseVerdicts));
+    if (Number.isFinite(c.sensitiveGlancingMult)) SENSITIVE_GLANCING_MULT = c.sensitiveGlancingMult;
+    if (Number.isFinite(c.submissiveGlancingMult)) SUBMISSIVE_GLANCING_MULT = c.submissiveGlancingMult;
+    if (Number.isFinite(c.counterDamageMult)) COUNTER_DAMAGE_MULT = c.counterDamageMult;
+    if (Number.isFinite(c.riposteCounterMult)) RIPOSTE_COUNTER_MULT = c.riposteCounterMult;
+    if (Number.isFinite(c.guardDamageMult)) GUARD_DAMAGE_MULT = c.guardDamageMult;
+    if (Number.isFinite(c.defenseLogSize)) DEFENSE_LOG_SIZE = Math.max(1, Math.trunc(c.defenseLogSize));
+    if (Number.isFinite(c.fightStreakBaseChance)) FIGHT_STREAK_BASE_CHANCE = c.fightStreakBaseChance;
+    if (Number.isFinite(c.fightStreakStepChance)) FIGHT_STREAK_STEP_CHANCE = c.fightStreakStepChance;
+    if (Number.isFinite(c.fightStreakMaxChance)) FIGHT_STREAK_MAX_CHANCE = c.fightStreakMaxChance;
+    if (Number.isFinite(c.rangedGuardedMult)) RANGED_GUARDED_MULT = c.rangedGuardedMult;
+
+    const pos = c.positioning ?? {};
+    if (Number.isFinite(pos.fightVsFarMult)) FIGHT_VS_FAR_MULT = pos.fightVsFarMult;
+    if (Number.isFinite(pos.fightFromCoverMult)) FIGHT_FROM_COVER_MULT = pos.fightFromCoverMult;
+    if (Number.isFinite(pos.skillMeleeFromCoverMult)) SKILL_MELEE_FROM_COVER_MULT = pos.skillMeleeFromCoverMult;
+    if (Number.isFinite(pos.shootCrowdedMult)) SHOOT_CROWDED_MULT = pos.shootCrowdedMult;
+    if (Number.isFinite(pos.shootFarMult)) SHOOT_FAR_MULT = pos.shootFarMult;
+    if (Number.isFinite(pos.shootVsCoverMult)) SHOOT_VS_COVER_MULT = pos.shootVsCoverMult;
+    if (Number.isFinite(pos.skillRangedVsCoverMult)) SKILL_RANGED_VS_COVER_MULT = pos.skillRangedVsCoverMult;
+    if (Number.isFinite(pos.coverRangedTakeMult)) COVER_RANGED_TAKE_MULT = pos.coverRangedTakeMult;
+    if (Number.isFinite(pos.coverMeleeTakeMult)) COVER_MELEE_TAKE_MULT = pos.coverMeleeTakeMult;
+    if (Number.isFinite(pos.backlineScreenedMeleeMult)) BACKLINE_SCREENED_MELEE_MULT = pos.backlineScreenedMeleeMult;
+
+    const st = c.statuses ?? {};
+    if (Number.isFinite(st.maxStatusTurns)) MAX_STATUS_TURNS = Math.max(1, Math.trunc(st.maxStatusTurns));
+    if (Array.isArray(st.tickDamage) && st.tickDamage.length === 2) TICK_DAMAGE.splice(0, 2, ...st.tickDamage);
+    if (Number.isFinite(st.bleedShare)) BLEED_SHARE = st.bleedShare;
+    if (Number.isFinite(st.regenShare)) REGEN_SHARE = st.regenShare;
+    if (Number.isFinite(st.aphrodisiacMomentumDrain)) APHRODISIAC_MOMENTUM_DRAIN = st.aphrodisiacMomentumDrain;
+    if (st.confusedOdds) Object.assign(CONFUSED_ODDS, deepClone(st.confusedOdds));
+    if (Array.isArray(st.confusedDamage) && st.confusedDamage.length === 2) CONFUSED_DAMAGE.splice(0, 2, ...st.confusedDamage);
+
+    if (d.fleeMinRoll) Object.assign(FLEE_MIN_ROLL, deepClone(d.fleeMinRoll));
+    if (d.resolveVerdicts) Object.assign(RESOLVE_VERDICTS, deepClone(d.resolveVerdicts));
+    if (d.resolveMomentumGain) Object.assign(RESOLVE_MOMENTUM_GAIN, deepClone(d.resolveMomentumGain));
+    if (d.resolveCaps) Object.assign(RESOLVE_CAPS, deepClone(d.resolveCaps));
+    if (Number.isFinite(d.maxResolveStatusBonus)) MAX_RESOLVE_STATUS_BONUS = d.maxResolveStatusBonus;
+
+    if (typeof ec.defaultCurrency === 'string') DEFAULT_CURRENCY = ec.defaultCurrency;
+    if (Number.isFinite(ec.defaultRewardBase)) DEFAULT_REWARD_BASE = ec.defaultRewardBase;
+    if (ec.rewardMultiplier) Object.assign(REWARD_MULTIPLIER, deepClone(ec.rewardMultiplier));
+    if (ec.itemDropChance) Object.assign(ITEM_DROP_CHANCE, deepClone(ec.itemDropChance));
+    if (Number.isFinite(ec.itemHealCap)) ITEM_HEAL_CAP = ec.itemHealCap;
+    if (Number.isFinite(ec.minItemHealCap)) MIN_ITEM_HEAL_CAP = ec.minItemHealCap;
+    if (Number.isFinite(ec.offensiveItemBasePower)) ITEM_BASE_POWER = ec.offensiveItemBasePower;
+    if (Number.isFinite(ec.offensiveItemAreaMult)) ITEM_AREA_MULT = ec.offensiveItemAreaMult;
+    if (Number.isFinite(ec.defMitigationPerPoint)) DEF_MITIGATION_PER_POINT = ec.defMitigationPerPoint;
+    if (Number.isFinite(ec.maxTotalDef)) MAX_TOTAL_DEF = ec.maxTotalDef;
+    if (ec.gearTierRanges) Object.assign(GEAR_TIER_RANGES, deepClone(ec.gearTierRanges));
+}
+
+syncRulesFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncRulesFromMasterConfig);
 

@@ -15,6 +15,7 @@ import { selectReport } from './trackers/coverage.js';
 import { buildTrackerRequest, buildWorldPrompt } from './trackers/prompt.js';
 import { openCodex, openReply, removeWorldBar, renderWorldBar } from './worldUi.js';
 import { getActiveConnectionProfileId, getConnectionProfiles } from './profileSwitcher.js';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from './masterConfig.js';
 
 const PROMPT_KEY = 'momentum_world_state';
 const MAX_WAIT_MS = 120000;
@@ -38,6 +39,12 @@ export const WORLD_DEFAULTS = {
     pixelStyle: false,
     barOpen: false,
 };
+
+function syncWorldDefaultsFromMasterConfig(cfg = MASTER_CONFIG) {
+    if (cfg?.defaults?.world) Object.assign(WORLD_DEFAULTS, deepClone(cfg.defaults.world));
+}
+syncWorldDefaultsFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncWorldDefaultsFromMasterConfig);
 
 let getSettingsRef = () => ({ world: WORLD_DEFAULTS });
 let isInCombat = () => false;

@@ -21,6 +21,7 @@ import { familiarOffense, offensiveFields, offensiveLabel, itemStatus } from './
 import { readChanges, readImpacts } from './aiOutcomes.js';
 import * as M from './momentum.js';
 import * as R from './rules.js';
+import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
 import {
     assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
@@ -198,7 +199,13 @@ export function memberInflicts(state, member, { mode = 'melee' } = {}) {
 }
 
 const PRESET_SKILL_SCOPES = ['enemy', 'all', 'self', 'ally', 'party'];
-const MAX_PRESET_SKILLS = 12;
+let MAX_PRESET_SKILLS = 12;
+function syncCoreLimitsFromMaster(cfg = MASTER_CONFIG) {
+    const n = cfg?.balance?.momentum?.maxPresetSkills;
+    if (Number.isFinite(n)) MAX_PRESET_SKILLS = clamp(Math.trunc(n), 1, 30);
+}
+syncCoreLimitsFromMaster(MASTER_CONFIG);
+onMasterConfigChange(syncCoreLimitsFromMaster);
 
 function normalizeSkillTierIndex(raw) {
     if (typeof raw === 'number' && Number.isFinite(raw)) return clamp(Math.trunc(raw), 0, 2);
@@ -631,7 +638,7 @@ function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
     const actorId = actorFor(state, trimmed)?.id;
     const at = state.npcLevels.findIndex(entry => actorId && entry.actorId ? actorId === entry.actorId : identityKey(entry.name) === key);
     const prevXp = at >= 0 ? (state.npcLevels[at].xp ?? 0) : 0;
-    const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, 40 * lv - 1);
+    const nextXp = xp === null ? (at >= 0 && state.npcLevels[at].level === lv ? prevXp : 0) : clamp(Math.floor(Number(xp) || 0), 0, R.XP_PER_LV_STEP * lv - 1);
     // Keep the last rivalry after recruitment removes a former enemy
     // from the random encounter pool.
     const record = { name: trimmed, level: lv, xp: nextXp, ...(actorId ? { actorId } : {}) };
@@ -850,7 +857,7 @@ export function snapshotState(state) {
                 maxHp: member.maxHp,
                 ...(member.maxHp === 4 && Number.isFinite(member.clampedBaseHp) ? { clampedBaseHp: member.clampedBaseHp } : {}),
                 level: lv,
-                xp: member.pc ? state.xp : clamp(toInt(member.xp) ?? 0, 0, 40 * lv - 1),
+                xp: member.pc ? state.xp : clamp(toInt(member.xp) ?? 0, 0, R.XP_PER_LV_STEP * lv - 1),
                 lvBonus: member.lvBonus ?? 0,
                 stats: { ...stats },
                 ...(skills.length ? { skills: skills.map((sk) => ({ ...sk })) } : {}),
@@ -905,7 +912,7 @@ function applyCarry(state, carry) {
         return n === null ? fallback : clamp(n, lo, hi);
     };
     state.level = int(carry.level, 1, 2000, 1);
-    state.xp = int(carry.xp, 0, 40 * state.level - 1, 0);
+    state.xp = int(carry.xp, 0, R.XP_PER_LV_STEP * state.level - 1, 0);
     state.gold = int(carry.gold, 0, Number.MAX_SAFE_INTEGER, 0);
     if (R.rewardBase(carry.rewardBase)) {
         state.rewardBase = R.rewardBase(carry.rewardBase);
@@ -931,7 +938,7 @@ function applyCarry(state, carry) {
             if (!raw || typeof raw !== 'object') continue;
             const lv = int(raw.level, 1, 2000, 0);
             if (raw.actorId && actorFor(state, raw.name)?.id !== raw.actorId) continue;
-            if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, 40 * lv - 1, 0), raw);
+            if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, R.XP_PER_LV_STEP * lv - 1, 0), raw);
         }
     }
     if (Array.isArray(carry.npcRenames)) {
@@ -949,7 +956,7 @@ function applyCarry(state, carry) {
         member.level = member.pc ? state.level : int(from.level, 1, 2000, state.level);
         member.xp = member.pc
             ? state.xp
-            : int(from.xp, 0, 40 * member.level - 1, hasOwnLv ? 0 : Math.min(state.xp, 40 * member.level - 1));
+            : int(from.xp, 0, R.XP_PER_LV_STEP * member.level - 1, hasOwnLv ? 0 : Math.min(state.xp, R.XP_PER_LV_STEP * member.level - 1));
         member.stats = R.sanitizeStatsForLv(from.stats, member.level);
         member.skills = Array.isArray(from.skills) ? from.skills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS) : [];
         member.maxHp = int(from.maxHp, 1, 9999, member.maxHp);
@@ -1519,8 +1526,8 @@ function earnXp(state, count, events, underdogMult = 1) {
         const before = getMemberLv(member, state);
         let lv = before;
         let xp = Math.max(0, (member.pc ? state.xp : (member.xp ?? 0)) + count);
-        while (xp >= 40 * lv) {
-            xp -= 40 * lv;
+        while (xp >= R.XP_PER_LV_STEP * lv) {
+            xp -= R.XP_PER_LV_STEP * lv;
             lv++;
         }
         const prevStats = ensureMemberStats(member, state);
@@ -1682,8 +1689,8 @@ function startOrJoinEncounter(state, data, rng, events, index = 0, answered = nu
         say(events, 'info', `${cls} begins!`);
         if (ambush) say(events, 'bad', 'AMBUSH! The enemy strikes first!');
         if (playerAmbush) {
-            for (const m of standingStart) M.change(m, 25, events);
-            say(events, 'good', 'PLAYER AMBUSH! Caught the enemy off-guard (+25 Momentum; foes start OFF-BALANCE)!');
+            for (const m of standingStart) M.change(m, R.AMBUSH_MOMENTUM_GAIN, events);
+            say(events, 'good', `PLAYER AMBUSH! Caught the enemy off-guard (+${R.AMBUSH_MOMENTUM_GAIN} Momentum; foes start OFF-BALANCE)!`);
         }
     } else if (data.class || data.cls) {
         state.combat.cls = cls;
@@ -2659,7 +2666,7 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
     if (damage && member.guard) {
         const guardMult = characterStatsActive(state)
             ? R.defGuardMultiplier(memberEffectiveStats(state, member).def, getMemberLv(member, state))
-            : 0.5;
+            : R.GUARD_DAMAGE_MULT;
         damage *= guardMult;
         member.guard = false;
         why.push(`DEFEND ${times(guardMult)}`);
@@ -5037,7 +5044,8 @@ function reserve(state, text, index, events, decision = null) {
         p.rawRoll = rawRoll;
         p.fleeBonus = fleeBonus;
         p.roll = rawRoll + fleeBonus;
-        p.success = M.canFlee(c, a) && p.roll >= (c.cls === 'MINI-BOSS' ? 5 : 4);
+        const minRoll = c.cls === 'MINI-BOSS' ? (R.FLEE_MIN_ROLL.miniBoss ?? 5) : (R.FLEE_MIN_ROLL.normal ?? 4);
+        p.success = M.canFlee(c, a) && p.roll >= minRoll;
     }
 }
 
@@ -5082,7 +5090,7 @@ function strike(
         clearEngagementWith(state, e.name);
     }
     if (!fromItem && hasStatus(e, 'MARKED')) {
-        for (const m of participants) M.change(m, 10, events);
+        for (const m of participants) M.change(m, R.MARKED_HIT_MOMENTUM_BONUS, events);
     }
     const detailNotes = [`${base} ${times(scale)}`];
     if (team) detailNotes.push(`TEAM(${team.length}) ${times(teamMult)}`);
@@ -5597,7 +5605,7 @@ function skill(state, data, rng, events) {
 function guard(state, data, rng, events) {
     const actor = currentActor(state);
     actor.guard = true;
-    M.change(actor, 20, events);
+    M.change(actor, R.GUARD_MOMENTUM_GAIN, events);
     useTurn(state, actor, events);
 }
 function flee(state, data, rng, events) {
@@ -6511,11 +6519,11 @@ function doAttack(state, data, rng, events) {
 
     const enemyLv = attacker.level ?? getLv(state);
     const base = R.ATTACK_POWER[combat.cls];
-    let power = base * (all && targets.length > 1 ? 0.75 : 1);
+    let power = base * (all && targets.length > 1 ? R.SWEEP_DAMAGE_MULT : 1);
     const growth = 1 + R.ENEMY_GROWTH_PER_LV[combat.cls].attack * (enemyLv - 1);
     power *= growth;
     const why = [`${combat.cls} hits for ${Math.round(base * 100)}% of base max HP`];
-    if (all && targets.length > 1) why.push(`everyone at once ${times(0.75)}`);
+    if (all && targets.length > 1) why.push(`everyone at once ${times(R.SWEEP_DAMAGE_MULT)}`);
     if (growth !== 1) why.push(`LV ${enemyLv} ${times(growth)}`);
     const mod = (status, factor) => {
         if (hasStatus(attacker, status)) {
@@ -6683,7 +6691,7 @@ function doDefend(state, data, rng, events) {
             const spdMomBonus = characterStatsActive(state)
                 ? R.spdDefenseMomentumBonus(memberEffectiveStats(state, member).spd, getMemberLv(member, state), verdict)
                 : 0;
-            M.change(member, M.gain[verdict] + (creative ? 5 : 0) + spdMomBonus, events);
+            M.change(member, M.gain[verdict] + (creative ? R.VARIED_DEFENSE_BONUS : 0) + spdMomBonus, events);
             const triggerAlluringTease = () => {
                 if (!state.nsfw || isSweep || !hasStatus(member, 'ALLURING') || (verdict !== 'clean' && verdict !== 'counter')) {
                     return;
@@ -6777,7 +6785,7 @@ function doDefend(state, data, rng, events) {
                 triggerAlluringTease();
                 const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !counterBlocked;
                 if (verdict === 'counter' || riposteClean) {
-                    const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
+                    const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? R.RIPOSTE_COUNTER_MULT : R.COUNTER_DAMAGE_MULT;
                     if (riposteClean) useUp(member, 'RIPOSTE');
                     strike(
                         state,
@@ -6919,7 +6927,7 @@ function doDefend(state, data, rng, events) {
             triggerAlluringTease();
             const riposteClean = verdict === 'clean' && hasStatus(member, 'RIPOSTE') && !counterBlocked;
             if (verdict === 'counter' || riposteClean) {
-                const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? 0.75 : 0.5;
+                const counterMult = verdict === 'counter' && hasStatus(member, 'RIPOSTE') ? R.RIPOSTE_COUNTER_MULT : R.COUNTER_DAMAGE_MULT;
                 if (riposteClean) useUp(member, 'RIPOSTE');
                 strike(
                     state,
@@ -8089,7 +8097,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
         : remembered
           ? Math.max(remembered.level, formerFoe?.level ?? 0, explicitLv ?? 0)
           : (explicitLv ?? formerFoe?.level ?? pcLv);
-    const joinXp = remembered && remembered.level === joinLv ? clamp(remembered.xp ?? 0, 0, 40 * joinLv - 1) : 0;
+    const joinXp = remembered && remembered.level === joinLv ? clamp(remembered.xp ?? 0, 0, R.XP_PER_LV_STEP * joinLv - 1) : 0;
 
     const explicitBuild = R.normalizeStatBuild(data.build ?? data.archetype);
     const joinStats =
@@ -8103,7 +8111,7 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const pcBaseHp = memberBaseHp(pc);
     const lvBonus = R.HP_PER_LV * (joinLv - 1);
     const vitBonus = characterStatsActive(state) ? R.vitHpBonus(joinStats.vit) : lvBonus;
-    const defaultMaxHp = Math.max(4, Math.max(1, Math.round(pcBaseHp * 0.9)) + vitBonus);
+    const defaultMaxHp = Math.max(4, Math.max(1, Math.round(pcBaseHp * R.COMPANION_HP_SHARE)) + vitBonus);
     const hpCap = uncapped ? 9999 : Math.max(Math.round(pc.maxHp * 1.5), Math.round((pcBaseHp + Math.max(lvBonus, vitBonus)) * 1.5));
     const maxHp = clamp(toInt(data.maxHp) ?? defaultMaxHp, 1, hpCap);
     const requestedJoinPos = R.normalizePosition(data.pos ?? data.position ?? data.formation);
@@ -9183,7 +9191,7 @@ function applyFix(state, fix, rng, events, index = -1) {
                 const prevMax = target.maxHp;
                 target.level = newLv;
                 target.stats = nextStats;
-                target.xp = clamp(target.xp ?? 0, 0, 40 * newLv - 1);
+                target.xp = clamp(target.xp ?? 0, 0, R.XP_PER_LV_STEP * newLv - 1);
                 target.maxHp = Math.max(4, baseHp + vitBonus);
                 target.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, target.maxHp - 1));
                 const deltaHp = target.maxHp - prevMax;
@@ -10954,7 +10962,7 @@ function encounterOnUser(state, message, index, rules, { ambushes = true } = {})
         );
         if (eligibleNemeses.length) {
             const nemRng = makeRng(hashString(`nemesis|${rollSeed}|${result.roll}|${message.send_date ?? message.mes ?? ''}`));
-            if (nemRng() < 0.2) {
+            if (nemRng() < R.NEMESIS_RETURN_CHANCE) {
                 const picked = eligibleNemeses[Math.floor(nemRng() * eligibleNemeses.length)];
                 result.nemesis = { name: picked.name, outcome: picked.outcome };
             }

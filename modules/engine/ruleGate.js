@@ -5,6 +5,7 @@
 
 import { activeEnemies, hashString, makeRng, previewTurn } from './core.js';
 import { hasParentheticalDirection } from './text.js';
+import { MASTER_CONFIG } from '../masterConfig.js';
 
 export const RULE_PHASES = [
     'story',
@@ -29,6 +30,18 @@ const BLOCK =
     /<!--\s*Momentum rules:\s*([^>]*?)\s*-->((?:(?!<!--\s*Momentum rules:)[\s\S])*?)<!--\s*\/\s*Momentum rules\s*-->[ \t]*(\n?)/gi;
 const LONE_MARKER = /<!--\s*\/?\s*Momentum rules\b[^>]*-->[ \t]*\n?/gi;
 
+function applyConfiguredGateOverrides(phases) {
+    const rg = MASTER_CONFIG.prompts?.ruleGates;
+    if (!rg) return phases;
+    if (Array.isArray(rg.alwaysKeepPhases)) {
+        for (const p of rg.alwaysKeepPhases) if (typeof p === 'string' && p) phases.add(p);
+    }
+    if (Array.isArray(rg.forceDisablePhases)) {
+        for (const p of rg.forceDisablePhases) if (typeof p === 'string' && p) phases.delete(p);
+    }
+    return phases;
+}
+
 /**
  * What the next reply has to do, as rule phases.
  * @param {object} state engine state
@@ -43,6 +56,9 @@ export function rulePhases(
 ) {
     const phases = new Set();
     if (state?.gameOver || state?.paused) return phases;
+    const ecchiChance = Number.isFinite(MASTER_CONFIG.prompts?.ruleGates?.ecchiChance)
+        ? MASTER_CONFIG.prompts.ruleGates.ecchiChance
+        : 1 / 6;
     const combat = state?.combat;
     if (!combat) {
         phases.add('story');
@@ -55,9 +71,9 @@ export function rulePhases(
             }
         }
         if (!trimDirector || hasParentheticalDirection(playerMessage)) phases.add('director');
-        if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < 1 / 6) phases.add('ecchi');
+        if (!trimDirector || makeRng(hashString(`ecchi|${messageIndex}`))() < ecchiChance) phases.add('ecchi');
         if (state?.aftermath) phases.add('aftermath');
-        return phases;
+        return applyConfiguredGateOverrides(phases);
     }
     // Pure AI has its own event format and difficulty cues in the live prompt.
     if (state.aiOutcomes) return phases;
@@ -78,7 +94,7 @@ export function rulePhases(
         if (!trimStatusRef) phases.add('status_ref');
     }
     if (!activeEnemies(state).length) phases.add('aftermath');
-    return phases;
+    return applyConfiguredGateOverrides(phases);
 }
 
 function parsePhases(list) {

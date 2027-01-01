@@ -4,6 +4,7 @@
 import { PLACEHOLDER_NAMES } from './npcIdentity.js';
 import { identityKey, nameKey } from './text.js';
 import * as R from './rules.js';
+import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const toInt = (value) => {
@@ -11,12 +12,24 @@ const toInt = (value) => {
     return Number.isFinite(number) ? Math.round(number) : null;
 };
 
-export const MAX_SHOPS = 60;
-export const MAX_SHOP_STOCK = 40;
-export const MAX_SHOP_BUYBACK = 20;
+export let MAX_SHOPS = 60;
+export let MAX_SHOP_STOCK = 40;
+export let MAX_SHOP_BUYBACK = 20;
 export const MAX_BAG_ITEM_QTY = 999;
-export const DEFAULT_RESTOCK_DAYS = 3;
-export const DEFAULT_BUYBACK_RATE = 0.5;
+export let DEFAULT_RESTOCK_DAYS = 3;
+export let DEFAULT_BUYBACK_RATE = 0.5;
+
+function syncShopsFromMasterConfig(cfg = MASTER_CONFIG) {
+    const sh = cfg?.balance?.economy?.shops;
+    if (!sh) return;
+    if (Number.isFinite(sh.maxShops)) MAX_SHOPS = clamp(Math.trunc(sh.maxShops), 5, 200);
+    if (Number.isFinite(sh.maxShopStock)) MAX_SHOP_STOCK = clamp(Math.trunc(sh.maxShopStock), 5, 100);
+    if (Number.isFinite(sh.maxShopBuyback)) MAX_SHOP_BUYBACK = clamp(Math.trunc(sh.maxShopBuyback), 5, 60);
+    if (Number.isFinite(sh.defaultRestockDays)) DEFAULT_RESTOCK_DAYS = clamp(Math.trunc(sh.defaultRestockDays), 1, 365);
+    if (Number.isFinite(sh.defaultBuybackRate)) DEFAULT_BUYBACK_RATE = clamp(sh.defaultBuybackRate, 0.05, 1);
+}
+syncShopsFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncShopsFromMasterConfig);
 
 const VALID_SLOTS = new Set(['item', 'weapon', 'ranged', 'armor', 'accessory']);
 const VALID_TIERS = new Set(['common', 'uncommon', 'rare', 'epic', 'legendary']);

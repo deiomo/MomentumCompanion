@@ -3,7 +3,9 @@
 // The catch-all theme keeps the old "Vanilla" weight, so about two in five random encounters
 // leave the kink to the AI.
 
-export const VANILLA_THEME = 'Pervert that fits within context';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from '../masterConfig.js';
+
+export let VANILLA_THEME = 'Pervert that fits within context';
 
 /** Theme texts that were renamed: old text → new, so a theme unticked under its old name stays off. */
 export const RENAMED_NSFW_THEMES = { 'Vanilla / whatever you feel fits within context': VANILLA_THEME };
@@ -59,3 +61,24 @@ export const NSFW_THEMES = [
     { text: 'invisible hands', weight: 1 },
     { text: VANILLA_THEME, weight: 28 },
 ];
+
+function syncNsfwThemesFromMasterConfig(cfg = MASTER_CONFIG) {
+    const fl = cfg?.prompts?.flavor;
+    if (!fl) return;
+    if (typeof fl.vanillaThemeText === 'string' && fl.vanillaThemeText.trim()) {
+        VANILLA_THEME = fl.vanillaThemeText.trim();
+        RENAMED_NSFW_THEMES['Vanilla / whatever you feel fits within context'] = VANILLA_THEME;
+        RENAMED_NSFW_THEMES['Pervert that fits within context'] = VANILLA_THEME;
+    }
+    if (Array.isArray(fl.nsfwThemes) && fl.nsfwThemes.length > 0) {
+        NSFW_THEMES.splice(
+            0,
+            NSFW_THEMES.length,
+            ...fl.nsfwThemes
+                .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+                .map((t) => ({ text: t.text.trim(), weight: Math.max(0, Number(t.weight) || 1) })),
+        );
+    }
+}
+syncNsfwThemesFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncNsfwThemesFromMasterConfig);

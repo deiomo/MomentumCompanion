@@ -7,6 +7,7 @@ import { redactNames } from '../engine/npcIdentity.js';
 import { profile, labels, placeProfile } from './profiles.js';
 import { labelIndex, shortName } from './core.js';
 import { isMentioned, placeLinks } from './references.js';
+import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
 export { isMentioned } from './references.js';
 
 function mentionedNpcs(list, text, lookup) {
@@ -30,7 +31,7 @@ const example = {
     "news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
 };
 
-function trackerInstructions(settings) {
+export function buildDefaultTrackerInstructions(settings = {}) {
     const fields = selectReport(example, settings);
     if (settings.trackProfiles === false) {
         delete fields.npcs;
@@ -62,7 +63,15 @@ update from the newest message with stated or clearly implied facts, exact names
     return lines.join('\n');
 }
 
-export const TRACKER_INSTRUCTIONS = trackerInstructions({});
+function trackerInstructions(settings = {}) {
+    const tr = MASTER_CONFIG.prompts?.tracker ?? {};
+    const override = typeof tr.systemPromptOverride === 'string' ? tr.systemPromptOverride.trim() : '';
+    const extra = typeof tr.extraInstructions === 'string' ? tr.extraInstructions.trim() : '';
+    const base = override || buildDefaultTrackerInstructions(settings);
+    return extra ? `${base}\n\n${extra}` : base;
+}
+
+export let TRACKER_INSTRUCTIONS = trackerInstructions({});
 
 function knownLine(label, list, describe) {
     if (!list.length) return `${label}: none yet`;
@@ -151,10 +160,21 @@ function byTier(list, majors, minors) {
     return [...list.filter((npc) => npc.major !== false).slice(0, majors), ...list.filter((npc) => npc.major === false).slice(0, minors)];
 }
 
-const MAX_MENTIONED_NPCS = 4;
-const MAX_MENTIONED_PLACES = 2;
-const MAX_KNOWN_MAJORS = 50;
-const MAX_RECENT_MINORS = 10;
+let MAX_MENTIONED_NPCS = 4;
+let MAX_MENTIONED_PLACES = 2;
+let MAX_KNOWN_MAJORS = 50;
+let MAX_RECENT_MINORS = 10;
+
+function syncTrackerPromptFromMasterConfig(cfg = MASTER_CONFIG) {
+    const tr = cfg?.prompts?.tracker ?? {};
+    if (Number.isFinite(tr.maxMentionedNpcs)) MAX_MENTIONED_NPCS = Math.max(0, Math.trunc(tr.maxMentionedNpcs));
+    if (Number.isFinite(tr.maxMentionedPlaces)) MAX_MENTIONED_PLACES = Math.max(0, Math.trunc(tr.maxMentionedPlaces));
+    if (Number.isFinite(tr.maxKnownMajors)) MAX_KNOWN_MAJORS = Math.max(0, Math.trunc(tr.maxKnownMajors));
+    if (Number.isFinite(tr.maxRecentMinors)) MAX_RECENT_MINORS = Math.max(0, Math.trunc(tr.maxRecentMinors));
+    TRACKER_INSTRUCTIONS = trackerInstructions({});
+}
+syncTrackerPromptFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncTrackerPromptFromMasterConfig);
 
 /**
  * The world block the story AI reads before each reply.

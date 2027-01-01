@@ -2,8 +2,16 @@
 // the corner, and it remembers where it was. Phones always keep it docked above the chat box.
 
 import { notifyHudCutout } from './visualFx.js';
+import { MASTER_CONFIG, onMasterConfigChange } from './masterConfig.js';
 
-const DEFAULT_WIDTH = 440;
+let DEFAULT_WIDTH = 440;
+function syncHudWindowFromMasterConfig(cfg = MASTER_CONFIG) {
+    const w = cfg?.visuals?.hudLayout?.floatingDefaultWidth;
+    if (Number.isFinite(w) && w >= 280) DEFAULT_WIDTH = Math.trunc(w);
+}
+syncHudWindowFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncHudWindowFromMasterConfig);
+
 const MIN_VISIBLE = 48;
 // The same breakpoint as the phone layout in style.css.
 const DESKTOP = '(min-width: 701px) and (min-height: 561px)';

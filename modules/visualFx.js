@@ -1,3 +1,5 @@
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from './masterConfig.js';
+
 export const DEFAULT_VISUAL_THEME = 'classic';
 export const VISUAL_THEMES = {
     [DEFAULT_VISUAL_THEME]: 'Classic (default)',
@@ -6,9 +8,12 @@ export const VISUAL_THEMES = {
 // Old theme ids that live on in saved settings.
 const RENAMED_THEMES = { undertale: 'classic', starfall: 'duskfall' };
 
-const ENCOUNTER_MS = 1300;
-const DEFENSE_MS = 650;
-const RESULT_MS = 2300;
+let ENCOUNTER_MS = 1300;
+let DEFENSE_MS = 650;
+let RESULT_MS = 2300;
+let ENCOUNTER_BURST_COUNT = 14;
+let VICTORY_BURST_COUNT = 28;
+let OTHER_RESULT_BURST_COUNT = 12;
 
 // Ambient particles per battle class: more and busier as the stakes rise.
 const AMBIENT_PARTICLES = {
@@ -18,10 +23,28 @@ const AMBIENT_PARTICLES = {
     'CLIMAX BATTLE': 26,
 };
 
+function syncVisualFxFromMasterConfig(cfg = MASTER_CONFIG) {
+    const fx = cfg?.visuals?.fx;
+    if (!fx) return;
+    if (Number.isFinite(fx.encounterMs)) ENCOUNTER_MS = Math.max(100, Math.trunc(fx.encounterMs));
+    if (Number.isFinite(fx.defenseMs)) DEFENSE_MS = Math.max(100, Math.trunc(fx.defenseMs));
+    if (Number.isFinite(fx.resultMs)) RESULT_MS = Math.max(100, Math.trunc(fx.resultMs));
+    if (Number.isFinite(fx.encounterBurstCount)) ENCOUNTER_BURST_COUNT = Math.max(0, Math.trunc(fx.encounterBurstCount));
+    if (Number.isFinite(fx.victoryBurstCount)) VICTORY_BURST_COUNT = Math.max(0, Math.trunc(fx.victoryBurstCount));
+    if (Number.isFinite(fx.otherResultBurstCount)) OTHER_RESULT_BURST_COUNT = Math.max(0, Math.trunc(fx.otherResultBurstCount));
+    if (fx.ambientParticles) {
+        Object.assign(AMBIENT_PARTICLES, deepClone(fx.ambientParticles));
+        ambientKey = null;
+    }
+}
+
 let overlayRoot = null;
 let backdrop = null;
 let ambientKey = null;
 const timers = {};
+
+syncVisualFxFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncVisualFxFromMasterConfig);
 
 export function resolveVisualTheme(theme) {
     if (typeof theme === 'string' && Object.hasOwn(RENAMED_THEMES, theme)) return RENAMED_THEMES[theme];
@@ -191,25 +214,35 @@ function playEffect(el, key, durationMs, className = 'active') {
     timers[key] = setTimeout(() => el.classList.remove(className), durationMs);
 }
 
-function triggerEncounter() {
+export function triggerEncounter() {
     const root = ensureOverlayRoot();
-    fillParticles(root.querySelector('.momentum-fx-burst'), 14, burstVars(18, 34));
+    fillParticles(root.querySelector('.momentum-fx-burst'), ENCOUNTER_BURST_COUNT, burstVars(18, 34));
     playEffect(root.querySelector('.momentum-fx-encounter'), 'encounter', ENCOUNTER_MS);
 }
 
-function triggerDefense() {
+export function triggerDefense() {
     const root = ensureOverlayRoot();
     playEffect(root.querySelector('.momentum-fx-impact'), 'impact', DEFENSE_MS);
     playEffect(document.getElementById('chat') || document.body, 'shake', DEFENSE_MS, 'momentum-defense-shake');
 }
 
-function triggerResult(kind) {
+export function triggerResult(kind) {
     const root = ensureOverlayRoot();
     const resultEl = root.querySelector('.momentum-fx-result');
     resultEl.dataset.kind = kind;
-    const labels = { victory: 'Victory', escape: 'Escaped', truce: 'Truce', surrender: 'Surrendered' };
+    const banners = MASTER_CONFIG.uiText?.banners ?? {};
+    const labels = {
+        victory: banners.fxVictory ?? 'Victory',
+        escape: banners.fxEscape ?? 'Escaped',
+        truce: banners.fxTruce ?? 'Truce',
+        surrender: banners.fxSurrender ?? 'Surrendered',
+    };
     resultEl.querySelector('.momentum-fx-banner').textContent = labels[kind] ?? '';
-    fillParticles(root.querySelector('.momentum-fx-result-burst'), kind === 'victory' ? 28 : 12, burstVars(20, 44));
+    fillParticles(
+        root.querySelector('.momentum-fx-result-burst'),
+        kind === 'victory' ? VICTORY_BURST_COUNT : OTHER_RESULT_BURST_COUNT,
+        burstVars(20, 44),
+    );
     playEffect(resultEl, 'result', RESULT_MS);
 }
 

@@ -2,6 +2,7 @@ import { canonicalName, redactNames } from './npcIdentity.js';
 import { formatShopPromptLine } from './shops.js';
 import { offensiveLabel } from './offensiveItems.js';
 import { intentPrompt } from './interpretation.js';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from '../masterConfig.js';
 import {
     CHECK_ACT_RE,
     activeEnemies,
@@ -316,6 +317,15 @@ export const WBU_PARAGRAPH_DENSITY_PROMPTS = {
         '## rule: paragraph density — adaptive\n' +
         'match narration sentences per paragraph to the beat (dialogue lines exempt): **reactive** 1–2, **developmental/transitional** 1–5, **climax** 1–8.',
 };
+
+function syncPromptTablesFromMasterConfig(cfg = MASTER_CONFIG) {
+    const p = cfg?.prompts;
+    if (!p) return;
+    if (p.responseLength) Object.assign(WBU_RESPONSE_LENGTH_PROMPTS, deepClone(p.responseLength));
+    if (p.paragraphDensity) Object.assign(WBU_PARAGRAPH_DENSITY_PROMPTS, deepClone(p.paragraphDensity));
+}
+syncPromptTablesFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncPromptTablesFromMasterConfig);
 
 const WBU_PARAGRAPH_DENSITY_ID_TO_MODE = {
     '92bf6795-e467-4ad3-a315-66d9160207df': 'minimal',
@@ -1115,6 +1125,13 @@ export function normalizePromptOverrides(raw) {
     return out;
 }
 
+function effectivePromptOverrides(promptOverrides) {
+    return {
+        ...normalizePromptOverrides(MASTER_CONFIG.prompts?.engineSections),
+        ...normalizePromptOverrides(promptOverrides),
+    };
+}
+
 function resolveOverride(overrides, key, fallback) {
     const custom = overrides && typeof overrides[key] === 'string' ? overrides[key].trim() : '';
     return custom || fallback;
@@ -1318,16 +1335,17 @@ export function getPromptSectionDefaults(state, { storyChoices = true, presetPro
             ? Boolean(storyChoices)
             : !Array.isArray(presetPrompts) ||
               !presetPrompts.some((p) => p?.identifier === 'momentum-choices' && p.enabled === false);
+    const masterSec = normalizePromptOverrides(MASTER_CONFIG.prompts?.engineSections);
     return {
-        header: defaultHeaderLine(s),
-        storyRules: defaultStoryRulesLine(s),
-        combatOpen: defaultCombatOpenLine(s),
-        aftermath: defaultAftermathLine(s, { choicesActive }),
-        combatArena: defaultCombatArenaLine(s),
-        defenseJudge: defaultDefenseJudgeLine(),
-        enemyTactics: defaultEnemyTacticsLine(s, { hasOpenings: false }),
-        storyExtra: '',
-        combatExtra: '',
+        header: masterSec.header || defaultHeaderLine(s),
+        storyRules: masterSec.storyRules || defaultStoryRulesLine(s),
+        combatOpen: masterSec.combatOpen || defaultCombatOpenLine(s),
+        aftermath: masterSec.aftermath || defaultAftermathLine(s, { choicesActive }),
+        combatArena: masterSec.combatArena || defaultCombatArenaLine(s),
+        defenseJudge: masterSec.defenseJudge || defaultDefenseJudgeLine(),
+        enemyTactics: masterSec.enemyTactics || defaultEnemyTacticsLine(s, { hasOpenings: false }),
+        storyExtra: masterSec.storyExtra || '',
+        combatExtra: masterSec.combatExtra || '',
     };
 }
 
@@ -1343,7 +1361,7 @@ function storyLines(
         promptOverrides = null,
     } = {},
 ) {
-    const overrides = normalizePromptOverrides(promptOverrides);
+    const overrides = effectivePromptOverrides(promptOverrides);
     storyChoices = s.turnChoices ?? storyChoices;
     const choicesActive =
         storyChoices !== null
@@ -1587,7 +1605,7 @@ function statePrompt(
         promptOverrides = null,
     } = {},
 ) {
-    const overrides = normalizePromptOverrides(promptOverrides);
+    const overrides = effectivePromptOverrides(promptOverrides);
     if (s.paused) {
         const pausedNsfw = Boolean(s?.nsfw || s?.suppressBloodied || hasHornyEnemiesPrompt(presetPrompts));
         return [

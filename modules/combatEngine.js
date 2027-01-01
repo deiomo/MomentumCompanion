@@ -33,6 +33,7 @@ import { activeSpottedEncounter } from './sceneBadges.js';
 import { handleHudKey, renderHud, renderMessageResults, removeHud } from './engineHud.js';
 import { openShopScreen } from './shopUi.js';
 import { canFloat, defaultRect } from './hudWindow.js';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from './masterConfig.js';
 
 const PROMPT_KEY = 'momentum_engine_state';
 let tagCache = new WeakMap();
@@ -68,6 +69,16 @@ export const ENGINE_DEFAULTS = {
     hudSkin: 'classic',
     hudWindow: { x: null, y: null, w: null, h: null },
 };
+
+function syncEngineDefaultsFromMasterConfig(cfg = MASTER_CONFIG) {
+    const d = cfg?.defaults;
+    if (!d) return;
+    if (d.engine) Object.assign(ENGINE_DEFAULTS, deepClone(d.engine));
+    if (d.encounters) ENGINE_DEFAULTS.encounters = { ...ENCOUNTER_DEFAULTS, ...deepClone(d.encounters) };
+    if (d.nsfw) ENGINE_DEFAULTS.nsfw = { ...NSFW_DEFAULTS, off: [], ...deepClone(d.nsfw) };
+}
+syncEngineDefaultsFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncEngineDefaultsFromMasterConfig);
 
 export const SHRINK_MODES = ['phone', 'always', 'never'];
 export const HUD_SKINS = ['classic', 'slate', 'duskfall'];

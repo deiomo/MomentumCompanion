@@ -1,6 +1,7 @@
 // The player's command is the only source of tier, cost and intended target.
 import { rosterMatches } from './text.js';
 import { canBuildResolve } from './rules.js';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from '../masterConfig.js';
 
 const PC_TARGET_ALIASES = new Set(['you', 'pc', 'player', 'user', 'me', '{{user}}']);
 
@@ -47,10 +48,35 @@ export const tiers = [
 ];
 export const awards = { 'NORMAL BATTLE': 10, 'MINI-BOSS': 25, BOSS: 60, 'CLIMAX BATTLE': 100 };
 export const gain = { miss: 5, glancing: 10, hit: 15, critical: 20, full: -10, clean: 15, counter: 20 };
-export const affordable = (actor, level, tier) => actor.momentum >= tier.cost && (tier.cost < 100 || level >= 3);
+export let MAX_MOMENTUM = 100;
+export let EDGED_MOMENTUM_CAP = 75;
+export let ULTIMATE_MIN_LEVEL = 3;
+let normalSurrenderLine = 25;
+let miniBossSurrenderLine = 20;
+
+function syncMomentumFromMasterConfig(cfg = MASTER_CONFIG) {
+    const m = cfg?.balance?.momentum ?? {};
+    const p = cfg?.balance?.party ?? {};
+    const d = cfg?.balance?.diplomacy ?? {};
+    if (Array.isArray(m.tiers) && m.tiers.length === 3) {
+        tiers.splice(0, 3, ...deepClone(m.tiers));
+    }
+    if (p.xpAwards) Object.assign(awards, deepClone(p.xpAwards));
+    if (m.gain) Object.assign(gain, deepClone(m.gain));
+    if (Number.isFinite(m.maxMomentum)) MAX_MOMENTUM = Math.max(1, Math.trunc(m.maxMomentum));
+    if (Number.isFinite(m.edgedMomentumCap)) EDGED_MOMENTUM_CAP = Math.max(1, Math.trunc(m.edgedMomentumCap));
+    if (Number.isFinite(m.ultimateMinLevel)) ULTIMATE_MIN_LEVEL = Math.max(1, Math.trunc(m.ultimateMinLevel));
+    if (Number.isFinite(d.surrenderLines?.normal)) normalSurrenderLine = d.surrenderLines.normal;
+    if (Number.isFinite(d.surrenderLines?.miniBoss)) miniBossSurrenderLine = d.surrenderLines.miniBoss;
+}
+syncMomentumFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncMomentumFromMasterConfig);
+
+export const affordable = (actor, level, tier) =>
+    actor.momentum >= tier.cost && (tier !== tiers[2] || level >= ULTIMATE_MIN_LEVEL);
 export const ordinary = (cls) => ['NORMAL BATTLE', 'MINI-BOSS'].includes(cls);
 export const surrenderLine = (cls, flag) =>
-    flag === false ? 0 : cls === 'NORMAL BATTLE' ? 25 : cls === 'MINI-BOSS' || flag === true ? 20 : 0;
+    flag === false ? 0 : cls === 'NORMAL BATTLE' ? normalSurrenderLine : cls === 'MINI-BOSS' || flag === true ? miniBossSurrenderLine : 0;
 export const canDemand = (e) =>
     Boolean(e && e.state === 'active' && (((e.resolve ?? 0) >= 100 && !e.noResolve) || e.hp * 100 <= e.line * e.maxHp));
 export const canFlee = (c, actor = null) =>
@@ -65,13 +91,13 @@ export function change(member, delta, events, { raw = false } = {}) {
         if (member.statuses?.CHILLED > 0) amount = Math.round(amount * 0.5);
         if (member.statuses?.AROUSED > 0) amount += 5;
     }
-    const cap = !raw && member.statuses?.EDGED > 0 ? 75 : 100;
+    const cap = !raw && member.statuses?.EDGED > 0 ? EDGED_MOMENTUM_CAP : MAX_MOMENTUM;
     const before = member.momentum;
     member.momentum = Math.min(cap, Math.max(0, before + amount));
     const actual = member.momentum - before;
     events.push({
         kind: actual > 0 ? 'good' : actual < 0 ? 'bad' : 'info',
-        text: `${member.name} · ${actual >= 0 ? '+' : ''}${actual} Momentum (${member.momentum}/100)`,
+        text: `${member.name} · ${actual >= 0 ? '+' : ''}${actual} Momentum (${member.momentum}/${MAX_MOMENTUM})`,
     });
 }
 export function extractPosPrefix(text) {

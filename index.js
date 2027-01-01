@@ -13,17 +13,19 @@ import { continueInNewChat } from './modules/carryOver.js';
 import { showDebugInfo } from './modules/debugInfo.js';
 import { IDLE_STATE, parseCombatState } from './modules/combatState.js';
 import { WORLD_DEFAULTS, getCodexSummary, getWorldScene, getWorldZone, initWorld, onWorldMessageReceived, refreshWorld, setTrackingOptionsHandler, showCodex, worldInterceptor } from './modules/worldTrackers.js';
+import { MASTER_CONFIG, applyMasterVisualStyles, deepClone, onMasterConfigChange } from './modules/masterConfig.js';
 
 const EXTENSION_NAME = 'momentum-companion';
 
 const DEFAULT_SETTINGS = {
-    enabled: true,
+    enabled: MASTER_CONFIG.defaults?.enabled ?? true,
     modelSwitcher: {
         enabled: false,
         storyProfile: 'Story',
         combatProfile: 'Combat',
         keepStoryClasses: ['BOSS', 'CLIMAX BATTLE'],
         showToast: false,
+        ...deepClone(MASTER_CONFIG.defaults?.modelSwitcher ?? {}),
     },
     audio: {
         enabled: true,
@@ -37,6 +39,7 @@ const DEFAULT_SETTINGS = {
             truce: '',
             gameOver: '',
         },
+        ...deepClone(MASTER_CONFIG.defaults?.audio ?? {}),
     },
     visualFx: {
         enabled: true,
@@ -46,10 +49,19 @@ const DEFAULT_SETTINGS = {
         ambientOverlays: true,
         resultEffects: true,
         blackSides: true,
+        ...deepClone(MASTER_CONFIG.defaults?.visualFx ?? {}),
     },
     engine: { ...ENGINE_DEFAULTS },
     world: { ...WORLD_DEFAULTS },
 };
+
+onMasterConfigChange((cfg) => {
+    if (cfg?.defaults?.modelSwitcher) Object.assign(DEFAULT_SETTINGS.modelSwitcher, deepClone(cfg.defaults.modelSwitcher));
+    if (cfg?.defaults?.audio) Object.assign(DEFAULT_SETTINGS.audio, deepClone(cfg.defaults.audio));
+    if (cfg?.defaults?.visualFx) Object.assign(DEFAULT_SETTINGS.visualFx, deepClone(cfg.defaults.visualFx));
+    DEFAULT_SETTINGS.engine = { ...ENGINE_DEFAULTS };
+    DEFAULT_SETTINGS.world = { ...WORLD_DEFAULTS };
+});
 
 let currentState = IDLE_STATE;
 const stoppedMessages = new WeakSet();
@@ -720,6 +732,7 @@ function migrateDefaults(settings) {
 }
 
 async function init() {
+    applyMasterVisualStyles();
     migrateDefaults(getSettings());
     setTrackingOptionsHandler(() => showTrackerOptions(getSettings));
     initEngine(getSettings, {

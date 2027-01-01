@@ -3,6 +3,7 @@
 // told to start a fight when the roll hits. Pure (no SillyTavern imports), so it's tested.
 
 import { NSFW_THEMES, migrateNsfwOff } from './nsfwThemes.js';
+import { MASTER_CONFIG, deepClone, onMasterConfigChange } from '../masterConfig.js';
 import {
     MAX_COMPANIONS,
     clampMaxCompanions,
@@ -55,6 +56,8 @@ export function nsfwThemeList(nsfw) {
     return [...NSFW_THEMES.filter((theme) => !off.has(theme.text)), ...parseWeightedList(nsfw?.mine)];
 }
 
+let foeCountWeights = [8, 4, 3, 2, 1];
+
 /**
  * Builds the weighted random-encounter foe count table for a given companion limit:
  * 3 companions (default) → 1..4 enemies + 5+ horde; 4 companions → 1..5 enemies + 6+ horde, etc.
@@ -62,7 +65,7 @@ export function nsfwThemeList(nsfw) {
 export function foeCountsForCompanions(maxCompanions = MAX_COMPANIONS) {
     const maxEnemies = maxEnemiesForCompanions(maxCompanions);
     const hordeMin = hordeThresholdForCompanions(maxCompanions);
-    const baseWeights = [0, 8, 4, 3, 2];
+    const baseWeights = [0, foeCountWeights[0] ?? 8, foeCountWeights[1] ?? 4, foeCountWeights[2] ?? 3, foeCountWeights[3] ?? 2];
     const counts = [];
     for (let n = 1; n <= maxEnemies; n++) {
         counts.push({
@@ -72,7 +75,7 @@ export function foeCountsForCompanions(maxCompanions = MAX_COMPANIONS) {
     }
     counts.push({
         text: `a horde (${hordeMin}+ foes fought as one enemy, "size":"horde")`,
-        weight: 1,
+        weight: foeCountWeights[4] ?? 1,
     });
     return counts;
 }
@@ -97,12 +100,12 @@ export const RANDOM_ENCOUNTER_TIERS = [
 ];
 
 /** Chance that a non-ambush solo ("1 enemy") random encounter spawns as a wandering MINI-BOSS elite/monster. */
-export const SOLO_MINIBOSS_CHANCE = 0.12;
+export let SOLO_MINIBOSS_CHANCE = 0.12;
 /** Enemy surprise chance on Mixed and Classic rolls, when automatic ambushes are enabled. */
-export const ON_FIELD_AMBUSH_CHANCE = 0.1;
+export let ON_FIELD_AMBUSH_CHANCE = 0.1;
 /** Random turn range an On-Field Encounter roams/lurks nearby before moving on (2–4 turns). */
-export const ON_FIELD_MIN_TURNS = 2;
-export const ON_FIELD_MAX_TURNS = 4;
+export let ON_FIELD_MIN_TURNS = 2;
+export let ON_FIELD_MAX_TURNS = 4;
 
 const RANDOM_TIER_NOTES = {
     rookie: 'threat tier is "rookie" (-1 LV lesser/green foe — add `"tier":"rookie"`)',
@@ -111,7 +114,50 @@ const RANDOM_TIER_NOTES = {
 };
 
 /** How many replies the AI may hold a rolled encounter (for a scene it shouldn't break). */
-export const HOLD_REPLIES = 2;
+export let HOLD_REPLIES = 2;
+
+function syncEncountersFromMasterConfig(cfg = MASTER_CONFIG) {
+    const enc = cfg?.balance?.encounters ?? {};
+    const defEnc = cfg?.defaults?.encounters;
+    const defNsfw = cfg?.defaults?.nsfw;
+    const fl = cfg?.prompts?.flavor ?? {};
+
+    if (enc.modes) Object.assign(ENCOUNTER_MODES, deepClone(enc.modes));
+    if (defEnc) Object.assign(ENCOUNTER_DEFAULTS, deepClone(defEnc));
+    if (defNsfw) Object.assign(NSFW_DEFAULTS, deepClone(defNsfw));
+    if (Array.isArray(enc.foeCountWeights) && enc.foeCountWeights.length >= 5) {
+        foeCountWeights = enc.foeCountWeights.map((w) => Math.max(0, Number(w) || 0));
+    }
+    const rebuilt = foeCountsForCompanions(MAX_COMPANIONS);
+    FOE_COUNTS.splice(0, FOE_COUNTS.length, ...rebuilt);
+
+    if (Array.isArray(fl.encounterFlavors) && fl.encounterFlavors.length > 0) {
+        ENCOUNTER_FLAVORS.splice(
+            0,
+            ENCOUNTER_FLAVORS.length,
+            ...fl.encounterFlavors
+                .filter((f) => f && typeof f.text === 'string' && f.text.trim())
+                .map((f) => ({ text: f.text.trim(), weight: Math.max(0, Number(f.weight) || 1) })),
+        );
+    }
+    if (enc.tierWeights) {
+        RANDOM_ENCOUNTER_TIERS.splice(
+            0,
+            RANDOM_ENCOUNTER_TIERS.length,
+            { text: 'peer', weight: Math.max(0, Number(enc.tierWeights.peer ?? 55)) },
+            { text: 'rookie', weight: Math.max(0, Number(enc.tierWeights.rookie ?? 15)) },
+            { text: 'seasoned', weight: Math.max(0, Number(enc.tierWeights.seasoned ?? 20)) },
+            { text: 'veteran', weight: Math.max(0, Number(enc.tierWeights.veteran ?? 10)) },
+        );
+    }
+    if (Number.isFinite(enc.soloMinibossChance)) SOLO_MINIBOSS_CHANCE = enc.soloMinibossChance;
+    if (Number.isFinite(enc.onFieldAmbushChance)) ON_FIELD_AMBUSH_CHANCE = enc.onFieldAmbushChance;
+    if (Number.isFinite(enc.onFieldMinTurns)) ON_FIELD_MIN_TURNS = Math.max(1, Math.trunc(enc.onFieldMinTurns));
+    if (Number.isFinite(enc.onFieldMaxTurns)) ON_FIELD_MAX_TURNS = Math.max(ON_FIELD_MIN_TURNS, Math.trunc(enc.onFieldMaxTurns));
+    if (Number.isFinite(enc.holdReplies)) HOLD_REPLIES = Math.max(0, Math.trunc(enc.holdReplies));
+}
+syncEncountersFromMasterConfig(MASTER_CONFIG);
+onMasterConfigChange(syncEncountersFromMasterConfig);
 
 const clampInt = (value, min, max, fallback) => {
     const number = Math.round(Number(value));
