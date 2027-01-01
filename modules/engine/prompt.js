@@ -1488,6 +1488,19 @@ function storyLines(
     return lines;
 }
 
+function pureAiStatsLine(s) {
+    if (!s?.aiOutcomes || !characterStatsActive(s) || !Array.isArray(s?.party) || !s.party.length) return '';
+    return (
+        'Stats: ' +
+        s.party
+            .map((m) => {
+                const st = memberEffectiveStats(s, m);
+                return `${m.name} STR ${st.str} VIT ${st.vit} DEF ${st.def} SPD ${st.spd}`;
+            })
+            .join(' | ')
+    );
+}
+
 function aiOutcomeRules(s) {
     const c = s.combat;
     const changeRule = 'Every player action and defense event requires "changes": an array of signed integer deltas, one row per affected target, [] for no change. Use hp, momentum (party only), resolve (enemy only). Omit unchanged fields. Never send totals. Exact names only. Use targetSide for names shared across sides.';
@@ -1497,9 +1510,10 @@ function aiOutcomeRules(s) {
         'Only for an actual opening strike or thrown item, add changes to RPG_FIGHT, RPG_SHOOT or RPG_ITEM after RPG_ENCOUNTER. ' + changeRule,
         'For surprise respect the free player ambush. For enemy ambushes include the incoming move. ' + attackRule,
     ];
+    const statsBit = characterStatsActive(s) ? 'stats (STR attack, VIT endurance, DEF mitigation, SPD dodge/flee), ' : '';
     const lines = [
         'Pure AI combat. Resolve only committed input. Keep the class fixed, preserve initiative, never choose a player action or invent dialogue. Narrate consequences and conditions naturally. Stop for each ally and defense. No story choice menu.',
-        'Normal: light single threat, a specific basic defense works. MINI-BOSS: linked threats, feints and hazards, about 30% max HP. BOSS or CLIMAX: layered patterns, tight windows, about 50%. Telegraph fair openings. Account for gear, level, range, terrain, conditions, guard and repeated tactics once. Reward concise specifics.',
+        `Normal: light single threat, a specific basic defense works. MINI-BOSS: linked threats, feints and hazards, about 30% max HP. BOSS or CLIMAX: layered patterns, tight windows, about 50%. Telegraph fair openings. Account for ${statsBit}gear, level, range, terrain, conditions, guard and repeated tactics once. Reward concise specifics.`,
         'Use RPG_POS, RPG_ENV, RPG_CLOTHING, RPG_JOIN, RPG_LEAVE for actual changes. Offer RPG_OPTIONS {"actor":"next member","options":["specific tactic","another tactic"]} for the next actor. Companion handles zero HP, victory, rewards, leveling, inventory and turn order. Never pay rewards.',
         'Show effects in chat. Append a separate RPG_STATUS {"target":"exact name","status":"BURNING","turns":2} per actual effect (1–2 rounds, 0 cures). Choose sensible status setups and combos explicitly. Wait until defense to apply hit effects. Companion expires statuses.',
     ];
@@ -1589,6 +1603,7 @@ function statePrompt(
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
+    const pureStatsLine = pureAiStatsLine(s);
     const buildsLine = ambientBuildsCue(s);
     const rawHeader = s.aiOutcomes ? defaultHeaderLine(s) : resolveOverride(overrides, 'header', defaultHeaderLine(s));
     const headerLine = rawHeader.startsWith('[MOMENTUM ENGINE]') ? rawHeader : `[MOMENTUM ENGINE] ${rawHeader}`;
@@ -1605,6 +1620,7 @@ function statePrompt(
         ...(s.contextualCombat && s.nsfw && clothing.length
             ? ['Keep recorded clothing until it changes in the story. A combat effect expiring does not restore clothing.'] : []),
         ...(condLine ? [condLine] : []),
+        ...(pureStatsLine ? [pureStatsLine] : []),
         ...(buildsLine ? [buildsLine] : []),
     ];
     if (s.contextualCombat && !s.aiOutcomes) lines.push(...hybridTurn(s));

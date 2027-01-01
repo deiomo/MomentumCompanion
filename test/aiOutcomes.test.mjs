@@ -261,4 +261,26 @@ test('Pure AI + HUD accepts overkill damage exceeding enemy maxHp (e.g. ×10 one
     assert.equal(s.aftermath?.recap?.dealt, 34, 'Actual HP dealt clamps to Deputy maxHp');
 });
 
+test('Pure AI + HUD exposes exact STR/VIT/DEF/SPD stats and calculation guidance while keeping Hybrid number-free', () => {
+    const setup = [
+        {
+            is_user: false,
+            mes: tag('JOIN', { name: 'Mira', build: 'agile' }),
+            extra: { momentum_fixes: [{ op: 'stats', target: 'Sol', stats: { str: 3, vit: 2, def: 1, spd: 2 } }] },
+        },
+        start(),
+        user('[Sol FIGHT → Deputy]'),
+    ];
+    const purePrompt = buildStatePrompt(run(setup, pure));
+    assert.match(purePrompt, /Stats: Sol STR 3 VIT 2 DEF 1 SPD 2 \| Mira STR 2 VIT 1 DEF 1 SPD 4/);
+    assert.match(purePrompt, /Account for stats \(STR attack, VIT endurance, DEF mitigation, SPD dodge\/flee\)/);
+
+    const pureOff = buildStatePrompt(run(setup, { ...pure, characterStats: false }));
+    assert.doesNotMatch(pureOff, /Stats: Sol|STR attack/);
+
+    const hybridPrompt = buildStatePrompt(run(setup, hybrid));
+    assert.doesNotMatch(hybridPrompt, /Stats: Sol STR/, 'Hybrid stays strictly number-free');
+});
+
+
 
