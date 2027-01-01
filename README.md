@@ -241,7 +241,12 @@ From the `MomentumCompanion` directory (Node 22+, zero external dependencies):
 ```bash
 npm test
 node scripts/balance.mjs
+node scripts/campaignCrossovers.mjs
+node scripts/codexMarathon.mjs
+node scripts/codexStress.mjs 8 800
 ```
+
+The crossover campaign alternates Code, Hybrid and Pure AI rules across 12 chapters of 40 expeditions each. It saves and restores both game and Codex data, changes an old purchase, then compares cached replay with a fresh load before, during and after the edit. Pass chapter and expedition counts as the first and second arguments to change the run length. The two Codex scripts exercise long histories, deletions, branching replies and tracker limits. All simulations use scripted replies and run locally.
 
 ## Credits & License
 

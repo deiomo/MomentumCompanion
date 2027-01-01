@@ -25,7 +25,7 @@ import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
 import {
     assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
-import { parseSheets } from '../trackers/schema.js';
+import { cleanScene, parseSheets } from '../trackers/schema.js';
 import { replayMessages } from '../replay.js';
 import { lastAiReplyBefore, resolveSelectedChoice } from './choices.js';
 import { turnSeed, setTurnRules, turnRules } from './turnRules.js';
@@ -323,8 +323,8 @@ function applyMemberStats(state, member, nextStats) {
     if (unclamped < 4) member.clampedBaseHp = baseHp;
     else delete member.clampedBaseHp;
     member.stats = nextStats;
-    member.maxHp = Math.max(4, unclamped);
-    member.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, member.maxHp - 1));
+    member.maxHp = clamp(unclamped, 4, R.MAX_PARTY_HP);
+    member.lvBonus = Math.max(0, Math.min(vitBonus, member.maxHp - baseHp));
     if (member.downed) {
         member.hp = 0;
     } else if (member.hp >= prevMax) {
@@ -632,7 +632,7 @@ function rememberNpcLevel(state, rawName, level, xp = null, previous = null) {
     if (!state) return;
     const trimmed = trackableNpcName(state, rawName);
     if (!trimmed) return;
-    const lv = clamp(Math.floor(Number(level) || 1), 1, 2000);
+    const lv = clamp(Math.floor(Number(level) || 1), 1, R.MAX_LEVEL);
     state.npcLevels ??= [];
     const key = identityKey(trimmed);
     const actorId = actorFor(state, trimmed)?.id;
@@ -816,7 +816,10 @@ function sanitizeCarriedItem(raw, { forceSlot = null, nsfw = true } = {}) {
     const buffStatus = buffPool.includes(status) ? status : null;
     const heal = int(raw.heal, 0, 999, 0);
     const cure = isBoolTrue(raw.cure);
-    const offense = !heal && !cure && !buffStatus && offensiveFields(name, raw);
+    // A saved stack has already been classified. Missing damage on an
+    // offensive stack means it deals damage, even with a utility item name.
+    const offense = !heal && !cure && !buffStatus && (raw.offense === 'single' || raw.offense === 'area') &&
+        offensiveFields(name, { ...raw, damage: raw.damage !== false });
     if (offense) return { name, qty, heal: 0, cure: false, status: null, consumable: true, ...offense };
     return {
         name,
@@ -876,6 +879,7 @@ export function snapshotState(state) {
         inventory: state.inventory.map((item) => cloneGearItem(item)),
         ...(Array.isArray(state.shops) && state.shops.length ? { shops: cloneShops(state.shops) } : {}),
         ...(state.scene ? { scene: { ...state.scene } } : {}),
+        ...(state.pinnedSceneZone ? { zonePinned: true } : {}),
         ...(Array.isArray(state.nemeses) && state.nemeses.length
             ? { nemeses: state.nemeses.map((n) => ({ ...n })) }
             : {}),
@@ -911,7 +915,7 @@ function applyCarry(state, carry) {
         const n = toInt(value);
         return n === null ? fallback : clamp(n, lo, hi);
     };
-    state.level = int(carry.level, 1, 2000, 1);
+    state.level = int(carry.level, 1, R.MAX_LEVEL, 1);
     state.xp = int(carry.xp, 0, R.XP_PER_LV_STEP * state.level - 1, 0);
     state.gold = int(carry.gold, 0, Number.MAX_SAFE_INTEGER, 0);
     if (R.rewardBase(carry.rewardBase)) {
@@ -936,7 +940,7 @@ function applyCarry(state, carry) {
     if (Array.isArray(carry.npcLevels)) {
         for (const raw of carry.npcLevels.slice(0, NPC_LOG_MAX)) {
             if (!raw || typeof raw !== 'object') continue;
-            const lv = int(raw.level, 1, 2000, 0);
+            const lv = int(raw.level, 1, R.MAX_LEVEL, 0);
             if (raw.actorId && actorFor(state, raw.name)?.id !== raw.actorId) continue;
             if (lv >= 1) rememberNpcLevel(state, raw.name, lv, int(raw.xp, 0, R.XP_PER_LV_STEP * lv - 1, 0), raw);
         }
@@ -953,13 +957,13 @@ function applyCarry(state, carry) {
     const people = Array.isArray(carry.party) ? carry.party.filter((m) => m && typeof m === 'object') : [];
     const sizeUp = (member, from) => {
         const hasOwnLv = toInt(from.level) !== null;
-        member.level = member.pc ? state.level : int(from.level, 1, 2000, state.level);
+        member.level = member.pc ? state.level : int(from.level, 1, R.MAX_LEVEL, state.level);
         member.xp = member.pc
             ? state.xp
             : int(from.xp, 0, R.XP_PER_LV_STEP * member.level - 1, hasOwnLv ? 0 : Math.min(state.xp, R.XP_PER_LV_STEP * member.level - 1));
         member.stats = R.sanitizeStatsForLv(from.stats, member.level);
         member.skills = Array.isArray(from.skills) ? from.skills.map(normalizePresetSkill).filter(Boolean).slice(0, MAX_PRESET_SKILLS) : [];
-        member.maxHp = int(from.maxHp, 1, 9999, member.maxHp);
+        member.maxHp = int(from.maxHp, 1, R.MAX_PARTY_HP, member.maxHp);
         member.lvBonus = int(from.lvBonus, 0, member.maxHp - 1, 0);
         if (member.maxHp === 4 && toInt(from.clampedBaseHp) !== null) {
             member.clampedBaseHp = int(from.clampedBaseHp, 1, 9999, 4);
@@ -1023,7 +1027,7 @@ function applyCarry(state, carry) {
         state.shops = carry.shops.map(normalizeShop).filter(Boolean).slice(0, 60);
     }
     if (carry.scene && typeof carry.scene === 'object' && !Array.isArray(carry.scene)) {
-        doScene(state, carry.scene, null);
+        doScene(state, carry.scene, null, { fromFix: carry.zonePinned === true });
     }
     if (Array.isArray(carry.nemeses)) {
         const cleanedNemeses = [];
@@ -1036,7 +1040,7 @@ function applyCarry(state, carry) {
             const count = int(raw.count, 1, 999, 1);
             const lv = toInt(raw.level);
             if (!cleanedNemeses.some((n) => identityKey(n.name) === identityKey(name))) {
-                const entry = { name, outcome, cls, count, ...(lv && lv >= 1 ? { level: clamp(lv, 1, 2000) } : {}) };
+                const entry = { name, outcome, cls, count, ...(lv && lv >= 1 ? { level: clamp(lv, 1, R.MAX_LEVEL) } : {}) };
                 cleanedNemeses.push(entry);
                 if (entry.level) rememberNpcLevel(state, name, entry.level);
             }
@@ -1526,10 +1530,12 @@ function earnXp(state, count, events, underdogMult = 1) {
         const before = getMemberLv(member, state);
         let lv = before;
         let xp = Math.max(0, (member.pc ? state.xp : (member.xp ?? 0)) + count);
-        while (xp >= R.XP_PER_LV_STEP * lv) {
+        while (lv < R.MAX_LEVEL && xp >= R.XP_PER_LV_STEP * lv) {
             xp -= R.XP_PER_LV_STEP * lv;
             lv++;
         }
+        // Saved progress must remain below the next XP threshold at the level cap.
+        xp = Math.min(xp, R.XP_PER_LV_STEP * lv - 1);
         const prevStats = ensureMemberStats(member, state);
         member.level = lv;
         member.xp = xp;
@@ -1543,9 +1549,9 @@ function earnXp(state, count, events, underdogMult = 1) {
             const baseHp = memberBaseHp(member);
             const vitBonus = characterStatsActive(state) ? R.vitHpBonus(nextStats.vit) : R.HP_PER_LV * (lv - 1);
             member.stats = nextStats;
-            member.maxHp = Math.max(4, baseHp + vitBonus);
+            member.maxHp = clamp(baseHp + vitBonus, 4, R.MAX_PARTY_HP);
             const change = member.maxHp - prevMax;
-            member.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, member.maxHp - 1));
+            member.lvBonus = Math.max(0, Math.min(vitBonus, member.maxHp - baseHp));
             member.hp = member.downed ? 0 : clamp(member.hp + Math.max(0, change), 1, member.maxHp);
             leveled.push({ member, before, after: lv, change });
         }
@@ -8141,6 +8147,10 @@ function doTrade(state, data, rng, events, { scene = null } = {}) {
 function doGold(state, data, events) {
     const amount = toInt(data.amount ?? data.value);
     if (!amount) return;
+    if (!Number.isSafeInteger(amount) || !Number.isSafeInteger(state.gold + amount)) {
+        say(events, 'warn', 'Payment canceled. The amount or balance would exceed the money limit.');
+        return;
+    }
     if (amount < 0 && -amount > state.gold) {
         say(events, 'warn', `Can't spend ${R.money(-amount, state.currency)}: only ${state.gold} on hand.`);
         return;
@@ -8211,7 +8221,8 @@ function doJoin(state, data, events, { deferTurnThisRound = false, uncapped = fa
     const lvBonus = R.HP_PER_LV * (joinLv - 1);
     const vitBonus = characterStatsActive(state) ? R.vitHpBonus(joinStats.vit) : lvBonus;
     const defaultMaxHp = Math.max(4, Math.max(1, Math.round(pcBaseHp * R.COMPANION_HP_SHARE)) + vitBonus);
-    const hpCap = uncapped ? 9999 : Math.max(Math.round(pc.maxHp * 1.5), Math.round((pcBaseHp + Math.max(lvBonus, vitBonus)) * 1.5));
+    const hpCap = uncapped ? R.MAX_PARTY_HP :
+        Math.min(R.MAX_PARTY_HP, Math.round(Math.max(pc.maxHp, pcBaseHp + Math.max(lvBonus, vitBonus)) * 1.5));
     const maxHp = clamp(toInt(data.maxHp) ?? defaultMaxHp, 1, hpCap);
     const requestedJoinPos = R.normalizePosition(data.pos ?? data.position ?? data.formation);
     const joinFormation = requestedJoinPos === 'far' ? 'far' : 'near';
@@ -8572,8 +8583,9 @@ function doSetup(state, data, events) {
         const pcStats = ensureMemberStats(pc, state);
         const vitBonus = characterStatsActive(state) ? R.vitHpBonus(pcStats.vit) : R.HP_PER_LV * (pcLv - 1);
         delete pc.clampedBaseHp;
-        pc.maxHp = Math.max(4, clamp(maxHp, 10, 99) + vitBonus);
-        pc.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, pc.maxHp - 1));
+        const baseHp = clamp(maxHp, 10, 99);
+        pc.maxHp = clamp(baseHp + vitBonus, 4, R.MAX_PARTY_HP);
+        pc.lvBonus = Math.max(0, pc.maxHp - baseHp);
         pc.hp = pc.maxHp;
     }
     if (currency || maxHp)
@@ -8730,7 +8742,7 @@ function syncAuxiliaryScene(state, message, tags, sheet) {
             // A cleared scene must not spring back from the same reply's
             // tracker or inline sheet. Subsequent explicit tags already ran.
             if (isBoolTrue(tag.data.clear)) return;
-            Object.assign(explicitSceneData, tag.data);
+            Object.assign(explicitSceneData, cleanScene(tag.data));
         }
     }
     const merged = {};
@@ -8742,11 +8754,7 @@ function syncAuxiliaryScene(state, message, tags, sheet) {
             if (scene[k] !== undefined && scene[k] !== null && scene[k] !== '') merged[k] = scene[k];
         }
     }
-    for (const k of Object.keys(explicitSceneData)) {
-        delete merged[k];
-        if (k === 'freedom' || k === 'prisoner') delete merged.captive;
-        if (k === 'focus') delete merged.activity;
-    }
+    for (const k of Object.keys(explicitSceneData)) delete merged[k];
     if (Object.keys(merged).length) doScene(state, merged, null, { fromAuxiliary: true });
 }
 
@@ -8927,7 +8935,7 @@ export function parseFixCommand(input) {
         }
         case 'gold': {
             const value = Number(words[0]);
-            return Number.isFinite(value) ? { op, value } : null;
+            return Number.isSafeInteger(value) ? { op, value } : null;
         }
         case 'give':
         case 'take': {
@@ -9273,7 +9281,7 @@ function applyFix(state, fix, rng, events, index = -1) {
             const rawVal = toInt(fix.value);
             const target = findCombatant(state, fix.target ?? 'PC', { side: fix.targetSide });
             if (!target || rawVal === null) break;
-            const newLv = clamp(rawVal, 1, 2000);
+            const newLv = clamp(rawVal, 1, R.MAX_LEVEL);
             if (target.line !== undefined) {
                 const cls = state.combat?.cls ?? 'NORMAL BATTLE';
                 const oldLv = Math.max(1, target.level ?? getLv(state));
@@ -9294,8 +9302,8 @@ function applyFix(state, fix, rng, events, index = -1) {
                 target.level = newLv;
                 target.stats = nextStats;
                 target.xp = clamp(target.xp ?? 0, 0, R.XP_PER_LV_STEP * newLv - 1);
-                target.maxHp = Math.max(4, baseHp + vitBonus);
-                target.lvBonus = clamp(Math.max(0, vitBonus), 0, Math.max(0, target.maxHp - 1));
+                target.maxHp = clamp(baseHp + vitBonus, 4, R.MAX_PARTY_HP);
+                target.lvBonus = Math.max(0, Math.min(vitBonus, target.maxHp - baseHp));
                 const deltaHp = target.maxHp - prevMax;
                 target.hp = target.downed ? 0 : clamp(target.hp + Math.max(0, deltaHp), 1, target.maxHp);
                 if (target.pc) {
@@ -9402,7 +9410,7 @@ function applyFix(state, fix, rng, events, index = -1) {
         }
         case 'gold': {
             const value = toInt(fix.value);
-            if (value === null) break;
+            if (!Number.isSafeInteger(value)) break;
             state.gold = Math.max(0, value);
             say(events, 'fix', `${state.currency || 'Money'} set to ${state.gold}.`);
             break;
@@ -9577,7 +9585,7 @@ const HANDLERS = {
         ? { ...d, turns: 1 } : d, ev),
     POS: (s, d, rng, ev) => doPosition(s, d, ev),
     CLOTHING: (s, d, rng, ev) => doClothing(s, d, ev),
-    SCENE: (s, d, rng, ev) => doScene(s, d, ev),
+    SCENE: (s, d, rng, ev) => doScene(s, { ...d, ...cleanScene(d) }, ev),
     SPOT: (s, d, rng, ev, idx) => doSpot(s, d, ev, idx),
     EVADE: (s, d, rng, ev, idx) => doEvade(s, d, ev, idx),
     EQUIP: (s, d, rng, ev) => doEquip(s, d, rng, ev),
@@ -11270,10 +11278,14 @@ export function replayChat(chat, options = {}) {
     // Keep already-played defenses in older Hybrid campaigns. An unanswered
     // reply, including the current swipe, has no following defense marker.
     const legacyAttacks = new Set();
-    for (let i = 1; i <= last; i++) {
+    // ID-bound fixes consult the historical Codex, including location records
+    // and profile fields that combat itself never reads.
+    let lastProfileFix = -1;
+    for (let i = 0; i <= last; i++) {
         const input = chat[i];
         const extra = input?.extra;
-        if (!input?.is_user || typeof extra?.momentum_defense_code !== 'boolean' ||
+        if (Array.isArray(extra?.momentum_fixes) && extra.momentum_fixes.some(f => f?.id || f?.merge)) lastProfileFix = i;
+        if (i === 0 || !input?.is_user || typeof extra?.momentum_defense_code !== 'boolean' ||
             !extra.momentum_rules?.contextualCombat || extra.momentum_rules.taggedEnemyMoves || isSystemMessage(input)) continue;
         const reply = storyIndex(chat, i - 1);
         if (reply >= 0 && !chat[reply].is_user) legacyAttacks.add(reply);
@@ -11312,9 +11324,13 @@ export function replayChat(chat, options = {}) {
             const worldScene = extra?.momentum_world?.update?.scene;
             const worldNpcs = extra?.momentum_world?.update?.npcs;
             const world = extra?.momentum_world;
-            const identities = world?.update?.identities || worldNpcs?.length
-                ? [world.identityVersion, world.update.identities, Array.isArray(worldNpcs) && worldNpcs.map(n =>
-                    [n?.name, n?.previousName, n?.nickname, n?.aliases, n?.lifeState, n?.lifeEvidence])] : null;
+            let identities = null;
+            if (index <= lastProfileFix && world?.update) {
+                identities = [world.identityVersion, world.reviewNames, worldNpcs, world.update.locations, world.update.identities];
+            } else if (world?.update?.identities || worldNpcs?.length) {
+                identities = [world.identityVersion, world.update.identities, Array.isArray(worldNpcs) && worldNpcs.map(n =>
+                    [n?.name, n?.previousName, n?.nickname, n?.aliases, n?.lifeState, n?.lifeEvidence])];
+            }
             const hasExtra = Boolean(
                 extra && (extra.momentum_identity || extra.momentum_fixes || extra.momentum_encounter || extra.momentum_enc_told != null || extra.momentum_defense_code != null || extra.momentum_rules || extra.momentum_seed != null || worldScene || identities?.length),
             );

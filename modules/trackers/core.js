@@ -657,7 +657,7 @@ export function snapshotWorld(world) {
         const tier = major === undefined ? (aiMajor ? 'major' : npc.tier) : (major ? 'major' : 'minor');
         return tier ? { ...npc, tier } : npc;
     });
-    return { ...(world.tick ? { tick: world.tick } : {}), scene: world.scene ? { ...world.scene } : null, alife: world.alife ? { ...world.alife } : null, npcs, locations: strip(world.locations), news: strip(world.news) };
+    return { ...(world.tick ? { tick: world.tick } : {}), ...(world.zonePinned ? { zonePinned: true } : {}), scene: world.scene ? { ...world.scene } : null, alife: world.alife ? { ...world.alife } : null, npcs, locations: strip(world.locations), news: strip(world.news) };
 }
 
 function stamp(world, at, message) {
@@ -821,6 +821,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
         linksByIndex.get(link.at).push(link);
     }
     const last = Math.min(upTo, (chat?.length ?? 0) - 1);
+    if (!Number.isInteger(skipStoredAt) || skipStoredAt > last) skipStoredAt = -1;
     let prefixes;
     const applyWorldFixes = (result, fixes, at) => {
         if (!Array.isArray(fixes) || !fixes.length) return;
@@ -890,13 +891,17 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
             initialFixes: Array.isArray(initialFixes) ? initialFixes.map(replayFix) : null,
         },
         metadata: (message, index) => {
-            const w = index === skipStoredAt ? undefined : message?.extra?.momentum_world;
+            // A preview also skips life reconciliation in finish(), even
+            // before the reply has its first stored tracker report. Mark just
+            // this turn so the checkpoint before it remains reusable.
+            const preview = index === skipStoredAt;
+            const w = preview ? undefined : message?.extra?.momentum_world;
             const worldFixes = Array.isArray(message?.extra?.momentum_fixes)
                 ? message.extra.momentum_fixes.map(replayFix)
                 : [];
             const version = message?.extra?.momentum_identity;
-            if (!version && w === undefined && !worldFixes.length) return JSON.stringify([message?.send_date, message?.swipe_id]);
-            return JSON.stringify([w, worldFixes, version, message.send_date, message.swipe_id]);
+            if (!preview && !version && w === undefined && !worldFixes.length) return JSON.stringify([message?.send_date, message?.swipe_id]);
+            return JSON.stringify([preview, w, worldFixes, version, message?.send_date, message?.swipe_id]);
         },
         create() {
             const world = createWorld();
@@ -919,6 +924,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
                 }
             }
             const result = { world, suspended: [], joined: new Set(), lastTracked: -1, repliesSince: 0, pinnedZone: null };
+            if (start?.zonePinned === true && world.scene?.zone) result.pinnedZone = { zone: world.scene.zone };
             applyWorldFixes(result, initialFixes, -1);
             if (!start) for (const link of linksByIndex.get(-1) ?? []) renameWorldNpc(world, link, -1);
             if (initialFixes?.length || !start) stamp(world, -1);
@@ -1022,6 +1028,7 @@ export function replayWorld(chat, { upTo = Infinity, readSheets = true, skipStor
         },
         finish(result) {
             // Pending evidence is needed for later NPC sheets, so only strip it on the copy.
+            if (result.pinnedZone) result.world.zonePinned = true;
             delete result.world.pending;
             finishObservations(result.world);
             for (const kind of PROFILE_KINDS) for (const entry of result.world[kind]) delete entry.legacyId;

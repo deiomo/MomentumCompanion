@@ -23,7 +23,7 @@ let lastOptions = null;
 let saved = null;
 // False while the window sits at its default spot (it follows the screen then).
 let placedByUser = false;
-let lastBarPress = 0;
+let lastBarPress = null;
 
 export function canFloat() {
     return window.matchMedia?.(DESKTOP).matches ?? true;
@@ -86,8 +86,8 @@ function onPointerDown(event) {
     if (bar && !event.target.closest('button')) {
         // Two quick presses on the bar: back to the default spot. (A pointer capture would
         // send the dblclick event to the window itself, so it's detected here.)
-        if (event.timeStamp - lastBarPress < 400) {
-            lastBarPress = 0;
+        if (lastBarPress !== null && event.timeStamp - lastBarPress < 400) {
+            lastBarPress = null;
             saved = defaultRect();
             placedByUser = false;
             apply(hud, saved);
@@ -158,6 +158,13 @@ function onWindowResize() {
 export function placeHud(hud, options) {
     lastOptions = options;
     const { floating, host } = options;
+    // Reparenting can interrupt pointer capture without delivering pointerup.
+    // A new window must not inherit a drag or double press from the old one.
+    if (!hud.dataset.momentumWindow || !floating) {
+        drag = null;
+        resizeStart = null;
+        lastBarPress = null;
+    }
     if (!hud.dataset.momentumWindow) {
         hud.dataset.momentumWindow = '1';
         hud.addEventListener('pointerdown', onPointerDown);

@@ -2678,3 +2678,37 @@ test('HUD top bar shows Codex review badge when World Bar is hidden, quick tools
     assert.equal(hud().querySelector('.momentum-hud-codex'), null);
 });
 
+
+test('a fast first press can drag, and docking mid-drag discards the active pointer', () => {
+    const { doc, win } = makeDom();
+    globalThis.document = doc;
+    globalThis.window = win;
+    try {
+        const state = createState({ pcName: 'Sol' });
+        const draw = floating => renderHud(state, { enabled: true, floating, windowRect: { x: 20, y: 50, w: 440 } });
+        draw(true);
+        const hud = doc.getElementById('momentum-hud');
+        Object.assign(hud, { offsetLeft: 20, offsetTop: 50, offsetWidth: 440, setPointerCapture() {} });
+        const pointer = (type, timeStamp) => {
+            for (const handler of hud.listeners.get(type)) handler({
+                currentTarget: hud, target: { closest: selector => selector === '.momentum-hud-top' },
+                pointerId: 1, button: 0, clientX: timeStamp, clientY: 60, timeStamp, preventDefault() {},
+            });
+        };
+        pointer('pointerdown', 100);
+        assert.ok(hud.classList.contains('is-dragging'));
+        pointer('pointermove', 120);
+        assert.equal(hud.style.left, '40px');
+        draw(false);
+        pointer('pointermove', 150);
+        assert.equal(hud.style.left, '');
+        draw(true);
+        pointer('pointerdown', 200);
+        assert.ok(hud.classList.contains('is-dragging'));
+        pointer('pointerup', 210);
+    } finally {
+        removeHud();
+        delete globalThis.document;
+        delete globalThis.window;
+    }
+});

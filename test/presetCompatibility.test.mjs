@@ -31,6 +31,7 @@ for (const [name, preset] of editions) {
         for (const group of preset.prompt_order) {
             assert.deepEqual(group.order.map(p => p.identifier), ids);
             if (simple) {
+                assert.deepEqual(group.order.map(p => p.enabled), preset.prompts.map(p => p.enabled));
                 for (const id of nocturneCoreIds) {
                     assert.equal(group.order.find(p => p.identifier === id)?.enabled, true, `${id} enabled by default`);
                 }

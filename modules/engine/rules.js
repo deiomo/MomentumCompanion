@@ -26,6 +26,8 @@ export function hordeThresholdForCompanions(maxCompanions = MAX_COMPANIONS) {
     return maxEnemiesForCompanions(maxCompanions) + 1;
 }
 
+export const MAX_LEVEL = 2000;
+export const MAX_PARTY_HP = 9999;
 export let HP_PER_LV = 4;
 export let DEFAULT_PC_MAX_HP = 20;
 export let XP_PER_LV_STEP = 40;
@@ -365,7 +367,7 @@ const LEVEL_TIER_OFFSETS = {
 export function parseEntityLevel(raw, baseLv = 1, { uncapped = false } = {}) {
     if (raw === null || raw === undefined || typeof raw === 'boolean' || typeof raw === 'object') return null;
     const base = Math.max(1, Math.floor(Number(baseLv) || 1));
-    const maxLv = uncapped ? 2000 : Math.min(2000, base + MAX_RELATIVE_LV_OFFSET);
+    const maxLv = uncapped ? MAX_LEVEL : Math.min(MAX_LEVEL, base + MAX_RELATIVE_LV_OFFSET);
     if (typeof raw === 'number') {
         if (!Number.isFinite(raw) || raw < 1) return null;
         return Math.min(maxLv, Math.max(1, Math.round(raw)));
@@ -2076,7 +2078,7 @@ export const STAT_BUILD_LABELS = {
     agile: 'Agile',
 };
 export const MIN_STAT_VALUE = 1;
-export const MAX_STAT_LEVEL = 2000;
+export const MAX_STAT_LEVEL = MAX_LEVEL;
 /** Points above balanced (LV + 1) needed to count as specialized for perks and AI build cues (stat >= LV + 3). */
 export let STAT_SPECIAL_LEAD = 2;
 let STAT_POINTS_PER_LV = 4;

@@ -244,3 +244,18 @@ test('a short name embedded only in the new full name cannot prove a reveal', ()
     const chat = [first, report(text, claim(text, { from: 'Tomas', name: 'Tomas Vale' }))];
     assert.deepEqual(names(run(chat).world), ['Tomas']);
 });
+
+test('editing an old location record revalidates later ID-bound renames in cached combat', () => {
+    const first = reply('Docking.', { scene: { location: 'Bay' }, locations: [{ name: 'Bay' }] });
+    const id = run([first]).world.locations[0].id;
+    assert.ok(id);
+    const chat = [first, fix('rename', { kind: 'locations', from: 'Bay', to: 'Haven', id }),
+        ...Array.from({ length: 100 }, () => reply('Time passes.'))];
+    const cache = {};
+    const before = run(chat, { cache }).state;
+    first.extra.momentum_world.update.locations = [];
+    const fresh = run(chat).state;
+    assert.equal(before.scene.location, 'Haven');
+    assert.equal(fresh.scene.location, 'Bay');
+    assert.deepEqual(run(chat, { cache }).state, fresh);
+});
