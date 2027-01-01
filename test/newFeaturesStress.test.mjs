@@ -699,3 +699,173 @@ test('STRESS 5: Expanded fizzle & immunity rules (Fireball vs Fire Wizard = 0 dm
     assert.equal(demonState2.party[1].level, 5);
 });
 
+test('Boss & Climax multi-action turns: solo/Phase-2 BOSS and CLIMAX get 2 distinct actions, scaled x0.75, stripped by SLOWED', () => {
+    // 1. Solo BOSS can emit 2 distinct RPG_ATTACKs (scaled x0.75 when both are damaging), capped at 2
+    const bossChat = [
+        {
+            is_user: false,
+            mes: 'A horned tyrant steps out.<!-- RPG_JOIN {"name":"Maya"} --><!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Tyrant"}]} -->',
+        },
+        { is_user: true, mes: '[SKIP]' },
+        { is_user: false, mes: 'Wait.<!-- RPG_SKIP {"actor":"Hero"} -->' },
+        { is_user: true, mes: '[SKIP]' },
+        {
+            is_user: false,
+            mes:
+                'The Tyrant unleashes a combo!' +
+                '<!-- RPG_SKIP {"actor":"Maya"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Tyrant","name":"Hell Cleave","target":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Tyrant","name":"Dark Wave","target":"ALL"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Tyrant","name":"Extra Third","target":"Maya"} -->',
+        },
+    ];
+    const bossRes = replayChat(bossChat, { pcName: 'Hero', codeAutoStatuses: false });
+    assert.equal(bossRes.state.combat.attacks.length, 2, 'Solo BOSS emits 2 distinct attacks and caps at 2');
+    assert.equal(bossRes.state.combat.attacks[0].name, 'Hell Cleave');
+    assert.equal(bossRes.state.combat.attacks[1].name, 'Dark Wave');
+    assert.equal(bossRes.state.combat.attacks[0].multiActionScaled, true, '1st damaging attack retroactively scaled');
+    assert.equal(bossRes.state.combat.attacks[1].multiActionScaled, true, '2nd damaging attack scaled');
+    // Base BOSS damage on 20 HP is 12; x0.75 = 9
+    assert.equal(bossRes.state.combat.attacks[0].hits[0].damage, 9);
+
+    // Defense prompt includes attack names and multi-part defense bar
+    const defPrompt = buildStatePrompt(bossRes.state, { playerMessage: 'Hero parries the cleave and ducks the wave. Maya raises her guard.' });
+    assert.match(defPrompt, /multi-part layered signature patterns.*one-step defense gets at most glancing/i);
+    assert.match(defPrompt, /"attack":"Hell Cleave"/);
+    assert.match(defPrompt, /"attack":"Dark Wave"/);
+    assert.match(defPrompt, /glancing hits on PC\/companions always inflict a 1-turn status effect/i);
+
+    // Resolving 2 distinct verdicts against the same boss matches each attack cleanly
+    bossChat.push(
+        { is_user: true, mes: 'Hero parries the cleave and gets grazed by the wave. Maya blocks the wave.' },
+        {
+            is_user: false,
+            mes:
+                'Exchange!' +
+                '<!-- RPG_DEFEND {"results":[' +
+                '{"attacker":"Tyrant","attack":"Hell Cleave","target":"Hero","verdict":"clean","move":"parry"},' +
+                '{"attacker":"Tyrant","attack":"Dark Wave","target":"Hero","verdict":"glancing","move":"late duck"},' +
+                '{"attacker":"Tyrant","attack":"Dark Wave","target":"Maya","verdict":"clean","move":"shield block"}' +
+                ']} -->',
+        },
+    );
+    const afterDef = replayChat(bossChat, { pcName: 'Hero', codeAutoStatuses: false });
+    assert.ok(afterDef.state.party[0].hp < 20, 'Hero took glancing damage from Dark Wave');
+    assert.ok(Object.keys(afterDef.state.party[0].statuses).length > 0, 'Hero got a 1-turn status from glancing even in Hybrid mode');
+    assert.equal(afterDef.state.party[1].hp, afterDef.state.party[1].maxHp, 'Maya cleanly blocked Dark Wave');
+    assert.equal(Object.keys(afterDef.state.party[1].statuses).length, 0, 'Clean defense avoids status');
+
+    // 2. BOSS with an add stays at 1 action until Phase 2 (<=50% HP), while CLIMAX BATTLE always gets 2 actions
+    const bossWithAdd = [
+        {
+            is_user: false,
+            mes: 'Boss and minion!<!-- RPG_ENCOUNTER {"class":"BOSS","enemies":[{"name":"Warlord"},{"name":"Imp"}]} -->',
+        },
+        { is_user: true, mes: '[SKIP]' },
+        {
+            is_user: false,
+            mes:
+                'Attacks!' +
+                '<!-- RPG_SKIP {"actor":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Warlord","name":"Axe Smash","target":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Warlord","name":"War Cry","target":"Hero"} -->',
+        },
+    ];
+    const addRes = replayChat(bossWithAdd, { pcName: 'Hero' });
+    assert.equal(addRes.state.combat.attacks.length, 1, 'Non-solo full-HP BOSS is limited to 1 action');
+
+    const climaxWithAdd = [
+        {
+            is_user: false,
+            mes: 'Climax!<!-- RPG_ENCOUNTER {"class":"CLIMAX BATTLE","enemies":[{"name":"Archfiend"},{"name":"Wisp"}]} -->',
+        },
+        { is_user: true, mes: '[SKIP]' },
+        {
+            is_user: false,
+            mes:
+                'Attacks!' +
+                '<!-- RPG_SKIP {"actor":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Archfiend","name":"Void Rend","target":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Archfiend","name":"Ruin Pulse","target":"Hero"} -->',
+        },
+    ];
+    const climaxRes = replayChat(climaxWithAdd, { pcName: 'Hero' });
+    assert.equal(climaxRes.state.combat.attacks.length, 2, 'CLIMAX BATTLE gets 2 actions even with adds');
+
+    // 3. SLOWED strips a CLIMAX boss back to 1 action
+    const slowedClimax = [
+        {
+            is_user: false,
+            mes: 'Climax!<!-- RPG_ENCOUNTER {"class":"CLIMAX BATTLE","enemies":[{"name":"Archfiend"}]} --><!-- RPG_STATUS {"target":"Archfiend","status":"SLOWED","turns":2} -->',
+        },
+        { is_user: true, mes: '[SKIP]' },
+        {
+            is_user: false,
+            mes:
+                'Slowed!' +
+                '<!-- RPG_SKIP {"actor":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Archfiend","name":"Void Rend","target":"Hero"} -->' +
+                '<!-- RPG_ATTACK {"attacker":"Archfiend","name":"Ruin Pulse","target":"Hero"} -->',
+        },
+    ];
+    const slowedRes = replayChat(slowedClimax, { pcName: 'Hero' });
+    assert.equal(slowedRes.state.combat.attacks.length, 1, 'SLOWED strips multi-action boss back to 1 action');
+
+    // 4. NORMAL BATTLE and MINI-BOSS remain capped at 1 action
+    for (const cls of ['NORMAL BATTLE', 'MINI-BOSS']) {
+        const res = replayChat(
+            [
+                { is_user: false, mes: `Fight!<!-- RPG_ENCOUNTER {"class":"${cls}","enemies":[{"name":"Brute"}]} -->` },
+                { is_user: true, mes: '[SKIP]' },
+                {
+                    is_user: false,
+                    mes:
+                        'Swings!<!-- RPG_SKIP {"actor":"Hero"} -->' +
+                        '<!-- RPG_ATTACK {"attacker":"Brute","name":"Jab","target":"Hero"} -->' +
+                        '<!-- RPG_ATTACK {"attacker":"Brute","name":"Hook","target":"Hero"} -->',
+                },
+            ],
+            { pcName: 'Hero' },
+        );
+        assert.equal(res.state.combat.attacks.length, 1, `${cls} stays at 1 action per enemy`);
+    }
+});
+
+test('Glancing hits always inflict a 1-turn status effect on PC and companions across all encounters (including NORMAL and Hybrid/Pure AI)', () => {
+    // 1. Hybrid mode (codeAutoStatuses: false) in a NORMAL BATTLE on both PC and companion
+    const normalHybrid = [
+        {
+            is_user: false,
+            mes: 'Ambush!<!-- RPG_JOIN {"name":"Nora"} --><!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","ambush":true,"enemies":[{"name":"Thug"}]} --><!-- RPG_ATTACK {"attacker":"Thug","name":"Wild Swing","target":"ALL"} -->',
+        },
+        { is_user: true, mes: 'We both try to lean back.' },
+        {
+            is_user: false,
+            mes: 'Grazed!<!-- RPG_DEFEND {"results":[{"attacker":"Thug","target":"Hero","verdict":"glancing","move":"lean back"},{"attacker":"Thug","target":"Nora","verdict":"glancing","move":"lean back"}]} -->',
+        },
+    ];
+    const hybridRes = replayChat(normalHybrid, { pcName: 'Hero', codeAutoStatuses: false });
+    const heroStatuses = Object.entries(hybridRes.state.party[0].statuses);
+    const noraStatuses = Object.entries(hybridRes.state.party[1].statuses);
+    assert.ok(heroStatuses.length >= 1, 'PC receives a status effect on glancing in NORMAL BATTLE (Hybrid)');
+    assert.equal(heroStatuses[0][1], 1, 'Glancing status lasts 1 turn on PC');
+    assert.ok(noraStatuses.length >= 1, 'Companion receives a status effect on glancing in NORMAL BATTLE (Hybrid)');
+    assert.equal(noraStatuses[0][1], 1, 'Glancing status lasts 1 turn on companion');
+
+    // 2. Pure AI + HUD mode (aiOutcomes: true) in a NORMAL BATTLE
+    const pureAiChat = [
+        {
+            is_user: false,
+            mes: 'Ambush!<!-- RPG_ENCOUNTER {"class":"NORMAL BATTLE","ambush":true,"enemies":[{"name":"Pyromancer"}]} --><!-- RPG_ATTACK {"attacker":"Pyromancer","name":"Flame Swipe","target":"Hero","damage":6} -->',
+        },
+        { is_user: true, mes: 'I sidestep late.' },
+        {
+            is_user: false,
+            mes: 'Singed!<!-- RPG_DEFEND {"results":[{"attacker":"Pyromancer","target":"Hero","verdict":"glancing","damage":4,"move":"late sidestep"}],"changes":[{"target":"Hero","targetSide":"party","momentum":10}]} -->',
+        },
+    ];
+    const pureAiRes = replayChat(pureAiChat, { pcName: 'Hero', aiOutcomes: true, codeAutoStatuses: false });
+    assert.equal(pureAiRes.state.party[0].statuses.BURNING, 1, 'Pure AI + HUD glancing hit inflicts 1-turn thematic status');
+});
+
+

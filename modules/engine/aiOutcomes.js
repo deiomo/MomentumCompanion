@@ -53,7 +53,10 @@ export function readImpacts(state, results) {
     const impacts = [];
     for (const attack of state.combat.attacks) {
         for (const hit of attack.hits) {
-            const index = remaining.findIndex(r => same(r?.attacker, attack.attacker) && same(r?.target, hit.name));
+            let index = remaining.findIndex(
+                r => same(r?.attacker, attack.attacker) && same(r?.target, hit.name) && same(r?.attack ?? r?.attackName, attack.name),
+            );
+            if (index < 0) index = remaining.findIndex(r => same(r?.attacker, attack.attacker) && same(r?.target, hit.name));
             if (index < 0) return null;
             const [{ damage, verdict: rawVerdict, move, immune }] = remaining.splice(index, 1);
             const verdict = immune === true || String(rawVerdict ?? '').trim().toLowerCase() === 'immune' ? 'clean' : rawVerdict;
@@ -61,7 +64,7 @@ export function readImpacts(state, results) {
             if (!member || !['full', 'glancing', 'clean', 'counter'].includes(verdict) ||
                 !Number.isSafeInteger(damage) || damage < 0 || damage > hit.damage ||
                 (damage && ['clean', 'counter'].includes(verdict))) return null;
-            impacts.push({ member, attacker: attack.attacker, damage, move, verdict });
+            impacts.push({ member, attacker: attack.attacker, attack, damage, move, verdict });
         }
     }
     return remaining.length || !impacts.length ? null : impacts;

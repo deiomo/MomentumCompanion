@@ -2763,7 +2763,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                 const verdict = resolveDefenseVerdict(base, downgrade, counterBlocked);
                 if (!sim.hp) return { verdict, damage: 0, hpLeft: 0, downed: true };
                 if (attack.nonDamaging) {
-                    const status = hit.explicitStatus || attack.status;
+                    const status = hit.explicitStatus || attack.status || (verdict === 'glancing' ? attack.inferredStatus : null);
                     if (status && attack.moveKind !== 'buff' && (verdict === 'full' || (attack.moveKind === 'status' && verdict === 'glancing'))) {
                         applyStatusEffect(simState, sim, status,
                             attack.moveKind === 'status' && verdict === 'full' ? 2 : 1, { markFresh: false });
@@ -2789,7 +2789,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                                 markFresh: false,
                             });
                         }
-                    } else if (autoStatuses || synWard || enemySyn?.status) {
+                    } else if (autoStatuses || verdict === 'glancing' || synWard || enemySyn?.status) {
                         if (!synWard && enemySyn?.status) {
                             const synTurns = verdict === 'full' ? enemySyn.fullTurns : enemySyn.glancingTurns;
                             applyStatusEffect(simState, sim, enemySyn.status, synTurns, { markFresh: false });
@@ -6372,6 +6372,33 @@ function aiDefense(state, defenses, results, found, input, events) {
         round: state.combat.round, move: cleanText(i.move, 100), playerInput: cleanText(input, 300),
     })));
     applyAiChanges(state, changes, events);
+    const taggedPartyDebuffs = new Set(
+        found
+            .filter((t) => t.name === 'STATUS' && t.data && !isBoolTrue(t.data.remove) && (toInt(t.data.turns) ?? 1) > 0)
+            .filter((t) => partyDebuff(state, t.data.status ?? t.data.name))
+            .map((t) => identityKey(t.data.target)),
+    );
+    for (const imp of impacts) {
+        if (imp.verdict !== 'glancing' || imp.damage <= 0 || imp.member.downed || imp.member.hp <= 0) continue;
+        if (taggedPartyDebuffs.has(identityKey(imp.member.name))) continue;
+        const explicitStatus = imp.attack?.explicitStatus || imp.attack?.status || null;
+        const hitStatus = explicitStatus || inferEnemyHitStatus(state, imp.attack ?? { attacker: imp.attacker, name: imp.move ?? '' });
+        const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(state, imp.member, hitStatus, 1, {
+            actor: findEnemy(state.combat, imp.attacker),
+            markFresh: true,
+        });
+        if (blockedBy) {
+            say(events, 'good', `${imp.member.name}'s ${blockedBy} protected against ${applied}!`);
+        } else {
+            say(
+                events,
+                'bad',
+                escalatedFrom
+                    ? `${imp.attack?.name ?? imp.attacker} afflicted ${imp.member.name}: ${escalatedFrom} escalated to ${applied} (1 turn)!`
+                    : `${imp.attack?.name ?? imp.attacker} afflicted ${imp.member.name} with ${applied} (1 turn)!`,
+            );
+        }
+    }
     delete state.combat.defenseMode;
     return true;
 }
@@ -6400,11 +6427,18 @@ function doAttack(state, data, rng, events) {
         return;
     }
     if (waitingMembers(state).length) return;
+    const activeCount = activeEnemies(state).length;
+    const attacksFor = (enemy) => combat.attacks.filter((a) => a.attacker === enemy.name);
     let attacker = rawAttacker && !PLACEHOLDER_ATTACKER_RE.test(rawAttacker) ? findEnemy(combat, rawAttacker) : null;
     if (!attacker && (!rawAttacker || PLACEHOLDER_ATTACKER_RE.test(rawAttacker))) {
-        attacker = activeEnemies(state).find((e) => canAttack(state, e) && !combat.attacks.some((a) => a.attacker === e.name));
+        attacker = activeEnemies(state).find(
+            (e) => canAttack(state, e) && attacksFor(e).length < R.enemyMaxActionsPerRound(combat.cls, e, activeCount),
+        );
     }
-    if (!canAttack(state, attacker) || combat.attacks.some((a) => a.attacker === attacker.name)) return;
+    if (!canAttack(state, attacker)) return;
+    const priorAttacks = attacksFor(attacker);
+    const maxActions = R.enemyMaxActionsPerRound(combat.cls, attacker, activeCount);
+    if (priorAttacks.length >= maxActions) return;
 
     const standing = state.party.filter((m) => !m.downed);
     const autoStatuses = state.codeAutoStatuses !== false;
@@ -6428,6 +6462,16 @@ function doAttack(state, data, rng, events) {
         if (!targets.length || targets.includes(undefined) || new Set(targets).size !== targets.length ||
             !Number.isSafeInteger(damage) || damage < 0 || damage > 9999) {
             say(events, 'warn', 'Invalid incoming target or damage. Retry ENEMY TURN.');
+            return;
+        }
+        if (
+            priorAttacks.some(
+                (prev) =>
+                    sameName(prev.name, name) &&
+                    prev.hits.length === targets.length &&
+                    prev.hits.every((h, idx) => sameName(h.name, targets[idx].name)),
+            )
+        ) {
             return;
         }
         const hits = targets.map(m => ({ name: m.name, damage }));
@@ -6493,6 +6537,17 @@ function doAttack(state, data, rng, events) {
         }
     }
 
+    if (
+        priorAttacks.some(
+            (prev) =>
+                sameName(prev.name, name) &&
+                prev.hits.length === targets.length &&
+                prev.hits.every((h, idx) => sameName(h.name, targets[idx].name)),
+        )
+    ) {
+        return;
+    }
+
     if (moveInfo.nonDamaging) {
         const hits = targets.map((member) => ({ name: member.name, damage: 0 }));
         combat.attacks.push({
@@ -6501,6 +6556,7 @@ function doAttack(state, data, rng, events) {
             nonDamaging: true,
             moveKind: moveInfo.kind,
             ...(autoStatuses && moveInfo.status ? { status: moveInfo.status } : {}),
+            ...(moveInfo.status ? { inferredStatus: moveInfo.status } : {}),
             ...(explicitHitStatus ? { explicitStatus: explicitHitStatus, status: explicitHitStatus } : {}),
             ...(autoStatuses && moveInfo.selfStatus ? { selfStatus: moveInfo.selfStatus } : {}),
             ...(moveInfo.selfHeal ? { selfHeal: true } : {}),
@@ -6522,8 +6578,22 @@ function doAttack(state, data, rng, events) {
     let power = base * (all && targets.length > 1 ? R.SWEEP_DAMAGE_MULT : 1);
     const growth = 1 + R.ENEMY_GROWTH_PER_LV[combat.cls].attack * (enemyLv - 1);
     power *= growth;
+    const priorDamaging = priorAttacks.filter((a) => !a.nonDamaging);
+    const isMultiActionDamaging = priorDamaging.length >= 1;
+    if (isMultiActionDamaging) {
+        power *= R.BOSS_MULTI_ACTION_MULT;
+        for (const prevAtk of priorDamaging) {
+            if (!prevAtk.multiActionScaled) {
+                prevAtk.multiActionScaled = true;
+                for (const prevHit of prevAtk.hits) {
+                    prevHit.damage = Math.max(1, Math.round(prevHit.damage * R.BOSS_MULTI_ACTION_MULT));
+                }
+            }
+        }
+    }
     const why = [`${combat.cls} hits for ${Math.round(base * 100)}% of base max HP`];
     if (all && targets.length > 1) why.push(`everyone at once ${times(R.SWEEP_DAMAGE_MULT)}`);
+    if (isMultiActionDamaging) why.push(`multi-action ${times(R.BOSS_MULTI_ACTION_MULT)}`);
     if (growth !== 1) why.push(`LV ${enemyLv} ${times(growth)}`);
     const mod = (status, factor) => {
         if (hasStatus(attacker, status)) {
@@ -6563,6 +6633,7 @@ function doAttack(state, data, rng, events) {
         attacker: attacker.name,
         name,
         autoStatuses,
+        ...(isMultiActionDamaging ? { multiActionScaled: true } : {}),
         ...(!autoStatuses && state.codeStatusCombos ? { autoCombos: true } : {}),
         ...(rangedAttack ? { ranged: true } : {}),
         ...(explicitHitStatus ? { explicitStatus: explicitHitStatus } : {}),
@@ -6642,13 +6713,27 @@ function doDefend(state, data, rng, events) {
     const results = Array.isArray(data.results) ? data.results : [data];
     const inputs = defenseInputs(combat, data.playerInput, state.party);
     const resolved = [];
+    const usedResults = new Set();
     const lookup = (attack, member) => {
         const forMember = results.filter((r) => r?.target && findMember(state, r.target) === member);
-        return (
-            forMember.find((r) => r.attacker && findEnemy(combat, r.attacker)?.name === attack.attacker) ??
+        const unusedForMember = forMember.filter((r) => !usedResults.has(r));
+        const matchesAttacker = (r) => r.attacker && findEnemy(combat, r.attacker)?.name === attack.attacker;
+        const matchesAttackName = (r) => {
+            const rawAtk = cleanText(r.attack ?? r.attackName, 50);
+            return rawAtk && sameName(rawAtk, attack.name);
+        };
+        const pick =
+            unusedForMember.find((r) => matchesAttacker(r) && matchesAttackName(r)) ??
+            unusedForMember.find((r) => matchesAttacker(r)) ??
+            unusedForMember.find((r) => !r.attacker && matchesAttackName(r)) ??
+            unusedForMember.find((r) => !r.attacker) ??
+            forMember.find((r) => matchesAttacker(r) && matchesAttackName(r)) ??
+            forMember.find((r) => matchesAttacker(r)) ??
             forMember.find((r) => !r.attacker) ??
-            results.find((r) => r && !r.target && r.verdict)
-        );
+            results.find((r) => r && !r.target && r.verdict && !usedResults.has(r)) ??
+            results.find((r) => r && !r.target && r.verdict);
+        if (pick) usedResults.add(pick);
+        return pick;
     };
 
     for (const attack of combat.attacks) {
@@ -6749,8 +6834,8 @@ function doDefend(state, data, rng, events) {
                                 say(events, 'bad', `${foe.name} gained ${attack.selfStatus} (2 turns)!`);
                             }
                         }
-                    } else if (hit.explicitStatus || attack.status) {
-                        const tacStatus = hit.explicitStatus || attack.status;
+                    } else if (hit.explicitStatus || attack.status || (verdict === 'glancing' && attack.inferredStatus)) {
+                        const tacStatus = hit.explicitStatus || attack.status || attack.inferredStatus;
                         const tacTurns = attack.moveKind === 'status' && verdict === 'full' ? 2 : 1;
                         const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
                             state,
@@ -6869,7 +6954,7 @@ function doDefend(state, data, rng, events) {
                                 : `${attack.name} afflicted ${member.name} with ${applied} (${statusTurns} turn${statusTurns > 1 ? 's' : ''})!`,
                         );
                     }
-                } else if (autoStatuses || synWard || enemySyn?.status) {
+                } else if (autoStatuses || verdict === 'glancing' || synWard || enemySyn?.status) {
                     if (synWard) {
                         say(
                             events,

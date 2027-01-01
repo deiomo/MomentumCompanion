@@ -59,6 +59,7 @@ import {
     isBacklineEnemyName,
     teamSkillMultiplier,
     canBuildResolve,
+    enemyMaxActionsPerRound,
 } from './rules.js';
 import { buildPlanPrefill, isScenePlanEnabled } from './planPrefill.js';
 import { resolveSelectedChoice } from './choices.js';
@@ -210,9 +211,9 @@ const CLASS_PATTERN_CUES = {
     'NORMAL BATTLE': 'Class pattern (NORMAL BATTLE): single-vector attacks answered by a clear dodge, block, or cover.',
     'MINI-BOSS':
         'Class pattern (MINI-BOSS): multi-part or pressured attacks (sweep + follow-up, tracking, feint, or hazard); a one-step defense gets at most glancing.',
-    BOSS: 'Class pattern (BOSS): layered signature patterns, tight timing windows, area denial, and arena hazards.',
+    BOSS: 'Class pattern (BOSS): multi-part layered signature patterns, tight timing windows, area denial, and arena hazards; a simple one-step defense gets at most glancing (clean/counter requires answering both vectors or using cover, guard, or ally support).',
     'CLIMAX BATTLE':
-        'Class pattern (CLIMAX BATTLE): relentless climax patterns, arena-wide pressure, and strict defense windows.',
+        'Class pattern (CLIMAX BATTLE): relentless multi-part climax patterns, arena-wide pressure, and strict defense windows; a simple one-step defense gets at most glancing (clean/counter requires answering every vector or coordinating cover, guard, or ally support).',
 };
 
 export const BATTLE_LENGTH_MODES = [
@@ -1542,9 +1543,9 @@ function aiOutcomeRules(s) {
     const statsBit = characterStatsActive(s) ? 'stats (STR attack, VIT endurance, DEF mitigation, SPD dodge/flee), ' : '';
     const lines = [
         'Pure AI combat. Resolve only committed input. Keep the class fixed, preserve initiative, never choose a player action or invent dialogue. Narrate consequences and conditions naturally. Stop for each ally and defense. No story choice menu.',
-        `Normal: light single threat, a specific basic defense works. MINI-BOSS: linked threats, feints and hazards, about 30% max HP. BOSS or CLIMAX: layered patterns, tight windows, about 50%. Telegraph fair openings. Account for ${statsBit}gear, level, range, terrain, conditions, guard and repeated tactics once. Reward concise specifics.`,
+        `Normal: light single threat, a specific basic defense works. MINI-BOSS: linked threats, feints and hazards, about 30% max HP (one-step defense gets at most glancing). BOSS or CLIMAX: multi-part layered patterns, tight windows, about 50% (solo/Phase-2 BOSS and CLIMAX may emit up to 2 distinct RPG_ATTACKs per round unless SLOWED/SUPPRESSED/OFF-BALANCE; one-step defense gets at most glancing). Telegraph fair openings. Account for ${statsBit}gear, level, range, terrain, conditions, guard and repeated tactics once. Reward concise specifics.`,
         'Use RPG_POS, RPG_ENV, RPG_CLOTHING, RPG_JOIN, RPG_LEAVE for actual changes. Offer RPG_OPTIONS {"actor":"next member","options":["specific tactic","another tactic"]} for the next actor. Companion handles zero HP, victory, rewards, leveling, inventory and turn order. Never pay rewards.',
-        'Show effects in chat. Append a separate RPG_STATUS {"target":"exact name","status":"BURNING","turns":2} per actual effect (1–2 rounds, 0 cures). Choose sensible status setups and combos explicitly. Wait until defense to apply hit effects. Companion expires statuses.',
+        'Show effects in chat. Append a separate RPG_STATUS {"target":"exact name","status":"BURNING","turns":2} per actual effect (1–2 rounds, 0 cures). Choose sensible status setups and combos explicitly. Wait until defense to apply hit effects — glancing hits on PC or companions always inflict a 1-turn status effect across all encounters. Companion expires statuses.',
     ];
     if (c.locked) lines.push('Locked showdown. No surrender or escape.');
     if (c.theme) lines.push('Keep encounter theme: ' + c.theme);
@@ -1777,8 +1778,12 @@ function statePrompt(
     if (c.phase === 'defense') {
         const code = codeOwnsDefense(s);
         const declaration = playerMessage || c.lastDefenseInput || '';
+        const attackerCounts = new Map();
+        for (const a of c.attacks) attackerCounts.set(a.attacker, (attackerCounts.get(a.attacker) ?? 0) + 1);
         const incoming = c.attacks.flatMap((attack) => attack.hits.map((hit) => ({
-            attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false, ...(code ? { predictable: false } : {}),
+            attacker: attack.attacker,
+            ...((attackerCounts.get(attack.attacker) ?? 0) > 1 ? { attack: attack.name } : {}),
+            target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false, ...(code ? { predictable: false } : {}),
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
         const defBuildLine = defenseBuildCue(s, defenseTargets);
@@ -1859,7 +1864,7 @@ function statePrompt(
                     )
                     .join(' | '),
             (pendingEffects.length ? 'Pending effects: ' + pendingEffects.join(', ') + '. ' : '') +
-                'The engine resolves hit effects after defense. Do not emit RPG_STATUS for them. Clean or counter avoids the effect.',
+                'The engine resolves hit effects after defense (glancing hits on PC/companions always inflict a 1-turn status effect across all encounters). Do not emit RPG_STATUS for them. Clean or counter avoids the effect.',
             ...(defForecastLine ? [defForecastLine] : []),
             ...(synAlerts.length
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
@@ -2137,6 +2142,14 @@ function statePrompt(
     if (statusNotes.length) lines.push(...(endsBattle ? statusNotes.map((n) => `Only if they survive: ${n}`) : statusNotes));
     if (attackers.length) {
         lines.push(classCue);
+        const multiActionBosses = attackerFoes.filter(
+            (e) => enemyMaxActionsPerRound(c.cls, e, survivors.length) >= 2,
+        );
+        if (multiActionBosses.length) {
+            lines.push(
+                `Multi-action boss turn: ${multiActionBosses.map((e) => e.name).join(', ')} may emit up to 2 distinct RPG_ATTACK moves this round (e.g., a primary strike plus a sweep, backline threat, or tactical move; stripped to 1 action if SLOWED, SUPPRESSED, or OFF-BALANCE).`,
+            );
+        }
         const habits = analyzeDefenseHabits(c, { isDefense: false });
         if (habits) lines.push(habits);
         let attackLead = 'after any action event, if active foes remain able to fight, telegraph one incoming move per remaining active attacker from ';
@@ -2168,7 +2181,7 @@ function statePrompt(
         const taunter = standingMembers.find((m) => m.statuses?.TAUNTING > 0)?.name ?? null;
         const attackExamples = attackerFoes
             .slice(0, 3)
-            .map((foeObj, idx) => {
+            .flatMap((foeObj, idx) => {
                 const provoker =
                     foeObj.statuses?.PROVOKED > 0 && foeObj.provokedBy && targetableNames.includes(foeObj.provokedBy)
                         ? foeObj.provokedBy
@@ -2197,11 +2210,21 @@ function statePrompt(
                           smittenTarget ||
                           pool[idx % Math.max(1, pool.length)] ||
                           s.party[0].name;
-                return event('ATTACK', {
+                const primary = event('ATTACK', {
                     attacker: foeObj.name,
                     name: canSweep ? 'Sweep' : rangedFoe ? 'Shot' : 'Strike',
                     target: prefilledTarget,
                 });
+                if (attackerFoes.length === 1 && enemyMaxActionsPerRound(c.cls, foeObj, survivors.length) >= 2) {
+                    const secondTarget = standing.length > 1 ? 'ALL' : prefilledTarget;
+                    const secondary = event('ATTACK', {
+                        attacker: foeObj.name,
+                        name: standing.length > 1 ? 'Follow-up Sweep' : 'Follow-up Strike',
+                        target: secondTarget,
+                    });
+                    return [primary, secondary];
+                }
+                return [primary];
             })
             .join(' ');
         const screenBit =

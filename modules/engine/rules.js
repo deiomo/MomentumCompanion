@@ -101,6 +101,31 @@ export const ATTACK_POWER = {
     'CLIMAX BATTLE': 0.65,
 };
 export let SWEEP_DAMAGE_MULT = 0.75;
+export let BOSS_MULTI_ACTION_MULT = 0.75;
+
+/**
+ * Max RPG_ATTACK actions an enemy can take in a single round.
+ * - CLIMAX BATTLE: up to 2 actions every round.
+ * - BOSS: up to 2 actions when solo (1 active enemy) or below/at 50% HP (Phase 2).
+ * - NORMAL / MINI-BOSS: 1 action.
+ * SLOWED, SUPPRESSED, or OFF-BALANCE strips a multi-action boss back to 1 action for the round.
+ */
+export function enemyMaxActionsPerRound(cls, enemy, activeEnemyCount = 1) {
+    let actions = 1;
+    if (cls === 'CLIMAX BATTLE') {
+        actions = 2;
+    } else if (cls === 'BOSS') {
+        const solo = activeEnemyCount <= 1;
+        const phase2 = Boolean(enemy && enemy.maxHp > 0 && enemy.hp <= Math.ceil(enemy.maxHp * 0.5));
+        if (solo || phase2) actions = 2;
+    }
+    if (actions > 1 && enemy?.statuses) {
+        if (enemy.statuses.SLOWED > 0 || enemy.statuses.SUPPRESSED > 0 || enemy.statuses['OFF-BALANCE'] > 0) {
+            return 1;
+        }
+    }
+    return actions;
+}
 
 export const REWARD_MULTIPLIER = {
     'NORMAL BATTLE': 1,
