@@ -24,6 +24,8 @@ import {
     detectStoryOpeningStrike,
     openingItemAttempt,
     STALE_ACTIVITY_REPLIES,
+    characterStatsActive,
+    memberEffectiveStats,
     createState,
     replayChat,
 } from './core.js';
@@ -47,6 +49,7 @@ import {
     detectSkillSynergy,
     statusCombosEnabled,
     detectEnemyAttackSynergy,
+    describeMemberBuildTraits,
     findArenaHook,
     hasFlammableArena,
     hasTacticalSkillIntent,
@@ -1124,13 +1127,60 @@ function defaultHeaderLine(s) {
     return `[MOMENTUM ENGINE] current facts override older prose; keep HUD labels and raw numbers out of narration. append required tags after prose as <!-- TAG {...} --> once each with exact roster names (${gearClause}).`;
 }
 
+function ambientBuildsCue(s) {
+    if (!characterStatsActive(s) || !Array.isArray(s?.party)) return '';
+    const entries = [];
+    for (const m of s.party) {
+        const { traits } = describeMemberBuildTraits(memberEffectiveStats(s, m), getMemberLv(m, s));
+        if (traits.length) entries.push(`${m.name} is ${traits.join(', ')}`);
+    }
+    return entries.length ? `Builds: ${entries.join(' | ')}` : '';
+}
+
+function actionBuildCue(s, actorNames) {
+    if (!characterStatsActive(s) || !Array.isArray(actorNames) || !actorNames.length) return '';
+    const notes = [];
+    for (const name of actorNames) {
+        const m = s.party.find((p) => p.name === name);
+        if (!m) continue;
+        const { high, dumped } = describeMemberBuildTraits(memberEffectiveStats(s, m), getMemberLv(m, s));
+        const bits = [];
+        if (high.str) bits.push('powerhouse — brute force, grappling, shoves, and heavy strikes carry extra leverage');
+        else if (dumped.str) bits.push('light-hitting — pure brute-force stunts struggle without leverage or tools');
+        if (high.spd) bits.push('agile — acrobatics, quick draws, flanking lunges, and dash maneuvers land more cleanly');
+        else if (dumped.spd) bits.push('heavy-footed — sudden sprints or acrobatic lunges are harder to pull off');
+        if (bits.length) notes.push(`${m.name} (${bits.join('; ')})`);
+    }
+    return notes.length ? `Build cue · ${notes.join(' | ')}.` : '';
+}
+
+function defenseBuildCue(s, targetNames) {
+    if (!characterStatsActive(s) || !Array.isArray(targetNames) || !targetNames.length) return '';
+    const notes = [];
+    for (const name of targetNames) {
+        const m = s.party.find((p) => p.name === name);
+        if (!m) continue;
+        const { high, dumped } = describeMemberBuildTraits(memberEffectiveStats(s, m), getMemberLv(m, s));
+        const bits = [];
+        if (high.spd) bits.push('agile — widened dodge and footwork timing; judge evasive dodges generously');
+        else if (dumped.spd) bits.push('heavy-footed — tighter window on pure footwork dodges');
+        if (high.def || high.vit)
+            bits.push('heavily built — bracing, parrying, and holding guard or cover withstand heavy impacts better');
+        if (dumped.def) bits.push('fragile guard — bare blocks without cover or a shield buckle more easily');
+        else if (dumped.vit && !high.def) bits.push('glass-jawed — direct unanswered impacts rattle harder');
+        if (bits.length) notes.push(`${m.name} (${bits.join('; ')})`);
+    }
+    return notes.length ? `Build cue · ${notes.join(' | ')}.` : '';
+}
+
 function defaultStoryRulesLine(s) {
     const maxComp = getMaxCompanions(s);
     const curComp = Math.max(0, (s?.party?.length ?? 1) - 1);
+    const joinBuildNote = characterStatsActive(s) ? ', plus optional "build":"striker"|"tank"|"agile" when their fighting archetype is clear' : '';
     const joinNote =
         maxComp === 0
             ? 'solo limit: 0 companions allowed'
-            : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc; engine clamps & tracks it`;
+            : `companions ${curComp}/${maxComp} max; optional "level":N or "tier":"rookie"|"seasoned"|"veteran"|"elite"|"legendary" when a recruit is weaker or more hardened than pc${joinBuildNote}; engine clamps & tracks it`;
     const gearStatNote =
         s?.codeGearScaling === false
             ? 'your explicit "atk", "def", "chance", and numeric "heal" values apply uncapped; omit stats to let the engine roll defaults'
@@ -1460,7 +1510,8 @@ function aiOutcomeRules(s) {
             attacker: a.attacker, target: h.name, move: a.name, maxDamage: h.damage,
             onHit: h.explicitStatus || a.explicitStatus || a.status,
         })));
-        lines.push('Incoming: ' + JSON.stringify(rows), changeRule,
+        const pureDefCue = defenseBuildCue(s, [...new Set(rows.map(r => r.target))]);
+        lines.push('Incoming: ' + JSON.stringify(rows), ...(pureDefCue ? [pureDefCue] : []), changeRule,
             'Format only: <!-- RPG_DEFEND {"results":[{"attacker":"foe","target":"member","verdict":"clean","move":"sidestep","damage":0}],"changes":[{"target":"member","momentum":15}]} -->',
             'Use one RPG_DEFEND with results for every incoming pair. Each row needs attacker, target, verdict, move (defensive tactic) and damage (integer actually taken, 0 to maxDamage). Full for an unanswered threat or implausible stunt, glancing for partial coverage or one-step defense against linked threats, clean for answering all parts, counter for a creative reversal. Clean and counter take 0 damage. Read repeats but preserve still-effective held defenses.',
             'Put changes on RPG_DEFEND itself. Exclude row damage. Include counter damage, defensive healing, Momentum and ongoing effects once (e.g. poison or fire −2 to −4 HP, regeneration heals). For a committed defensive item append RPG_ITEM with exact item and recipient before RPG_DEFEND. Never play the next turn.');
@@ -1473,7 +1524,10 @@ function aiOutcomeRules(s) {
         if (!p || p.invalid) return lines.concat('Await a valid action. No events.');
         const hint = p.hint ?? p;
         const eventName = hint.action === 'DEFEND' ? 'GUARD' : hint.action;
+        const pureActNames = Array.isArray(hint.team) && hint.team.length >= 2 ? hint.team : [p.actor];
+        const pureActCue = actionBuildCue(s, pureActNames);
         lines.push('Acting: ' + p.actor + '. Ready in order: ' + ready.map(m => m.name).join(', '),
+            ...(pureActCue ? [pureActCue] : []),
             'Emit one ' + (eventName ? 'RPG_' + eventName : 'matching player event') + ' with actor, target, verdict and changes. Respect ' +
             JSON.stringify({ target: hint.target, targets: hint.multiTargets, team: hint.team, alternatives: hint.alternatives,
                 item: hint.action === 'ITEM' ? hint.description : undefined, tier: ['quick','strong','ultimate'][hint.tier] }) + '.',
@@ -1535,6 +1589,7 @@ function statePrompt(
     const clothing = s.party.filter((m) => m.clothing).map((m) => `${m.name}: ${m.clothing}`);
     const sceneLine = formatSceneLine(s.scene);
     const condLine = conditionCue(s);
+    const buildsLine = ambientBuildsCue(s);
     const rawHeader = s.aiOutcomes ? defaultHeaderLine(s) : resolveOverride(overrides, 'header', defaultHeaderLine(s));
     const headerLine = rawHeader.startsWith('[MOMENTUM ENGINE]') ? rawHeader : `[MOMENTUM ENGINE] ${rawHeader}`;
     const lines = [
@@ -1550,6 +1605,7 @@ function statePrompt(
         ...(s.contextualCombat && s.nsfw && clothing.length
             ? ['Keep recorded clothing until it changes in the story. A combat effect expiring does not restore clothing.'] : []),
         ...(condLine ? [condLine] : []),
+        ...(buildsLine ? [buildsLine] : []),
     ];
     if (s.contextualCombat && !s.aiOutcomes) lines.push(...hybridTurn(s));
     if (s.party.length > 1 || c) {
@@ -1678,6 +1734,7 @@ function statePrompt(
             attacker: attack.attacker, target: hit.name, verdict: 'glancing', move: 'brief tactic', varied: false, ...(code ? { predictable: false } : {}),
         })));
         const defenseTargets = [...new Set(incoming.map((row) => row.target))];
+        const defBuildLine = defenseBuildCue(s, defenseTargets);
         const habits = analyzeDefenseHabits(c, {
             targetNames: defenseTargets, playerMessage: declaration, isDefense: true, party: s.party, code,
         });
@@ -1761,6 +1818,7 @@ function statePrompt(
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]
                 : []),
             ...(habits ? [habits] : []),
+            ...(defBuildLine ? [defBuildLine] : []),
             judgeLine,
             defenseOwnership(code),
             ...(s.chatItem === 'ai' || liveDefItem?.candidates
@@ -1845,6 +1903,8 @@ function statePrompt(
                 );
             }
             const intentActors = Array.isArray(p.hint?.team) && p.hint.team.length >= 2 ? p.hint.team : [actor.name];
+            const intentBuildLine = actionBuildCue(s, intentActors);
+            if (intentBuildLine) lines.push(intentBuildLine);
             const intentMoves = buildMoveCuesFor(intentActors);
             if (intentMoves.length) {
                 lines.push(`${intentMoves.join('; ')} — weave that reposition into the prose.`);
@@ -1876,12 +1936,14 @@ function statePrompt(
         const isTeamTalk = p.action === 'TALK' && Array.isArray(p.team) && p.team.length >= 2;
         const isTeamAction = isTeamSkill || isTeamTalk;
         const actingNamesList = isTeamAction ? p.team : [actor.name];
+        const actBuildLine = actionBuildCue(s, actingNamesList);
         const moveCues = buildMoveCuesFor(actingNamesList);
         const moveCue = moveCues.length ? ` ${moveCues.join('; ')} — weave that reposition into the prose.` : '';
         lines.push(
             isTeamAction
                 ? `Resolve ${p.team.join(' + ')}'s combined TEAM ${isTeamSkill ? 'SKILL' : 'TALK/ACT'} now (consumes the turn of all ${p.team.length} participating members — none of them act again this round). Flavour has no mechanical bonus.${moveCue}`
                 : 'Resolve only ' + actor.name + ' now. Flavour has no mechanical bonus.' + moveCue,
+            ...(actBuildLine ? [actBuildLine] : []),
         );
         const hasLockedTarget = Boolean((p.target && !p.targetFlexible) || foes.length === 1);
         const target = (p.target && !p.targetFlexible ? p.target : '') || foes[0]?.name || 'Foe';

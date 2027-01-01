@@ -368,9 +368,13 @@ export function underdogXpMultiplier(pcLv, enemyLevels) {
     return Math.min(MAX_UNDERDOG_XP_MULT, 1 + delta * UNDERDOG_XP_PER_LV);
 }
 
-/** FIGHT attack: LV makes the PC much stronger; companions grow more slowly. */
-export function fightPower(lv, isPc = true) {
-    return 1 + (isPc ? 2 : 1) * (lv - 1);
+/** FIGHT attack: LV (or STR when Character Stats are active) makes the PC much stronger; companions grow more slowly. */
+export function fightPower(lv, isPc = true, str = null) {
+    if (str !== null && str !== undefined) {
+        const s = Math.max(MIN_STAT_VALUE, Math.floor(Number(str) || 1));
+        return Math.max(0, 1 + (isPc ? 2 : 1) * (s - 2));
+    }
+    return 1 + (isPc ? 2 : 1) * (Math.max(1, Math.floor(Number(lv) || 1)) - 1);
 }
 
 /** Reads loose AI wording into one key of a verdict table. */
@@ -1996,4 +2000,287 @@ export function normalizeSceneCaptive(raw) {
         /^(?!free|escaped|released|liberty|at\s+large|unrestrained|uncaptured)/i,
     );
 }
+
+// ---------- character stats (STR / VIT / DEF / SPD) ----------
+
+export const STAT_KEYS = ['str', 'vit', 'def', 'spd'];
+export const STAT_LABELS = { str: 'STR', vit: 'VIT', def: 'DEF', spd: 'SPD' };
+export const STAT_BUILDS = ['balanced', 'striker', 'tank', 'agile'];
+export const STAT_BUILD_LABELS = {
+    balanced: 'Balanced',
+    striker: 'Striker',
+    tank: 'Tank',
+    agile: 'Agile',
+};
+export const MIN_STAT_VALUE = 1;
+/** Points above balanced (LV + 1) needed to count as specialized for perks and AI build cues (stat >= LV + 3). */
+export const STAT_SPECIAL_LEAD = 2;
+
+/** Total stat points available at a given level: 8 at LV 1 (+4 per level above 1). */
+export function statBudgetForLv(lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    return 4 * (l + 1);
+}
+
+/** Maximum points allowed in any single stat at a given level: 5 at LV 1, 7 at LV 2, 13 at LV 5, 23 at LV 10. */
+export function maxStatForLv(lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    return 2 * l + 3;
+}
+
+/** Normalizes loose AI or command build names onto one of STAT_BUILDS, or null if unrecognized. */
+export function normalizeStatBuild(value) {
+    const s = String(value ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/[_\s]+/g, '-');
+    if (!s) return null;
+    if (['balanced', 'balance', 'even', 'all-rounder', 'allrounder', 'default'].includes(s)) return 'balanced';
+    if (['striker', 'strike', 'power', 'powerhouse', 'attacker', 'offense', 'warrior', 'berserker', 'fighter', 'brawler'].includes(s))
+        return 'striker';
+    if (['tank', 'defender', 'defense', 'guardian', 'bulwark', 'knight', 'heavy', 'protector', 'sentinel'].includes(s))
+        return 'tank';
+    if (['agile', 'speed', 'speedster', 'fast', 'quick', 'rogue', 'scout', 'skirmisher', 'ranger', 'thief', 'assassin'].includes(s))
+        return 'agile';
+    return null;
+}
+
+/** Builds a complete, budget-accurate STR/VIT/DEF/SPD spread for a given level and archetype preset. */
+export function defaultStatsForLv(lv = 1, build = 'balanced') {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const base = l + 1;
+    const kind = normalizeStatBuild(build) ?? 'balanced';
+    if (kind === 'balanced') {
+        return { str: base, vit: base, def: base, spd: base };
+    }
+    const cap = maxStatForLv(l);
+    const cut = Math.max(1, Math.floor((l + 1) / 2));
+    const freed = 2 * cut;
+    const primaryAdd = Math.min(cap - base, Math.max(2, Math.round((freed * 2) / 3)));
+    const secondaryAdd = Math.max(0, freed - primaryAdd);
+    if (kind === 'striker') {
+        return { str: base + primaryAdd, vit: base - cut, def: base - cut, spd: base + secondaryAdd };
+    }
+    if (kind === 'tank') {
+        return { str: base - cut, vit: base + secondaryAdd, def: base + primaryAdd, spd: base - cut };
+    }
+    return { str: base + secondaryAdd, vit: base - cut, def: base - cut, spd: base + primaryAdd };
+}
+
+/** True when all four stats sit at the balanced baseline (LV + 1 each). */
+export function isDefaultBalancedStats(stats, lv = 1) {
+    if (!stats || typeof stats !== 'object') return true;
+    const base = Math.max(1, Math.floor(Number(lv) || 1)) + 1;
+    return STAT_KEYS.every((k) => Math.floor(Number(stats[k]) || 0) === base);
+}
+
+/** Returns which preset build matches `stats` exactly at `lv`, or `'custom'` when manually tuned. */
+export function detectStatBuild(stats, lv = 1) {
+    if (!stats || typeof stats !== 'object') return 'balanced';
+    for (const build of STAT_BUILDS) {
+        const preset = defaultStatsForLv(lv, build);
+        if (STAT_KEYS.every((k) => stats[k] === preset[k])) return build;
+    }
+    return 'custom';
+}
+
+/**
+ * Validates and clamps a stat object against `[MIN_STAT_VALUE, maxStatForLv(lv)]` and `statBudgetForLv(lv)`.
+ * Allows unspent points (`sum < budget`) unless `fillBudget` is true, so HUD `−` / `+` buttons can free and spend points step-by-step.
+ */
+export function sanitizeStatsForLv(raw, lv = 1, { fillBudget = false } = {}) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return defaultStatsForLv(l, 'balanced');
+    }
+    const cap = maxStatForLv(l);
+    const budget = statBudgetForLv(l);
+    const base = l + 1;
+    const out = {};
+    for (const k of STAT_KEYS) {
+        const n = Number(raw[k]);
+        const v = Number.isFinite(n) ? Math.round(n) : base;
+        out[k] = Math.min(cap, Math.max(MIN_STAT_VALUE, v));
+    }
+    let sum = STAT_KEYS.reduce((acc, k) => acc + out[k], 0);
+    while (sum > budget) {
+        let bestKey = null;
+        for (const k of STAT_KEYS) {
+            if (out[k] > MIN_STAT_VALUE && (!bestKey || out[k] > out[bestKey])) bestKey = k;
+        }
+        if (!bestKey) break;
+        out[bestKey] -= 1;
+        sum -= 1;
+    }
+    if (fillBudget && sum < budget) {
+        let guard = 0;
+        while (sum < budget && guard++ < 10000) {
+            let lowestKey = null;
+            for (const k of STAT_KEYS) {
+                if (out[k] < cap && (!lowestKey || out[k] < out[lowestKey])) lowestKey = k;
+            }
+            if (!lowestKey) break;
+            out[lowestKey] += 1;
+            sum += 1;
+        }
+    }
+    return out;
+}
+
+/** Number of unspent stat points remaining at `lv`. */
+export function unspentStatPoints(stats, lv = 1) {
+    const budget = statBudgetForLv(lv);
+    const clean = sanitizeStatsForLv(stats, lv);
+    const spent = STAT_KEYS.reduce((acc, k) => acc + clean[k], 0);
+    return Math.max(0, budget - spent);
+}
+
+/**
+ * Updates a member's stats across a level change:
+ * - Level-up (`newLv > oldLv`): auto-adds `+1 STR / +1 VIT / +1 DEF / +1 SPD` per level gained (preserving custom distribution and any unspent points).
+ * - Level-down (`newLv < oldLv`): keeps preset archetypes exact or scales custom spreads proportionally into the lower budget.
+ */
+export function scaleStatsOnLevelChange(stats, oldLv = 1, newLv = 1) {
+    const prevLv = Math.max(1, Math.floor(Number(oldLv) || 1));
+    const nextLv = Math.max(1, Math.floor(Number(newLv) || 1));
+    if (!stats || typeof stats !== 'object') return defaultStatsForLv(nextLv, 'balanced');
+    const current = sanitizeStatsForLv(stats, prevLv);
+    if (nextLv === prevLv) return current;
+    if (nextLv > prevLv) {
+        const delta = nextLv - prevLv;
+        return sanitizeStatsForLv(
+            {
+                str: current.str + delta,
+                vit: current.vit + delta,
+                def: current.def + delta,
+                spd: current.spd + delta,
+            },
+            nextLv,
+        );
+    }
+    const matchingBuild = detectStatBuild(current, prevLv);
+    if (matchingBuild !== 'custom') return defaultStatsForLv(nextLv, matchingBuild);
+    const prevExtra = STAT_KEYS.map((k) => Math.max(0, current[k] - MIN_STAT_VALUE));
+    const totalPrevExtra = prevExtra.reduce((a, b) => a + b, 0);
+    const nextBudgetExtra = Math.max(0, statBudgetForLv(nextLv) - 4 * MIN_STAT_VALUE);
+    if (totalPrevExtra <= 0 || nextBudgetExtra <= 0) return defaultStatsForLv(nextLv, 'balanced');
+    const ratio = Math.min(1, nextBudgetExtra / totalPrevExtra);
+    const scaled = {};
+    STAT_KEYS.forEach((k, idx) => {
+        scaled[k] = MIN_STAT_VALUE + Math.round(prevExtra[idx] * ratio);
+    });
+    return sanitizeStatsForLv(scaled, nextLv);
+}
+
+/** Max HP delta from VIT: 0 at VIT 2, -4 at VIT 1, +4 per point above 2 (matches +4 HP/LV at balanced VIT = LV + 1). */
+export function vitHpBonus(vit = 2) {
+    const v = Math.max(MIN_STAT_VALUE, Math.floor(Number(vit) || 2));
+    return HP_PER_LV * (v - 2);
+}
+
+/** Flat DoT tick reduction from specialized VIT (reduces BURNING / POISONED start-of-round tick by 1, min 1). */
+export function vitDotReduction(vit = 2, lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const v = Math.max(MIN_STAT_VALUE, Math.floor(Number(vit) || 2));
+    return v >= l + 1 + STAT_SPECIAL_LEAD ? 1 : 0;
+}
+
+/**
+ * Innate mitigation fraction from DEF stat (separate from equipped armor DEF, applied multiplicatively so mitigation never reaches 100%):
+ * - DEF = 1 (dump): -0.05 (+5% incoming damage taken)
+ * - DEF = 2 (LV 1 balanced): 0 (0% innate mitigation)
+ * - DEF > 2: diminishing hyperbolic curve rewarding both natural level growth and specialized DEF investment.
+ */
+export function innateDefMitigation(def = 2, lv = 1) {
+    const d = Math.max(MIN_STAT_VALUE, Math.floor(Number(def) || 2));
+    if (d <= 1) return -0.05;
+    if (d === 2) return 0;
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const pts = Math.max(0, d - 2);
+    const spec = Math.max(0, d - (l + 1));
+    const score = 0.5 * pts + spec;
+    return score / (score + 20);
+}
+
+/** Incoming damage multiplier for an active [DEFEND] guard: ×0.4 when DEF is specialized (DEF >= LV + 3), else ×0.5. */
+export function defGuardMultiplier(def = 2, lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const d = Math.max(MIN_STAT_VALUE, Math.floor(Number(def) || 2));
+    return d >= l + 1 + STAT_SPECIAL_LEAD ? 0.4 : 0.5;
+}
+
+/** Signed SPD lead relative to the balanced baseline (LV + 1): 0 when balanced, positive when specialized, negative when below baseline. */
+export function spdLead(spd = 2, lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const s = Math.max(MIN_STAT_VALUE, Math.floor(Number(spd) || 2));
+    return s - (l + 1);
+}
+
+/** Bonus (or penalty) Momentum on clean/counter defenses from SPD: +3 at lead >= 2, +5 at lead >= 3, -3 on clean when SPD = 1. */
+export function spdDefenseMomentumBonus(spd = 2, lv = 1, verdict = 'clean') {
+    if (verdict !== 'clean' && verdict !== 'counter') return 0;
+    const s = Math.max(MIN_STAT_VALUE, Math.floor(Number(spd) || 2));
+    if (s <= 1) return verdict === 'clean' ? -3 : 0;
+    const lead = spdLead(s, lv);
+    if (lead >= 3) return 5;
+    if (lead >= STAT_SPECIAL_LEAD) return 3;
+    return 0;
+}
+
+/** Modifier added to 1d6 FLEE rolls from the acting member's SPD: +1 at lead >= 2 (or SPD >= 6), +2 at lead >= 4 (or SPD >= 10), -1 at SPD = 1. */
+export function spdFleeBonus(spd = 2, lv = 1) {
+    const s = Math.max(MIN_STAT_VALUE, Math.floor(Number(spd) || 2));
+    if (s <= 1) return -1;
+    const lead = spdLead(s, lv);
+    if (lead >= 4 || s >= 10) return 2;
+    if (lead >= STAT_SPECIAL_LEAD || s >= 6) return 1;
+    return 0;
+}
+
+/** Multiplier on random enemy ambush chance based on the party's best SPD lead (halved when an agile scout has lead >= 2; +35% if whole party is slow). */
+export function spdAmbushChanceMult(bestLead = 0, allSlow = false) {
+    if (bestLead >= STAT_SPECIAL_LEAD) return 0.5;
+    if (allSlow && bestLead < 0) return 1.35;
+    return 1;
+}
+
+/** Extra roaming/lurking turns granted on spotted ON-FIELD encounters when the party has an agile scout (lead >= 2). */
+export function spdOnFieldLurkBonus(bestLead = 0) {
+    return bestLead >= STAT_SPECIAL_LEAD ? 1 : 0;
+}
+
+/**
+ * Qualitative, number-free build traits for AI prompt cues (emits empty traits for balanced stats so prompts stay compact).
+ */
+export function describeMemberBuildTraits(stats, lv = 1) {
+    const l = Math.max(1, Math.floor(Number(lv) || 1));
+    const clean = sanitizeStatsForLv(stats, l);
+    const highAt = l + 1 + STAT_SPECIAL_LEAD;
+    const high = {
+        str: clean.str >= highAt,
+        vit: clean.vit >= highAt,
+        def: clean.def >= highAt,
+        spd: clean.spd >= highAt,
+    };
+    const dumped = {
+        str: clean.str <= 1,
+        vit: clean.vit <= 1,
+        def: clean.def <= 1,
+        spd: clean.spd <= 1,
+    };
+    const traits = [];
+    if (high.str) traits.push('powerhouse');
+    else if (dumped.str) traits.push('light-hitting');
+    if (high.vit && high.def) traits.push('heavily built');
+    else {
+        if (high.vit) traits.push('hardy');
+        else if (dumped.vit) traits.push('glass-jawed');
+        if (high.def) traits.push('heavily built');
+        else if (dumped.def) traits.push('fragile guard');
+    }
+    if (high.spd) traits.push('agile');
+    else if (dumped.spd) traits.push('heavy-footed');
+    return { traits, high, dumped };
+}
+
 

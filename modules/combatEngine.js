@@ -1118,6 +1118,7 @@ const USAGE = [
     '/momentum state: show what the AI is told',
     '/momentum hp <name> <n>, /momentum maxhp <name> <n>: set HP (party member or enemy)',
     '/momentum lv [name] <n>: set LV (PC, companion, or enemy)',
+    '/momentum stats [name:] <balanced|striker|tank|agile | str <n> vit <n> def <n> spd <n> | str +1>',
     '/momentum gold <n>',
     '/momentum reward <typical normal victory amount or auto>',
     '/momentum give <item> [x<qty>] [heal <n>] [cure] [weapon|ranged|armor|accessory] [tier <common|uncommon|rare|epic>] [atk <n>] [def <n>] [inflict <status>] [resist <status>] [equip]',
@@ -1200,10 +1201,19 @@ function registerCommand() {
                 } else await applyEngineFix(fix);
                 return '';
             }
-            if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos') {
+            if (fix.op === 'hp' || fix.op === 'maxhp' || fix.op === 'pos' || fix.op === 'stats') {
                 const { state } = computeEngine();
-                if (!findCombatant(state, fix.target)) {
-                    toastr.error(`No party member or enemy called "${fix.target}".`, 'Momentum');
+                if (!findCombatant(state, fix.target, fix.op === 'stats' ? { side: 'party' } : undefined)) {
+                    toastr.error(
+                        fix.op === 'stats'
+                            ? `No party member called "${fix.target}".`
+                            : `No party member or enemy called "${fix.target}".`,
+                        'Momentum',
+                    );
+                    return '';
+                }
+                if (fix.op === 'stats' && state.combat) {
+                    toastr.warning('Adjust character stats between battles.', 'Momentum');
                     return '';
                 }
             }

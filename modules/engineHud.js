@@ -4,8 +4,8 @@ import * as M from './engine/momentum.js';
 // Draws the engine's battle HUD above the chat box and the result lines under messages.
 // Everything is built with DOM calls and textContent: names come from the AI.
 
-import { activeEnemies, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
-import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, detectEnemyAttackSynergy, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, usableCoverProps } from './engine/rules.js';
+import { activeEnemies, characterStatsActive, isImprovisedProp, canMoveToPosition, currentActor, eligibleTalkPartners, eligibleTeamPartners, ensureEquipment, findMember, getLv, getMaxCompanions, getMemberLv, memberAtkBonus, memberDefBonus, memberEffectiveStats, memberFightPower, memberRangedBonus, openingItemAttempt, parseFixCommand, recapLine } from './engine/core.js';
+import { canBuildResolve, statusCombosEnabled, DEF_MITIGATION_PER_POINT, defGuardMultiplier, detectEnemyAttackSynergy, detectStatBuild, EQUIP_SLOTS, EQUIP_TIERS, formatGearStats, innateDefMitigation, maxStatForLv, MIN_STAT_VALUE, money, POS_LABELS, SLOT_ICONS, SLOT_LABELS, spdDefenseMomentumBonus, spdFleeBonus, STAT_BUILD_LABELS, STAT_BUILDS, STAT_KEYS, STAT_LABELS, statBudgetForLv, statusInfo, teamResolveCapMultiplier, teamSkillMultiplier, unspentStatPoints, usableCoverProps } from './engine/rules.js';
 import { describeDefense, recentDefenses as defenseHistory } from './engine/defense.js';
 import { placeHud } from './hudWindow.js';
 import { activeSpottedEncounter, hasSceneState, renderSceneBadges, sceneState, spottedCountdown } from './sceneBadges.js';
@@ -1085,7 +1085,178 @@ function renderDetails(state, { onContinue = null, onFix = null, canChangeGear =
         invCard.append(list);
     }
 
-    grid.append(statusCard, clothingCard, partyCard, equipCard, invCard);
+    // Character Stats card (STR / VIT / DEF / SPD, shown when Character Stats are enabled)
+    let statsCard = null;
+    if (characterStatsActive(state)) {
+        statsCard = el('div', 'momentum-status-box momentum-status-stats');
+        const targetLv = getMemberLv(equipTarget, state);
+        const targetStats = memberEffectiveStats(state, equipTarget);
+        const budget = statBudgetForLv(targetLv);
+        const cap = maxStatForLv(targetLv);
+        const unspent = unspentStatPoints(targetStats, targetLv);
+        const activeBuild = detectStatBuild(targetStats, targetLv);
+        const canAdjustStats = Boolean(onFix && canChangeGear && !state.combat);
+
+        const statsHead = el('div', 'momentum-equip-head');
+        statsHead.append(
+            el(
+                'div',
+                'momentum-status-caption',
+                state.party.length > 1 ? `▸ STATS · ${equipTarget.name}` : '▸ STATS',
+            ),
+        );
+        const statsRight = el('div', 'momentum-equip-head-right');
+        statsRight.append(
+            el(
+                'span',
+                unspent > 0 ? 'momentum-stat-unspent' : 'momentum-equip-totals',
+                unspent > 0
+                    ? `${unspent} pt${unspent === 1 ? '' : 's'} free (cap ${cap})`
+                    : `${budget}/${budget} pts · cap ${cap}`,
+            ),
+        );
+        if (onFix) {
+            const presetBar = el('div', 'momentum-stat-presets');
+            for (const build of STAT_BUILDS) {
+                const isSelected = activeBuild === build;
+                const presetBtn = button(
+                    STAT_BUILD_LABELS[build],
+                    `momentum-gear-btn${isSelected ? ' is-selected' : ''}`,
+                    () => {
+                        ui.focusKey = `stat-preset:${equipTarget.name}:${build}`;
+                        onFix({ op: 'stats', target: equipTarget.name, build });
+                    },
+                    {
+                        disabled: !canAdjustStats,
+                        title: canAdjustStats
+                            ? `Apply ${STAT_BUILD_LABELS[build]} stat spread to ${equipTarget.name}`
+                            : state.combat
+                              ? 'Adjust character stats between battles'
+                              : 'Cannot edit stats while a reply is generating',
+                    },
+                );
+                presetBtn.setAttribute('aria-pressed', String(isSelected));
+                presetBtn.dataset.momentumKey = `stat-preset:${equipTarget.name}:${build}`;
+                presetBar.append(presetBtn);
+            }
+            statsRight.append(presetBar);
+        }
+        statsHead.append(statsRight);
+        statsCard.append(statsHead);
+
+        if (state.party.length > 1) {
+            const statTabs = el('div', 'momentum-equip-tabs');
+            for (const member of state.party) {
+                const selected = member === equipTarget;
+                const tab = button(member.name, `momentum-chip${selected ? ' is-selected' : ''}`, () => {
+                    ui.equipMember = member.name;
+                    ui.focusKey = `stattab:${member.name}`;
+                    refreshHud();
+                });
+                tab.setAttribute('aria-pressed', String(selected));
+                tab.dataset.momentumKey = `stattab:${member.name}`;
+                statTabs.append(tab);
+            }
+            statsCard.append(statTabs);
+        }
+
+        const basePwr = memberFightPower(state, equipTarget);
+        const innateMit = innateDefMitigation(targetStats.def, targetLv);
+        const guardMult = defGuardMultiplier(targetStats.def, targetLv);
+        const spdMom = spdDefenseMomentumBonus(targetStats.spd, targetLv, 'clean');
+        const fleeMod = spdFleeBonus(targetStats.spd, targetLv);
+        const statSubtitles = {
+            str: `ATK ${basePwr}`,
+            vit: `${equipTarget.maxHp} Max HP`,
+            def:
+                innateMit > 0
+                    ? `-${Math.round(innateMit * 100)}% DMG${guardMult < 0.5 ? ' · Guard ×0.4' : ''}`
+                    : innateMit < 0
+                      ? `+${Math.round(-innateMit * 100)}% DMG`
+                      : '0% innate',
+            spd:
+                [
+                    spdMom ? `${spdMom > 0 ? '+' : ''}${spdMom}M dodge` : '',
+                    fleeMod ? `Flee ${fleeMod > 0 ? '+' : ''}${fleeMod}` : '',
+                ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Balanced',
+        };
+        const statTooltips = {
+            str: 'STR (Strength): scales base attack on FIGHT, SHOOT, SKILL, offensive items, and counter-strikes, and cues brute-force stunts.',
+            vit: 'VIT (Vitality): +4 Max HP per point above 2 (without inflating enemy % attacks). High VIT also reduces BURNING/POISONED ticks by 1.',
+            def: 'DEF (Defense): innate incoming damage mitigation (diminishing curve, stacks with armor) and strengthens [DEFEND] to ×0.4 at high DEF.',
+            spd: 'SPD (Speed): bonus Momentum on clean/counter dodges, +1/+2 on FLEE rolls, lower enemy ambush risk, and generous dodge judgment cues.',
+        };
+
+        const statsRow = el('div', 'momentum-stats-row');
+        for (const key of STAT_KEYS) {
+            const val = targetStats[key];
+            const cell = el('div', 'momentum-stat-cell');
+            cell.title = statTooltips[key];
+            const top = el('div', 'momentum-stat-top');
+            top.append(
+                el('span', 'momentum-stat-label', STAT_LABELS[key]),
+                el('span', 'momentum-stat-sub', statSubtitles[key]),
+            );
+            const ctrls = el('div', 'momentum-stat-controls');
+            if (onFix) {
+                const canDec = canAdjustStats && val > MIN_STAT_VALUE;
+                const decBtn = button(
+                    '−',
+                    'momentum-gear-btn momentum-stat-step',
+                    () => {
+                        ui.focusKey = `stat-dec:${equipTarget.name}:${key}`;
+                        onFix({ op: 'stats', target: equipTarget.name, stat: key, delta: -1 });
+                    },
+                    {
+                        disabled: !canDec,
+                        title: !canAdjustStats
+                            ? state.combat
+                                ? 'Adjust character stats between battles'
+                                : 'Cannot edit stats while a reply is generating'
+                            : val <= MIN_STAT_VALUE
+                              ? `Minimum ${STAT_LABELS[key]} is ${MIN_STAT_VALUE}`
+                              : `Decrease ${STAT_LABELS[key]} by 1 (frees 1 stat point)`,
+                    },
+                );
+                decBtn.setAttribute('aria-label', `Decrease ${STAT_LABELS[key]}`);
+                decBtn.dataset.momentumKey = `stat-dec:${equipTarget.name}:${key}`;
+
+                const canInc = canAdjustStats && unspent > 0 && val < cap;
+                const incBtn = button(
+                    '+',
+                    'momentum-gear-btn momentum-stat-step',
+                    () => {
+                        ui.focusKey = `stat-inc:${equipTarget.name}:${key}`;
+                        onFix({ op: 'stats', target: equipTarget.name, stat: key, delta: 1 });
+                    },
+                    {
+                        disabled: !canInc,
+                        title: !canAdjustStats
+                            ? state.combat
+                                ? 'Adjust character stats between battles'
+                                : 'Cannot edit stats while a reply is generating'
+                            : val >= cap
+                              ? `Maximum ${STAT_LABELS[key]} at LV ${targetLv} is ${cap}`
+                              : unspent <= 0
+                                ? `No unspent points — lower another stat first`
+                                : `Increase ${STAT_LABELS[key]} by 1`,
+                    },
+                );
+                incBtn.setAttribute('aria-label', `Increase ${STAT_LABELS[key]}`);
+                incBtn.dataset.momentumKey = `stat-inc:${equipTarget.name}:${key}`;
+                ctrls.append(decBtn, el('span', 'momentum-stat-val', String(val)), incBtn);
+            } else {
+                ctrls.append(el('span', 'momentum-stat-val', String(val)));
+            }
+            cell.append(top, ctrls);
+            statsRow.append(cell);
+        }
+        statsCard.append(statsRow);
+    }
+
+    grid.append(statusCard, clothingCard, partyCard, ...(statsCard ? [statsCard] : []), equipCard, invCard);
     box.append(grid);
 
     if (state.carried) box.append(el('div', 'momentum-muted momentum-carried', 'Carried over from an earlier chat.'));

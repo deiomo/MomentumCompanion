@@ -252,10 +252,14 @@ export function rollEncounter(rules, rng, scene = null) {
     result.theme = rules.themes.length ? pickWeighted(rules.themes, rng) : null;
     // A Classic opening skips the sighting, but need not give enemies
     // initiative. Store only the outcome so later settings never reinterpret it.
-    result.ambush = rules.method !== 'field' && rules.ambushes !== false && rng() < ON_FIELD_AMBUSH_CHANCE;
+    const ambushMult = Number.isFinite(rules?.ambushChanceMult) ? Math.max(0, rules.ambushChanceMult) : 1;
+    const ambushChance = Math.min(0.75, ON_FIELD_AMBUSH_CHANCE * ambushMult);
+    result.ambush = rules.method !== 'field' && rules.ambushes !== false && rng() < ambushChance;
     if (rules.method !== 'classic' && !result.ambush) {
         result.onField = true;
-        result.lurkTurns = ON_FIELD_MIN_TURNS + Math.floor(rng() * (ON_FIELD_MAX_TURNS - ON_FIELD_MIN_TURNS + 1));
+        const lurkBonus = Number.isFinite(rules?.lurkBonus) ? Math.max(0, Math.trunc(rules.lurkBonus)) : 0;
+        result.lurkTurns =
+            ON_FIELD_MIN_TURNS + Math.floor(rng() * (ON_FIELD_MAX_TURNS - ON_FIELD_MIN_TURNS + 1)) + lurkBonus;
     }
     if (!result.theme) result.flavor = pickWeighted(ENCOUNTER_FLAVORS, rng);
     const rolledTier = pickWeighted(RANDOM_ENCOUNTER_TIERS, rng);

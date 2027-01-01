@@ -249,7 +249,8 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
     const defaultRows = buildOwnershipRows({
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
     });
-    assert.equal(defaultRows.length, 21);
+    assert.equal(defaultRows.length, 22);
+    assert.equal(defaultRows.find((r) => r.id === 'character_stats')?.owner, 'hybrid');
     assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
     assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');
 

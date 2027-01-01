@@ -38,6 +38,7 @@ export const HYBRID_COMBAT_DEFAULTS = {
     enabled: true,
     contextualCombat: true,
     aiOutcomes: false,
+    characterStats: true,
     trimRules: true,
     deltaScene: true,
     forgiving: true,

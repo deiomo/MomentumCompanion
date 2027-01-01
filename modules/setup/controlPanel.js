@@ -278,6 +278,32 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
         },
         ...chatRows(eng, engineOn),
         {
+            id: 'character_stats',
+            group: 'Core Combat & Math',
+            title: 'Character Stats & AI Build Cues (STR / VIT / DEF / SPD)',
+            owner: !engineOn ? 'off' : eng.characterStats !== false ? 'hybrid' : 'code',
+            badge: !engineOn ? 'ENGINE OFF' : eng.characterStats !== false ? 'ON (STATS + CUES)' : 'OFF (LV ONLY)',
+            dimmed: !engineOn,
+            detail:
+                eng.characterStats !== false
+                    ? 'Party members start balanced at 2/2/2/2 (+1 each per level) and can specialize between battles in Party & Inventory or via /momentum stats. Specialized or dumped stats adjust attack, Max HP, innate mitigation, dodge Momentum, flee rolls, ambush risk, and send qualitative build cues to the AI.'
+                    : 'Attack power and Max HP scale strictly from character LV and equipped gear without stat allocation or AI build cues.',
+            choices: [
+                {
+                    label: 'On (Stats + AI Build Cues)',
+                    help: 'Enable STR, VIT, DEF, and SPD allocation in Party and Inventory (balanced by default, +1 each on level-up) plus qualitative AI build cues for specialized or dumped attributes.',
+                    active: eng.characterStats !== false,
+                    fixes: [{ setting: 'engine.characterStats', value: true }],
+                },
+                {
+                    label: 'Off (Classic Level-Only)',
+                    help: 'Hide the STATS card and compute base attack and Max HP purely from character LV and equipped gear.',
+                    active: eng.characterStats === false,
+                    fixes: [{ setting: 'engine.characterStats', value: false }],
+                },
+            ],
+        },
+        {
             id: 'gear_scaling',
             group: 'Core Combat & Math',
             title: 'Weapon, Armor & Consumable Stat Locking',

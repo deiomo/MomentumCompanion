@@ -41,8 +41,8 @@ export const PLAYER_GUIDE_SECTIONS = [
                 body: 'Wrap stage directions in parentheses — e.g. (have a bounty hunter kick open the tavern door) — to steer the plot in-turn, or send ((OOC: question)) to pause play without advancing turns or rolling encounters.',
             },
             {
-                lead: 'Party & Inventory',
-                body: 'Open Party & Inventory (Party & Bag on phones) to check HP, levels, XP, Momentum, equipment and formation. Open Codex shows your people and places. Use Continue in new chat to carry your party into a fresh chat.',
+                lead: 'Party & Inventory & Character Stats (STR / VIT / DEF / SPD)',
+                body: 'Open Party & Inventory (Party & Bag on phones) to check HP, levels, XP, Momentum, equipment, formation, and STR / VIT / DEF / SPD stats. Characters start balanced at 2/2/2/2 and gain +1 to each stat per level; between battles you can freely move points with − / + or pick Balanced, Striker, Tank, or Agile presets (specialized or dumped stats also send qualitative build cues to the AI, or toggle stats off anytime in /momentum control). Open Codex shows your people and places. Use Continue in new chat to carry your party into a fresh chat.',
             },
             {
                 lead: 'Scene State (Zone · Activity · Freedom)',
@@ -154,7 +154,7 @@ export const PLAYER_GUIDE_SECTIONS = [
             },
             {
                 lead: 'Quick Slash Commands',
-                body: '/momentum check (setup & style picker) · /momentum control (Code vs AI switches) · /momentum prompts (prompt editor & live preview) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
+                body: '/momentum check (setup & style picker) · /momentum control (Code vs AI switches) · /momentum prompts (prompt editor & live preview) · /momentum guide (this guide) · /momentum state (view AI engine prompt) · /momentum hp <name> <n> · /momentum lv [name] <n> · /momentum stats [name:] <striker|tank|agile|balanced | str <n> ...> · /momentum pos [name] <near|far|cover> [@ spot] · /momentum give <item> · /momentum equip <item> · /momentum join <name> · /momentum end (stop battle) · /momentum continue (new chat carry-over).',
             },
         ],
     },

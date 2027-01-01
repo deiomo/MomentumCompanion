@@ -2797,7 +2797,8 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
 }
 
 .momentum-status-items,
-.momentum-status-equip {
+.momentum-status-equip,
+.momentum-status-stats {
     grid-column: 1 / -1;
 }
 
@@ -2821,6 +2822,92 @@ body.momentum-writing.momentum-shrink-always #momentum-hud.is-floating {
     font-size: 0.82em;
     font-weight: 700;
     color: var(--hud-accent, var(--accent));
+}
+
+.momentum-stat-unspent {
+    font-size: 0.82em;
+    font-weight: 700;
+    color: var(--hud-gold, #ffe14d);
+}
+
+.momentum-stat-presets {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.momentum-stat-presets .momentum-gear-btn.is-selected {
+    border-color: var(--hud-accent, var(--accent));
+    color: var(--hud-accent, var(--accent));
+    background: color-mix(in srgb, var(--hud-accent, var(--accent)) 18%, transparent);
+}
+
+.momentum-stats-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+}
+
+@media (max-width: 560px) {
+    .momentum-stats-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.momentum-stat-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 5px 7px;
+    border: 1px solid var(--hud-card-border, var(--edge));
+    border-radius: var(--hud-card-radius, 5px);
+    background: var(--hud-chip-bg, color-mix(in srgb, currentColor 4%, transparent));
+    min-width: 0;
+}
+
+.momentum-stat-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+    min-width: 0;
+}
+
+.momentum-stat-label {
+    font-size: 0.82em;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: var(--hud-accent, var(--accent));
+}
+
+.momentum-stat-sub {
+    font-size: 0.74em;
+    opacity: 0.82;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.momentum-stat-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.momentum-stat-val {
+    font-size: 0.98em;
+    font-weight: 800;
+    min-width: 1.5em;
+    text-align: center;
+}
+
+.momentum-stat-step {
+    min-width: 1.85em;
+    padding: 1px 6px !important;
+    font-weight: 800;
+    line-height: 1.2;
 }
 
 .momentum-equip-head {
