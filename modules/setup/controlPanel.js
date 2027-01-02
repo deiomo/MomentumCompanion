@@ -457,6 +457,32 @@ export function buildOwnershipRows({ settings = {}, prompts = null } = {}) {
             ],
         },
         {
+            id: 'defense_evasion_roll',
+            group: 'Encounters, Tactics & Enforcement',
+            title: 'Defense Evasion Roll (1d10 vs DC 5)',
+            owner: !engineOn || pure ? 'ai' : eng.defenseEvasionRoll !== false ? 'code' : 'ai',
+            badge: !engineOn ? 'ENGINE OFF' : pure ? 'AI (PURE AI)' : eng.defenseEvasionRoll !== false ? 'ON (1d10)' : 'OFF (NARRATIVE)',
+            dimmed: !engineOn || pure,
+            detail:
+                eng.defenseEvasionRoll !== false && !pure
+                    ? 'Pre-rolls a transparent 1d10 evasion check (SPD, enemy LV, buffs, debuffs) before narration. Intact Cover auto-passes, GUARD blocks full hits & glancing statuses, and creative moves can salvage a narrow slip.'
+                    : 'Pure narrative dodging: the AI’s defense verdict stands without an evasion dice roll.',
+            choices: [
+                {
+                    label: 'On (1d10 Evasion Roll)',
+                    help: 'Makes even normal enemies genuinely dangerous. Rolls 1d10 + SPD/LV/buff/debuff modifiers vs DC 5 before the AI writes, and prints the roll in the combat log. Intact Cover auto-passes and GUARD skips the gamble while blocking glancing statuses.',
+                    active: eng.defenseEvasionRoll !== false && !pure,
+                    fixes: [{ setting: 'engine.defenseEvasionRoll', value: true }],
+                },
+                {
+                    label: 'Off (Narrative Verdict Only)',
+                    help: 'Disables the 1d10 evasion check so defense verdicts depend solely on the AI’s physical judgement (and repetition rules).',
+                    active: eng.defenseEvasionRoll === false || pure,
+                    fixes: [{ setting: 'engine.defenseEvasionRoll', value: false }],
+                },
+            ],
+        },
+        {
             id: 'enemy_adapt',
             group: 'Encounters, Tactics & Enforcement',
             title: 'Enemy Adaptation (SKILL Stances & Basic-Attack Reads)',

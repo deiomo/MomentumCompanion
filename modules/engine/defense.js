@@ -2,8 +2,8 @@
 // target of one attack. The model's short move label can supplement a declaration.
 import { identityKey, nameKey, textOf } from './text.js';
 import {
-    COVER_COUNTER_ATTACK_RE, DEFENSE_LOG_SIZE, findIntactCoverProp, isRangedEnemyAttack,
-    isUsableCoverProp, matchCoverProp,
+    COVER_COUNTER_ATTACK_RE, DEFENSE_EVASION_DC, DEFENSE_EVASION_DIE, DEFENSE_LOG_SIZE,
+    findIntactCoverProp, isRangedEnemyAttack, isUsableCoverProp, matchCoverProp,
 } from './rules.js';
 
 export const codeOwnsDefense = (state) => state.combat?.defenseMode ?? (state.codeDefenseHabits !== false);
@@ -240,3 +240,166 @@ export function logDefenses(combat, rows) {
         return count <= DEFENSE_LOG_SIZE;
     }).reverse();
 }
+
+const ATTACKER_EVASION_DEBUFFS = [
+    ['BLINDED', 3],
+    ['SLOWED', 2],
+    ['OFF-BALANCE', 2],
+    ['CHILLED', 1],
+    ['DISTRACTED', 1],
+    ['WEAKENED', 1],
+];
+
+const DEFENDER_EVASION_BUFFS = [
+    ['FOCUSED', 2],
+    ['RIPOSTE', 2],
+    ['SHIELDED', 1],
+];
+
+const DEFENDER_EVASION_DEBUFFS = ['BLINDED', 'CHILLED', 'RATTLED', 'EXHAUSTED', 'BOUND'];
+
+/**
+ * Evaluates a deterministic 1d10 Defense Evasion Roll for one incoming damaging attack.
+ * Guarded members skip the gamble (capped against full hits and protected from glancing statuses);
+ * intact Cover/Shield/Ward answering the attack auto-passes.
+ */
+export function evaluateDefenseEvasion({
+    state,
+    member,
+    attacker = null,
+    attack = null,
+    habit = null,
+    roll = null,
+    memberStats = null,
+    memberLv = 1,
+}) {
+    if (!state?.defenseEvasionRoll || state?.aiOutcomes || !attack || attack.nonDamaging || !member) {
+        return { active: false, tier: 'pass', mods: [], mod: 0, roll: null, total: null, dc: DEFENSE_EVASION_DC };
+    }
+    const dc = DEFENSE_EVASION_DC;
+    if (member.guard) {
+        return {
+            active: true,
+            skipped: 'guard',
+            tier: 'guard',
+            roll: null,
+            mod: 0,
+            total: null,
+            dc,
+            mods: ['GUARD'],
+        };
+    }
+    if (habit?.protectedBy) {
+        return {
+            active: true,
+            skipped: habit.protectedBy,
+            tier: 'pass',
+            roll: null,
+            mod: 0,
+            total: null,
+            dc,
+            mods: [`${habit.protectedBy} auto-pass`],
+        };
+    }
+    const die = Math.max(2, DEFENSE_EVASION_DIE);
+    const rolled = Math.max(1, Math.min(die, Math.trunc(Number(roll) || 1)));
+    let mod = 0;
+    const mods = [];
+    const foeSt = attacker?.statuses ?? {};
+    for (const [st, bonus] of ATTACKER_EVASION_DEBUFFS) {
+        if ((foeSt[st] ?? 0) > 0) {
+            mod += bonus;
+            mods.push(`foe ${st} +${bonus}`);
+        }
+    }
+    const defSt = member.statuses ?? {};
+    for (const [st, bonus] of DEFENDER_EVASION_BUFFS) {
+        if ((defSt[st] ?? 0) > 0) {
+            mod += bonus;
+            mods.push(`${st} +${bonus}`);
+        }
+    }
+    const baseSpd = memberLv + 1;
+    const spdDelta = state.characterStats !== false && memberStats ? Math.trunc((memberStats.spd - baseSpd) / 2) : 0;
+    const enemyLv = attacker?.level ?? (state.level ?? 1);
+    const lvDelta = Math.trunc((memberLv - enemyLv) / 2);
+    const statMod = Math.max(-3, Math.min(3, spdDelta + lvDelta));
+    if (statMod !== 0) {
+        mod += statMod;
+        const parts = [];
+        if (spdDelta) parts.push(`SPD ${spdDelta > 0 ? '+' : ''}${spdDelta}`);
+        if (lvDelta) parts.push(`LV ${lvDelta > 0 ? '+' : ''}${lvDelta}`);
+        mods.push(`${parts.join('/') || 'stat'} ${statMod > 0 ? '+' : ''}${statMod}`);
+    }
+    let debuffPen = 0;
+    for (const st of DEFENDER_EVASION_DEBUFFS) {
+        if ((defSt[st] ?? 0) > 0) {
+            const step = Math.min(2, 4 - debuffPen);
+            if (step > 0) {
+                debuffPen += step;
+                mod -= step;
+                mods.push(`${st} -${step}`);
+            }
+        }
+    }
+    const total = rolled + mod;
+    let tier = 'pass';
+    if (rolled === 1 && !((defSt.SHIELDED ?? 0) > 0)) {
+        tier = 'crit_fail';
+    } else if (total >= dc) {
+        tier = 'pass';
+    } else if (dc - total <= 2) {
+        tier = 'narrow_slip';
+    } else {
+        tier = 'clear_slip';
+    }
+    return { active: true, skipped: null, tier, roll: rolled, die, mod, total, dc, mods };
+}
+
+/**
+ * Applies the evasion roll tier to a defense verdict.
+ * Returns { verdict, capped, salvaged, guardSaved }.
+ */
+export function applyEvasionCap(verdict, evasion, { varied = false, repeated = false } = {}) {
+    if (!evasion?.active) return { verdict, capped: false, salvaged: false, guardSaved: false };
+    if (evasion.tier === 'guard') {
+        if (verdict === 'full') return { verdict: 'glancing', capped: true, salvaged: false, guardSaved: true };
+        return { verdict, capped: false, salvaged: false, guardSaved: false };
+    }
+    if (evasion.tier === 'pass') return { verdict, capped: false, salvaged: false, guardSaved: false };
+    if (evasion.tier === 'crit_fail') {
+        return { verdict: 'full', capped: verdict !== 'full', salvaged: false, guardSaved: false };
+    }
+    if (evasion.tier === 'narrow_slip') {
+        if (verdict === 'clean' || verdict === 'counter') {
+            if (varied && !repeated) {
+                return { verdict: 'clean', capped: verdict === 'counter', salvaged: true, guardSaved: false };
+            }
+            return { verdict: 'glancing', capped: true, salvaged: false, guardSaved: false };
+        }
+        return { verdict, capped: false, salvaged: false, guardSaved: false };
+    }
+    if (evasion.tier === 'clear_slip') {
+        if (verdict === 'clean' || verdict === 'counter') {
+            return { verdict: 'glancing', capped: true, salvaged: false, guardSaved: false };
+        }
+    }
+    return { verdict, capped: false, salvaged: false, guardSaved: false };
+}
+
+/** Formats a compact, transparent evasion roll summary for the combat log and prompt. */
+export function formatEvasionLog(evasion) {
+    if (!evasion?.active) return '';
+    if (evasion.tier === 'guard') return 'GUARD active (safe defense, blocks glancing statuses)';
+    if (evasion.skipped) return `Evasion auto-pass (${evasion.skipped})`;
+    const modStr = evasion.mods?.length ? ` [${evasion.mods.join(', ')}]` : '';
+    const totalStr = evasion.mod !== 0 ? ` → ${evasion.total}` : '';
+    const tierLabel = {
+        pass: 'PASS',
+        narrow_slip: 'NARROW SLIP',
+        clear_slip: 'SLIP',
+        crit_fail: 'CRIT FAIL',
+    }[evasion.tier] ?? evasion.tier;
+    return `Evasion d${evasion.die ?? 10} rolled ${evasion.roll}${modStr}${totalStr} vs DC ${evasion.dc} (${tierLabel})`;
+}
+

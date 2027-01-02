@@ -8,6 +8,7 @@ const defaults = {
     aiOutcomes: false,
     characterStats: true,
     codeDefenseHabits: true,
+    defenseEvasionRoll: false,
     codeEnemyAdapt: true,
     codeAutoStatuses: true,
     codeStatusCombos: false,

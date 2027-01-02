@@ -23,7 +23,8 @@ import * as M from './momentum.js';
 import * as R from './rules.js';
 import { MASTER_CONFIG, onMasterConfigChange } from '../masterConfig.js';
 import {
-    assessDefense, defenseInputs, defenseText, logDefenses, resolveDefenseVerdict, shouldDowngrade,
+    applyEvasionCap, assessDefense, defenseInputs, defenseText, evaluateDefenseEvasion,
+    formatEvasionLog, logDefenses, resolveDefenseVerdict, shouldDowngrade,
 } from './defense.js';
 import { parseSheets } from '../trackers/schema.js';
 import { replayMessages } from '../replay.js';
@@ -523,6 +524,7 @@ export function createState({
     aiOutcomes = false,
     characterStats = true,
     codeDefenseHabits = true,
+    defenseEvasionRoll = false,
     codeEnemyAdapt = true,
     codeAutoStatuses = true,
     codeStatusCombos = false,
@@ -558,6 +560,7 @@ export function createState({
         ...(contextualCombat === true ? { contextualCombat: true } : {}),
         ...(characterStats === false ? { characterStats: false } : {}),
         ...(codeDefenseHabits === false ? { codeDefenseHabits: false } : {}),
+        ...(defenseEvasionRoll === true ? { defenseEvasionRoll: true } : {}),
         ...(codeEnemyAdapt === false ? { codeEnemyAdapt: false } : {}),
         ...(codeAutoStatuses === false ? { codeAutoStatuses: false } : {}),
         ...(codeStatusCombos === true ? { codeStatusCombos: true } : {}),
@@ -2734,8 +2737,24 @@ function defenseDamage(state, member, attack, hit, verdict, isRangedAtk, isSweep
 }
 
 /**
+ * Deterministic 1d10 Defense Evasion Roll for a member defending against a specific incoming attack.
+ * Shared by previewDefenseBreakdown, prompt.js, and doDefend so narration and engine always match.
+ */
+export function defenseEvasionForHit(state, member, attack, habit = null) {
+    const combat = state?.combat;
+    if (!combat || !member || !attack) return evaluateDefenseEvasion({ state, member, attack, habit });
+    const attacker = findEnemy(combat, attack.attacker);
+    const die = Math.max(2, R.DEFENSE_EVASION_DIE);
+    const seedStr = `evasion|${combat.seed ?? ''}|${combat.round ?? 1}|${attack.attacker ?? ''}|${attack.name ?? ''}|${member.name ?? ''}`;
+    const roll = Math.floor(makeRng(hashString(seedStr))() * die) + 1;
+    const memberLv = getMemberLv(member, state);
+    const memberStats = characterStatsActive(state) ? memberEffectiveStats(state, member) : null;
+    return evaluateDefenseEvasion({ state, member, attacker, attack, habit, roll, memberStats, memberLv });
+}
+
+/**
  * Follow each possible submitted verdict through the whole incoming volley.
- * Use the same repeat, guard, mitigation and status rules as replay.
+ * Use the same repeat, guard, evasion roll, mitigation and status rules as replay.
  */
 export function previewDefenseBreakdown(state, playerMessage = state?.combat?.lastDefenseInput) {
     const c = state?.combat;
@@ -2759,11 +2778,16 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
             const index = state.party.indexOf(member);
             const habit = assessDefense(c, member, attack, inputs);
             const downgrade = shouldDowngrade(state, habit);
+            const evasion = defenseEvasionForHit(state, member, attack, habit);
             const stepTrajectory = (base) => {
                 const simState = tracks[base];
                 const sim = simState.party[index];
                 const counterBlocked = hasStatus(sim, 'HYPNOTIZED') || hasStatus(sim, 'CONCUSSED');
-                const verdict = resolveDefenseVerdict(base, downgrade, counterBlocked);
+                let verdict = resolveDefenseVerdict(base, downgrade, counterBlocked);
+                if (!attack.nonDamaging) {
+                    const ev = applyEvasionCap(verdict, evasion, { varied: false, repeated: habit.repeated });
+                    verdict = ev.verdict;
+                }
                 if (!sim.hp) return { verdict, damage: 0, hpLeft: 0, downed: true };
                 if (attack.nonDamaging) {
                     const status = hit.explicitStatus || attack.status || (verdict === 'glancing' ? attack.inferredStatus : null);
@@ -2774,6 +2798,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                     return;
                 }
                 const memberPos = sim.pos ?? 'near';
+                const wasGuarded = Boolean(sim.guard);
                 const { damage: finalDmg, autoStatuses, synWard, enemySyn, explicitStatus } =
                     defenseDamage(simState, sim, attack, hit, verdict, isRangedAtk, isSweep);
                 const hpLeft = Math.max(0, sim.hp - finalDmg);
@@ -2785,7 +2810,7 @@ export function previewDefenseBreakdown(state, playerMessage = state?.combat?.la
                 if (enemySyn && finalDmg > 0 && enemySyn.consumeStatus && hasStatus(sim, enemySyn.consumeStatus)) {
                     useUp(sim, enemySyn.consumeStatus);
                 }
-                if (finalDmg > 0 && sim.hp > 0) {
+                if (finalDmg > 0 && sim.hp > 0 && !(verdict === 'glancing' && wasGuarded)) {
                     if (explicitStatus) {
                         if (!memberResistingGear(sim, explicitStatus)) {
                             applyStatusEffect(simState, sim, explicitStatus, verdict === 'full' ? 2 : 1, {
@@ -6767,11 +6792,31 @@ function doDefend(state, data, rng, events) {
             const habit = assessDefense(combat, member, attack, inputs, { move, predictable: result?.predictable });
             const downgrade = shouldDowngrade(state, habit);
             const counterBlocked = hasStatus(member, 'HYPNOTIZED') || hasStatus(member, 'CONCUSSED');
+            const wasGuarded = Boolean(member.guard);
+            const evasion = attack.nonDamaging ? { active: false, tier: 'pass' } : defenseEvasionForHit(state, member, attack, habit);
             const baseVerdict = verdict;
             verdict = resolveDefenseVerdict(baseVerdict, downgrade, counterBlocked);
-            const change = baseVerdict !== verdict
-                ? ` (${downgrade ? 'repeat' : 'counter blocked'}: ${baseVerdict} → ${verdict})`
-                : '';
+            const changeReasons = [];
+            if (baseVerdict !== verdict) {
+                changeReasons.push(`${downgrade ? 'repeat' : 'counter blocked'}: ${baseVerdict} → ${verdict}`);
+            }
+            if (!attack.nonDamaging) {
+                const beforeEv = verdict;
+                const evCap = applyEvasionCap(verdict, evasion, {
+                    varied: result?.varied === true,
+                    repeated: habit.repeated,
+                });
+                verdict = evCap.verdict;
+                if (evCap.guardSaved) {
+                    changeReasons.push('GUARD: full → glancing');
+                } else if (evCap.salvaged) {
+                    changeReasons.push(beforeEv !== verdict ? `evasion narrow slip salvaged: ${beforeEv} → ${verdict}` : 'narrow slip salvaged by creative defense');
+                } else if (evCap.capped && beforeEv !== verdict) {
+                    changeReasons.push(`evasion roll: ${beforeEv} → ${verdict}`);
+                }
+            }
+            const change = changeReasons.length ? ` (${changeReasons.join('; ')})` : '';
+            const evasionLog = !attack.nonDamaging && evasion.active ? formatEvasionLog(evasion) : '';
             if (move) {
                 resolved.push({
                     round: combat.round, name: member.name, attacker: attack.attacker, move,
@@ -6919,11 +6964,12 @@ function doDefend(state, data, rng, events) {
             const label = { full: 'full hit', glancing: 'glancing', clean: 'clean avoid', counter: 'creative counter' }[
                 verdict
             ];
+            const evSuffix = evasionLog ? ` · ${evasionLog}` : '';
             say(
                 events,
                 damage ? 'bad' : 'good',
-                `${attack.name} vs ${member.name}: ${label}${change}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.`,
-                `${why.join(' · ')} → ${damage}`,
+                `${attack.name} vs ${member.name}: ${label}${change}${damage ? `, took ${damage}. HP ${member.hp}/${member.maxHp}` : ', no damage'}.${evSuffix}`,
+                `${evasionLog ? `${evasionLog} · ` : ''}${why.join(' · ')} → ${damage}`,
             );
             const attackerObj = findEnemy(combat, attack.attacker);
             if (damage > 0 && member.hp > 0 && verdict === 'full' && !isRangedAtk && !isSweep && memberPos === 'cover') {
@@ -6940,7 +6986,9 @@ function doDefend(state, data, rng, events) {
                 );
             }
             if (damage > 0 && member.hp > 0) {
-                if (explicitStatus) {
+                if (verdict === 'glancing' && wasGuarded) {
+                    say(events, 'good', `${member.name}'s GUARD blocked the glancing status effect!`);
+                } else if (explicitStatus) {
                     const statusTurns = verdict === 'full' ? 2 : 1;
                     const { status: applied, escalatedFrom, blockedBy } = applyStatusEffect(
                         state,
@@ -11361,6 +11409,7 @@ export function replayChat(chat, options = {}) {
             characterStats: liveRules.characterStats,
             codeStatusCombos: liveRules.codeStatusCombos,
             codeDefenseHabits: codeDefenseHabits !== false,
+            defenseEvasionRoll: liveRules.defenseEvasionRoll,
             codeEnemyAdapt: codeEnemyAdapt !== false,
             codeAutoStatuses: codeAutoStatuses !== false,
             codeGearScaling: codeGearScaling !== false,

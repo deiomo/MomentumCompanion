@@ -44,7 +44,7 @@ test('codeDefenseHabits switch toggles deterministic defense repetition downgrad
     ];
 
     const cache = {};
-    const hybrid = { pcName: 'Sol', ...turnRules(HYBRID_COMBAT_DEFAULTS), cache };
+    const hybrid = { pcName: 'Sol', ...turnRules(HYBRID_COMBAT_DEFAULTS), defenseEvasionRoll: false, cache };
     const codeEnforced = replayChat(chat, { ...hybrid, codeDefenseHabits: true });
     const repeat = codeEnforced.state.combat.defenses.at(-1);
     assert.equal(repeat.baseVerdict, 'clean');
@@ -249,7 +249,7 @@ test('controlPanel ownership matrix, presets, and HTML renderers report accurate
     const defaultRows = buildOwnershipRows({
         settings: { enabled: true, engine: { enabled: true }, world: { enabled: true } },
     });
-    assert.equal(defaultRows.length, 22);
+    assert.equal(defaultRows.length, 23);
     assert.equal(defaultRows.find((r) => r.id === 'character_stats')?.owner, 'hybrid');
     assert.equal(defaultRows.find((r) => r.id === 'defense_habits')?.owner, 'ai');
     assert.equal(defaultRows.find((r) => r.id === 'world_trackers')?.owner, 'code');

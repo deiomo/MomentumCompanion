@@ -30,8 +30,9 @@ import {
     memberEffectiveStats,
     createState,
     replayChat,
+    defenseEvasionForHit,
 } from './core.js';
-import { assessDefense, codeOwnsDefense, defenseInputs, describeDefense, recentDefenses } from './defense.js';
+import { assessDefense, codeOwnsDefense, defenseInputs, describeDefense, formatEvasionLog, recentDefenses } from './defense.js';
 import { tiers, canDemand, ordinary, skillScope } from './momentum.js';
 import { encounterLines } from './encounters.js';
 import {
@@ -1811,6 +1812,35 @@ function statePrompt(
         const habits = analyzeDefenseHabits(c, {
             targetNames: defenseTargets, playerMessage: declaration, isDefense: true, party: s.party, code,
         });
+        const evasionRows = [];
+        if (s.defenseEvasionRoll && !s.aiOutcomes) {
+            const defInputs = defenseInputs(c, declaration, s.party, defenseTargets);
+            for (const attack of c.attacks) {
+                if (attack.nonDamaging) continue;
+                for (const hit of attack.hits) {
+                    const member = s.party.find((m) => m.name === hit.name);
+                    if (!member || member.downed) continue;
+                    const habit = assessDefense(c, member, attack, defInputs);
+                    const ev = defenseEvasionForHit(s, member, attack, habit);
+                    if (!ev.active) continue;
+                    const summary = formatEvasionLog(ev);
+                    const guidance =
+                        ev.tier === 'guard'
+                            ? 'cannot take a full hit; glancing status debuffs blocked'
+                            : ev.tier === 'pass'
+                              ? 'clean/counter unlocked if defense fits'
+                              : ev.tier === 'narrow_slip'
+                                ? 'cap plain defense at glancing and narrate the graze (only a genuinely creative environmental/prop defense with "varied":true salvages clean)'
+                                : ev.tier === 'clear_slip'
+                                  ? 'hard cap at glancing; narrate the attack clipping them'
+                                  : 'caught mid-move; full hit lands';
+                    evasionRows.push(`${member.name} vs ${attack.attacker} (${attack.name}): ${summary} — ${guidance}`);
+                }
+            }
+        }
+        const evasionCueLine = evasionRows.length
+            ? `EVASION ROLLS (already rolled — match narration to these results; keep raw dice out of prose): ${evasionRows.join(' || ')}`
+            : '';
         const synAlerts = [];
         const pendingEffects = c.attacks.flatMap((attack) => attack.hits.flatMap((hit) => {
             const effect = hit.explicitStatus || attack.explicitStatus || attack.status;
@@ -1885,7 +1915,8 @@ function statePrompt(
                     )
                     .join(' | '),
             (pendingEffects.length ? 'Pending effects: ' + pendingEffects.join(', ') + '. ' : '') +
-                'The engine resolves hit effects after defense (glancing hits on PC/companions always inflict a 1-turn status effect across all encounters). Do not emit RPG_STATUS for them. Clean or counter avoids the effect.',
+                'The engine resolves hit effects after defense (glancing hits on PC/companions always inflict a 1-turn status effect across all encounters, unless blocked by GUARD). Do not emit RPG_STATUS for them. Clean or counter avoids the effect.',
+            ...(evasionCueLine ? [evasionCueLine] : []),
             ...(defForecastLine ? [defForecastLine] : []),
             ...(synAlerts.length
                 ? [`INCOMING SYNERGY DANGER: ${synAlerts.join('; ')} if glancing or full lands (clean dodge/block or counter avoids it)!`]

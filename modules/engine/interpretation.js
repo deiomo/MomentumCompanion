@@ -48,6 +48,7 @@ export const HYBRID_COMBAT_DEFAULTS = {
     codeAutoStatuses: false,
     codeStatusCombos: true,
     codeGearScaling: false,
+    defenseEvasionRoll: true,
     ...chatProfile('ai'),
 };
 
@@ -55,6 +56,7 @@ export const PURE_AI_DEFAULTS = {
     ...HYBRID_COMBAT_DEFAULTS,
     aiOutcomes: true,
     codeStatusCombos: false,
+    defenseEvasionRoll: false,
     forgiving: false,
 };
 

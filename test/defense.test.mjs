@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyMessage, createState, previewDefenseBreakdown, replayChat } from '../modules/engine/core.js';
-import { assessDefense, defenseInputs, logDefenses, recentDefenses } from '../modules/engine/defense.js';
+import { applyEvasionCap, assessDefense, defenseInputs, evaluateDefenseEvasion, formatEvasionLog, logDefenses, recentDefenses } from '../modules/engine/defense.js';
 import { analyzeDefenseHabits, buildStatePrompt } from '../modules/engine/prompt.js';
+import { buildOwnershipRows } from '../modules/setup/controlPanel.js';
 import { gateText, rulePhases } from '../modules/engine/ruleGate.js';
 import { loadPreset, loadSimplePreset } from './loadPreset.mjs';
 
@@ -271,3 +272,93 @@ test('an interrupted tactical action has an adjusted verdict but no direct damag
     assert.match(d.prompt, /TACTICAL · 0 DMG/);
     assert.match(d.prompt, /engine applies one downgrade/);
 });
+
+test('Defense Evasion Roll: pass, narrow slip (+ creative salvage), clear slip, crit fail, debuff/buff mods, and intact Cover auto-pass', () => {
+    const baseState = createState({ pcName: 'Aiko', defenseEvasionRoll: true });
+    const member = baseState.party[0];
+    const attack = { attacker: 'Bandit', name: 'Slash', hits: [{ name: 'Aiko', damage: 6 }] };
+    const attacker = { name: 'Bandit', level: 1, statuses: {} };
+
+    // 1. Natural 1 without SHIELDED -> crit_fail (caps clean to full)
+    const critFail = evaluateDefenseEvasion({ state: baseState, member, attacker, attack, roll: 1, memberLv: 1 });
+    assert.equal(critFail.tier, 'crit_fail');
+    assert.equal(applyEvasionCap('clean', critFail).verdict, 'full');
+    assert.match(formatEvasionLog(critFail), /Evasion d10 rolled 1 vs DC 5 \(CRIT FAIL\)/);
+
+    // 2. Narrow slip (roll 4 vs DC 5): plain clean -> glancing, creative varied:true salvages clean
+    const narrow = evaluateDefenseEvasion({ state: baseState, member, attacker, attack, roll: 4, memberLv: 1 });
+    assert.equal(narrow.tier, 'narrow_slip');
+    assert.equal(applyEvasionCap('clean', narrow, { varied: false }).verdict, 'glancing');
+    const salvaged = applyEvasionCap('clean', narrow, { varied: true, repeated: false });
+    assert.equal(salvaged.verdict, 'clean');
+    assert.equal(salvaged.salvaged, true);
+
+    // 3. Clear slip (roll 2 with RATTLED -2 -> total 0 vs DC 5): hard cap at glancing even with varied:true
+    const rattledMember = { ...member, statuses: { RATTLED: 1 } };
+    const clearSlip = evaluateDefenseEvasion({ state: baseState, member: rattledMember, attacker, attack, roll: 2, memberLv: 1 });
+    assert.equal(clearSlip.tier, 'clear_slip');
+    assert.equal(applyEvasionCap('clean', clearSlip, { varied: true, repeated: false }).verdict, 'glancing');
+
+    // 4. Attacker BLINDED (+3) turns a 2 into 5 vs DC 5 -> PASS
+    const blindedFoe = { ...attacker, statuses: { BLINDED: 2 } };
+    const passWithDebuff = evaluateDefenseEvasion({ state: baseState, member, attacker: blindedFoe, attack, roll: 2, memberLv: 1 });
+    assert.equal(passWithDebuff.tier, 'pass');
+    assert.match(formatEvasionLog(passWithDebuff), /foe BLINDED \+3/);
+
+    // 5. Intact Cover auto-passes
+    const coverPass = evaluateDefenseEvasion({
+        state: baseState, member, attacker, attack, habit: { protectedBy: 'cover' }, roll: 1, memberLv: 1,
+    });
+    assert.equal(coverPass.tier, 'pass');
+    assert.equal(coverPass.skipped, 'cover');
+});
+
+test('Defense Evasion Roll appears in pre-narration prompt and combat log, and GUARD blocks full hits & glancing statuses', () => {
+    // 1. Live prompt shows EVASION ROLLS and combat log shows the transparent roll
+    const state = createState({ pcName: 'Aiko', defenseEvasionRoll: true, codeAutoStatuses: false });
+    applyMessage(state, { is_user: false, mes: tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Bandit'] }) }, 0);
+    applyMessage(state, { is_user: true, mes: '[SKIP]' }, 1);
+    applyMessage(state, { is_user: false, mes: tag('SKIP', { actor: 'Aiko' }) + incoming('Bandit', 'Flame Slash') }, 2);
+    const defPrompt = buildStatePrompt(state, { playerMessage: 'I sidestep.' });
+    assert.match(defPrompt, /EVASION ROLLS \(already rolled/);
+    assert.match(defPrompt, /Evasion d10 rolled \d+/);
+
+    applyMessage(state, { is_user: true, mes: 'I sidestep.' }, 3);
+    const defEvents = applyMessage(
+        state,
+        { is_user: false, mes: tag('DEFEND', { results: [{ ...result('Bandit', 'sidestep'), verdict: 'clean' }] }) },
+        4,
+    );
+    const logText = defEvents.map((e) => e.text).join('\n');
+    assert.match(logText, /Evasion d10 rolled \d+.*vs DC 5/, 'Transparent roll shown in combat log');
+
+    // 2. GUARD prevents full hit and blocks glancing status effects
+    const guardState = createState({ pcName: 'Aiko', defenseEvasionRoll: true, codeAutoStatuses: true });
+    applyMessage(guardState, { is_user: false, mes: tag('ENCOUNTER', { class: 'NORMAL BATTLE', enemies: ['Pyromancer'] }) }, 0);
+    applyMessage(guardState, { is_user: true, mes: '[DEFEND]' }, 1);
+    applyMessage(
+        guardState,
+        { is_user: false, mes: tag('GUARD', { actor: 'Aiko' }) + incoming('Pyromancer', 'Flame Breath') },
+        2,
+    );
+    const guardPrompt = buildStatePrompt(guardState, { playerMessage: 'I hold my guard.' });
+    assert.match(guardPrompt, /GUARD active.*glancing status debuffs blocked/i);
+
+    applyMessage(guardState, { is_user: true, mes: 'I hold my guard.' }, 3);
+    const guardEvents = applyMessage(
+        guardState,
+        { is_user: false, mes: tag('DEFEND', { results: [{ ...result('Pyromancer', 'hold guard'), verdict: 'full' }] }) },
+        4,
+    );
+    const guardLog = guardEvents.map((e) => e.text).join('\n');
+    assert.match(guardLog, /GUARD: full → glancing/);
+    assert.match(guardLog, /GUARD blocked the glancing status effect!/);
+    assert.equal(Object.keys(guardState.party[0].statuses).length, 0, 'GUARD blocked BURNING on glancing hit');
+
+    // 3. Master Control exposes Defense Evasion Roll ON by default
+    const rows = buildOwnershipRows({ settings: { enabled: true, engine: {} } });
+    const row = rows.find((r) => r.id === 'defense_evasion_roll');
+    assert.ok(row, 'defense_evasion_roll row present in Master Control');
+    assert.equal(row.badge, 'ON (1d10)');
+});
+
