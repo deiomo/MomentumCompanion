@@ -6,7 +6,7 @@ import { cleanIdentity, supportedReturn } from '../engine/npcIdentity.js';
 
 export const NOTES = ['bonds', 'memories', 'knows', 'wrongBelief', 'secrets'];
 // Named links describe the current location. A new list replaces the old one.
-export const PROFILE_LISTS = [...NOTES, 'people', 'contains'];
+export const PROFILE_LISTS = [...NOTES, 'tags', 'people', 'contains'];
 export const PROFILE_KINDS = ['npcs', 'locations'];
 export const labels = entry => [entry.name, ...(entry.aliases ?? []), ...(entry.formerNames ?? []), entry.publicName].filter(Boolean);
 export const matches = (entry, name) => labels(entry).some(n => identityKey(n) === identityKey(name));

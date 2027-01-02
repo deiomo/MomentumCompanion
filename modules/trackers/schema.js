@@ -13,8 +13,8 @@ export const ALIFE_FIELDS = ['online', 'offline', 'goals', 'relations', 'faction
 export const NPC_SECTIONS = [
     ['Identity', ['name', 'nickname', 'aliases', 'age', 'race', 'role']],
     ['Current status & whereabouts', ['lifeState', 'condition', 'statusWhere', 'statusFeel']],
-    ['Appearance', ['colour', 'appearance', 'physiology']],
-    ['Personality & behavior', ['psychology', 'traits', 'irrationality', 'triggers', 'ambition']],
+    ['Appearance', ['colour', 'appearance', 'presence', 'physiology']],
+    ['Personality & behavior', ['tags', 'psychology', 'traits', 'quirk', 'irrationality', 'triggers', 'ambition']],
     ['Voice & dialogue', ['tone', 'dialogue']],
     ['Relationships & allegiances', ['connection', 'bonds', 'sociology', 'loyalty', 'faction', 'factionStanding']],
     ['Knowledge, beliefs & secrets', ['knows', 'wrongBelief', 'secrets']],
@@ -94,6 +94,8 @@ function fieldKey(raw) {
         nick: 'nickname', alias: 'aliases', previousname: 'previousName', title: 'name', kind: 'type', development: 'developments', faction: 'factions',
         relation: 'relations', goal: 'goals', zonetype: 'zone',
         looks: 'appearance', visuals: 'appearance', physicalappearance: 'appearance', physicaldescription: 'appearance',
+        bodylanguage: 'presence', mannerisms: 'presence', presencebodylanguage: 'presence',
+        quirks: 'quirk', habit: 'quirk', habits: 'quirk', personalitytags: 'tags',
         sceneactivity: 'activity', focus: 'activity', freedom: 'captive', captivity: 'captive', prisoner: 'captive',
     };
     return Object.hasOwn(aliases, key) ? aliases[key] : key;
@@ -130,7 +132,7 @@ export function cleanEntity(raw, fields) {
         }
         if (!fields.includes(key)) continue;
         if (PROFILE_LISTS.includes(key)) {
-            const items = cleanList(value);
+            const items = cleanList(value, key === 'tags');
             if (items.length) entity[key] = items;
             continue;
         }

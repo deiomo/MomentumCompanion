@@ -167,6 +167,7 @@ const FIELD_LABELS = {
     rules: 'RULES & DANGERS', time: 'SCHEDULE & CHANGES', access: 'WAYS IN, OUT & NEARBY DESTINATIONS',
     factionStanding: 'FACTION STANDING', lifeState: 'LIFE STATUS', wrongBelief: 'MISTAKEN BELIEFS', bonds: 'RELATIONSHIPS',
     aliases: 'ALSO KNOWN AS', alife: 'A-LIFE', ooc: 'OOC', colour: 'COLOUR', appearance: 'APPEARANCE',
+    presence: 'PRESENCE & BODY LANGUAGE', quirk: 'QUIRK / HABIT', tags: 'PERSONALITY TAGS',
 };
 
 const WHY_TEXT = {

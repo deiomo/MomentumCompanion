@@ -132,7 +132,7 @@ test('revisiting the oldest district updates its news, condition and owner befor
     }));
     const { world } = run(chat);
     assert.equal(world.locations.find(n => n.name === 'Port 0').id, id);
-    assert.match(buildWorldPrompt(world), /This place: open; owner: Union/);
+    assert.match(buildWorldPrompt(world), /### This place: Port 0\n- \*\*Condition & ownership:\*\* open; owner: Union/);
     assert.match(buildWorldPrompt(world), /Dispatch 0: trade resumes/);
     assert.match(buildTrackerRequest(world, [])[1].content, /Dispatch 0/);
 });
