@@ -121,9 +121,9 @@ test('prompts: the tracker request lists what is known, the world block is short
     const block = buildWorldPrompt(world);
     assert.match(block, /^#### Tracker: \[Momentum WORLD\]\nfollow these facts\. leave sheets to the tracker\./);
     assert.match(block, /Scene: Vale › Inn \| Day 2 \| Night \| Zone: Safe/);
-    assert.match(block, /\*\*NPCs present\*\* :\n\*  Ada: anxious host/);
+    assert.match(block, /\*\*NPCs present\*\* :\n### Ada\n- \*\*Personality & behavior:\*\* anxious host/);
     assert.match(block, /Other known NPCs: Bram/);
-    assert.match(block, /This place: warm and creaky/);
+    assert.match(block, /### This place: Inn \(Vale\)\n- \*\*Atmosphere & layout:\*\* atmosphere: warm and creaky/);
     assert.match(block, /\[Rumour\] Mill fire/);
     assert.equal(buildWorldPrompt(createWorld()), '');
 });
@@ -143,9 +143,9 @@ test('NPCs and places named in the latest story get full notes before they are i
     })));
 
     const block = buildWorldPrompt(world, { mentions: 'I go find Jimble at the mossy market, then ask the baker for bread.' });
-    assert.match(block, /\*\*NPCs just mentioned \(off scene\)\*\* :\n\*  Bram \("The Baker"\): gruff\n\*  Jimble Pebblesworth: rule-obsessed; weaknesses: compliments/);
+    assert.match(block, /\*\*NPCs just mentioned \(off scene\)\*\* :\n### Bram \("The Baker"\)\n- \*\*Personality & behavior:\*\* gruff\n### Jimble Pebblesworth\n- \*\*Personality & behavior:\*\* rule-obsessed\n- \*\*Strengths & weaknesses:\*\* weaknesses: compliments/);
     assert.match(block, /Other known NPCs: Lady Lunchroom, Ann$/m);
-    assert.match(block, /Mentioned place, Mossy Market \(Vale\): busy and damp/);
+    assert.match(block, /### Mentioned place: Mossy Market \(Vale\)\n- \*\*Atmosphere & layout:\*\* atmosphere: busy and damp/);
     assert.doesNotMatch(buildWorldPrompt(world), /just mentioned|Mentioned place/);
 
     // Present NPCs are not repeated; short words and titles do not match by accident.
@@ -226,7 +226,7 @@ test('during a battle the world block is short: scene, NPCs present and the plac
     for (const gone of [/Tasks/, /GM notes/, /A-Life/, /Other known NPCs/, /Known locations/, /Recent news/]) assert.doesNotMatch(battle, gone);
     assert.ok(battle.length < full.length / 2 + 120, `${battle.length} vs ${full.length}`);
     // "Jimble" in the scene finds "Jimble Pebblesworth" even with no nickname saved.
-    assert.match(full, /\*\*NPCs present\*\* :\n\*  Jimble Pebblesworth/);
+    assert.match(full, /\*\*NPCs present\*\* :\n### Jimble Pebblesworth/);
 });
 
 test('hidden replies keep their tracker updates; non-Latin names merge and are found', async () => {
@@ -266,7 +266,7 @@ test('the HUD keeps a V5 menu, while only played events reach tracker updates an
     const world = createWorld();
     applyUpdate(world, { npcs: [{ name: 'Ari', traits: 'singer' }, { name: 'Moss', traits: 'baker' }], locations: [{ name: 'Mill', atmosphere: 'dusty' }] });
     const block = buildWorldPrompt(world, { mentions: recent.map(m => m.text).join('\n') });
-    assert.match(block, /Ari: singer/);
+    assert.match(block, /### Ari\n- \*\*Personality & behavior:\*\* singer/);
     assert.doesNotMatch(block, /baker|dusty|Mentioned place/);
     assert.equal(trackerText([ai(menu), user('option 1')], 1), 'option 1 → Follow Moss to the Mill.');
     assert.equal(trackerText([ai(menu), user('[1]')], 1), '[1] → Follow Moss to the Mill.');

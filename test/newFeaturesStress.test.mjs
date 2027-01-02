@@ -456,7 +456,7 @@ test('STRESS 4: Codex appearance field across 120 NPCs, XSS/truncation, locks, p
     const prompt = buildWorldPrompt(world);
     assert.match(prompt, /appearance: Locked crimson coat/);
     assert.doesNotMatch(prompt, /Sera/, 'private identity stays redacted in world prompt while keeping appearance');
-    assert.match(prompt, /Masked Hood.*appearance: Tattered grey hood hiding face/);
+    assert.match(prompt, /### Masked Hood[\s\S]*?appearance: Tattered grey hood hiding face/);
 
     // Carry-over snapshot preserves locked appearance
     const carriedWorld = replayWorld([], { start: snapshotWorld(world) }).world;

@@ -26,7 +26,7 @@ const example = {
     "alife":{"online":["NPC — location — activity in scene"],"offline":["NPC — location — activity elsewhere"],"goals":["NPC — goal"],"relations":["NPCs — relationship change"],"factions":["activity or conflict"],"developments":["significant change"]},
     "identities":[{"kind":"npcs","from":"Pointman 2","name":"Tomas","status":"confirmed","evidence":"Pointman 2 is Tomas.","public":false,"knownBy":["Mara"]}],
     "transfers":[{"from":"","to":"","fact":"","evidence":""}],
-    "npcs":[{"name":"","nickname":"","age":"","race":"","role":"","statusWhere":"","statusFeel":"","connection":"","triggers":"","tone":"","dialogue":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","appearance":"","physiology":"","sociology":"","psychology":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
+    "npcs":[{"name":"","nickname":"","age":"","race":"","role":"","statusWhere":"","statusFeel":"","connection":"","triggers":"","tone":"","dialogue":"","faction":"","factionStanding":"","correctedBeliefs":[],"disclosedSecrets":[],"lifeState":"","lifeEvidence":"","condition":"","ambition":"","loyalty":"","bonds":[],"memories":[],"knows":[],"wrongBelief":[],"secrets":[],"tier":"minor","colour":"#7E8C54","appearance":"","presence":"","physiology":"","sociology":"","tags":[],"psychology":"","quirk":"","irrationality":"","strengths":"","weaknesses":"","traits":"","alife":"","nemesis":"","backstory":""}],
     "locations":[{"name":"","nickname":"","type":"","scale":"","partOf":"","contains":[],"traffic":"","people":[],"actions":"","objects":"","rules":"","time":"","region":"","owner":"","condition":"","access":"","layout":"","atmosphere":"","alife":"","nemesis":"","backstory":""}],
     "news":[{"name":"","date":"Day 1","type":"Fact","origin":"","involved":"","event":"","effect":"","backstory":""}]
 };
@@ -49,7 +49,7 @@ update from the newest message with stated or clearly implied facts, exact names
 * \`scene\`: full current scene. use local dates and specific 12-hour clock times with AM/PM (e.g. \`"6:02 PM"\` or \`"8:15 AM, Morning"\`), advancing minutes and hours realistically as scenes progress. use \`zone\`: \`Safe\` ONLY inside a private home, locked bedroom/inn room, or protected sanctuary; use \`Dangerous\` everywhere else — including grass fields, dirt roads, trails, forests, public streets, shops, transit, and open outdoors EVEN when the mood or weather is sunny, calm, or peaceful (\`Dangerous\` simply means open to random encounters; actively flip \`Safe\` to \`Dangerous\` whenever the party steps outside or onto a road/field). determine \`activity\` (\`Exploring\` | \`Conversation\` | \`Resting\`) by the scene's primary narrative focus: incidental dialogue or banter during travel, investigation, or searching stays \`Exploring\`; use \`Conversation\` when meaningful dialogue, negotiation, interrogation, emotional bonding, or party planning takes priority over physical progression; use \`Resting\` for camp, meals, sleep, or recovery. set \`captive\` to \`true\` while the party is imprisoned, detained, or bound by captors, and \`false\` when free.`];
     if (fields.alife) lines.push(`* \`alife\`: active threads on and off screen (online, offline, goals, relations${settings.trackNews === false ? '' : ', factions, developments'}). when unchanged, use \`null\`; otherwise give full lists of 1–4 short entries each.`);
     if (fields.npcs) lines.push(`* \`npcs\`, \`locations\`: for new notable entries or changes, give the exact name and only new or changed fields. keep minor profiles brief. record established facts only. keep A-Life plans and Nemesis possibilities separate from confirmed changes.
-* npc: age, race/species, role, appearance (visible features, hair, eyes, build, scars, clothing), statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
+* npc: age, race/species, role, appearance (visible features, hair, eyes, build, scars, clothing), presence (body language, posture, mannerisms), tags (short lasting personality tags separate from current mood), quirk (distinctive habit or tell), statusWhere (last confirmed whereabouts), statusFeel (current emotion), connection to the main cast, triggers (situation → observed reaction), tone (voice), dialogue (one short exact line spoken by that npc in the newest visible reply, no attribution). never invent examples or copy private facts into voice notes.
 * location: include region to distinguish same-named places. type, scale, partOf (direct parent), contains (direct sublocations), access (ways in/out and nearby destinations), traffic (usual occupants), people (associated npcs), actions (activities/services), objects (resources), rules (restrictions/dangers), time (hours, shifts or cycles). respect condition and local time. usual visitors are not necessarily present. keep neighboring places separate.
 * use exact names for links. replace people or contains with the full current list only when changed. send "[clear]" for explicitly removed whereabouts, emotion, condition, owner, links, traffic, services, objects, rules, schedule or access. omit guesses and unchanged details.
 * use identities for npc or location reveals. include the exact earlier label with any number, proposed name, status (confirmed, suspected, claimed, false, unknown), public (true only for public reveals), knownBy (exact witness names), and evidence (one exact quote from the newest story reply containing both labels separately and directly stating they refer to the same person or place). never infer identity from proximity, a nickname, or a shared role. keep the old name in profiles and scene until confirmed. a claim by an unreliable speaker alone is claimed.
@@ -125,7 +125,92 @@ export function buildTrackerRequest(world, recent, companions = [], settings = {
     ];
 }
 
+const STORY_NPC_BUDGET = 1200;
+const STORY_PLACE_BUDGET = 1100;
+const STORY_MENTIONED_PLACE_BUDGET = 700;
+
+/**
+ * Renders a profile as clean sectioned Markdown, allocating budget in priority order
+ * and then restoring display order so high-value fields (like atmosphere, layout,
+ * voice and triggers) are never starved by long secondary notes.
+ */
+function renderSectionedMarkdown(header, sections, priority, budget) {
+    const available = new Map(sections.map(([key, label, value, max]) => [key, { label, value, max }]));
+    const order = [...new Set([...priority, ...sections.map(([key]) => key)])];
+    const included = new Map();
+    let remaining = budget - header.length;
+    for (const key of order) {
+        const item = available.get(key);
+        if (!item?.value) continue;
+        const prefix = `- **${item.label}:** `;
+        const room = remaining - prefix.length - 1;
+        if (room < 16) continue;
+        const text = cut(item.value, Math.min(room, item.max));
+        const line = prefix + text;
+        included.set(key, line);
+        remaining -= line.length + 1;
+    }
+    const body = sections.map(([key]) => included.get(key)).filter(Boolean);
+    return body.length ? [header, ...body].join('\n') : `${header}\n- no notes yet`;
+}
+
+const NPC_PRIORITY = ['identity', 'status', 'voice', 'tags', 'personality', 'appearance', 'relationships', 'knowledge', 'combat'];
+const PLACE_PRIORITY = ['condition', 'atmosphere', 'access', 'rules', 'occupants', 'identity', 'alife'];
+
+function formatNpcMarkdown(npc, present, label, budget = STORY_NPC_BUDGET) {
+    const sample = present && npc.dialogue &&
+        !npc.secrets?.some(fact => identityKey(npc.dialogue).includes(identityKey(fact)));
+    const sections = [
+        ['identity', 'Identity', [npc.role, npc.race, npc.age && 'age ' + npc.age].filter(Boolean).join(', '), 140],
+        ['status', 'Status', [
+            npc.lifeState,
+            npc.condition && cut(npc.condition, 100),
+            !present && npc.statusWhere && 'last known: ' + cut(npc.statusWhere, 80),
+            present && npc.statusFeel && 'mood: ' + cut(npc.statusFeel, 60),
+        ].filter(Boolean).join('; '), 220],
+        ['appearance', 'Appearance & presence', [
+            npc.appearance && 'appearance: ' + cut(npc.appearance, 160),
+            npc.presence && 'presence: ' + cut(npc.presence, 140),
+            !npc.appearance && npc.physiology && cut(npc.physiology, 120),
+        ].filter(Boolean).join('; '), 280],
+        ['tags', 'Personality tags', npc.tags?.length ? npc.tags.join(', ') : '', 160],
+        ['personality', 'Personality & behavior', [
+            npc.psychology,
+            npc.traits,
+            npc.quirk && 'quirk: ' + npc.quirk,
+            present && npc.triggers && 'triggers: ' + npc.triggers,
+            npc.ambition && 'aim: ' + npc.ambition,
+        ].filter(Boolean).join('; '), 300],
+        ['voice', 'Voice & dialogue', present ? [
+            npc.tone && 'voice: ' + cut(npc.tone, 80),
+            sample && 'past speech: “' + cut(npc.dialogue, 120) + '”',
+        ].filter(Boolean).join('; ') : '', 220],
+        ['relationships', 'Relationships', [
+            npc.connection && 'connection: ' + cut(npc.connection, 90),
+            npc.faction && 'faction: ' + npc.faction,
+            npc.factionStanding && 'faction standing: ' + npc.factionStanding,
+            npc.loyalty && 'loyalty: ' + npc.loyalty,
+            npc.bonds?.length && 'relationships: ' + cut(npc.bonds.slice(-3).join(' / '), 200),
+        ].filter(Boolean).join('; '), 300],
+        ['knowledge', 'Knowledge & memories', [
+            npc.memories?.length && 'remembers: ' + cut(npc.memories.slice(-3).join(' / '), 180),
+            present && npc.knows?.length && 'knows: ' + cut(npc.knows.slice(-3).join(' / '), 180),
+            present && npc.wrongBelief?.length && 'mistakenly believes: ' + cut(npc.wrongBelief.slice(-3).join(' / '), 180),
+        ].filter(Boolean).join('; '), 280],
+        ['combat', 'Strengths & weaknesses', [
+            npc.strengths && 'strengths: ' + npc.strengths,
+            npc.weaknesses && 'weaknesses: ' + npc.weaknesses,
+            npc.nemesis && 'nemesis: ' + npc.nemesis,
+        ].filter(Boolean).join('; '), 220],
+    ];
+    return renderSectionedMarkdown(`### ${label}`, sections, NPC_PRIORITY, budget);
+}
+
 function npcSummary(npc, present, battle) {
+    const publicLabel = npc.publicName || npc.name;
+    const aliases = npc.aliases?.filter(label => label !== publicLabel && !Object.hasOwn(npc.hidden ?? {}, label));
+    const displayLabel = npcLabel({ ...npc, name: publicLabel, aliases });
+    if (!battle && npc.major !== false) return formatNpcMarkdown(npc, present, displayLabel);
     const context = [
         npc.lifeState, cut(npc.condition, 80), !present && npc.statusWhere && 'last known: ' + cut(npc.statusWhere, 64),
         present && npc.statusFeel && 'mood: ' + cut(npc.statusFeel, 45),
@@ -137,15 +222,13 @@ function npcSummary(npc, present, battle) {
             .map(([key, label]) => npc[key]?.length && label + ': ' + cut(npc[key].slice(-2).join(' / '), 130)),
     ].filter(Boolean);
     const notes = context.length ? ' | ' + cut(context.join('; '), 550) : '';
-    const publicLabel = npc.publicName || npc.name;
-    const aliases = npc.aliases?.filter(label => label !== publicLabel && !Object.hasOwn(npc.hidden ?? {}, label));
-    const name = `*  ${npcLabel({ ...npc, name: publicLabel, aliases })}`;
+    const name = `*  ${displayLabel}`;
     const identity = [npc.role, npc.race, npc.age && 'age ' + npc.age].filter(Boolean).join(', ');
     // A minor NPC gets one short note: who they are at a glance.
-    if (npc.major === false) return `${name} (minor): ${cut(identity || npc.appearance || npc.traits || npc.psychology || npc.physiology || 'no notes yet', 120)}${notes}`;
+    if (npc.major === false) return `${name} (minor): ${cut(identity || npc.appearance || npc.presence || npc.tags?.join(', ') || npc.traits || npc.quirk || npc.psychology || npc.physiology || 'no notes yet', 120)}${notes}`;
     const sample = present && !battle && npc.dialogue &&
         !npc.secrets?.some(fact => identityKey(npc.dialogue).includes(identityKey(fact)));
-    const personality = [npc.psychology, npc.traits];
+    const personality = [npc.tags?.join(', '), npc.psychology, npc.traits];
     const combat = [npc.strengths && 'strengths: ' + npc.strengths, npc.weaknesses && 'weaknesses: ' + npc.weaknesses,
         npc.nemesis && 'nemesis: ' + npc.nemesis];
     const parts = [cut(identity, 65), npc.appearance && 'appearance: ' + cut(npc.appearance, 90), present && npc.tone && 'voice: ' + cut(npc.tone, 55),
@@ -227,6 +310,43 @@ function placeNotes(place, battle, links) {
         .filter(Boolean).join('; ');
 }
 
+function formatPlaceMarkdown(place, links, heading, budget) {
+    const names = key => (links?.[key] ?? []).map(row => row.label).join(', ');
+    const where = place.region ? ` (${place.region})` : '';
+    const title = `### ${heading}: ${place.publicName || place.name}${where}`;
+    const sections = [
+        ['identity', 'Identity', [
+            place.type,
+            place.scale,
+            names('partOf') && 'part of: ' + names('partOf'),
+            names('contains') && 'contains: ' + names('contains'),
+        ].filter(Boolean).join('; '), 180],
+        ['atmosphere', 'Atmosphere & layout', [
+            place.atmosphere && 'atmosphere: ' + place.atmosphere,
+            place.layout && 'layout: ' + place.layout,
+        ].filter(Boolean).join('; '), 340],
+        ['access', 'Access & schedule', [
+            place.access && 'access: ' + place.access,
+            place.time && 'schedule: ' + place.time,
+        ].filter(Boolean).join('; '), 220],
+        ['rules', 'Rules & objects', [
+            place.rules && 'hazards/rules: ' + place.rules,
+            place.objects && 'objects: ' + place.objects,
+        ].filter(Boolean).join('; '), 220],
+        ['occupants', 'Occupants & services', [
+            place.traffic && 'usual traffic: ' + place.traffic,
+            names('people') && 'associated: ' + names('people'),
+            place.actions && 'services: ' + place.actions,
+        ].filter(Boolean).join('; '), 220],
+        ['condition', 'Condition & ownership', [
+            place.condition,
+            place.owner && 'owner: ' + place.owner,
+        ].filter(Boolean).join('; '), 160],
+        ['alife', 'A-Life', place.alife || '', 160],
+    ];
+    return renderSectionedMarkdown(title, sections, PLACE_PRIORITY, budget);
+}
+
 function worldBlock(world, { mentions = '', battle = false } = {}) {
     const lines = [`#### Tracker: [Momentum WORLD]${battle ? ' (battle)' : ''}\nfollow these facts. leave sheets to the tracker.`];
     const scene = world.scene;
@@ -276,16 +396,18 @@ function worldBlock(world, { mentions = '', battle = false } = {}) {
     }
     const locations = labelIndex(world.locations);
     const place = scene?.location && placeProfile(world.locations, scene.location, scene.region);
-    const notes = loc => placeNotes(loc, battle, !battle && placeLinks(world, loc, people, locations));
-    if (place) lines.push(`*  This place: ${cut(notes(place), battle ? 250 : 400)}`);
+    if (place) {
+        lines.push(battle
+            ? `*  This place: ${cut(placeNotes(place, true, false), 250)}`
+            : formatPlaceMarkdown(place, placeLinks(world, place, people, locations), 'This place', STORY_PLACE_BUDGET));
+    }
     if (place && (place.traffic || place.people || place.time || place.objects || place.actions || place.rules)) {
         lines.push('Check time and scene evidence for attendance, services, routes and hazards. Only currently usable objects qualify for RPG_ENV. No automatic rewards or effects.');
     }
     if (battle) return lines.length > 1 ? lines.join('\n') : '';
     const places = world.locations.filter((loc) => loc !== place && isMentioned(loc, mentions, mentionsLower, locations.lookup)).reverse().slice(0, MAX_MENTIONED_PLACES);
     for (const loc of places) {
-        const where = loc.region ? ` (${loc.region})` : '';
-        lines.push(`*  Mentioned place, ${loc.name}${where}: ${cut(notes(loc) || 'no notes yet', 300)}`);
+        lines.push(formatPlaceMarkdown(loc, placeLinks(world, loc, people, locations), 'Mentioned place', STORY_MENTIONED_PLACE_BUDGET));
     }
     if (world.locations.length) lines.push(`*  Known locations: ${cut(world.locations.slice(-20).map((loc) => loc.name).join(', '), 300)}`);
     if (world.news.length) {

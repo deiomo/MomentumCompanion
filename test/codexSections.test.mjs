@@ -133,13 +133,20 @@ test('long descriptions stay within story and battle budgets', () => {
     const world = createWorld();
     const fill = keys => Object.fromEntries(keys.map(k => [k, 'x'.repeat(600)]));
     world.scene = { npcs: ['Ace'], location: 'Port' };
-    world.npcs.push({ name: 'Ace', ...fill(['tone', 'age', 'role', 'triggers', 'connection', 'statusFeel', 'condition']) });
-    world.locations.push({ name: 'Port', ...fill(['access', 'time', 'rules', 'traffic', 'actions', 'objects']) });
-    for (const battle of [true, false]) {
-        const lines = buildWorldPrompt(world, { battle }).split('\n');
-        assert.ok(lines.find(l => l.includes('This place:')).length <= (battle ? 265 : 415));
-        assert.ok(lines.find(l => l.startsWith('*  Ace:')).length <= 885);
-    }
+    world.npcs.push({ name: 'Ace', ...fill(['tone', 'age', 'role', 'triggers', 'connection', 'statusFeel', 'condition', 'appearance', 'presence', 'quirk']) });
+    world.locations.push({ name: 'Port', ...fill(['access', 'time', 'rules', 'traffic', 'actions', 'objects', 'layout', 'atmosphere', 'condition', 'owner']) });
+    const battleLines = buildWorldPrompt(world, { battle: true }).split('\n');
+    assert.ok(battleLines.find(l => l.includes('This place:')).length <= 265);
+    assert.ok(battleLines.find(l => l.startsWith('*  Ace:')).length <= 885);
+
+    const story = buildWorldPrompt(world, { battle: false });
+    const npcBlock = story.slice(story.indexOf('### Ace'), story.indexOf('### This place: Port')).trim();
+    const placeBlock = story.slice(story.indexOf('### This place: Port'), story.indexOf('Check time and scene evidence')).trim();
+    assert.ok(npcBlock.length <= 1200, `NPC block ${npcBlock.length}`);
+    assert.ok(placeBlock.length <= 1100, `Place block ${placeBlock.length}`);
+    // Priority budgeting ensures atmosphere/layout and condition/ownership survive even when every field is huge.
+    assert.match(placeBlock, /- \*\*Atmosphere & layout:\*\*/);
+    assert.match(placeBlock, /- \*\*Condition & ownership:\*\*/);
 });
 
 test('a private reveal keeps public links and locked voice through a merge, continuation and undo', () => {
@@ -181,41 +188,55 @@ test('confirmed direct parent overrides an outdated list in both the Codex and t
     assert.deepEqual(placeLinks(world, west).contains.map(row => row.target), [cafe]);
     assert.equal(placeLinks(world, east).contains[0].target, lab);
     assert.equal(placeLinks(world, cafe).partOf[0].target, west);
-    const line = buildWorldPrompt(world).split('\n').find(row => row.includes('This place:'));
-    assert.match(line, /contains: Café/);
-    assert.doesNotMatch(line, /Lab|West Ring/);
+    const prompt = buildWorldPrompt(world);
+    const placeBlock = prompt.slice(prompt.indexOf('### This place: West Ring'), prompt.indexOf('*  Known locations:'));
+    assert.match(placeBlock, /contains: Café/);
+    assert.doesNotMatch(placeBlock, /Lab|West Ring\b(?!\n)/);
 });
 
-test('npc appearance field parses from JSON and inline sheets, supports aliases and locks, and surfaces in world prompt', () => {
-    const inline = parseSheets('<!--\n**npc**:\n* name: Sera\n* physical appearance: Silver bob, scarred brow, weathered leather coat\n-->');
+test('npc appearance, presence, quirk, and personality tags parse from JSON and inline sheets, support aliases and locks, and surface in world prompt', () => {
+    const inline = parseSheets('<!--\n**npc**:\n* name: Sera\n* physical appearance: Silver bob, scarred brow, weathered leather coat\n* body language: Stands angled toward the nearest exit\n* personality tags: guarded, dry, fiercely loyal\n* habit: Taps her silver ring when thinking\n-->');
     assert.equal(inline.npcs[0].appearance, 'Silver bob, scarred brow, weathered leather coat');
+    assert.equal(inline.npcs[0].presence, 'Stands angled toward the nearest exit');
+    assert.deepEqual(inline.npcs[0].tags, ['guarded', 'dry', 'fiercely loyal']);
+    assert.equal(inline.npcs[0].quirk, 'Taps her silver ring when thinking');
 
     const chat = [
         reply('Sera steps into the lantern light.', {
             scene: { location: 'Dock', npcs: ['Sera', 'Dockhand'] },
             npcs: [
-                { name: 'Sera', tier: 'major', role: 'scout', looks: 'Silver bob, weathered leather coat' },
+                { name: 'Sera', tier: 'major', role: 'scout', looks: 'Silver bob, weathered leather coat', mannerisms: 'Keeps one hand near her belt', tags: ['guarded', 'sharp'], quirks: 'Hums off-key when nervous' },
                 { name: 'Dockhand', tier: 'minor', appearance: 'Broad shoulders, salt-stained wool cap' },
             ],
         }),
         reply('Edit.', null, [
-            { op: 'codex', kind: 'npcs', from: 'Sera', action: 'edit', fields: { appearance: 'Silver bob, scar over left eye, dark coat' }, locks: ['appearance'] },
+            { op: 'codex', kind: 'npcs', from: 'Sera', action: 'edit', fields: { appearance: 'Silver bob, scar over left eye, dark coat', presence: 'Uncannily still until spoken to', tags: ['guarded', 'dry', 'loyal'], quirk: 'Counts exits under her breath' }, locks: ['appearance', 'presence', 'tags', 'quirk'] },
         ]),
         reply('Later.', {
-            npcs: [{ name: 'Sera', appearance: 'Changed by tracker' }],
+            npcs: [{ name: 'Sera', appearance: 'Changed by tracker', presence: 'Ignored update', tags: ['carefree'], quirk: 'Ignored quirk' }],
         }),
     ];
     const world = read(chat);
     const sera = world.npcs.find(n => n.name === 'Sera');
     const hand = world.npcs.find(n => n.name === 'Dockhand');
     assert.equal(sera.appearance, 'Silver bob, scar over left eye, dark coat');
+    assert.equal(sera.presence, 'Uncannily still until spoken to');
+    assert.deepEqual(sera.tags, ['guarded', 'dry', 'loyal']);
+    assert.equal(sera.quirk, 'Counts exits under her breath');
     assert.equal(hand.appearance, 'Broad shoulders, salt-stained wool cap');
 
     const carried = read([], { start: snapshotWorld(world) });
     assert.equal(carried.npcs.find(n => n.name === 'Sera').appearance, 'Silver bob, scar over left eye, dark coat');
+    assert.equal(carried.npcs.find(n => n.name === 'Sera').presence, 'Uncannily still until spoken to');
+    assert.deepEqual(carried.npcs.find(n => n.name === 'Sera').tags, ['guarded', 'dry', 'loyal']);
+    assert.equal(carried.npcs.find(n => n.name === 'Sera').quirk, 'Counts exits under her breath');
 
     const block = buildWorldPrompt(world);
-    assert.match(block, /appearance: Silver bob, scar over left eye, dark coat/);
+    assert.match(block, /### Sera/);
+    assert.match(block, /appearance: Silver bob, scar over left eye, dark coat; presence: Uncannily still until spoken to/);
+    assert.match(block, /- \*\*Personality tags:\*\* guarded, dry, loyal/);
+    assert.match(block, /quirk: Counts exits under her breath/);
     assert.match(block, /Dockhand \(minor\): Broad shoulders, salt-stained wool cap/);
 });
+
 
